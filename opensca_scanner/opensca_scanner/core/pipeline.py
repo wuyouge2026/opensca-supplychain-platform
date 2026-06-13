@@ -1,0 +1,306 @@
+"""增强管线编排器。
+
+负责按优先级顺序注册和执行所有风险检测规则，
+将原始 OpenSCAResult 增强为包含规则发现和漏洞匹配的 EnhancedComponent 列表。
+"""
+
+import logging
+from typing import Any
+
+from opensca_scanner.core.models import (
+    Component,
+    EnhancedComponent,
+    Finding,
+    OpenSCAResult,
+    Vulnerability,
+)
+from opensca_scanner.core.rules.base import BaseRule
+
+logger = logging.getLogger(__name__)
+
+
+class Pipeline:
+    """增强管线编排器。
+
+    管理规则生命周期：注册、排序、执行。
+    每条规则按 priority 升序执行（数值越小优先级越高）。
+    """
+
+    def __init__(self) -> None:
+        """初始化空管线。"""
+        self.rules: list[BaseRule] = []
+
+    def register_rule(self, rule: BaseRule) -> None:
+        """注册规则并按 priority 排序。
+
+        Args:
+            rule: 要注册的规则实例
+        """
+        self.rules.append(rule)
+        self.rules.sort(key=lambda r: r.priority)
+        logger.info(
+            f"注册规则: {rule.rule_id} ({rule.rule_name}), "
+            f"优先级: {rule.priority}"
+        )
+
+    def remove_rule(self, rule_id: str) -> None:
+        """根据 rule_id 移除已注册的规则。
+
+        Args:
+            rule_id: 要移除的规则 ID
+        """
+        before = len(self.rules)
+        self.rules = [r for r in self.rules if r.rule_id != rule_id]
+        if len(self.rules) < before:
+            logger.info(f"移除规则: {rule_id}")
+        else:
+            logger.debug(f"未找到要移除的规则: {rule_id}")
+
+    def run(
+        self, opensca_result: OpenSCAResult
+    ) -> tuple[list[EnhancedComponent], list[Finding]]:
+        """执行所有已注册规则，返回增强后的组件和所有发现。
+
+        流程：
+        1. 构建规则执行上下文
+        2. 对每个组件依次执行所有规则
+        3. 收集规则返回的 Finding
+        4. 构建 EnhancedComponent
+
+        Args:
+            opensca_result: OpenSCA 解析结果
+
+        Returns:
+            (增强后的组件列表, 所有发现的 Finding 列表)
+        """
+        context = self._create_context(opensca_result)
+        enhanced_components: list[EnhancedComponent] = []
+        all_findings: list[Finding] = []
+
+        # 构建组件名到漏洞的映射
+        component_vulns: dict[str, list[Vulnerability]] = {}
+        for vuln in opensca_result.vulnerabilities:
+            if vuln.component_name:
+                if vuln.component_name not in component_vulns:
+                    component_vulns[vuln.component_name] = []
+                component_vulns[vuln.component_name].append(vuln)
+
+        for component in opensca_result.components:
+            component_findings: list[Finding] = []
+            component_vulnerabilities: list[Vulnerability] = []
+
+            # 找到与此组件关联的漏洞
+            component_vulnerabilities.extend(
+                component_vulns.get(component.name, [])
+            )
+
+            # 执行所有规则
+            for rule in self.rules:
+                try:
+                    rule_findings = rule.analyze(component, context)
+                    component_findings.extend(rule_findings)
+                    all_findings.extend(rule_findings)
+
+                    # 如果是漏洞类规则，提取匹配到的漏洞
+                    for finding in rule_findings:
+                        if finding.category == "vulnerability":
+                            vuln_data = finding.extra_data
+                            if vuln_data:
+                                rule_vuln = self._finding_to_vulnerability(
+                                    finding, vuln_data
+                                )
+                                if rule_vuln:
+                                    component_vulnerabilities.append(
+                                        rule_vuln
+                                    )
+                except Exception as e:
+                    logger.warning(
+                        f"规则 {rule.rule_id} 执行失败: {e}"
+                    )
+                    continue
+
+            # 计算组件风险分（简化版本：统计发现数量）
+            risk_score = self._calculate_component_risk(
+                component_findings
+            )
+            risk_level = self._determine_risk_level(risk_score)
+
+            enhanced = EnhancedComponent(
+                component=component,
+                matched_vulnerabilities=component_vulnerabilities,
+                findings=component_findings,
+                risk_score=risk_score,
+                risk_level=risk_level,
+            )
+            enhanced_components.append(enhanced)
+
+        return enhanced_components, all_findings
+
+    def _create_context(
+        self, result: OpenSCAResult
+    ) -> dict[str, Any]:
+        """创建规则执行上下文。
+
+        Args:
+            result: OpenSCA 解析结果
+
+        Returns:
+            上下文字典，包含组件映射表
+        """
+        component_map: dict[str, Component] = {}
+        for comp in result.components:
+            key = f"{comp.name}:{comp.version}"
+            component_map[key] = comp
+
+        return {
+            "component_map": component_map,
+            "components": result.components,
+            "vulnerabilities": result.vulnerabilities,
+        }
+
+    def _calculate_component_risk(
+        self, findings: list[Finding]
+    ) -> float:
+        """计算组件的风险评分。
+
+        使用新评分公式：MIN(100, 最高发现分 + Σ(其他发现分) × 0.35)
+
+        Args:
+            findings: 该组件的所有 Finding
+
+        Returns:
+            风险评分 (0-100)，越高越危险
+        """
+        from opensca_scanner.core.scoring.calculator import ScoreCalculator
+        calc = ScoreCalculator()
+        return calc.calculate_component_score(findings)
+
+    def _determine_risk_level(self, score: float) -> str:
+        """根据评分确定风险等级。
+
+        Args:
+            score: 风险评分
+
+        Returns:
+            风险等级字符串
+        """
+        from opensca_scanner.core.scoring.calculator import get_severity_label
+        return get_severity_label(score).lower()
+
+    def load_custom_rules(self, custom_rules_dir: str) -> None:
+        """加载并注册自定义规则。
+
+        Args:
+            custom_rules_dir: 自定义规则目录路径
+        """
+        from opensca_scanner.core.rules.custom_rule import (
+            CustomRuleLoader,
+        )
+
+        loader = CustomRuleLoader(custom_rules_dir)
+        custom_rules = loader.load_all()
+        for rule in custom_rules:
+            self.register_rule(rule)
+
+    def _finding_to_vulnerability(
+        self, finding: Finding, vuln_data: dict[str, Any]
+    ) -> Vulnerability | None:
+        """将 Finding 中的漏洞数据转换为 Vulnerability 对象。
+
+        Args:
+            finding: 包含漏洞数据的 Finding
+            vuln_data: 漏洞数据字典
+
+        Returns:
+            Vulnerability 对象或 None
+        """
+        return Vulnerability(
+            id=vuln_data.get("vuln_id", finding.rule_id),
+            cve_id=vuln_data.get("cve_id", ""),
+            cnnvd_id=vuln_data.get("cnnvd_id", ""),
+            cnvd_id=vuln_data.get("cnvd_id", ""),
+            name=finding.description,
+            description=finding.description,
+            suggestion=finding.recommendation,
+            source=finding.category,
+        )
+
+
+def create_default_pipeline(
+    config_path: str = "",
+    ai_config: dict[str, Any] | None = None,
+    cn_vuln_db: str = "",
+) -> Pipeline:
+    """创建预配置的默认管线，注册所有内置规则。
+
+    按优先级注册：
+    - CNVulnRule (priority=10)
+    - MaliciousRule (priority=20)
+    - AIMaliciousRule (priority=25, 仅当 ai_config 提供 model_path)
+    - SourceRiskRule (priority=30)
+    - VersionPolicyRule (priority=40)
+    - LicenseCheckRule (priority=50)
+
+    Args:
+        config_path: 配置文件路径（当前未使用，保留参数接口）
+        ai_config: AI 配置字典，包含 model_path, threshold, device 等键
+                   如果提供且 model_path 存在，则注册 AIMaliciousRule
+
+    Returns:
+        已注册所有默认规则的 Pipeline 实例
+    """
+    from opensca_scanner.core.rules.cn_vuln import CNVulnRule
+    from opensca_scanner.core.rules.malicious import MaliciousRule
+    from opensca_scanner.core.rules.source_risk import SourceRiskRule
+    from opensca_scanner.core.rules.version_policy import VersionPolicyRule
+    from opensca_scanner.core.rules.license_check import LicenseCheckRule
+
+    import os
+
+    rules_dir = os.path.join(
+        os.path.dirname(os.path.dirname(__file__)), "rules"
+    )
+
+    pipeline = Pipeline()
+    pipeline.register_rule(
+        CNVulnRule(
+            db_path=os.path.join(rules_dir, "cn_vuln_db.json"),
+            sqlite_db_path=cn_vuln_db,
+        )
+    )
+    pipeline.register_rule(
+        MaliciousRule(
+            blacklist_path=os.path.join(rules_dir, "malicious_packages.json")
+        )
+    )
+    pipeline.register_rule(
+        SourceRiskRule(
+            domain_list_path=os.path.join(
+                rules_dir, "source_risk_domains.json"
+            )
+        )
+    )
+    pipeline.register_rule(VersionPolicyRule())
+    pipeline.register_rule(
+        LicenseCheckRule(
+            license_db_path=os.path.join(rules_dir, "license_db.json")
+        )
+    )
+
+    # AI 恶意包检测规则（可选）
+    if ai_config and ai_config.get("model_path"):
+        model_path = ai_config["model_path"]
+        if os.path.isdir(model_path):
+            from opensca_scanner.core.rules.ai_malicious import AIMaliciousRule
+            pipeline.register_rule(
+                AIMaliciousRule(
+                    model_path=model_path,
+                    threshold=ai_config.get("threshold", 0.8),
+                    device=ai_config.get("device", "cpu"),
+                )
+            )
+            logger.info(f"AI 恶意包检测已启用，模型: {model_path}")
+        else:
+            logger.warning(f"AI 模型路径不存在: {model_path}")
+
+    return pipeline

@@ -1,0 +1,184 @@
+"""NLP 恶意包检测器。
+
+基于 transformers 的序列分类模型，判断组件是否为恶意包。
+默认使用 chinese-roberta-wwm-ext 作为 backbone。
+"""
+
+import logging
+import os
+from typing import Any
+
+import torch
+from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+logger = logging.getLogger(__name__)
+
+
+class MaliciousDetector:
+    """恶意包 NLP 检测器。
+
+    加载预训练模型（支持 fine-tuned checkpoint 或 base model），
+    对组件名称和描述进行推理，返回恶意概率。
+
+    Attributes:
+        model_path: 模型路径（含 fine-tuned 权重或 base model）
+        device: 推理设备（cpu / cuda）
+        threshold: 判定为恶意的概率阈值
+    """
+
+    def __init__(
+        self,
+        model_path: str,
+        device: str = "cpu",
+        threshold: float = 0.8,
+    ):
+        """初始化检测器。
+
+        Args:
+            model_path: 模型路径（可同时包含 tokenizer 和 model weights）
+            device: 推理设备
+            threshold: 判定为恶意的概率阈值
+        """
+        self.model_path = model_path
+        self.device = device
+        self.threshold = threshold
+        self._tokenizer = None
+        self._model = None
+
+    @property
+    def tokenizer(self):
+        """懒加载 tokenizer。"""
+        if self._tokenizer is None:
+            self._tokenizer = AutoTokenizer.from_pretrained(self.model_path)
+        return self._tokenizer
+
+    @property
+    def model(self):
+        """懒加载 model。"""
+        if self._model is None:
+            logger.info(f"正在加载 AI 模型: {self.model_path}")
+            self._model = AutoModelForSequenceClassification.from_pretrained(
+                self.model_path, num_labels=2
+            )
+            self._model.eval()
+            self._model.to(self.device)
+            logger.info("AI 模型加载完成")
+        return self._model
+
+    def predict(
+        self,
+        package_name: str,
+        description: str = "",
+        vendor: str = "",
+        ecosystem: str = "",
+    ) -> dict[str, Any]:
+        """对单个组件进行恶意包检测。
+
+        Args:
+            package_name: 组件名
+            description: 组件描述（如有）
+            vendor: 厂商名（如有）
+            ecosystem: 生态（npm, pypi, maven 等）
+
+        Returns:
+            {
+                "malicious_prob": float,   # 恶意概率 0.0-1.0
+                "benign_prob": float,      # 正常概率
+                "is_malicious": bool,      # prob > threshold
+                "error": str | None        # 推理出错时的错误信息
+            }
+
+        注意：如果模型未经过 fine-tune（随机初始化分类头），
+        malicious_prob 将接近 0.5（无意义），is_malicious 应为 False。
+        检测器会通过 logits 的绝对值判断模型是否已被 fine-tune。
+        """
+        try:
+            # 构建输入文本
+            text_parts = [f"Package: {package_name}"]
+            if description:
+                text_parts.append(f"Description: {description[:512]}")
+            if vendor:
+                text_parts.append(f"Vendor: {vendor}")
+            if ecosystem:
+                text_parts.append(f"Ecosystem: {ecosystem}")
+            text = "\n".join(text_parts)
+
+            inputs = self.tokenizer(
+                text,
+                return_tensors="pt",
+                truncation=True,
+                max_length=256,
+                padding="max_length",
+            )
+            inputs = {k: v.to(self.device) for k, v in inputs.items()}
+
+            with torch.no_grad():
+                outputs = self.model(**inputs)
+                logits = outputs.logits
+
+            probs = torch.softmax(logits, dim=-1)
+            malicious_prob = float(probs[0, 1].cpu().numpy())
+            benign_prob = float(probs[0, 0].cpu().numpy())
+
+            # 检测模型是否有意义的分类能力
+            # 如果 logits 绝对值都很小（接近随机初始化），标记为未训练
+            logit_magnitude = float(torch.abs(logits).max().cpu().numpy())
+            is_fine_tuned = logit_magnitude > 1.0
+
+            is_malicious = is_fine_tuned and malicious_prob > self.threshold
+
+            return {
+                "malicious_prob": malicious_prob,
+                "benign_prob": benign_prob,
+                "is_malicious": is_malicious,
+                "is_fine_tuned": is_fine_tuned,
+                "error": None,
+            }
+        except Exception as e:
+            logger.error(f"AI 模型推理失败: {e}", exc_info=True)
+            return {
+                "malicious_prob": 0.0,
+                "benign_prob": 1.0,
+                "is_malicious": False,
+                "is_fine_tuned": False,
+                "error": str(e),
+            }
+
+    def predict_batch(
+        self,
+        items: list[dict[str, str]],
+        batch_size: int = 16,
+    ) -> list[dict[str, Any]]:
+        """批量检测多个组件（性能优化）。
+
+        Args:
+            items: [{"package_name": "...", "description": "...", ...}, ...]
+            batch_size: 每批大小
+
+        Returns:
+            每个组件的检测结果列表
+        """
+        results = []
+        # TODO: 后续可重构为真正的 GPU 批量推理，使用 tokenizer(padding=True, return_tensors="pt")
+        # 一次性编码全部文本并通过 model(**inputs) 批量前向传播
+        for i in range(0, len(items), batch_size):
+            batch = items[i : i + batch_size]
+            for item in batch:
+                result = self.predict(
+                    package_name=item.get("package_name", ""),
+                    description=item.get("description", ""),
+                    vendor=item.get("vendor", ""),
+                    ecosystem=item.get("ecosystem", ""),
+                )
+                results.append(result)
+        return results
+
+    def is_model_ready(self) -> bool:
+        """检查模型是否可用（文件是否存在）。"""
+        config_path = os.path.join(self.model_path, "config.json")
+        if not os.path.isfile(config_path):
+            return False
+        # 支持 pytorch_model.bin 和 model.safetensors 两种格式
+        bin_path = os.path.join(self.model_path, "pytorch_model.bin")
+        safetensors_path = os.path.join(self.model_path, "model.safetensors")
+        return os.path.isfile(bin_path) or os.path.isfile(safetensors_path)

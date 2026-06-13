@@ -1,0 +1,40 @@
+# 自定义规则示例
+# 放置于 rules/custom/ 目录下的 .yaml/.yml/.json 文件将被自动加载
+# 参考文档：详见 CustomRule 和 CustomRuleLoader 实现
+
+rules:
+  - rule_id: "CUSTOM-001"
+    rule_name: "禁止使用 lodash"
+    category: "custom"
+    severity: "medium"
+    priority: 35
+    description: "检测项目中是否使用了 lodash 库"
+    recommendation: "建议替换为原生 Array/Object 方法"
+    match:
+      type: "component_name"
+      pattern: "lodash"
+      mode: "exact"
+
+  - rule_id: "CUSTOM-002"
+    rule_name: "禁止 GPL 许可证组件"
+    category: "custom"
+    severity: "high"
+    priority: 55
+    description: "GPL 许可证组件禁止在商业产品中使用"
+    recommendation: "替换为兼容许可证的替代组件"
+    match:
+      type: "license"
+      pattern: "GPL"
+      mode: "contains"
+
+  - rule_id: "CUSTOM-003"
+    rule_name: "检测来自可疑厂商的组件"
+    category: "custom"
+    severity: "low"
+    priority: 35
+    description: "使用了来自 {{vendor}} 的组件 {{name}}"
+    recommendation: "建议核实该厂商的可信度"
+    match:
+      type: "vendor"
+      pattern: "unknown\\..*corp"
+      mode: "regex"

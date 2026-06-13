@@ -1,0 +1,123 @@
+"""Pydantic 数据模型定义。
+
+包含扫描请求、组件、漏洞、评分、报告等核心数据模型。
+"""
+
+from datetime import datetime
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+
+class ScanRequest(BaseModel):
+    """扫描请求参数模型。"""
+
+    project_path: str
+    config_path: str | None = None
+    output_formats: list[str] = ["html", "json"]
+    enable_cn_vuln: bool = True
+    enable_malicious_check: bool = True
+    enable_source_risk: bool = True
+    enable_version_policy: bool = True
+    enable_license_check: bool = True
+
+
+class Component(BaseModel):
+    """第三方组件信息。"""
+
+    name: str
+    vendor: str = ""
+    version: str
+    language: str = ""
+    paths: list[str] = []
+    purl: str = ""
+    license_name: str = ""
+    license_spdx_id: str = ""
+    raw_metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class Vulnerability(BaseModel):
+    """漏洞信息。
+
+    支持 OpenSCA 原生漏洞、国内漏洞库（CNNVD/CNVD）、以及自定义规则发现的漏洞。
+    """
+
+    id: str
+    cve_id: str = ""
+    cnnvd_id: str = ""
+    cnvd_id: str = ""
+    name: str = ""
+    description: str = ""
+    suggestion: str = ""
+    attack_type: str = ""
+    release_date: str = ""
+    security_level_id: int = 0
+    exploit_level_id: int = 0
+    source: str = "opensca"  # "opensca" | "cn_vuln" | "malicious" | "source_risk" | "version_policy" | "license"
+    component_name: str = ""
+    affected_version: str = ""
+
+
+class OpenSCAResult(BaseModel):
+    """OpenSCA CLI 原始输出解析后的结构化结果。"""
+
+    tool_name: str = ""
+    tool_version: str = ""
+    scan_time: datetime | None = None
+    components: list[Component] = Field(default_factory=list)
+    vulnerabilities: list[Vulnerability] = Field(default_factory=list)
+    raw_json: dict[str, Any] = Field(default_factory=dict)
+
+
+class Finding(BaseModel):
+    """规则检测发现项。"""
+
+    rule_id: str
+    rule_name: str
+    category: str  # "malicious" | "source_risk" | "version_policy" | "license" | "vulnerability"
+    severity: str  # "critical" | "high" | "medium" | "low" | "info"
+    description: str
+    recommendation: str = ""
+    extra_data: dict[str, Any] = Field(default_factory=dict)
+    component_name: str = ""
+    component_version: str = ""
+
+
+class EnhancedComponent(BaseModel):
+    """增强后的组件信息，包含匹配的漏洞、规则发现和风险评分。"""
+
+    component: Component
+    matched_vulnerabilities: list[Vulnerability] = Field(default_factory=list)
+    findings: list[Finding] = Field(default_factory=list)
+    risk_score: float = 0.0
+    risk_level: str = "unknown"
+
+
+class DimensionScores(BaseModel):
+    """六维度风险评分。"""
+
+    vulnerability_density: float = 0.0
+    exploit_difficulty: float = 0.0
+    license_risk: float = 0.0
+    source_risk: float = 0.0
+    version_policy: float = 0.0
+    malicious_risk: float = 0.0
+    deprecated: float = 0.0
+
+
+class Report(BaseModel):
+    """完整评估报告。"""
+
+    project_name: str
+    scan_time: datetime
+    engine_version: str = "1.0.0"
+    total_components: int = 0
+    vulnerable_components: int = 0
+    overall_score: float = 0.0
+    overall_level: str = "unknown"
+    dimension_scores: DimensionScores = Field(default_factory=DimensionScores)
+    enhanced_components: list[EnhancedComponent] = Field(default_factory=list)
+    all_findings: list[Finding] = Field(default_factory=list)
+    sbom_entries: list[dict[str, Any]] = Field(default_factory=list)
+    tool_name: str = ""
+    tool_version: str = ""

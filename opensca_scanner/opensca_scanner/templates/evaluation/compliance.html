@@ -1,0 +1,72 @@
+<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+  <h2 class="text-2xl font-bold text-gray-900 mb-2">国内合规对照表</h2>
+  <p class="text-sm text-gray-500 mb-6">等保 2.0 安全计算环境控制项映射</p>
+
+  <!-- 合规总览卡片 -->
+  <div class="grid grid-cols-4 gap-4 mb-6">
+    <div class="bg-white rounded-lg border border-gray-200 p-4 text-center">
+      <div class="text-2xl font-bold text-green-600">{{ compliance_summary.compliant }}</div>
+      <div class="text-xs text-gray-500">符合</div>
+    </div>
+    <div class="bg-white rounded-lg border border-gray-200 p-4 text-center">
+      <div class="text-2xl font-bold text-yellow-500">{{ compliance_summary.partial }}</div>
+      <div class="text-xs text-gray-500">部分符合</div>
+    </div>
+    <div class="bg-white rounded-lg border border-gray-200 p-4 text-center">
+      <div class="text-2xl font-bold text-red-600">{{ compliance_summary.non_compliant }}</div>
+      <div class="text-xs text-gray-500">不符合</div>
+    </div>
+    <div class="bg-white rounded-lg border border-gray-200 p-4 text-center">
+      <div class="text-2xl font-bold text-gray-400">{{ compliance_summary.not_applicable }}</div>
+      <div class="text-xs text-gray-500">不适用</div>
+    </div>
+  </div>
+
+  {% if compliance_items %}
+  <div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="min-w-full divide-y divide-gray-200">
+        <thead class="bg-gray-50">
+          <tr>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">控制项编号</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">控制项名称</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">评估结果</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">对应证据</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">状态</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-200">
+          {% for item in compliance_items %}
+          <tr class="hover:bg-gray-50">
+            <td class="px-4 py-3 text-sm font-mono text-gray-700">{{ item.id }}</td>
+            <td class="px-4 py-3 text-sm font-medium text-gray-900">{{ item.name }}</td>
+            <td class="px-4 py-3 text-sm text-gray-600 max-w-sm">{{ item.result }}</td>
+            <td class="px-4 py-3 text-sm text-gray-500 max-w-xs">
+              {% if item.evidence %}
+              <span class="block truncate" title="{{ item.evidence }}">{{ item.evidence }}</span>
+              {% else %}
+              <span class="text-gray-300">-</span>
+              {% endif %}
+            </td>
+            <td class="px-4 py-3">
+              {% set status = item.status %}
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-medium
+                {% if status == '符合' %}bg-green-100 text-green-800
+                {% elif status == '部分符合' %}bg-yellow-100 text-yellow-800
+                {% elif status == '不符合' %}bg-red-100 text-red-800
+                {% else %}bg-gray-100 text-gray-600{% endif %}">
+                {{ status }}
+              </span>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% else %}
+  <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-8 text-center text-gray-500">
+    暂无合规对照数据
+  </div>
+  {% endif %}
+</div>

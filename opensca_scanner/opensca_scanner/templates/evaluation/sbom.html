@@ -1,0 +1,71 @@
+<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+  <h2 class="text-2xl font-bold text-gray-900 mb-2">SBOM 清单</h2>
+  <p class="text-sm text-gray-500 mb-6">全量组件软件物料清单（Software Bill of Materials）</p>
+
+  <!-- 搜索过滤 -->
+  <div class="mb-6">
+    <input type="text" id="sbomSearchInput" placeholder="搜索组件名、版本、许可证..."
+           class="w-full max-w-md px-4 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none">
+  </div>
+
+  {% if sbom_entries %}
+  <div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="min-w-full divide-y divide-gray-200" id="sbomTable">
+        <thead class="bg-gray-50">
+          <tr>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">组件名</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">版本</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">供应商</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">许可证</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">PURL</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">路径</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-200" id="sbomTableBody">
+          {% for entry in sbom_entries | sort(attribute='name') %}
+          <tr class="sbom-row hover:bg-gray-50">
+            <td class="px-4 py-3 text-sm font-medium text-gray-900">{{ entry.get('name', '') }}</td>
+            <td class="px-4 py-3 text-sm text-gray-500">{{ entry.get('version', '') }}</td>
+            <td class="px-4 py-3 text-sm text-gray-500">{{ entry.get('vendor', '') or entry.get('supplier', '') }}</td>
+            <td class="px-4 py-3 text-sm text-gray-500">{{ entry.get('license_spdx_id', '') or entry.get('license_name', '') }}</td>
+            <td class="px-4 py-3 text-sm">
+              <span class="text-blue-600 font-mono text-xs break-all">{{ entry.get('purl', '') }}</span>
+            </td>
+            <td class="px-4 py-3 text-sm text-gray-500 max-w-xs truncate">
+              {% set paths = entry.get('paths', []) %}
+              {% if paths %}
+              <span title="{{ paths | join(', ') }}">{{ paths[0] }}</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    document.addEventListener('DOMContentLoaded', function () {
+      var searchInput = document.getElementById('sbomSearchInput');
+      var rows = document.querySelectorAll('.sbom-row');
+
+      searchInput.addEventListener('input', function () {
+        var query = this.value.toLowerCase().trim();
+        rows.forEach(function (row) {
+          if (!query) {
+            row.style.display = '';
+            return;
+          }
+          var text = row.textContent.toLowerCase();
+          row.style.display = text.indexOf(query) !== -1 ? '' : 'none';
+        });
+      });
+    });
+  </script>
+  {% else %}
+  <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-8 text-center text-gray-500">
+    暂无 SBOM 数据
+  </div>
+  {% endif %}
+</div>

@@ -1,0 +1,259 @@
+/* OpenSCA 安全评估报告 - 自定义样式 */
+
+/* 打印样式优化 */
+@media print {
+  body { font-size: 12pt; color: #000; background: #fff; }
+  .sidebar { display: none !important; }
+  .main-content { margin-left: 0 !important; }
+  .no-print { display: none !important; }
+  .page-break { page-break-before: always; }
+  a { color: #000 !important; text-decoration: underline; }
+}
+
+/* 布局样式 */
+.sidebar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 260px;
+  height: 100vh;
+  background: #1e293b;
+  color: #e2e8f0;
+  overflow-y: auto;
+  z-index: 50;
+  transition: transform 0.3s ease;
+}
+
+.main-content {
+  margin-left: 260px;
+  min-height: 100vh;
+  background: #f8fafc;
+}
+
+/* ECharts 容器自适应 */
+.echarts-container {
+  width: 100%;
+  height: 400px;
+  min-height: 300px;
+}
+
+.echarts-container-sm {
+  width: 100%;
+  height: 300px;
+  min-height: 250px;
+}
+
+/* 评分仪表样式 */
+.gauge-value {
+  font-size: 3rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.gauge-label {
+  font-size: 0.875rem;
+  color: #64748b;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+/* 动画过渡 */
+.fade-in {
+  animation: fadeIn 0.5s ease-in;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* 风险等级色块 */
+.risk-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.75rem;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.risk-badge-critical { background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; }
+.risk-badge-high { background: #fff7ed; color: #ea580c; border: 1px solid #fed7aa; }
+.risk-badge-medium { background: #fefce8; color: #ca8a04; border: 1px solid #fef08a; }
+.risk-badge-low { background: #eff6ff; color: #2563eb; border: 1px solid #bfdbfe; }
+.risk-badge-info { background: #f9fafb; color: #6b7280; border: 1px solid #e5e7eb; }
+.risk-badge-safe { background: #f0fdf4; color: #16a34a; border: 1px solid #bbf7d0; }
+
+/* 评分指示条 */
+.score-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: #e5e7eb;
+  overflow: hidden;
+}
+
+.score-bar-fill {
+  height: 100%;
+  border-radius: 4px;
+  transition: width 1s ease;
+}
+
+/* 统计卡片 */
+.stat-card {
+  background: #fff;
+  border-radius: 0.75rem;
+  padding: 1.25rem;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+  transition: box-shadow 0.2s ease;
+}
+
+.stat-card:hover {
+  box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+}
+
+.stat-value {
+  font-size: 2rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.stat-label {
+  font-size: 0.875rem;
+  color: #64748b;
+  margin-top: 0.25rem;
+}
+
+/* 组件卡片 */
+.component-card {
+  background: #fff;
+  border-radius: 0.75rem;
+  padding: 1.25rem;
+  margin-bottom: 1rem;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+  border-left: 4px solid transparent;
+  transition: box-shadow 0.2s ease;
+}
+
+.component-card:hover {
+  box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+}
+
+.component-card-critical { border-left-color: #dc2626; }
+.component-card-high { border-left-color: #ea580c; }
+.component-card-medium { border-left-color: #ca8a04; }
+.component-card-low { border-left-color: #2563eb; }
+.component-card-safe { border-left-color: #16a34a; }
+
+/* 表格样式 */
+.report-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.report-table th {
+  background: #f1f5f9;
+  padding: 0.75rem 1rem;
+  text-align: left;
+  font-weight: 600;
+  color: #475569;
+  border-bottom: 2px solid #e2e8f0;
+  white-space: nowrap;
+}
+
+.report-table td {
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid #e2e8f0;
+  vertical-align: top;
+}
+
+.report-table tr:hover td {
+  background: #f8fafc;
+}
+
+/* SBOM 搜索框 */
+.search-input {
+  width: 100%;
+  padding: 0.75rem 1rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.5rem;
+  font-size: 0.875rem;
+  outline: none;
+  transition: border-color 0.2s ease;
+}
+
+.search-input:focus {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 3px rgba(59,130,246,0.1);
+}
+
+/* 导航链接 */
+.nav-link {
+  display: block;
+  padding: 0.75rem 1.5rem;
+  color: #94a3b8;
+  text-decoration: none;
+  font-size: 0.875rem;
+  font-weight: 500;
+  transition: all 0.2s ease;
+  border-left: 3px solid transparent;
+}
+
+.nav-link:hover {
+  background: #334155;
+  color: #e2e8f0;
+}
+
+.nav-link.active {
+  background: #334155;
+  color: #fff;
+  border-left-color: #3b82f6;
+}
+
+/* 扫描信息条 */
+.scan-info {
+  background: #fff;
+  border-radius: 0.5rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid #e2e8f0;
+  font-size: 0.8125rem;
+  color: #64748b;
+}
+
+/* 章节标题 */
+.section-title {
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: #1e293b;
+  margin-bottom: 1.5rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 2px solid #e2e8f0;
+}
+
+/* 方法论卡片 */
+.methodology-card {
+  background: #fff;
+  border-radius: 0.75rem;
+  padding: 1.5rem;
+  margin-bottom: 1rem;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+}
+
+/* 覆盖页 */
+.cover-page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  padding: 2rem;
+}
+
+/* SBOM 行高亮 */
+.sbom-row td {
+  font-family: 'Courier New', monospace;
+  font-size: 0.8125rem;
+}

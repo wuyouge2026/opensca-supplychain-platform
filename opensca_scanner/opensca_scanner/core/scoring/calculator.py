@@ -1,0 +1,357 @@
+"""风险评分计算器（按文档规范重写）。
+
+评分方向：0-100，越高越危险。
+公式：
+  组件分 = MIN(100, 最高发现分 + Σ(其他发现分) × 0.35)
+  项目分 = MIN(100, 最大组件分 × 0.65 + Σ(所有组件分) / (组件数 × 3.2))
+等级: none(0-14) < low(15-39) < medium(40-64) < high(65-84) < critical(85-100)
+"""
+
+import logging
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from opensca_scanner.core.models import EnhancedComponent, Finding
+
+logger = logging.getLogger(__name__)
+
+# 风险发现基础分值
+RISK_BASE_SCORES: dict[str, float] = {
+    "malicious.confirmed": 95,
+    "malicious.suspected": 80,
+    "vulnerability.cvss_9_10": 85,
+    "vulnerability.cvss_7_9": 70,
+    "vulnerability.cvss_4_7": 50,
+    "vulnerability.cvss_0_4": 25,
+    "source.git": 48,
+    "source.url": 48,
+    "source.local": 38,
+    "version.unpinned": 42,
+    "version.prerelease": 18,
+    "registry.unapproved": 68,
+    "license.strong_copyleft": 70,
+    "license.incompatible": 80,
+    "license.unknown": 40,
+    "component.deprecated": 35,
+}
+
+# 严重程度到基础分的回退映射（用于未匹配 rule_id 的旧规则）
+SEVERITY_BASE_SCORES: dict[str, float] = {
+    "critical": 85,
+    "high": 65,
+    "medium": 40,
+    "low": 15,
+    "info": 5,
+}
+
+# 等级阈值元组 (lower, upper, label, label_cn)
+SEVERITY_LEVELS: list[tuple[float, float, str, str]] = [
+    (0, 15, "None", "无风险"),
+    (15, 40, "Low", "低风险"),
+    (40, 65, "Medium", "中风险"),
+    (65, 85, "High", "高风险"),
+    (85, 100, "Critical", "极危"),
+]
+
+# rule_id 到 category 和中文名的映射
+RULE_CATEGORY: dict[str, tuple[str, str]] = {
+    "malicious.confirmed": ("malicious", "恶意依赖"),
+    "malicious.suspected": ("malicious", "恶意依赖"),
+    "vulnerability.cvss_9_10": ("vulnerability", "漏洞风险"),
+    "vulnerability.cvss_7_9": ("vulnerability", "漏洞风险"),
+    "vulnerability.cvss_4_7": ("vulnerability", "漏洞风险"),
+    "vulnerability.cvss_0_4": ("vulnerability", "漏洞风险"),
+    "source.git": ("source_risk", "来源风险"),
+    "source.url": ("source_risk", "来源风险"),
+    "source.local": ("source_risk", "来源风险"),
+    "version.unpinned": ("version_policy", "版本风险"),
+    "version.prerelease": ("version_policy", "版本风险"),
+    "registry.unapproved": ("source_risk", "仓库风险"),
+    "license.strong_copyleft": ("license", "许可证风险"),
+    "license.incompatible": ("license", "许可证风险"),
+    "license.unknown": ("license", "许可证风险"),
+    "component.deprecated": ("deprecated", "废弃组件"),
+}
+
+# 旧规则前缀到类别的映射
+LEGACY_RULE_PREFIX: dict[str, str] = {
+    "MALICIOUS": "malicious",
+    "SOURCE_RISK": "source_risk",
+    "VERSION_POLICY": "version_policy",
+    "LICENSE_CHECK": "license",
+    "CN_VULN": "vulnerability",
+    "VULN": "vulnerability",
+}
+
+
+def get_base_score(rule_id: str) -> float:
+    """根据 rule_id 获取基础分，找不到返回 0"""
+    return RISK_BASE_SCORES.get(rule_id, 0.0)
+
+
+def get_severity_label(score: float) -> str:
+    """根据分数获取风险等级英文标签"""
+    for low, high, label, _ in SEVERITY_LEVELS:
+        if low <= score < high:
+            return label
+    return "None"
+
+
+def get_severity_label_cn(score: float) -> str:
+    """根据分数获取风险等级中文标签"""
+    for low, high, _, label_cn in SEVERITY_LEVELS:
+        if low <= score < high:
+            return label_cn
+    return "无风险"
+
+
+class ScoreCalculator:
+    """风险评分计算器（按文档规范）。
+
+    评分方向：0-100，越高越危险。
+    """
+
+    REACHABILITY_FACTORS: dict[str, float] = {
+        "reachable": 1.0,
+        "unreachable": 0.3,
+        "unknown": 0.7,
+        "no_info": 1.0,
+    }
+
+    def __init__(self, weights_path: str = ""):
+        """初始化计算器。
+
+        Args:
+            weights_path: weights.yaml 路径（可选）
+        """
+        self.risk_base_scores = dict(RISK_BASE_SCORES)
+        if weights_path:
+            self._load_config(weights_path)
+
+    def _load_config(self, weights_path: str) -> None:
+        """从 YAML 加载配置"""
+        wpath = Path(weights_path)
+        if not wpath.exists():
+            return
+        try:
+            with open(wpath, "r", encoding="utf-8") as f:
+                data = yaml.safe_load(f)
+            if data and "risk_base_scores" in data:
+                self.risk_base_scores.update(data["risk_base_scores"])
+        except (yaml.YAMLError, OSError) as e:
+            logger.warning(f"加载权重配置失败: {e}")
+
+    def _get_finding_score(self, finding: Finding) -> float:
+        """获取单个 Finding 的基础分。
+
+        优先级：risk_base_scores > extra_data.base_score > severity 映射
+        对 vulnerability 类 finding 额外应用可达性折扣因子。
+
+        Args:
+            finding: 单个发现
+
+        Returns:
+            基础分 (0.0-100.0)
+        """
+        base = self.risk_base_scores.get(finding.rule_id, 0.0)
+        base = finding.extra_data.get("base_score", base)
+        if base == 0.0:
+            base = SEVERITY_BASE_SCORES.get(finding.severity, 0.0)
+
+        # 应用可达性折扣因子（仅对 vulnerability 类 finding）
+        source = finding.extra_data.get("source", "")
+        is_vulnerability = (
+            finding.category == "vulnerability"
+            or source in ("depreach", "osv-scanner", "trivy")
+        )
+
+        if is_vulnerability:
+            reachability_factor = self._get_reachability_factor(finding)
+            base = base * reachability_factor
+
+        return base
+
+    def _get_reachability_factor(self, finding: Finding) -> float:
+        """根据可达性信息返回折扣因子。
+
+        规则：
+        - DepReach: reachability -> any is_reachable=True → 1.0, 否则 → 0.3
+        - OSV-Scanner: is_called=True → 1.0, False → 0.3, None → 0.7
+        - Trivy/Semgrep/Jelly: 无可达性信息 → 0.7（默认保守降权）
+        - Pipeline 规则（非引擎来源）: 1.0（不降权）
+
+        Returns:
+            折扣因子 (0.0-1.0)
+        """
+        extra = finding.extra_data or {}
+        source = extra.get("source", "")
+
+        if source == "depreach":
+            # DepReach: 检查 reachability 中是否有 is_reachable=True
+            reachability = extra.get("reachability", {})
+            if not reachability or not isinstance(reachability, dict):
+                return self.REACHABILITY_FACTORS["unknown"]
+            for info in reachability.values():
+                if isinstance(info, dict) and info.get("is_reachable"):
+                    return self.REACHABILITY_FACTORS["reachable"]
+            return self.REACHABILITY_FACTORS["unreachable"]
+
+        elif source == "osv-scanner":
+            # OSV-Scanner: is_called=True/False/None
+            is_called = extra.get("is_called")
+            if is_called is True:
+                return self.REACHABILITY_FACTORS["reachable"]
+            elif is_called is False:
+                return self.REACHABILITY_FACTORS["unreachable"]
+            else:
+                return self.REACHABILITY_FACTORS["unknown"]
+
+        elif source in ("trivy", "semgrep", "jelly"):
+            # 这些引擎暂无可达性信息，保守降权
+            return self.REACHABILITY_FACTORS["unknown"]
+
+        else:
+            # Pipeline 规则或未知来源，不降权
+            return self.REACHABILITY_FACTORS["no_info"]
+
+    def calculate_component_score(self, findings: list[Finding]) -> float:
+        """计算单个组件的风险分。
+
+        公式: MIN(100, 最高发现分 + Σ(其他发现分) × 0.35)
+
+        Args:
+            findings: 属于该组件的所有 Finding
+
+        Returns:
+            组件风险分 (0-100)
+        """
+        if not findings:
+            return 0.0
+
+        # 按基础分降序
+        scores = []
+        for f in findings:
+            scores.append(self._get_finding_score(f))
+
+        scores.sort(reverse=True)
+        highest = scores[0]
+        others_sum = sum(scores[1:])
+
+        score = highest + others_sum * 0.35
+        return round(min(100.0, score), 2)
+
+    def calculate_project_score(
+        self, components: list[EnhancedComponent]
+    ) -> tuple[float, str]:
+        """计算项目综合风险分。
+
+        公式: MIN(100, 最大组件分 × 0.65 + Σ(所有组件分) / (组件数 × 3.2))
+
+        Args:
+            components: 所有增强组件
+
+        Returns:
+            (project_score, severity_label)
+        """
+        if not components:
+            return 0.0, "None"
+
+        scores = [c.risk_score for c in components]
+        max_score = max(scores)
+        sum_scores = sum(scores)
+        n = len(components)
+
+        term1 = max_score * 0.65
+        term2 = sum_scores / (n * 3.2)
+        project_score = round(min(100.0, term1 + term2), 2)
+        severity = get_severity_label(project_score)
+
+        return project_score, severity
+
+    def calculate_dimension_scores(
+        self, all_findings: list[Finding]
+    ) -> dict[str, float]:
+        """计算各维度的平均分（用于雷达图）。
+
+        维度：恶意依赖/漏洞风险/来源风险/版本策略/许可证/废弃组件
+        每个维度计算该维度下所有发现的基础分之平均（0-100 归一化）。
+
+        Args:
+            all_findings: 所有 Finding
+
+        Returns:
+            维度名 -> 平均分
+        """
+        dimensions = {
+            "malicious": 0.0,
+            "vulnerability": 0.0,
+            "source_risk": 0.0,
+            "version_policy": 0.0,
+            "license": 0.0,
+            "deprecated": 0.0,
+        }
+
+        # 按 category 分组 Finding
+        cat_findings: dict[str, list[Finding]] = {k: [] for k in dimensions}
+        for f in all_findings:
+            cat = self._get_finding_category(f)
+            if cat in cat_findings:
+                cat_findings[cat].append(f)
+
+        for cat, findings in cat_findings.items():
+            if not findings:
+                dimensions[cat] = 0.0
+            else:
+                total = 0.0
+                for f in findings:
+                    total += self._get_finding_score(f)
+                dimensions[cat] = round(total / len(findings), 2)
+
+        return dimensions
+
+    def _get_finding_category(self, f: Finding) -> str:
+        """获取 Finding 对应的维度类别。"""
+        # 先检查精确映射
+        if f.rule_id in RULE_CATEGORY:
+            return RULE_CATEGORY[f.rule_id][0]
+        # 再检查前缀映射（旧规则）
+        prefix = f.rule_id.split("_")[0] if "_" in f.rule_id else ""
+        if prefix in LEGACY_RULE_PREFIX:
+            return LEGACY_RULE_PREFIX[prefix]
+        # 最后使用 f.category
+        cat = getattr(f, "category", "")
+        if cat in ["malicious", "vulnerability", "source_risk", "version_policy", "license", "deprecated"]:
+            return cat
+        return "vulnerability"
+
+    def _aggregate_findings(
+        self, all_findings: list[Finding]
+    ) -> dict[str, list[dict[str, Any]]]:
+        """按维度聚合 Finding 用于报告。
+
+        Returns:
+            {维度名: [{rule_id, base_score, count, findings}, ...], ...}
+        """
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for f in all_findings:
+            cat = self._get_finding_category(f)
+            cat_cn = RULE_CATEGORY.get(f.rule_id, ("", f.rule_id))[1] if f.rule_id in RULE_CATEGORY else f.rule_id
+            if cat not in grouped:
+                grouped[cat] = []
+            base = self.risk_base_scores.get(f.rule_id, 0.0)
+            base = f.extra_data.get("base_score", base)
+            if base == 0.0:
+                base = SEVERITY_BASE_SCORES.get(f.severity, 0.0)
+            grouped[cat].append({
+                "rule_id": f.rule_id,
+                "base_score": base,
+                "description": f.description,
+                "recommendation": f.recommendation,
+                "component_name": f.component_name,
+                "component_version": f.component_version,
+                "severity": f.severity,
+                "extra_data": f.extra_data,
+            })
+        return grouped

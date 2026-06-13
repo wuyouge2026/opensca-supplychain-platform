@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>供应链安全评估报告 - {{ project_name }}</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap');
+  * { font-family: 'Noto Sans SC', sans-serif; }
+  .severity-none { color: #16a34a; }
+  .severity-low { color: #22c55e; }
+  .severity-medium { color: #eab308; }
+  .severity-high { color: #f97316; }
+  .severity-critical { color: #dc2626; }
+  .bg-severity-none { background-color: #16a34a; }
+  .bg-severity-low { background-color: #22c55e; }
+  .bg-severity-medium { background-color: #eab308; }
+  .bg-severity-high { background-color: #f97316; }
+  .bg-severity-critical { background-color: #dc2626; }
+  .priority-P0 { background-color: #dc2626; color: white; }
+  .priority-P1 { background-color: #f97316; color: white; }
+  .priority-P2 { background-color: #eab308; }
+  .priority-P3 { background-color: #6b7280; color: white; }
+  .page-break { page-break-before: always; }
+  @media print {
+    .no-print { display: none !important; }
+    body { font-size: 12pt; }
+  }
+</style>
+</head>
+<body class="bg-gray-50 text-gray-900">
+
+<!-- ==================== 封面区域 ==================== -->
+<div class="min-h-screen bg-gradient-to-br from-slate-800 via-slate-900 to-gray-900 text-white flex flex-col items-center justify-center px-6">
+  <div class="text-center max-w-3xl">
+    <div class="text-6xl mb-6">🛡️</div>
+    <h1 class="text-4xl md:text-5xl font-bold mb-4">供应链安全评估报告</h1>
+    <p class="text-xl text-gray-300 mb-2">Supply Chain Security Assessment Report</p>
+    <div class="w-24 h-1 bg-blue-500 mx-auto my-6"></div>
+    <div class="space-y-2 text-gray-400">
+      <p class="text-lg">项目名称：<span class="text-white font-medium">{{ project_name }}</span></p>
+      <p>扫描目标：{{ target_path }}</p>
+      <p>生成时间：{{ generated_at }}</p>
+      <p>检测引擎：{{ tool_name }} v{{ engine_version }}</p>
+    </div>
+
+    <div class="mt-10 inline-flex items-center gap-3 px-6 py-3 rounded-full
+      {% if project_severity == 'Critical' %}bg-red-600
+      {% elif project_severity == 'High' %}bg-orange-500
+      {% elif project_severity == 'Medium' %}bg-yellow-500 text-gray-900
+      {% elif project_severity == 'Low' %}bg-green-500
+      {% else %}bg-green-600{% endif %} text-white text-lg font-medium">
+      <span>综合风险评分：{{ project_score }}</span>
+      <span class="w-px h-6 bg-white/30"></span>
+      <span>{{ project_severity }} - {{ project_severity_label }}</span>
+    </div>
+  </div>
+  <div class="absolute bottom-8 text-gray-600 text-sm">Powered by {{ tool_name }}</div>
+</div>
+
+<!-- ==================== 综合结论卡片 ==================== -->
+<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 page-break">
+  <h2 class="text-2xl font-bold text-gray-900 mb-6">一、综合评估结论</h2>
+
+  <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-8">
+    <p class="text-gray-700 leading-relaxed text-lg">{{ conclusion_text }}</p>
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 mb-8">
+    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4 text-center">
+      <div class="text-3xl font-bold text-gray-900">{{ summary.total_components }}</div>
+      <div class="text-sm text-gray-500 mt-1">总组件数</div>
+    </div>
+    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4 text-center">
+      <div class="text-3xl font-bold text-red-600">{{ summary.critical_count }}</div>
+      <div class="text-sm text-gray-500 mt-1">极危组件</div>
+    </div>
+    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4 text-center">
+      <div class="text-3xl font-bold text-orange-500">{{ summary.high_count }}</div>
+      <div class="text-sm text-gray-500 mt-1">高危组件</div>
+    </div>
+    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4 text-center">
+      <div class="text-3xl font-bold text-yellow-500">{{ summary.medium_count }}</div>
+      <div class="text-sm text-gray-500 mt-1">中危组件</div>
+    </div>
+    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4 text-center">
+      <div class="text-3xl font-bold text-green-500">{{ summary.none_count + summary.low_count }}</div>
+      <div class="text-sm text-gray-500 mt-1">低/无风险组件</div>
+    </div>
+  </div>
+
+  <!-- 严重程度分布条 -->
+  <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+    <h3 class="text-lg font-semibold text-gray-900 mb-4">风险等级分布</h3>
+    {% set total = summary.total_components if summary.total_components > 0 else 1 %}
+    <div class="flex h-6 rounded-full overflow-hidden">
+      <div class="bg-green-600 h-full" style="width: {{ (summary.none_count / total * 100) | round(1) }}%"
+           title="无风险: {{ summary.none_count }}"></div>
+      <div class="bg-green-400 h-full" style="width: {{ (summary.low_count / total * 100) | round(1) }}%"
+           title="低风险: {{ summary.low_count }}"></div>
+      <div class="bg-yellow-500 h-full" style="width: {{ (summary.medium_count / total * 100) | round(1) }}%"
+           title="中风险: {{ summary.medium_count }}"></div>
+      <div class="bg-orange-500 h-full" style="width: {{ (summary.high_count / total * 100) | round(1) }}%"
+           title="高风险: {{ summary.high_count }}"></div>
+      <div class="bg-red-600 h-full" style="width: {{ (summary.critical_count / total * 100) | round(1) }}%"
+           title="极危: {{ summary.critical_count }}"></div>
+    </div>
+    <div class="flex justify-between mt-2 text-xs text-gray-500">
+      <span>无风险 {{ summary.none_count }}</span>
+      <span>低 {{ summary.low_count }}</span>
+      <span>中 {{ summary.medium_count }}</span>
+      <span>高 {{ summary.high_count }}</span>
+      <span>极危 {{ summary.critical_count }}</span>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 雷达图 ==================== -->
+<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 page-break">
+  <h2 class="text-2xl font-bold text-gray-900 mb-6">二、六维风险雷达图</h2>
+  <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+    <div id="radarChart" class="w-full h-96"></div>
+  </div>
+</div>
+
+<!-- ==================== 风险发现表格 ==================== -->
+<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 page-break">
+  <h2 class="text-2xl font-bold text-gray-900 mb-6">三、组件风险清单</h2>
+
+  {% if components %}
+  <div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="min-w-full divide-y divide-gray-200">
+        <thead class="bg-gray-50">
+          <tr>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">组件名</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">版本</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">语言</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">风险分</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">等级</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">发现数</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-200">
+          {% for comp in components | sort(attribute='risk_score', reverse=True) %}
+          <tr class="hover:bg-gray-50">
+            <td class="px-4 py-3 text-sm font-medium text-gray-900">{{ comp.name }}</td>
+            <td class="px-4 py-3 text-sm text-gray-500">{{ comp.version }}</td>
+            <td class="px-4 py-3 text-sm text-gray-500">{{ comp.language }}</td>
+            <td class="px-4 py-3 text-sm font-bold severity-{{ comp.severity | lower }}">{{ comp.risk_score }}</td>
+            <td class="px-4 py-3">
+              <span class="px-2 py-1 rounded text-xs font-medium text-white
+                {% if comp.severity == 'Critical' %}bg-red-600
+                {% elif comp.severity == 'High' %}bg-orange-500
+                {% elif comp.severity == 'Medium' %}bg-yellow-500
+                {% elif comp.severity == 'Low' %}bg-green-400
+                {% else %}bg-green-600{% endif %}">
+                {{ comp.severity_cn }}
+              </span>
+            </td>
+            <td class="px-4 py-3 text-sm text-gray-500">{{ comp.findings | length }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% else %}
+  <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-8 text-center text-gray-500">
+    未发现风险组件
+  </div>
+  {% endif %}
+</div>
+
+<!-- ==================== 详细分析 ==================== -->
+<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 page-break">
+  <h2 class="text-2xl font-bold text-gray-900 mb-6">四、详细风险分析</h2>
+
+  {% for comp in components | sort(attribute='risk_score', reverse=True) %}
+  {% if comp.findings %}
+  <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-4">
+    <div class="flex items-center justify-between mb-4">
+      <div>
+        <h3 class="text-lg font-semibold text-gray-900">{{ comp.name }}</h3>
+        <p class="text-sm text-gray-500">{{ comp.version }} · {{ comp.language }} · {{ comp.license_name or '未知许可证' }}</p>
+      </div>
+      <div class="text-right">
+        <div class="text-2xl font-bold severity-{{ comp.severity | lower }}">{{ comp.risk_score }}</div>
+        <div class="text-xs text-gray-500">{{ comp.severity_cn }}</div>
+      </div>
+    </div>
+
+    <div class="space-y-3">
+      {% for f in comp.findings %}
+      <div class="border-l-4
+        {% if f.base_score >= 85 %}border-red-500
+        {% elif f.base_score >= 65 %}border-orange-500
+        {% elif f.base_score >= 40 %}border-yellow-500
+        {% else %}border-green-500{% endif %} pl-4 py-2">
+        <div class="flex items-center justify-between">
+          <span class="text-sm font-medium text-gray-900">{{ f.rule_id }}</span>
+          <span class="text-xs font-bold severity-{{ comp.severity | lower }}">基础分: {{ f.base_score }}</span>
+        </div>
+        <p class="text-sm text-gray-600 mt-1">{{ f.description }}</p>
+        {% if f.recommendation %}
+        <p class="text-xs text-gray-400 mt-1">建议：{{ f.recommendation }}</p>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+  {% endfor %}
+</div>
+
+<!-- ==================== 修复建议 ==================== -->
+<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 page-break">
+  <h2 class="text-2xl font-bold text-gray-900 mb-6">五、修复建议（按优先级排序）</h2>
+
+  {% if recommendations %}
+  <div class="space-y-3">
+    {% for rec in recommendations %}
+    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4 flex items-start gap-4
+      {% if rec.priority == 'P0' %}border-l-4 border-l-red-600
+      {% elif rec.priority == 'P1' %}border-l-4 border-l-orange-500
+      {% elif rec.priority == 'P2' %}border-l-4 border-l-yellow-500
+      {% else %}border-l-4 border-l-gray-400{% endif %}">
+      <div class="flex-shrink-0 w-10 h-10 rounded-full flex items-center justify-center text-sm font-bold
+        {% if rec.priority == 'P0' %}bg-red-100 text-red-700
+        {% elif rec.priority == 'P1' %}bg-orange-100 text-orange-700
+        {% elif rec.priority == 'P2' %}bg-yellow-100 text-yellow-700
+        {% else %}bg-gray-100 text-gray-700{% endif %}">
+        {{ rec.priority }}
+      </div>
+      <div class="flex-1 min-w-0">
+        <p class="text-sm font-medium text-gray-900">{{ rec.component }}</p>
+        <p class="text-sm text-gray-600 mt-1">{{ rec.issue }}</p>
+        <p class="text-xs text-gray-400 mt-1">建议：{{ rec.suggestion }}</p>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-8 text-center text-gray-500">
+    未发现需要修复的问题
+  </div>
+  {% endif %}
+</div>
+
+<!-- ==================== 附录 ==================== -->
+<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 page-break">
+  <h2 class="text-2xl font-bold text-gray-900 mb-6">六、附录</h2>
+
+  <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6 space-y-4">
+    <h3 class="text-lg font-semibold text-gray-900">评分标准说明</h3>
+    <div class="overflow-x-auto">
+      <table class="min-w-full text-sm">
+        <thead>
+          <tr class="border-b">
+            <th class="text-left py-2 font-medium text-gray-500">风险等级</th>
+            <th class="text-left py-2 font-medium text-gray-500">分数范围</th>
+            <th class="text-left py-2 font-medium text-gray-500">说明</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="border-b">
+            <td class="py-2"><span class="px-2 py-0.5 rounded text-xs font-medium bg-green-600 text-white">无风险</span></td>
+            <td class="py-2">0 - 14</td>
+            <td class="py-2 text-gray-500">未发现安全风险</td>
+          </tr>
+          <tr class="border-b">
+            <td class="py-2"><span class="px-2 py-0.5 rounded text-xs font-medium bg-green-400 text-white">低风险</span></td>
+            <td class="py-2">15 - 39</td>
+            <td class="py-2 text-gray-500">存在轻微风险，建议关注</td>
+          </tr>
+          <tr class="border-b">
+            <td class="py-2"><span class="px-2 py-0.5 rounded text-xs font-medium bg-yellow-500">中风险</span></td>
+            <td class="py-2">40 - 64</td>
+            <td class="py-2 text-gray-500">存在中等风险，应安排修复</td>
+          </tr>
+          <tr class="border-b">
+            <td class="py-2"><span class="px-2 py-0.5 rounded text-xs font-medium bg-orange-500 text-white">高风险</span></td>
+            <td class="py-2">65 - 84</td>
+            <td class="py-2 text-gray-500">存在高风险，建议尽快修复</td>
+          </tr>
+          <tr>
+            <td class="py-2"><span class="px-2 py-0.5 rounded text-xs font-medium bg-red-600 text-white">极危</span></td>
+            <td class="py-2">85 - 100</td>
+            <td class="py-2 text-gray-500">存在极危风险，必须立即修复</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3 class="text-lg font-semibold text-gray-900 pt-4">计算公式</h3>
+    <div class="bg-gray-50 rounded-lg p-4 text-sm space-y-2">
+      <p><strong>组件风险分</strong> = MIN(100, 最高发现基础分 + 其他发现分之和 × 0.35)</p>
+      <p><strong>项目综合分</strong> = MIN(100, 最大组件分 × 0.65 + 所有组件分之和 ÷ (组件总数 × 3.2))</p>
+    </div>
+
+    <h3 class="text-lg font-semibold text-gray-900 pt-4">检测信息</h3>
+    <div class="text-sm text-gray-600 space-y-1">
+      <p>检测引擎：{{ tool_name }} v{{ engine_version }}</p>
+      <p>扫描时间：{{ generated_at }}</p>
+      <p>漏洞库版本：{{ vulnerability_db_date or 'N/A' }}</p>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== SBOM 清单 ==================== -->
+<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 page-break">
+  <h2 class="text-2xl font-bold text-gray-900 mb-2">七、SBOM 清单</h2>
+  <p class="text-sm text-gray-500 mb-6">包含所有组件的软件物料清单（Software Bill of Materials），含 CycloneDX 引用标识。</p>
+
+  {% if sbom_entries %}
+  <div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="min-w-full divide-y divide-gray-200">
+        <thead class="bg-gray-50">
+          <tr>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">组件名</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">供应商</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">版本</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">语言</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">许可证 (SPDX)</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">PURL (CycloneDX 引用)</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">源码路径</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-200">
+          {% for entry in sbom_entries | sort(attribute='name') %}
+          <tr class="hover:bg-gray-50">
+            <td class="px-4 py-3 text-sm font-medium text-gray-900">{{ entry.get('name', '') }}</td>
+            <td class="px-4 py-3 text-sm text-gray-500">{{ entry.get('vendor', '') }}</td>
+            <td class="px-4 py-3 text-sm text-gray-500">{{ entry.get('version', '') }}</td>
+            <td class="px-4 py-3 text-sm text-gray-500">{{ entry.get('language', '') }}</td>
+            <td class="px-4 py-3 text-sm text-gray-500">{{ entry.get('license_spdx_id', '') }}</td>
+            <td class="px-4 py-3 text-sm">
+              <span class="text-blue-600 font-mono text-xs">{{ entry.get('purl', '') }}</span>
+            </td>
+            <td class="px-4 py-3 text-sm text-gray-500 max-w-xs truncate">{{ entry.get('path', '') }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% else %}
+  <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-8 text-center text-gray-500">
+    暂无 SBOM 数据
+  </div>
+  {% endif %}
+</div>
+
+<!-- ==================== 许可证分析 ==================== -->
+<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 page-break">
+  <h2 class="text-2xl font-bold text-gray-900 mb-2">八、许可证分析</h2>
+  <p class="text-sm text-gray-500 mb-6">各组件许可证合规状态一览。</p>
+
+  {% if has_any_license_data %}
+  <div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="min-w-full divide-y divide-gray-200">
+        <thead class="bg-gray-50">
+          <tr>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">组件名</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">版本</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">许可证 (SPDX ID)</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">合规状态</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">详情 / 建议</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-200">
+          {% for la in license_analysis %}
+          <tr class="hover:bg-gray-50">
+            <td class="px-4 py-3 text-sm font-medium text-gray-900">{{ la.component_name }}</td>
+            <td class="px-4 py-3 text-sm text-gray-500">{{ la.version }}</td>
+            <td class="px-4 py-3 text-sm text-gray-500">{{ la.license_spdx_id or la.license_name or '未知' }}</td>
+            <td class="px-4 py-3">
+              {% if la.status == 'compliant' %}
+              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">✅ 合规</span>
+              {% elif la.status == 'violation' %}
+              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">⚠️ 违规</span>
+              {% else %}
+              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-600">❓ 未知</span>
+              {% endif %}
+            </td>
+            <td class="px-4 py-3 text-sm text-gray-500">
+              {% if la.findings %}
+              <ul class="list-disc list-inside space-y-1">
+                {% for f in la.findings %}
+                <li><span class="font-medium text-gray-700">{{ f.rule_id }}</span>：{{ f.description }}
+                  {% if f.recommendation %}<br><span class="text-xs text-gray-400">建议：{{ f.recommendation }}</span>{% endif %}
+                </li>
+                {% endfor %}
+              </ul>
+              {% else %}
+              <span class="text-green-600">无许可证违规</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- 许可证风险等级图例 -->
+  <div class="mt-6 bg-white rounded-xl shadow-sm border border-gray-200 p-4">
+    <h3 class="text-sm font-semibold text-gray-900 mb-3">常见许可证风险等级说明</h3>
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-sm">
+      <div class="flex items-start gap-2">
+        <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-red-100 text-red-800 mt-0.5">高风险</span>
+        <span class="text-gray-600">GPL-3.0, AGPL-3.0, SSPL-1.0 — 具有强 Copyleft 效应，可能要求衍生作品开源</span>
+      </div>
+      <div class="flex items-start gap-2">
+        <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-yellow-100 text-yellow-800 mt-0.5">中风险</span>
+        <span class="text-gray-600">GPL-2.0, LGPL-3.0, MPL-2.0 — 有限 Copyleft，特定条件下需要开源</span>
+      </div>
+      <div class="flex items-start gap-2">
+        <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800 mt-0.5">低风险</span>
+        <span class="text-gray-600">MIT, Apache-2.0, BSD — 宽松许可证，商业使用友好</span>
+      </div>
+    </div>
+  </div>
+  {% else %}
+  <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-8 text-center text-gray-500">
+    暂无许可证信息
+  </div>
+  {% endif %}
+</div>
+
+<!-- ==================== ECharts 脚本 ==================== -->
+<script>
+  document.addEventListener('DOMContentLoaded', function () {
+    // 雷达图
+    var radarChart = echarts.init(document.getElementById('radarChart'));
+    var radarOption = {
+      radar: {
+        indicator: [
+          { name: '恶意依赖', max: 100 },
+          { name: '漏洞风险', max: 100 },
+          { name: '来源风险', max: 100 },
+          { name: '版本策略', max: 100 },
+          { name: '许可证', max: 100 },
+          { name: '废弃组件', max: 100 },
+        ],
+        shape: 'circle',
+        splitArea: { areaStyle: { color: ['rgba(239, 68, 68, 0.02)', 'rgba(249, 115, 22, 0.02)', 'rgba(234, 179, 8, 0.02)', 'rgba(34, 197, 94, 0.02)'] } },
+        axisLine: { lineStyle: { color: 'rgba(0,0,0,0.1)' } },
+        splitLine: { lineStyle: { color: 'rgba(0,0,0,0.1)' } },
+      },
+      series: [{
+        type: 'radar',
+        data: [{ value: {{ radar_dimension_scores | tojson }}, name: '风险评分' }],
+        areaStyle: { color: 'rgba(239, 68, 68, 0.2)' },
+        lineStyle: { color: '#dc2626', width: 2 },
+        itemStyle: { color: '#dc2626' },
+        symbol: 'circle',
+        symbolSize: 6,
+      }]
+    };
+    radarChart.setOption(radarOption);
+    window.addEventListener('resize', function () { radarChart.resize(); });
+  });
+</script>
+
+</body>
+</html>

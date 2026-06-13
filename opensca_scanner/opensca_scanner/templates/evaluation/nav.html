@@ -1,0 +1,28 @@
+<nav class="fixed top-0 left-0 right-0 z-50 bg-white/95 backdrop-blur-sm border-b border-gray-200 shadow-sm">
+  <div class="max-w-7xl mx-auto px-4">
+    <div class="flex items-center justify-between h-14">
+      <div class="flex items-center gap-2">
+        <span class="text-lg font-bold text-gray-900">🛡️ OpenSCA</span>
+        <span class="text-xs text-gray-400 hidden sm:inline">评估报告</span>
+      </div>
+      <div class="flex items-center gap-1 overflow-x-auto no-scrollbar">
+        <a href="#cover" class="nav-link px-3 py-1.5 text-xs rounded-md transition-colors whitespace-nowrap" data-section="cover">封面</a>
+        <a href="#dashboard" class="nav-link px-3 py-1.5 text-xs rounded-md transition-colors whitespace-nowrap" data-section="dashboard">仪表盘</a>
+        <a href="#reachability" class="nav-link px-3 py-1.5 text-xs rounded-md transition-colors whitespace-nowrap" data-section="reachability">可达性</a>
+        <a href="#risks" class="nav-link px-3 py-1.5 text-xs rounded-md transition-colors whitespace-nowrap" data-section="risks">风险列表</a>
+        <a href="#binary" class="nav-link px-3 py-1.5 text-xs rounded-md transition-colors whitespace-nowrap" data-section="binary">二进制</a>
+        <a href="#compliance" class="nav-link px-3 py-1.5 text-xs rounded-md transition-colors whitespace-nowrap" data-section="compliance">合规</a>
+        <a href="#sbom" class="nav-link px-3 py-1.5 text-xs rounded-md transition-colors whitespace-nowrap" data-section="sbom">SBOM</a>
+        <a href="#appendix" class="nav-link px-3 py-1.5 text-xs rounded-md transition-colors whitespace-nowrap" data-section="appendix">附录</a>
+      </div>
+    </div>
+  </div>
+</nav>
+
+<style>
+  .nav-link { color: #6b7280; }
+  .nav-link:hover { background-color: #f3f4f6; color: #111827; }
+  .nav-link.active { background-color: #1e40af; color: white; }
+  .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  .no-scrollbar::-webkit-scrollbar { display: none; }
+</style>

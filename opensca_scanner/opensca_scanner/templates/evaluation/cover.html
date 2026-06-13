@@ -1,0 +1,48 @@
+<div class="min-h-screen bg-gradient-to-br from-slate-800 via-slate-900 to-gray-900 text-white flex flex-col items-center justify-center px-6 relative overflow-hidden">
+  <!-- 背景装饰 -->
+  <div class="absolute top-0 left-0 w-full h-full opacity-5">
+    <div class="absolute top-20 left-20 w-72 h-72 bg-blue-500 rounded-full blur-3xl"></div>
+    <div class="absolute bottom-20 right-20 w-96 h-96 bg-purple-500 rounded-full blur-3xl"></div>
+  </div>
+
+  <div class="text-center max-w-4xl relative z-10">
+    <!-- Logo -->
+    <div class="text-6xl mb-6">🛡️</div>
+    <h1 class="text-4xl md:text-5xl font-bold mb-2">供应链安全评估报告</h1>
+    <p class="text-xl text-gray-300 mb-2">Supply Chain Security Assessment Report</p>
+    <div class="w-24 h-1 bg-blue-500 mx-auto my-6"></div>
+
+    <!-- 项目信息 -->
+    <div class="space-y-2 text-gray-400 mb-8">
+      <p class="text-lg">项目名称：<span class="text-white font-medium">{{ project_name }}</span></p>
+      <p>扫描目标：{{ target_path }}</p>
+      <p>生成时间：{{ generated_at }}</p>
+      <p>检测引擎：{{ tool_name }} v{{ engine_version }}</p>
+    </div>
+
+    <!-- 综合评分 -->
+    <div class="flex flex-col items-center gap-4">
+      <div class="inline-flex items-center gap-3 px-6 py-3 rounded-full
+        {% if project_severity == 'Critical' %}bg-red-600
+        {% elif project_severity == 'High' %}bg-orange-500
+        {% elif project_severity == 'Medium' %}bg-yellow-500 text-gray-900
+        {% elif project_severity == 'Low' %}bg-green-500
+        {% else %}bg-green-600{% endif %} text-white text-lg font-medium">
+        <span>综合评分：{{ project_score }}</span>
+        <span class="w-px h-6 bg-white/30"></span>
+        <span>{{ project_severity }} - {{ project_severity_label }}</span>
+      </div>
+
+      <!-- 一句话结论 -->
+      <div class="max-w-2xl mt-4 px-6 py-4 bg-white/10 rounded-xl backdrop-blur-sm">
+        <p class="text-gray-200 text-sm leading-relaxed">{{ conclusion_text }}</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- 页脚 -->
+  <div class="absolute bottom-6 text-gray-500 text-xs text-center">
+    <p>机密性声明：本报告包含机密信息，仅供授权收件人使用。未经许可，不得转发或公开。</p>
+    <p class="mt-1">Powered by {{ tool_name }}</p>
+  </div>
+</div>

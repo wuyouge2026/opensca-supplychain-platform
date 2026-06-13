@@ -1,0 +1,79 @@
+sequenceDiagram
+    participant User as 用户
+    participant Entry as CLI入口<br/>entry.py
+    participant Wrapper as OpenSCAWrapper
+    participant CLI as OpenSCA CLI<br/>(Go Binary)
+    participant Parser as OpenSCAParser
+    participant Pipeline as 增强管线
+    participant CNRule as 国内漏洞库规则
+    participant MalRule as 恶意包检测规则
+    participant SrcRule as 来源风险规则
+    participant VerRule as 版本策略规则
+    participant LicRule as 许可证规则
+    participant Scorer as ScoreCalculator
+    participant Renderer as 报告渲染器
+
+    User ->> Entry: python -m opensca_scanner scan ./project -o html,json
+    Entry ->> Entry: 解析参数，加载 config.yaml
+    Entry ->> Wrapper: scan(project_path)
+    Wrapper ->> CLI: subprocess.run(["opensca-cli", "-path", path, "-config", cfg, "-out", "tmp.json"])
+    CLI -->> Wrapper: 原始 JSON（stdout / 输出文件）
+    Wrapper ->> Parser: parse(raw_json)
+    Parser ->> Parser: 清洗组件列表（去重、标准化vendor/name）
+    Parser ->> Parser: 清洗漏洞列表（去重、关联组件）
+    Parser -->> Wrapper: OpenSCAResult(components, vulnerabilities)
+    Wrapper -->> Entry: OpenSCAResult
+
+    Entry ->> Pipeline: run(opensca_result)
+    
+    %% 规则批量执行
+    Pipeline ->> Pipeline: 构建上下文（含所有组件map）
+    
+    loop 遍历每个组件
+        Pipeline ->> CNRule: analyze(component, context)
+        CNRule ->> CNRule: 加载国内漏洞库，版本匹配
+        CNRule -->> Pipeline: list~Finding~
+        
+        Pipeline ->> MalRule: analyze(component, context)
+        MalRule ->> MalRule: 模糊匹配黑名单
+        MalRule -->> Pipeline: list~Finding~
+        
+        Pipeline ->> SrcRule: analyze(component, context)
+        SrcRule ->> SrcRule: 检查组件来源URL/仓库
+        SrcRule -->> Pipeline: list~Finding~
+        
+        Pipeline ->> VerRule: analyze(component, context)
+        VerRule ->> VerRule: 检查版本是否固定/预发布
+        VerRule -->> Pipeline: list~Finding~
+        
+        Pipeline ->> LicRule: analyze(component, context)
+        LicRule ->> LicRule: 查询许可证数据库
+        LicRule -->> Pipeline: list~Finding~
+    end
+    
+    Pipeline -->> Entry: EnhancedComponents, Findings
+
+    Entry ->> Scorer: calculate(enhanced_components, all_findings)
+    Scorer ->> Scorer: 计算6个维度子分
+    Scorer ->> Scorer: 加权聚合总评分
+    Scorer ->> Scorer: 映射风险等级
+    Scorer -->> Entry: (overall_score, dimension_scores, overall_level)
+
+    Entry ->> Entry: 构建 Report 对象
+
+    par HTML 报告
+        Entry ->> Renderer: HTMLRenderer.render(report, output_path)
+        Renderer ->> Renderer: Jinja2 渲染各页面
+        Renderer ->> Renderer: 嵌入 ECharts 图表数据
+        Renderer -->> Entry: report.html 路径
+    and JSON 报告
+        Entry ->> Renderer: JSONRenderer.render(report, output_path)
+        Renderer -->> Entry: report.json 路径
+    and PDF 报告（可选）
+        Entry ->> Renderer: PDFRenderer.render(report, output_path)
+        Renderer ->> Renderer: 先生成临时 HTML
+        Renderer ->> Renderer: Puppeteer 打印为 PDF
+        Renderer -->> Entry: report.pdf 路径
+    end
+
+    Entry -->> User: 报告生成完成提示 + 文件路径列表

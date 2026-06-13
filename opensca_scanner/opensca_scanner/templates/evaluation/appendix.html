@@ -1,0 +1,152 @@
+<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+  <h2 class="text-2xl font-bold text-gray-900 mb-6">附录 + 修复操作指引</h2>
+
+  <!-- 分析方法说明 -->
+  <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-6">
+    <h3 class="text-lg font-semibold text-gray-900 mb-4">分析方法说明</h3>
+    <div class="space-y-3 text-sm text-gray-600">
+      <div class="flex items-start gap-3">
+        <span class="flex-shrink-0 w-6 h-6 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-xs font-bold">1</span>
+        <div>
+          <p class="font-medium text-gray-900">SBOM 生成</p>
+          <p>通过 OpenSCA CLI 解析项目依赖文件（pom.xml、package.json、requirements.txt 等），生成标准的 CycloneDX 格式软件物料清单。</p>
+        </div>
+      </div>
+      <div class="flex items-start gap-3">
+        <span class="flex-shrink-0 w-6 h-6 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-xs font-bold">2</span>
+        <div>
+          <p class="font-medium text-gray-900">漏洞匹配</p>
+          <p>将组件 PURL 与 OSV 数据库、国内 CNNVD/CNVD 漏洞库进行交叉匹配，识别已知漏洞。</p>
+        </div>
+      </div>
+      <div class="flex items-start gap-3">
+        <span class="flex-shrink-0 w-6 h-6 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-xs font-bold">3</span>
+        <div>
+          <p class="font-medium text-gray-900">可达性分析</p>
+          <p>通过 DepReach/OSV-Scanner 分析漏洞在代码中的实际调用路径，判断漏洞在目标项目中是否可被利用。</p>
+        </div>
+      </div>
+      <div class="flex items-start gap-3">
+        <span class="flex-shrink-0 w-6 h-6 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-xs font-bold">4</span>
+        <div>
+          <p class="font-medium text-gray-900">二进制扫描</p>
+          <p>通过 Trivy 对 Docker 镜像或文件系统进行扫描，检测操作系统级和语言级依赖漏洞。</p>
+        </div>
+      </div>
+      <div class="flex items-start gap-3">
+        <span class="flex-shrink-0 w-6 h-6 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-xs font-bold">5</span>
+        <div>
+          <p class="font-medium text-gray-900">综合评分</p>
+          <p>基于六维风险模型（恶意依赖、漏洞风险、来源风险、版本策略、许可证风险、废弃组件），对各维度评分后加权计算综合风险分。</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 评分模型说明 -->
+  <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-6">
+    <h3 class="text-lg font-semibold text-gray-900 mb-4">评分模型说明</h3>
+    <div class="overflow-x-auto">
+      <table class="min-w-full text-sm">
+        <thead>
+          <tr class="border-b">
+            <th class="text-left py-2 font-medium text-gray-500">风险等级</th>
+            <th class="text-left py-2 font-medium text-gray-500">分数范围</th>
+            <th class="text-left py-2 font-medium text-gray-500">说明</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="border-b"><td class="py-2"><span class="px-2 py-0.5 rounded text-xs font-medium bg-green-600 text-white">无风险</span></td><td class="py-2">0 - 14</td><td class="py-2 text-gray-500">未发现安全风险</td></tr>
+          <tr class="border-b"><td class="py-2"><span class="px-2 py-0.5 rounded text-xs font-medium bg-green-400 text-white">低风险</span></td><td class="py-2">15 - 39</td><td class="py-2 text-gray-500">存在轻微风险，建议关注</td></tr>
+          <tr class="border-b"><td class="py-2"><span class="px-2 py-0.5 rounded text-xs font-medium bg-yellow-500">中风险</span></td><td class="py-2">40 - 64</td><td class="py-2 text-gray-500">存在中等风险，应安排修复</td></tr>
+          <tr class="border-b"><td class="py-2"><span class="px-2 py-0.5 rounded text-xs font-medium bg-orange-500 text-white">高风险</span></td><td class="py-2">65 - 84</td><td class="py-2 text-gray-500">存在高风险，建议尽快修复</td></tr>
+          <tr><td class="py-2"><span class="px-2 py-0.5 rounded text-xs font-medium bg-red-600 text-white">极危</span></td><td class="py-2">85 - 100</td><td class="py-2 text-gray-500">存在极危风险，必须立即修复</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="mt-4 bg-gray-50 rounded-lg p-4 text-sm space-y-2">
+      <p><strong>组件风险分</strong> = MIN(100, 最高发现基础分 + 其他发现分之和 × 0.35)</p>
+      <p><strong>项目综合分</strong> = MIN(100, 最大组件分 × 0.65 + 所有组件分之和 ÷ (组件总数 × 3.2))</p>
+    </div>
+  </div>
+
+  <!-- 修复操作指引 -->
+  <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-6">
+    <h3 class="text-lg font-semibold text-gray-900 mb-4">修复操作指引</h3>
+
+    {% if recommendations %}
+    <h4 class="text-sm font-semibold text-gray-700 mb-3">Top 修复建议</h4>
+    <div class="space-y-3 mb-6">
+      {% for rec in recommendations[:5] %}
+      <div class="flex items-start gap-3 p-3 rounded-lg border-l-4
+        {% if rec.priority == 'P0' %}border-l-red-600 bg-red-50
+        {% elif rec.priority == 'P1' %}border-l-orange-500 bg-orange-50
+        {% elif rec.priority == 'P2' %}border-l-yellow-500 bg-yellow-50
+        {% else %}border-l-gray-400 bg-gray-50{% endif %}">
+        <span class="flex-shrink-0 w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold
+          {% if rec.priority == 'P0' %}bg-red-200 text-red-800
+          {% elif rec.priority == 'P1' %}bg-orange-200 text-orange-800
+          {% elif rec.priority == 'P2' %}bg-yellow-200 text-yellow-800
+          {% else %}bg-gray-200 text-gray-800{% endif %}">
+          {{ rec.priority }}
+        </span>
+        <div class="flex-1 min-w-0">
+          <p class="text-sm font-medium text-gray-900">{{ rec.component }}</p>
+          <p class="text-sm text-gray-600">{{ rec.issue }}</p>
+          <p class="text-xs text-gray-500 mt-1">建议：{{ rec.suggestion }}</p>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    <h4 class="text-sm font-semibold text-gray-700 mb-3">通用安全建议</h4>
+    <div class="space-y-2 text-sm text-gray-600">
+      <div class="flex items-start gap-2">
+        <span class="text-green-500 mt-0.5">•</span>
+        <span><strong>及时更新依赖版本</strong> — 定期将依赖升级到最新稳定版本，避免使用已停止维护的库。</span>
+      </div>
+      <div class="flex items-start gap-2">
+        <span class="text-green-500 mt-0.5">•</span>
+        <span><strong>固定版本号</strong> — 使用精确版本号而非范围版本（如 <code class="text-xs bg-gray-100 px-1 rounded">1.2.3</code> 而非 <code class="text-xs bg-gray-100 px-1 rounded">^1.0.0</code>），防止意外引入恶意版本。</span>
+      </div>
+      <div class="flex items-start gap-2">
+        <span class="text-green-500 mt-0.5">•</span>
+        <span><strong>使用可信源</strong> — 优先从官方源（Maven Central、npmjs、PyPI）获取依赖，避免使用第三方镜像或未知来源。</span>
+      </div>
+      <div class="flex items-start gap-2">
+        <span class="text-green-500 mt-0.5">•</span>
+        <span><strong>许可证合规</strong> — 审查组件的开源许可证，确保与项目商用模式兼容。</span>
+      </div>
+      <div class="flex items-start gap-2">
+        <span class="text-green-500 mt-0.5">•</span>
+        <span><strong>最小依赖原则</strong> — 减少不必要的依赖，降低攻击面。</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 版本信息 -->
+  <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-6">
+    <h3 class="text-lg font-semibold text-gray-900 mb-4">版本信息</h3>
+    <div class="text-sm text-gray-600 space-y-1">
+      <p>检测引擎：{{ tool_name }} v{{ engine_version }}</p>
+      <p>扫描时间：{{ generated_at }}</p>
+      <p>漏洞库版本：{{ vulnerability_db_date or 'N/A' }}</p>
+    </div>
+  </div>
+
+  <!-- 免责声明 -->
+  <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+    <h3 class="text-lg font-semibold text-gray-900 mb-4">免责声明</h3>
+    <div class="text-sm text-gray-500 space-y-2">
+      <p>本报告由自动化工具生成，仅供安全评估参考。检测结果可能因以下因素存在偏差或遗漏：</p>
+      <ul class="list-disc list-inside space-y-1">
+        <li>检测引擎的漏洞库覆盖范围有限</li>
+        <li>可达性分析基于静态代码分析，可能存在误报或漏报</li>
+        <li>二进制扫描依赖 Trivy 等外部工具，其检测能力受限于自身规则</li>
+        <li>合规对照为自动映射结果，最终合规判定需由专业安全审计人员确认</li>
+      </ul>
+      <p class="mt-2">使用本报告所提供的信息进行决策前，建议结合人工审查和完整的渗透测试验证。</p>
+    </div>
+  </div>
+</div>

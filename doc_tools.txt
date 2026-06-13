@@ -1,0 +1,129 @@
+工具清单与集成方案
+一、可达性分析（替代自研漏洞可达性分析）
+1. DepReach（Python，推荐）
+GitHub: https://github.com/akiracrying/DepReach
+核心能力：
+DepReach 是一款基于调用图（Call Graph）和 AST（抽象语法树）的 SCA 可达性分析工具，通过解析 GitHub 差异补丁，精确定位漏洞代码是否在当前项目中被调用。它能够生成 SBOM、HTML 报告和 SARIF 报告，支持数据库缓存，并可作为 Python 库直接集成。该工具在 2026 年 3 月发布了 PyPI 版本，仍处在活跃迭代期。
+与 OpenSCA 集成方式：
+bash
+# 方式一：CLI 调用（最简单）
+depreach -i /path/to/project -o report.json --cache
+# 方式二：作为 Python 库集成
+from depreach import run
+vulns, exit_code = run(input_dir="./my-app", output_file="report.json", cache=True)
+DepReach 的 JSON 输出可直接合并到 OpenSCA 的最终评估结果中。
+2. Jelly（TypeScript，仅供 JavaScript/TypeScript 项目）
+GitHub: https://github.com/cs-au-dk/jelly
+核心能力：
+Jelly 是专为 JavaScript/TypeScript（Node.js 平台）设计的静态调用图分析工具，可执行库使用模式匹配和漏洞暴露分析。其核心采用流不敏感的控制流分析和点对点分析，通过近似解释和间接边界限制构建调用图。它由丹麦奥胡斯大学 Anders Møller 教授团队开发，学术质量较高。
+与 OpenSCA 集成方式：
+bash
+# 方式一：NPM 安装后 CLI 调用
+npm install @cs-au-dk/jelly
+npx jelly --input ./src --output callgraph.json
+# 方式二：直接调用 API
+Jelly 输出的调用图 JSON 可作为 DepReach 的补充数据源。由于 Jelly 是纯学术项目（无官方 Docker 镜像，未集成主流 CI/CD 平台），建议仅用作 DepReach 的数据源，不直接作为入口工具。
+限制：该工具最后一次更新在 2024 年 12 月，项目贡献者仅 2 人，且明确说明未完整建模 Node.js 标准库——不适合用作生产入口工具。DepReach 在语言覆盖面和维护活跃度方面都更具优势。
+二、二进制成分分析（BSCA）
+3. Trivy（Go，通用，强烈推荐）
+GitHub: https://github.com/aquasecurity/trivy
+核心能力：
+Trivy 是目前业界应用最广泛的开源漏洞扫描工具之一，既支持容器镜像、文件系统、Git 仓库扫描，也支持 Java、Python、Go、Rust 等应用依赖（NPM、Cargo、NuGet、Go modules、Maven）的扫描。同时扫描 OS 系统包（Alpine、Debian、RHEL）和应用依赖，单次扫描即可完成。
+与 OpenSCA 集成方式：
+bash
+# 扫描目录（应用依赖 + 容器镜像）
+trivy fs /path/to/project --format json --output trivy_report.json
+# 仅扫描应用库（不扫描 OS 包）
+trivy fs --vuln-type library /path/to/project --format json
+Trivy 的 JSON 输出与 OpenSCA 的组件漏洞信息可以合并去重，特别适合处理 Dockerfile 构建产物或镜像场景。
+4. OSV-Scanner（Go，推荐作为漏洞库补充）
+GitHub: https://github.com/google/osv-scanner
+核心能力：
+由 Google 开源维护的漏洞扫描器，作为 OSV.dev 数据库的官方前端工具。OSV.dev 数据库的优势在于：每个安全通告来自权威开源源（如 RustSec），且采用机器可读格式精准描述受影响版本，结果更精准。
+三、SAST（自研代码安全检测）
+5. Semgrep（OCaml，推荐）
+GitHub: https://github.com/semgrep/semgrep
+核心能力：
+Semgrep 是业界最流行的开源静态代码分析引擎，支持 Java、Python、JavaScript、Go、Ruby 等十余种语言。其开源引擎（LGPL 2.1）免费使用，且规则库可自定义扩展。Semgrep 已支持直达性可达性分析，可结合调用图判定漏洞是否被代码实际调用。
+与 OpenSCA 集成方式：
+bash
+# 方式一：Semgrep CE（社区版）CLI
+semgrep scan --config auto /path/to/project --json -o semgrep_report.json
+# 方式二：作为 Python 库集成
+from semgrep import semgrep_main
+results = semgrep_main.main([" --config", "auto", "/path/to/project"])
+Semgrep 报告中的 SAST 发现（自研代码缺陷）与 OpenSCA 发现（第三方组件风险）在输出层做标签区分（type="sast" / type="sca"），前端分别展示即可。
+四、整合为统一输出：技术架构图
+text
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         统一供应链安全评估引擎（输出层）                       │
+│                     合并后的 JSON Report / HTML Report                       │
+└─────────────────────────────────────────────────────────────────────────────┘
+                                      ▲
+                                      │ 结果合并与去重
+                                      │
+          ┌───────────────────────────┼───────────────────────────┐
+          │                           │                           │
+          ▼                           ▼                           ▼
+┌─────────────────────┐  ┌─────────────────────┐  ┌─────────────────────┐
+│   OpenSCA           │  │   DepReach          │  │   Trivy             │
+│   (SCA 基础扫描)     │  │   (可达性分析)       │  │   (BSCA)            │
+│                     │  │                     │  │                     │
+│ • 依赖解析          │  │ • 调用图构建        │  │ • 镜像层扫描        │
+│ • 漏洞匹配(NVD/CNVD)│  │ • AST 漏洞定位      │  │ • OS 系统包识别     │
+│ • SBOM 生成         │  │ • 可达性标记        │  │ • 应用依赖扫描      │
+└─────────────────────┘  └─────────────────────┘  └─────────────────────┘
+          │                           │                           │
+          │                           │                           │
+          ▼                           ▼                           ▼
+┌─────────────────────┐  ┌─────────────────────┐
+│   Semgrep           │  │   OSV-Scanner       │
+│   (SAST)            │  │   (漏洞库补充)       │
+│                     │  │                     │
+│ • 自研代码缺陷      │  │ • OSV.dev 数据库查询│
+│ • 规则自定义        │  │ • 补充CVE覆盖       │
+└─────────────────────┘  └─────────────────────┘
+统一 JSON 输出 Schema 示例
+json
+{
+  "scan_info": { "tool": "unified-scanner", "version": "1.0", "timestamp": "..." },
+  "components": [
+    {
+      "name": "lodash",
+      "version": "4.17.20",
+      "source": "opensca",
+      "vulnerabilities": [
+        {
+          "id": "CVE-2021-23337",
+          "severity": "HIGH",
+          "reachable": true,
+          "reachable_from": "depreach",
+          "cvss": 7.5
+        }
+      ]
+    }
+  ],
+  "sast_findings": [
+    {
+      "rule": "javascript.sql-injection",
+      "severity": "HIGH",
+      "file": "src/db.js:42",
+      "source": "semgrep"
+    }
+  ],
+  "binary_findings": [
+    {
+      "component": "openssl",
+      "version": "1.1.1",
+      "source": "trivy",
+      "type": "os_package"
+    }
+  ]
+}
+五、总结：工具选择与集成优先级
+额外说明：Semgrep 也提供付费的 Supply Chain 产品（含 SCA 功能），但根据官方信息，其 Supply Chain 功能在 10 贡献者以内免费使用，可在团队规模较小时直接利用其“SCA + 可达性分析”一站式能力。若用户选择 Semgrep Supply Chain，则可替代 DepReach + OpenSCA 的部分组合，进一步降低集成复杂度。
+集成路线建议
+第一优先级：集成 Trivy（BSCA）和 Semgrep CE（SAST），前者补充二进制成分分析能力，后者补充自研代码安全检测能力。两条线互不依赖，可并行投入，在 1 个月内完成 CLI 调用封装。
+第二优先级：集成 DepReach（可达性分析），对 OpenSCA 扫描出的漏洞进行二次可达性校验，将结果合并至最终评估报告，有效降低误报率。
+第三优先级：根据项目实际语言需求，决定是否引入 Jelly；若以 Java/Python/Go 为主要生态，则 Jelly 不是刚需，DepReach 的通用性更强。
+漏洞库补充：将 OSV-Scanner 作为现有 NVD/CNNVD 漏洞库的补充源，通过合并去重提升漏洞覆盖广度和精确度，可作为持续优化项。

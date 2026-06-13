@@ -1,0 +1,19 @@
+[
+    {
+        "id": "TEST-001",
+        "cve_id": "CVE-2021-44228",
+        "cnnvd_id": "CNNVD-202112-799",
+        "cnvd_id": "CNVD-2021-100238",
+        "product": "log4j-core",
+        "version": "2.14.1",
+        "vendor": "org.apache.logging.log4j",
+        "language": "java",
+        "name": "Apache Log4j2 远程代码执行漏洞",
+        "description": "Log4Shell 远程代码执行漏洞",
+        "suggestion": "升级至 2.15.0 或更高版本",
+        "attack_type": "远程",
+        "release_date": "2021-12-10",
+        "security_level_id": 1,
+        "exploit_level_id": 1
+    }
+]

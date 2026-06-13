@@ -1,0 +1,751 @@
+"""扫描引擎。
+
+协调 OpenSCA 调用、管线执行、评分计算和报告生成，将各阶段串联成端到端流程。
+"""
+
+import hashlib
+import json
+import logging
+import os
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from opensca_scanner.cli.opensca_wrapper import OpenSCAWrapper
+from opensca_scanner.cli.parser import OpenSCAResultParser
+from opensca_scanner.core.models import (
+    Component,
+    DimensionScores,
+    Report,
+)
+from opensca_scanner.core.pipeline import (
+    Pipeline,
+    create_default_pipeline,
+)
+from opensca_scanner.core.report.html_renderer import HTMLRenderer
+from opensca_scanner.core.report.json_renderer import JSONRenderer
+from opensca_scanner.core.report.pdf_renderer import PDFRenderer
+from opensca_scanner.core.report.renderer import ReportRenderer
+from opensca_scanner.core.scoring.calculator import ScoreCalculator
+
+logger = logging.getLogger(__name__)
+
+
+class ScanEngine:
+    """扫描引擎。
+
+    协调全链路扫描流程：
+    wrapper → parser → pipeline → calculator → renderer
+    """
+
+    def __init__(
+        self,
+        cli_path: str = "",
+        mock: bool = True,
+        db_demo_path: str = "",
+        config_path: str = "",
+        enable_cn_vuln: bool = True,
+        enable_malicious: bool = True,
+        enable_source_risk: bool = True,
+        enable_version_policy: bool = True,
+        enable_license_check: bool = True,
+        trivy_path: str = "",
+        trivy_scan_type: str = "fs",
+        semgrep_path: str = "",
+        semgrep_config: str = "auto",
+        depreach_path: str = "",
+        osvscanner_path: str = "",
+        jelly_path: str = "",
+        jelly_vulns_path: str = "",
+        custom_rules_path: str = "",
+        enable_ai: bool = False,
+        report_template: str = "default",
+        ai_model_path: str = "",
+        ai_threshold: float = 0.8,
+        cn_vuln_db: str = "",
+        anonymize_paths: bool = False,
+        audit_log: str = "",
+    ):
+        """初始化扫描引擎。
+
+        Args:
+            cli_path: OpenSCA CLI 可执行文件路径
+            mock: 是否使用 mock 模式
+            db_demo_path: mock 模式下使用的 demo 数据路径
+            config_path: 配置文件路径（可选）
+            enable_cn_vuln: 启用 CN 漏洞检测
+            enable_malicious: 启用恶意包检测
+            enable_source_risk: 启用来源风险检测
+            enable_version_policy: 启用版本策略检测
+            enable_license_check: 启用许可证检测
+            trivy_scan_type: Trivy 扫描模式（fs=文件系统扫描, image=Docker 镜像扫描）
+            custom_rules_path: 自定义规则目录路径（可选）
+            enable_ai: 启用 AI 分析功能
+            ai_model_path: NLP 模型路径
+            ai_threshold: AI 分析阈值
+            cn_vuln_db: 国内漏洞库 SQLite 数据库路径（优先于 JSON 文件）
+        """
+        self.cli_path = cli_path
+        self.mock = mock
+        self.db_demo_path = db_demo_path
+        self.config_path = config_path
+        self.enable_cn_vuln = enable_cn_vuln
+        self.enable_malicious = enable_malicious
+        self.enable_source_risk = enable_source_risk
+        self.enable_version_policy = enable_version_policy
+        self.enable_license_check = enable_license_check
+        self.trivy_path = trivy_path
+        self.trivy_scan_type = trivy_scan_type
+        self.semgrep_path = semgrep_path
+        self.semgrep_config = semgrep_config
+        self.depreach_path = depreach_path
+        self.osvscanner_path = osvscanner_path
+        self.jelly_path = jelly_path
+        self.jelly_vulns_path = jelly_vulns_path
+        self.custom_rules_path = custom_rules_path
+        self.enable_ai = enable_ai
+        self.ai_model_path = ai_model_path
+        self.ai_threshold = ai_threshold
+        self.cn_vuln_db = cn_vuln_db
+        self.report_template = report_template
+        self.anonymize_paths = anonymize_paths
+        self.audit_log = audit_log
+
+    def run(
+        self,
+        project_path: str,
+        output_formats: list[str],
+        output_dir: str,
+    ) -> Report:
+        """执行完整扫描流程。
+
+        Args:
+            project_path: 待扫描的项目路径
+            output_formats: 输出格式列表（如 ["html", "json"]）
+            output_dir: 报告输出目录
+
+        Returns:
+            构建的 Report 对象
+
+        Raises:
+            ValueError: 路径无效
+            FileNotFoundError: 项目路径不存在
+        """
+        # 0. 输入验证
+        if not os.path.isdir(project_path) and not os.path.isfile(project_path):
+            raise FileNotFoundError(f"项目路径不存在: {project_path}")
+        if not output_formats:
+            raise ValueError("至少指定一种输出格式")
+        # 确保输出目录存在
+        os.makedirs(output_dir, exist_ok=True)
+
+        # 1. wrapper.scan → raw dict
+        wrapper = OpenSCAWrapper(
+            cli_path=self.cli_path,
+            config_path=self.config_path,
+            mock=self.mock,
+            db_demo_path=self.db_demo_path,
+        )
+        raw_data = wrapper.scan(project_path)
+
+        # 2. parser.parse → OpenSCAResult
+        parser = OpenSCAResultParser()
+        opensca_result = parser.parse(raw_data)
+
+        # 3. pipeline.run → enhanced_components, all_findings
+        pipeline = self._create_pipeline()
+        enhanced_components, all_findings = pipeline.run(opensca_result)
+
+        # 增强：版本范围提取（从漏洞描述中提取影响版本区间）
+        try:
+            from opensca_scanner.core.nlp.version_extractor import \
+                VersionRangeExtractor
+            extractor = VersionRangeExtractor()
+            for vuln in opensca_result.vulnerabilities:
+                if vuln.description and not vuln.affected_version:
+                    range_info = extractor.extract(vuln.description)
+                    if range_info["affected_ranges"]:
+                        ranges_str = "; ".join(
+                            f"{r['start']} - {r['end']}"
+                            for r in range_info["affected_ranges"]
+                        )
+                        vuln.affected_version = ranges_str
+        except Exception as e:
+            logger.warning(f"版本范围提取失败: {e}")
+
+        # 4. 使用新评分模型计算
+        calculator = self._create_calculator()
+
+        # Trivy 扫描（可选）
+        if self.trivy_path:
+            try:
+                from opensca_scanner.core.engines.trivy_engine import TrivyEngine
+                from opensca_scanner.core.aggregator.result_merger import ResultMerger
+
+                trivy = TrivyEngine(
+                    trivy_path=self.trivy_path,
+                    scan_type=self.trivy_scan_type,
+                )
+                if trivy.is_available():
+                    logger.info("正在执行 Trivy 扫描...")
+                    if self.trivy_scan_type == "image":
+                        trivy_results = trivy.scan_image(project_path)
+                    else:
+                        trivy_results = trivy.scan_fs(project_path)
+
+                    if trivy_results:
+                        merger = ResultMerger()
+                        # 将 Trivy 发现转为 Finding
+                        trivy_findings = merger.merge_to_findings(
+                            trivy_results, calculator
+                        )
+                        # 追加到全量发现
+                        all_findings.extend(trivy_findings)
+                        # 也追加到对应组件的 finding 中
+                        trivy_by_pkg: dict[str, list] = {}
+                        for f in trivy_findings:
+                            name = f.component_name
+                            if name not in trivy_by_pkg:
+                                trivy_by_pkg[name] = []
+                            trivy_by_pkg[name].append(f)
+
+                        for ec in enhanced_components:
+                            name = ec.component.name
+                            if name in trivy_by_pkg:
+                                ec.findings.extend(trivy_by_pkg[name])
+
+                        logger.info(
+                            f"Trivy 扫描完成: {len(trivy_results)} 个发现"
+                        )
+                else:
+                    logger.warning(
+                        f"Trivy CLI 不可用，已跳过: {self.trivy_path}"
+                    )
+            except Exception as e:
+                logger.warning(f"Trivy 扫描失败: {e}")
+
+        # Semgrep 扫描（可选）
+        if self.semgrep_path:
+            try:
+                from opensca_scanner.core.engines.semgrep_engine import SemgrepEngine
+
+                semgrep = SemgrepEngine(
+                    semgrep_path=self.semgrep_path,
+                    config=self.semgrep_config,
+                )
+                if semgrep.is_available():
+                    logger.info("正在执行 Semgrep 扫描...")
+                    semgrep_results = semgrep.scan(project_path)
+
+                    if semgrep_results:
+                        from opensca_scanner.core.aggregator.result_merger import ResultMerger
+                        merger = ResultMerger()
+                        # 使用新的 merge_to_findings_semgrep 方法
+                        semgrep_findings = merger.merge_to_findings_semgrep(
+                            semgrep_results, calculator
+                        )
+                        # 追加到全量发现
+                        all_findings.extend(semgrep_findings)
+                        # 也追加到对应组件的 finding 中（按 file_path 关联组件）
+                        semgrep_by_file: dict[str, list] = {}
+                        for f in semgrep_findings:
+                            file_path = f.extra_data.get("file_path", "")
+                            if file_path not in semgrep_by_file:
+                                semgrep_by_file[file_path] = []
+                            semgrep_by_file[file_path].append(f)
+
+                        for ec in enhanced_components:
+                            for comp_path in ec.component.paths:
+                                norm_path = os.path.normpath(comp_path)
+                                if norm_path in semgrep_by_file:
+                                    ec.findings.extend(semgrep_by_file[norm_path])
+                                    break
+
+                        logger.info(
+                            f"Semgrep 扫描完成: {len(semgrep_results)} 个发现"
+                        )
+                else:
+                    logger.warning(
+                        f"Semgrep CLI 不可用，已跳过: {self.semgrep_path}"
+                    )
+            except Exception as e:
+                logger.warning(f"Semgrep 扫描失败: {e}")
+
+        # DepReach 扫描（可选）
+        if self.depreach_path:
+            try:
+                from opensca_scanner.core.engines.depreach_engine import DepReachEngine
+
+                depreach = DepReachEngine(depreach_path=self.depreach_path)
+                if depreach.is_available():
+                    logger.info("正在执行 DepReach 扫描...")
+                    depreach_results = depreach.scan(project_path)
+
+                    if depreach_results:
+                        from opensca_scanner.core.aggregator.result_merger import ResultMerger
+                        merger = ResultMerger()
+                        depreach_findings = merger.merge_to_findings_depreach(
+                            depreach_results, calculator
+                        )
+                        # 追加到全量发现
+                        all_findings.extend(depreach_findings)
+                        # 按包名关联到组件
+                        depreach_by_pkg: dict[str, list] = {}
+                        for f in depreach_findings:
+                            name = f.component_name
+                            if name not in depreach_by_pkg:
+                                depreach_by_pkg[name] = []
+                            depreach_by_pkg[name].append(f)
+
+                        for ec in enhanced_components:
+                            name = ec.component.name
+                            if name in depreach_by_pkg:
+                                ec.findings.extend(depreach_by_pkg[name])
+
+                        logger.info(
+                            f"DepReach 扫描完成: {len(depreach_results)} 个发现"
+                        )
+                else:
+                    logger.warning(
+                        f"DepReach 模块不可用，已跳过: {self.depreach_path}"
+                    )
+            except Exception as e:
+                logger.warning(f"DepReach 扫描失败: {e}")
+
+        # OSV-Scanner 扫描（可选）
+        if self.osvscanner_path:
+            try:
+                from opensca_scanner.core.engines.osvscanner_engine import OSVScannerEngine
+
+                osvscanner = OSVScannerEngine(osvscanner_path=self.osvscanner_path)
+                if osvscanner.is_available():
+                    logger.info("正在执行 OSV-Scanner 扫描...")
+                    osvscanner_results = osvscanner.scan(project_path)
+
+                    if osvscanner_results:
+                        from opensca_scanner.core.aggregator.result_merger import ResultMerger
+                        merger = ResultMerger()
+                        osvscanner_findings = merger.merge_to_findings_osvscanner(
+                            osvscanner_results, calculator
+                        )
+                        # 追加到全量发现
+                        all_findings.extend(osvscanner_findings)
+                        # 按包名关联到组件
+                        osv_by_pkg: dict[str, list] = {}
+                        for f in osvscanner_findings:
+                            name = f.component_name
+                            if name not in osv_by_pkg:
+                                osv_by_pkg[name] = []
+                            osv_by_pkg[name].append(f)
+
+                        for ec in enhanced_components:
+                            name = ec.component.name
+                            if name in osv_by_pkg:
+                                ec.findings.extend(osv_by_pkg[name])
+
+                        logger.info(
+                            f"OSV-Scanner 扫描完成: {len(osvscanner_results)} 个发现"
+                        )
+                else:
+                    logger.warning(
+                        f"OSV-Scanner CLI 不可用，已跳过: {self.osvscanner_path}"
+                    )
+            except Exception as e:
+                logger.warning(f"OSV-Scanner 扫描失败: {e}")
+
+        # Jelly 扫描（可选）
+        if self.jelly_path and self.jelly_vulns_path:
+            try:
+                from opensca_scanner.core.engines.jelly_engine import JellyEngine
+
+                jelly = JellyEngine(
+                    jelly_path=self.jelly_path,
+                    vulnerabilities_path=self.jelly_vulns_path,
+                )
+                if jelly.is_available():
+                    logger.info("正在执行 Jelly 扫描...")
+                    jelly_results = jelly.scan(project_path)
+
+                    if jelly_results:
+                        from opensca_scanner.core.aggregator.result_merger import ResultMerger
+                        merger = ResultMerger()
+                        jelly_findings = merger.merge_to_findings_jelly(
+                            jelly_results, calculator
+                        )
+                        # 追加到全量发现
+                        all_findings.extend(jelly_findings)
+                        # 按文件名关联到组件
+                        jelly_by_file: dict[str, list] = {}
+                        for f in jelly_findings:
+                            file_path = f.extra_data.get("file_name", "")
+                            if file_path not in jelly_by_file:
+                                jelly_by_file[file_path] = []
+                            jelly_by_file[file_path].append(f)
+
+                        for ec in enhanced_components:
+                            for comp_path in ec.component.paths:
+                                norm_path = os.path.normpath(comp_path)
+                                if norm_path in jelly_by_file:
+                                    ec.findings.extend(jelly_by_file[norm_path])
+                                    break
+
+                        logger.info(
+                            f"Jelly 扫描完成: {len(jelly_results)} 个匹配发现"
+                        )
+                else:
+                    logger.warning(
+                        f"Jelly CLI 不可用，已跳过: {self.jelly_path}"
+                    )
+            except Exception as e:
+                logger.warning(f"Jelly 扫描失败: {e}")
+
+        # 4a. 重新计算每个组件的风险分
+        for ec in enhanced_components:
+            ec.risk_score = calculator.calculate_component_score(ec.findings)
+            from opensca_scanner.core.scoring.calculator import get_severity_label
+            ec.risk_level = get_severity_label(ec.risk_score)
+
+        # 4b. 计算项目综合风险分
+        overall_score, overall_level = calculator.calculate_project_score(
+            enhanced_components
+        )
+
+        # 4c. 计算维度评分
+        dim_dict = calculator.calculate_dimension_scores(all_findings)
+        dimension_scores = DimensionScores(
+            malicious_risk=dim_dict.get("malicious", 0.0),
+            vulnerability_density=dim_dict.get("vulnerability", 0.0),
+            source_risk=dim_dict.get("source_risk", 0.0),
+            version_policy=dim_dict.get("version_policy", 0.0),
+            license_risk=dim_dict.get("license", 0.0),
+            deprecated=dim_dict.get("deprecated", 0.0),
+            exploit_difficulty=0.0,
+        )
+
+        # 5. 构建 Report
+        report = self._build_report(
+            opensca_result=opensca_result,
+            enhanced_components=enhanced_components,
+            all_findings=all_findings,
+            overall_score=overall_score,
+            dimension_scores=dimension_scores,
+            overall_level=overall_level,
+        )
+
+        # 6. 渲染报告
+        renderers = self._create_renderers(output_formats)
+        output_path = Path(output_dir)
+        output_path.mkdir(parents=True, exist_ok=True)
+
+        generated_files: list[str] = []
+        for fmt, renderer in renderers.items():
+            file_name = f"{Path(project_path).stem or 'report'}_{fmt}.{fmt}"
+            file_path = str(output_path / file_name)
+            renderer.render(report, file_path)
+            generated_files.append(file_path)
+            logger.info(f"报告已生成: {file_path}")
+
+        # 7. SBOM 生成（如果格式包含 cyclonedx）
+        if "cyclonedx" in output_formats:
+            try:
+                from opensca_scanner.core.report.sbom.cyclonedx_ext import \
+                    generate_cyclonedx_sbom
+                from opensca_scanner.core.report.sbom.gb_t_43698 import (
+                    map_component_to_gb,
+                    validate_gb_sbom,
+                )
+
+                gb_entries = []
+                for ec in enhanced_components:
+                    gb_entry = map_component_to_gb(ec.component, ec.findings)
+                    gb_entries.append(gb_entry)
+
+                # 校验
+                errors = validate_gb_sbom(gb_entries)
+                if errors:
+                    logger.warning(f"SBOM 国标校验发现 {len(errors)} 个问题")
+
+                sbom_data = generate_cyclonedx_sbom(
+                    project_name=report.project_name,
+                    components=enhanced_components,
+                    gb_entries=gb_entries,
+                )
+
+                sbom_path = os.path.join(output_dir, f"{Path(project_path).stem}_sbom.json")
+                with open(sbom_path, "w", encoding="utf-8") as f:
+                    json.dump(sbom_data, f, ensure_ascii=False, indent=2)
+                logger.info(f"SBOM 已生成: {sbom_path}")
+            except Exception as e:
+                logger.warning(f"SBOM 生成失败: {e}")
+
+        # 8. 审计日志
+        if self.audit_log:
+            try:
+                audit_entry = {
+                    "timestamp": datetime.now().isoformat(),
+                    "scan_id": hashlib.md5(f"{project_path}_{datetime.now().isoformat()}".encode()).hexdigest()[:12],
+                    "project_path": project_path if not self.anonymize_paths else self._anonymize_path(project_path),
+                    "total_components": report.total_components,
+                    "total_findings": len(report.all_findings),
+                    "overall_score": report.overall_score,
+                    "overall_level": report.overall_level,
+                    "engines_used": self._get_used_engines(),
+                }
+
+                audit_path = Path(self.audit_log)
+                audit_path.parent.mkdir(parents=True, exist_ok=True)
+
+                # 追加模式
+                if audit_path.exists():
+                    with open(audit_path, "r", encoding="utf-8") as f:
+                        try:
+                            existing = json.load(f)
+                        except json.JSONDecodeError:
+                            existing = []
+                else:
+                    existing = []
+
+                existing.append(audit_entry)
+                with open(audit_path, "w", encoding="utf-8") as f:
+                    json.dump(existing, f, ensure_ascii=False, indent=2)
+
+                logger.info(f"审计日志已写入: {self.audit_log}")
+            except Exception as e:
+                logger.warning(f"审计日志写入失败: {e}")
+
+        logger.info(
+            f"扫描完成：{report.total_components} 个组件，"
+            f"{len(report.all_findings)} 个发现，"
+            f"综合评分：{report.overall_score:.1f}/100 ({report.overall_level})"
+        )
+
+        return report
+
+    def render_report_to_json(self, report: Report) -> str:
+        """将 Report 对象序列化为 JSON 字符串。
+
+        Args:
+            report: Report 对象
+
+        Returns:
+            JSON 字符串
+        """
+        renderer = JSONRenderer()
+        data = renderer.render_to_dict(report)
+        return json.dumps(data, ensure_ascii=False, indent=2)
+
+    def _create_pipeline(self) -> Pipeline:
+        """创建并配置管线。
+
+        基于 create_default_pipeline() 构建基础管线，
+        按配置禁用规则并添加自定义/AI 规则。
+
+        Returns:
+            配置后的 Pipeline 实例
+        """
+        from opensca_scanner.core.pipeline import create_default_pipeline
+        import os
+
+        rules_dir = os.path.join(
+            os.path.dirname(os.path.dirname(__file__)), "rules"
+        )
+
+        # 构建 AI 配置
+        ai_config = None
+        if self.enable_ai and self.ai_model_path and os.path.isdir(self.ai_model_path):
+            ai_config = {
+                "model_path": self.ai_model_path,
+                "threshold": self.ai_threshold,
+            }
+        elif self.enable_ai and self.ai_model_path:
+            logger.warning(
+                f"AI 模型路径无效: {self.ai_model_path}，跳过 AI 规则"
+            )
+
+        pipeline = create_default_pipeline(
+            config_path=self.config_path,
+            ai_config=ai_config,
+            cn_vuln_db=self.cn_vuln_db,
+        )
+
+        # 按配置禁用特定规则
+        _DISABLE_MAP = {
+            "enable_cn_vuln": "CN-VULN-001",
+            "enable_malicious": "MALICIOUS-001",
+            "enable_source_risk": "SOURCE-RISK-001",
+            "enable_version_policy": "VERSION-POLICY-001",
+            "enable_license_check": "LICENSE-CHECK-001",
+        }
+        for attr, rule_id in _DISABLE_MAP.items():
+            if not getattr(self, attr, True):
+                pipeline.remove_rule(rule_id)
+
+        # 加载自定义规则
+        if self.custom_rules_path and os.path.isdir(self.custom_rules_path):
+            pipeline.load_custom_rules(self.custom_rules_path)
+            logger.info(f"已加载自定义规则: {self.custom_rules_path}")
+
+        return pipeline
+
+    def _create_calculator(self) -> ScoreCalculator:
+        """创建评分计算器。
+
+        Returns:
+            ScoreCalculator 实例
+        """
+        weights_path = self.config_path
+        if weights_path:
+            # 尝试从配置路径加载权重
+            alt_path = os.path.join(
+                os.path.dirname(weights_path), "weights.yaml"
+            )
+            if os.path.exists(alt_path):
+                return ScoreCalculator(weights_path=alt_path)
+        return ScoreCalculator()
+
+    def _create_renderers(
+        self, formats: list[str]
+    ) -> dict[str, ReportRenderer]:
+        """创建输出格式对应的渲染器。
+
+        Args:
+            formats: 输出格式列表
+
+        Returns:
+            格式名到渲染器的映射
+        """
+        template_dir = os.path.join(
+            os.path.dirname(os.path.dirname(__file__)), "templates"
+        )
+
+        renderers: dict[str, ReportRenderer] = {}
+        for fmt in formats:
+            fmt_lower = fmt.lower().strip()
+            if fmt_lower == "html":
+                template_name = "evaluation/index.html" if self.report_template == "evaluation" else "report.html"
+                renderers["html"] = HTMLRenderer(
+                    template_dir=template_dir,
+                    template_name=template_name,
+                )
+            elif fmt_lower == "json":
+                renderers["json"] = JSONRenderer()
+            elif fmt_lower == "pdf":
+                eval_template = "evaluation/index.html" if self.report_template == "evaluation" else "report.html"
+                renderers["pdf"] = PDFRenderer(
+                    html_renderer=HTMLRenderer(template_dir=template_dir, template_name=eval_template)
+                )
+            else:
+                logger.warning(f"不支持的输出格式: {fmt}")
+        return renderers
+
+    def _build_report(
+        self,
+        opensca_result: Any,
+        enhanced_components: list[Any],
+        all_findings: list[Any],
+        overall_score: float,
+        dimension_scores: DimensionScores,
+        overall_level: str,
+    ) -> Report:
+        """构建 Report 对象。
+
+        Args:
+            opensca_result: OpenSCAResult 对象
+            enhanced_components: 增强组件列表
+            all_findings: 所有发现列表
+            overall_score: 综合评分
+            dimension_scores: 维度评分
+            overall_level: 风险等级
+
+        Returns:
+            Report 对象
+        """
+        # 生成 SBOM 条目
+        sbom_entries: list[dict[str, Any]] = []
+        for ec in enhanced_components:
+            comp = ec.component
+            sbom_entries.append(
+                {
+                    "name": comp.name,
+                    "vendor": comp.vendor,
+                    "version": comp.version,
+                    "license_name": comp.license_name,
+                    "license_spdx_id": comp.license_spdx_id,
+                    "purl": comp.purl,
+                    "paths": comp.paths,
+                }
+            )
+
+        total_components = len(enhanced_components)
+        vulnerable_components = sum(
+            1
+            for ec in enhanced_components
+            if any(f.category == "vulnerability" for f in ec.findings)
+            or ec.matched_vulnerabilities
+        )
+
+        scan_time = datetime.now()
+        if opensca_result.scan_time:
+            scan_time = opensca_result.scan_time
+
+        return Report(
+            project_name=Path(
+                opensca_result.raw_json.get("project_path", "project")
+            ).stem
+            if hasattr(opensca_result, "raw_json")
+            else "project",
+            scan_time=scan_time,
+            engine_version=opensca_result.tool_version
+            or "1.0.0",
+            total_components=total_components,
+            vulnerable_components=vulnerable_components,
+            overall_score=overall_score,
+            overall_level=overall_level,
+            dimension_scores=dimension_scores,
+            enhanced_components=enhanced_components,
+            all_findings=all_findings,
+            sbom_entries=sbom_entries,
+            tool_name=opensca_result.tool_name
+            or "OpenSCA Scanner",
+            tool_version=opensca_result.tool_version or "1.0.0",
+        )
+
+    def _anonymize_path(self, path: str) -> str:
+        """脱敏处理路径。
+
+        Args:
+            path: 原始路径
+
+        Returns:
+            脱敏后的路径
+        """
+        if not self.anonymize_paths or not path:
+            return path
+
+        # 替换绝对路径中的用户相关部分
+        # 例如: /home/user/project/sub/file.js → [...]/project/sub/file.js
+        parts = path.replace("\\", "/").split("/")
+        if len(parts) >= 2:
+            # 保留最后三级目录+文件名
+            short = "/".join(parts[-3:]) if len(parts) >= 3 else "/".join(parts[-2:])
+            return f"[...]/{short}"
+        return path
+
+    def _get_used_engines(self) -> list[str]:
+        """获取本次扫描启用的外部引擎列表。
+
+        Returns:
+            引擎名称列表
+        """
+        engines = []
+        if self.trivy_path:
+            engines.append("trivy")
+        if self.semgrep_path:
+            engines.append("semgrep")
+        if self.depreach_path:
+            engines.append("depreach")
+        if self.osvscanner_path:
+            engines.append("osv-scanner")
+        if self.jelly_path:
+            engines.append("jelly")
+        return engines

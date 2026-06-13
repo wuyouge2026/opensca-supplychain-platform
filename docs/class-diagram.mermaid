@@ -1,0 +1,226 @@
+classDiagram
+    %% ====== 数据模型 ======
+    class ScanRequest {
+        +str project_path
+        +str config_path
+        +list~str~ output_formats
+        +bool enable_cn_vuln
+        +bool enable_malicious_check
+        +bool enable_source_risk
+        +bool enable_version_policy
+        +bool enable_license_check
+    }
+
+    class OpenSCAResult {
+        +str tool_name
+        +str tool_version
+        +datetime scan_time
+        +list~Component~ components
+        +list~Vulnerability~ vulnerabilities
+        +dict raw_json
+    }
+
+    class Component {
+        +str name
+        +str vendor
+        +str version
+        +str language
+        +list~str~ paths
+        +str purl
+        +str license_name
+        +str license_spdx_id
+        +dict raw_metadata
+    }
+
+    class Vulnerability {
+        +str id
+        +str cve_id
+        +str cnnvd_id
+        +str cnvd_id
+        +str name
+        +str description
+        +str suggestion
+        +str attack_type
+        +date release_date
+        +int security_level_id
+        +int exploit_level_id
+        +str source   ~ "opensca" | "cn_vuln" | "malicious" | "source_risk" | "version_policy" | "license"
+    }
+
+    class EnhancedComponent {
+        +Component component
+        +list~Vulnerability~ matched_vulnerabilities
+        +list~Finding~ findings
+        +float risk_score
+        +str risk_level
+    }
+
+    class Finding {
+        +str rule_id
+        +str rule_name
+        +str category    ~ "malicious" | "source_risk" | "version_policy" | "license" | "vulnerability"
+        +str severity    ~ "critical" | "high" | "medium" | "low" | "info"
+        +str description
+        +str recommendation
+        +dict extra_data
+    }
+
+    class Report {
+        +str project_name
+        +datetime scan_time
+        +str engine_version
+        +int total_components
+        +int vulnerable_components
+        +float overall_score
+        +str overall_level
+        +DimensionScores dimension_scores
+        +list~EnhancedComponent~ enhanced_components
+        +list~Finding~ all_findings
+        +list~dict~ sbom_entries
+        +str tool_name
+        +str tool_version
+    }
+
+    class DimensionScores {
+        +float vulnerability_density
+        +float exploit_difficulty
+        +float license_risk
+        +float source_risk
+        +float version_policy
+        +float malicious_risk
+    }
+
+    %% ====== 服务类 ======
+    class OpenSCAWrapper {
+        +str cli_path
+        +str config_path
+        +int timeout
+        +scan(path) OpenSCAResult
+        +generate_sbom(path) dict
+        +_build_command(path) list~str~
+        +_parse_output(raw_json) OpenSCAResult
+    }
+
+    class OpenSCAParser {
+        +parse(raw_json) OpenSCAResult
+        +_clean_components(list~dict~) list~Component~
+        +_clean_vulnerabilities(list~dict~) list~Vulnerability~
+        +_deduplicate(list) list
+        +_normalize_vendor(name) str
+    }
+
+    class BaseRule {
+        <<abstract>>
+        +str rule_id
+        +str rule_name
+        +str category
+        +int priority
+        +analyze(component, context) list~Finding~
+    }
+
+    class CNVulnRule {
+        +str db_path
+        +analyze(component, context) list~Finding~
+        +_load_db() dict
+        +_match_vulnerability(component, vuln_entry) Vulnerability~
+    }
+
+    class MaliciousRule {
+        +str blacklist_path
+        +analyze(component, context) list~Finding~
+        +_load_blacklist() list~dict~
+        +_fuzzy_match(name) bool
+    }
+
+    class SourceRiskRule {
+        +str domain_blacklist_path
+        +analyze(component, context) list~Finding~
+        +_check_download_source(component) bool
+    }
+
+    class VersionPolicyRule {
+        +analyze(component, context) list~Finding~
+        +_is_pinned(version) bool
+        +_is_prerelease(version) bool
+        +_is_range_spec(spec) bool
+    }
+
+    class LicenseCheckRule {
+        +str license_db_path
+        +analyze(component, context) list~Finding~
+        +_lookup_license(spdx_id) LicenseInfo
+    }
+
+    class Pipeline {
+        +list~BaseRule~ rules
+        +register_rule(rule) void
+        +run(opensca_result) tuple~list~EnhancedComponent~, list~Finding~~
+        +_create_context(result) dict
+    }
+
+    class ScoreCalculator {
+        +dict weights
+        +calculate(enhanced_components, findings) tuple~float, DimensionScores, str~
+        +_calc_vulnerability_density(comps) float
+        +_calc_exploit_difficulty(findings) float
+        +_dimension_subscore(dimension, findings) float
+        +_determine_level(score) str
+    }
+
+    class ReportRenderer {
+        <<abstract>>
+        +render(report, output_path) str
+    }
+
+    class HTMLRenderer {
+        +str template_dir
+        +str assets_dir
+        +render(report, output_path) str
+        +_render_cover(data) str
+        +_render_summary(data) str
+        +_render_risk_list(data) str
+        +_render_components(data) str
+        +_render_license(data) str
+        +_render_sbom(data) str
+        +_render_appendix(data) str
+    }
+
+    class PDFRenderer {
+        +str puppeteer_path
+        +str html_dir
+        +render(report, output_path) str
+        +_call_puppeteer(html_path, pdf_path) bool
+    }
+
+    class JSONRenderer {
+        +render(report, output_path) str
+    }
+
+    %% ====== 关系 ======
+    OpenSCAWrapper ..> OpenSCAResult : produces
+    OpenSCAParser ..> OpenSCAResult : parses into
+    OpenSCAResult *-- Component : contains
+    OpenSCAResult *-- Vulnerability : contains
+    
+    Pipeline o-- BaseRule : orchestrates
+    BaseRule <|-- CNVulnRule : extends
+    BaseRule <|-- MaliciousRule : extends
+    BaseRule <|-- SourceRiskRule : extends
+    BaseRule <|-- VersionPolicyRule : extends
+    BaseRule <|-- LicenseCheckRule : extends
+
+    Pipeline ..> EnhancedComponent : produces
+    EnhancedComponent *-- Component : wraps
+    EnhancedComponent *-- Finding : contains
+    EnhancedComponent *-- Vulnerability : contains
+
+    ScoreCalculator ..> Report : contributes score
+    Report *-- EnhancedComponent : contains
+    Report *-- Finding : contains
+    Report *-- DimensionScores : contains
+
+    ReportRenderer <|-- HTMLRenderer : implements
+    ReportRenderer <|-- PDFRenderer : implements
+    ReportRenderer <|-- JSONRenderer : implements
+
+    Report ..> ReportRenderer : consumed by

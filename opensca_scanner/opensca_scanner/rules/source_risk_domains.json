@@ -1,0 +1,56 @@
+[
+  {
+    "domain": "*.untrusted-source.com",
+    "description": "已知不可信来源",
+    "severity": "high",
+    "type": "domain"
+  },
+  {
+    "domain": "*.malware-host.com",
+    "description": "恶意软件托管域名",
+    "severity": "critical",
+    "type": "domain"
+  },
+  {
+    "domain": "github.com/unknown-org/*",
+    "description": "来自 GitHub 未知组织的组件（需人工审核）",
+    "severity": "medium",
+    "type": "pattern"
+  },
+  {
+    "domain": "gitlab.com/suspicious/*",
+    "description": "可疑 GitLab 源",
+    "severity": "high",
+    "type": "pattern"
+  },
+  {
+    "domain": "bitbucket.org/unverified/*",
+    "description": "未验证的 Bitbucket 源",
+    "severity": "medium",
+    "type": "pattern"
+  },
+  {
+    "domain": "registry.npmjs.org",
+    "description": "npm 官方源（安全）",
+    "severity": "info",
+    "type": "safe"
+  },
+  {
+    "domain": "pypi.org",
+    "description": "PyPI 官方源（安全）",
+    "severity": "info",
+    "type": "safe"
+  },
+  {
+    "domain": "repo.maven.apache.org",
+    "description": "Maven Central 官方源（安全）",
+    "severity": "info",
+    "type": "safe"
+  },
+  {
+    "domain": "file://",
+    "description": "本地路径引用",
+    "severity": "low",
+    "type": "local"
+  }
+]

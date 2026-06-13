@@ -1,0 +1,122 @@
+============================= test session starts =============================
+platform win32 -- Python 3.13.12, pytest-9.0.3, pluggy-1.6.0 -- C:\Users\Thinkpad\.workbuddy\binaries\python\versions\3.13.12\python.exe
+cachedir: .pytest_cache
+rootdir: D:\Thinkpad\Desktop\新的\供应链\opensca\opensca_scanner
+configfile: pyproject.toml
+plugins: anyio-4.13.0
+collecting ... collected 20 items
+
+tests/test_cli.py::TestOpenSCAResultParser::test_parse_empty PASSED      [  5%]
+tests/test_cli.py::TestOpenSCAResultParser::test_parse_full PASSED       [ 10%]
+tests/test_cli.py::TestOpenSCAResultParser::test_parse_no_depends PASSED [ 15%]
+tests/test_cli.py::TestOpenSCAResultParser::test_parse_missing_fields PASSED [ 20%]
+tests/test_cli.py::TestOpenSCAResultParser::test_parse_info_time_formats PASSED [ 25%]
+tests/test_cli.py::TestOpenSCAResultParser::test_parse_licenses_list_of_dicts PASSED [ 30%]
+tests/test_cli.py::TestOpenSCAResultParser::test_parse_deduplicates_vulnerabilities PASSED [ 35%]
+tests/test_cli.py::TestScanEngine::test_engine_init PASSED               [ 40%]
+tests/test_cli.py::TestScanEngine::test_engine_run_mock PASSED           [ 45%]
+tests/test_cli.py::TestScanEngine::test_engine_generates_report PASSED   [ 50%]
+tests/test_cli.py::TestScanEngine::test_engine_builds_correct_report_structure PASSED [ 55%]
+tests/test_cli.py::TestScanEngine::test_engine_with_demo_file ERROR      [ 60%]
+tests/test_cli.py::TestScanEngine::test_engine_selective_rules PASSED    [ 65%]
+tests/test_cli.py::TestCLI::test_version PASSED                          [ 70%]
+tests/test_cli.py::TestCLI::test_scan_mock PASSED                        [ 75%]
+tests/test_integration.py::TestIntegration::test_full_pipeline_with_demo_data PASSED [ 80%]
+tests/test_integration.py::TestIntegration::test_risk_findings_are_generated PASSED [ 85%]
+tests/test_integration.py::TestIntegration::test_report_output_files PASSED [ 90%]
+tests/test_integration.py::TestIntegration::test_end_to_end_with_selective_rules PASSED [ 95%]
+tests/test_integration.py::TestIntegration::test_empty_project_scan PASSED [100%]
+
+=================================== ERRORS ====================================
+_________ ERROR at setup of TestScanEngine.test_engine_with_demo_file _________
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\runner.py:353: in from_call
+    result: TResult | None = func()
+                             ^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\runner.py:245: in <lambda>
+    lambda: runtest_hook(item=item, **kwds),
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_hooks.py:512: in __call__
+    return self._hookexec(self.name, self._hookimpls.copy(), kwargs, firstresult)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_manager.py:120: in _hookexec
+    return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\logging.py:843: in pytest_runtest_setup
+    yield
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\capture.py:895: in pytest_runtest_setup
+    return (yield)
+            ^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\runner.py:165: in pytest_runtest_setup
+    item.session._setupstate.setup(item)
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\runner.py:523: in setup
+    col.setup()
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\python.py:1723: in setup
+    self._request._fillfixtures()
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:707: in _fillfixtures
+    item.funcargs[argname] = self.getfixturevalue(argname)
+                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:539: in getfixturevalue
+    fixturedef = self._get_active_fixturedef(argname)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:627: in _get_active_fixturedef
+    fixturedef.execute(request=subrequest)
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:1068: in execute
+    fixturedef = request._get_active_fixturedef(argname)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:627: in _get_active_fixturedef
+    fixturedef.execute(request=subrequest)
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:1110: in execute
+    result: FixtureValue = ihook.pytest_fixture_setup(
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_hooks.py:512: in __call__
+    return self._hookexec(self.name, self._hookimpls.copy(), kwargs, firstresult)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_manager.py:120: in _hookexec
+    return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_callers.py:53: in run_old_style_hookwrapper
+    return result.get_result()
+           ^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_callers.py:38: in run_old_style_hookwrapper
+    res = yield
+          ^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\setuponly.py:36: in pytest_fixture_setup
+    return (yield)
+            ^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:1202: in pytest_fixture_setup
+    result = call_fixture_func(fixturefunc, request, kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:908: in call_fixture_func
+    fixture_result = next(generator)
+                     ^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\tmpdir.py:289: in tmp_path
+    path = _mk_tmp(request, tmp_path_factory)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\tmpdir.py:276: in _mk_tmp
+    return factory.mktemp(name, numbered=True)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\tmpdir.py:131: in mktemp
+    basename = self._ensure_relative_to_basetemp(basename)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\tmpdir.py:112: in _ensure_relative_to_basetemp
+    if (self.getbasetemp() / basename).resolve().parent != self.getbasetemp():
+        ^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\tmpdir.py:208: in getbasetemp
+    basetemp = make_numbered_dir_with_cleanup(
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\pathlib.py:407: in make_numbered_dir_with_cleanup
+    raise e
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\pathlib.py:388: in make_numbered_dir_with_cleanup
+    p = make_numbered_dir(root, prefix, mode)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\pathlib.py:229: in make_numbered_dir
+    max_existing = max(map(parse_num, find_suffixes(root, prefix)), default=-1)
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\pathlib.py:188: in extract_suffixes
+    for entry in iter:
+                 ^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\pathlib.py:176: in find_prefixed
+    for x in os.scandir(root):
+             ^^^^^^^^^^^^^^^^
+E   PermissionError: [WinError 5] 拒绝访问。: 'C:\\Users\\Thinkpad\\AppData\\Local\\Temp\\pytest-of-Thinkpad'
+=========================== short test summary info ===========================
+ERROR tests/test_cli.py::TestScanEngine::test_engine_with_demo_file - Permiss...
+========================= 19 passed, 1 error in 0.61s =========================

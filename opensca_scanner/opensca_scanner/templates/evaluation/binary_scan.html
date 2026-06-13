@@ -1,0 +1,91 @@
+<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+  <h2 class="text-2xl font-bold text-gray-900 mb-2">二进制扫描结果</h2>
+  <p class="text-sm text-gray-500 mb-6">Trivy 镜像扫描及 JAR/WAR 包分析结果</p>
+
+  {% if binary_scans %}
+  <!-- 二进制扫描表格 -->
+  <div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden mb-6">
+    <div class="overflow-x-auto">
+      <table class="min-w-full divide-y divide-gray-200">
+        <thead class="bg-gray-50">
+          <tr>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">扫描目标</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">类型</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">漏洞总数</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Critical</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">High</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Medium</th>
+            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Low</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-200">
+          {% for bs in binary_scans %}
+          <tr class="hover:bg-gray-50">
+            <td class="px-4 py-3 text-sm font-medium text-gray-900">{{ bs.target }}</td>
+            <td class="px-4 py-3">
+              <span class="px-2 py-0.5 rounded text-xs font-medium
+                {% if bs.scan_type == 'image' %}bg-indigo-100 text-indigo-800
+                {% elif bs.scan_type == 'jar' %}bg-amber-100 text-amber-800
+                {% else %}bg-gray-100 text-gray-800{% endif %}">
+                {{ bs.scan_type }}
+              </span>
+            </td>
+            <td class="px-4 py-3 text-sm text-gray-900">{{ bs.total_vulns }}</td>
+            <td class="px-4 py-3 text-sm font-medium text-red-600">{{ bs.critical_count }}</td>
+            <td class="px-4 py-3 text-sm font-medium text-orange-500">{{ bs.high_count }}</td>
+            <td class="px-4 py-3 text-sm text-yellow-500">{{ bs.medium_count }}</td>
+            <td class="px-4 py-3 text-sm text-gray-500">{{ bs.low_count }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- 各目标详细漏洞列表 -->
+  {% for bs in binary_scans %}
+  {% if bs.details %}
+  <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4 mb-4">
+    <h4 class="text-sm font-semibold text-gray-900 mb-3">{{ bs.target }} - 详细漏洞</h4>
+    <div class="overflow-x-auto">
+      <table class="min-w-full text-sm">
+        <thead>
+          <tr class="border-b text-left">
+            <th class="py-2 pr-4 text-xs text-gray-500">CVE</th>
+            <th class="py-2 pr-4 text-xs text-gray-500">包名</th>
+            <th class="py-2 pr-4 text-xs text-gray-500">版本</th>
+            <th class="py-2 pr-4 text-xs text-gray-500">严重程度</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for detail in bs.details %}
+          <tr class="border-b border-gray-100">
+            <td class="py-2 pr-4 font-mono text-xs text-blue-600">{{ detail.cve }}</td>
+            <td class="py-2 pr-4 text-xs text-gray-700">{{ detail.pkg_name }}</td>
+            <td class="py-2 pr-4 text-xs text-gray-500">{{ detail.installed_version }}</td>
+            <td class="py-2 pr-4">
+              <span class="px-1.5 py-0.5 rounded text-xs font-medium text-white
+                {% if detail.severity == 'CRITICAL' %}bg-red-600
+                {% elif detail.severity == 'HIGH' %}bg-orange-500
+                {% elif detail.severity == 'MEDIUM' %}bg-yellow-500
+                {% else %}bg-green-500{% endif %}">
+                {{ detail.severity }}
+              </span>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+  {% endfor %}
+
+  {% else %}
+  <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-8 text-center text-gray-500">
+    <div class="text-4xl mb-4">📦</div>
+    <p class="text-lg font-medium mb-2">未检测到二进制扫描结果</p>
+    <p class="text-sm">未配置 Trivy 或未发现 JAR/WAR 包文件</p>
+  </div>
+  {% endif %}
+</div>

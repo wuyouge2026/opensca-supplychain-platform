@@ -1,0 +1,44 @@
+{
+  "project_name": "project",
+  "scan_time": "2026-06-13T07:13:23.121175",
+  "engine": {
+    "name": "opensca-cli",
+    "version": "mock"
+  },
+  "summary": {
+    "total_components": 0,
+    "vulnerable_components": 0,
+    "total_findings": 0,
+    "overall_score": 0.0,
+    "overall_level": "None",
+    "dimension_scores": {
+      "vulnerability_density": 0.0,
+      "exploit_difficulty": 0.0,
+      "malicious_risk": 0.0,
+      "license_risk": 0.0,
+      "source_risk": 0.0,
+      "version_policy": 0.0,
+      "deprecated": 0.0
+    }
+  },
+  "dimension_scores": {
+    "vulnerability_density": 0.0,
+    "exploit_difficulty": 0.0,
+    "malicious_risk": 0.0,
+    "license_risk": 0.0,
+    "source_risk": 0.0,
+    "version_policy": 0.0,
+    "deprecated": 0.0
+  },
+  "risk_level_distribution": {
+    "critical": 0,
+    "high": 0,
+    "medium": 0,
+    "low": 0,
+    "safe": 0,
+    "unknown": 0
+  },
+  "findings": [],
+  "components": [],
+  "sbom": []
+}

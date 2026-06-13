@@ -1,0 +1,286 @@
+"""Trivy 扫描引擎封装。
+
+调用 trivy CLI 进行文件系统或镜像扫描，解析 JSON 输出为结构化漏洞数据。
+"""
+
+import json
+import logging
+import subprocess
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+
+class TrivyEngine:
+    """Trivy 扫描引擎封装。
+
+    通过 subprocess 调用 trivy CLI 进行漏洞扫描，
+    支持文件系统扫描（trivy fs）和 Docker 镜像扫描（trivy image），
+    返回标准化的漏洞发现列表。
+
+    使用方式：
+        engine = TrivyEngine(trivy_path="/usr/local/bin/trivy")
+        findings = engine.scan_fs("/path/to/project")
+
+        engine_img = TrivyEngine(trivy_path="/usr/local/bin/trivy", scan_type="image")
+        findings = engine_img.scan_image("alpine:3.18")
+    """
+
+    def __init__(
+        self,
+        trivy_path: str = "trivy",
+        severity: str = "CRITICAL,HIGH,MEDIUM,LOW",
+        vuln_type: str = "library",
+        timeout: int = 300,
+        scan_type: str = "fs",
+    ):
+        """初始化 TrivyEngine。
+
+        Args:
+            trivy_path: trivy 可执行文件路径
+            severity: 要筛选的严重级别，逗号分隔
+            vuln_type: 漏洞类型（library=应用依赖, os=OS包, both=全部）
+            timeout: CLI 调用超时（秒）
+            scan_type: 扫描模式（fs=文件系统扫描, image=Docker 镜像扫描）
+        """
+        self.trivy_path = trivy_path
+        self.severity = severity
+        self.vuln_type = vuln_type
+        self.timeout = timeout
+        self.scan_type = scan_type
+
+    def scan_fs(self, project_path: str) -> list[dict[str, Any]]:
+        """扫描文件系统项目目录。
+
+        调用 trivy fs 命令，返回解析后的漏洞列表。
+
+        Args:
+            project_path: 项目目录路径
+
+        Returns:
+            漏洞发现列表，每项包含：
+            - id: CVE ID 或漏洞唯一标识
+            - title: 漏洞标题
+            - description: 漏洞描述
+            - severity: critical/high/medium/low
+            - cvss_score: CVSS 评分
+            - package_name: 受影响包名
+            - package_version: 安装版本
+            - fixed_version: 修复版本
+            - source: "trivy"
+            - pkg_path: 包路径（如果适用）
+            - references: 参考链接列表
+        """
+        # 构建命令
+        cmd = self._build_command(project_path)
+
+        try:
+            logger.info(f"执行 Trivy 扫描: {project_path}")
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=self.timeout,
+            )
+
+            if result.returncode != 0:
+                logger.warning(
+                    f"Trivy 返回非零退出码: {result.returncode}"
+                )
+                if result.stderr:
+                    logger.warning(f"Trivy stderr: {result.stderr}")
+
+            if result.stdout:
+                return self._parse_output(result.stdout)
+            else:
+                logger.warning("Trivy 无输出")
+                return []
+
+        except FileNotFoundError:
+            logger.error(
+                f"Trivy 可执行文件未找到: {self.trivy_path}"
+            )
+            raise
+        except subprocess.TimeoutExpired:
+            logger.error(f"Trivy 扫描超时（{self.timeout}秒）")
+            raise
+        except Exception as e:
+            logger.error(f"Trivy 扫描失败: {e}")
+            raise
+
+    def scan_image(self, image_name: str) -> list[dict[str, Any]]:
+        """扫描 Docker 镜像。
+
+        临时切换 scan_type 为 image，复用 scan_fs 的执行和解析逻辑。
+
+        Args:
+            image_name: 镜像名称（如 alpine:3.18, nginx:latest）
+
+        Returns:
+            标准化漏洞列表
+        """
+        orig_type = self.scan_type
+        self.scan_type = "image"
+        try:
+            return self.scan_fs(image_name)
+        finally:
+            self.scan_type = orig_type
+
+    def _build_command(self, target: str) -> list[str]:
+        """构建 trivy 扫描命令。
+
+        Args:
+            target: 目标路径（fs 模式）或镜像名（image 模式）
+
+        Returns:
+            命令参数列表
+        """
+        if self.scan_type == "image":
+            cmd = [self.trivy_path, "image", target]
+        else:
+            cmd = [self.trivy_path, "fs", target]
+
+        # 严重级别筛选（可选，默认输出所有级别）
+        if self.severity:
+            cmd.extend(["--severity", self.severity])
+
+        # 漏洞类型筛选（仅对 fs 模式有意义）
+        if self.scan_type == "fs":
+            if self.vuln_type == "library":
+                cmd.extend(["--vuln-type", "library"])
+            elif self.vuln_type == "os":
+                cmd.extend(["--vuln-type", "os"])
+
+        # JSON 格式输出（不使用 --output 写文件，直接解析 stdout）
+        cmd.extend(["--format", "json"])
+
+        return cmd
+
+    def _parse_output(self, stdout: str) -> list[dict[str, Any]]:
+        """解析 Trivy JSON 输出。
+
+        Args:
+            stdout: trivy CLI 的 stdout 输出
+
+        Returns:
+            标准化漏洞列表
+        """
+        findings: list[dict[str, Any]] = []
+
+        try:
+            data = json.loads(stdout)
+        except json.JSONDecodeError as e:
+            logger.error(f"解析 Trivy JSON 输出失败: {e}")
+            return findings
+
+        for result in data.get("Results", []):
+            target = result.get("Target", "")
+            pkg_type = result.get("Type", "")
+
+            for vuln in result.get("Vulnerabilities", []):
+                finding = {
+                    "id": vuln.get("VulnerabilityID", ""),
+                    "title": vuln.get("Title", ""),
+                    "description": vuln.get("Description", ""),
+                    "severity": self._normalize_severity(
+                        vuln.get("Severity", "")
+                    ),
+                    "cvss_score": self._extract_cvss(vuln),
+                    "package_name": vuln.get("PkgName", ""),
+                    "package_version": vuln.get("InstalledVersion", ""),
+                    "fixed_version": vuln.get("FixedVersion", ""),
+                    "source": "trivy",
+                    "pkg_path": target or "",
+                    "pkg_type": pkg_type or "",
+                    "references": vuln.get("References", []),
+                }
+                findings.append(finding)
+
+        return findings
+
+    def _normalize_severity(self, severity: str) -> str:
+        """标准化严重级别为小写。
+
+        Args:
+            severity: Trivy 输出的严重级别（CRITICAL/HIGH/MEDIUM/LOW）
+
+        Returns:
+            小写标准化后的级别
+        """
+        mapping = {
+            "CRITICAL": "critical",
+            "HIGH": "high",
+            "MEDIUM": "medium",
+            "LOW": "low",
+            "INFO": "info",
+        }
+        return mapping.get(severity.upper(), severity.lower())
+
+    def _extract_cvss(self, vuln: dict) -> float:
+        """从漏洞数据中提取 CVSS 评分。
+
+        优先使用 CVSS 3.x 分数，然后 2.0，最后从 severity 估算。
+
+        Args:
+            vuln: Trivy 漏洞条目
+
+        Returns:
+            CVSS 评分
+        """
+        # 尝试从 CVSS 评分源提取
+        cvss_sources = vuln.get("CVSS", {})
+        for source in ["nvd", "redhat", "github"]:
+            if source in cvss_sources:
+                score = cvss_sources[source].get("V3Score", 0)
+                if score:
+                    return float(score)
+                score = cvss_sources[source].get("V2Score", 0)
+                if score:
+                    return float(score)
+
+        # 从 severity 估算
+        severity_map = {
+            "CRITICAL": 9.0, "HIGH": 7.0,
+            "MEDIUM": 5.0, "LOW": 2.5,
+        }
+        return severity_map.get(vuln.get("Severity", "").upper(), 0.0)
+
+    def is_available(self) -> bool:
+        """检查 trivy CLI 是否可用。
+
+        Returns:
+            True 如果 trivy 可执行
+        """
+        try:
+            result = subprocess.run(
+                [self.trivy_path, "--version"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            return result.returncode == 0
+        except (FileNotFoundError, subprocess.TimeoutExpired, PermissionError):
+            return False
+
+    def scan_fs_mock(self) -> list[dict[str, Any]]:
+        """返回模拟的 Trivy 扫描结果（用于测试/演示）。
+
+        Returns:
+            模拟的漏洞列表
+        """
+        return [
+            {
+                "id": "CVE-2024-9999",
+                "title": "Sample vulnerability for testing",
+                "description": "This is a mock finding for Trivy integration testing.",
+                "severity": "high",
+                "cvss_score": 7.5,
+                "package_name": "mock-package",
+                "package_version": "1.0.0",
+                "fixed_version": "1.0.1",
+                "source": "trivy",
+                "pkg_path": "node_modules/mock-package",
+                "pkg_type": "npm",
+                "references": ["https://nvd.nist.gov/vuln/detail/CVE-2024-9999"],
+            }
+        ]

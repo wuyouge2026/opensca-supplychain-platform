@@ -1,0 +1,26 @@
+# OpenSCA 供应链安全评估引擎 — 主配置文件
+
+cli:
+  path: "../opensca-cli"              # OpenSCA CLI 可执行文件路径
+  config_path: "../config.json"        # OpenSCA 原生配置文件路径
+  timeout: 300                         # CLI 调用超时（秒）
+  db_demo_path: "../db-demo.json"      # 漏洞库示例数据路径
+
+rules:
+  malicious_packages: "rules/malicious_packages.json"
+  source_risk_domains: "rules/source_risk_domains.json"
+  license_db: "rules/license_db.json"
+  cn_vuln_db: "rules/cn_vuln_db.json"
+
+output:
+  dir: "./output"                      # 报告输出目录
+  formats: ["html", "json"]            # 默认输出格式
+
+scoring:
+  weights:
+    vulnerability_density: 0.30
+    exploit_difficulty: 0.20
+    license_risk: 0.10
+    source_risk: 0.15
+    version_policy: 0.10
+    malicious_risk: 0.15

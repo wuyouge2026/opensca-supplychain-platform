@@ -1,0 +1,131 @@
+{
+  "info": {
+    "tool": "opensca-cli",
+    "version": "v3.0.11",
+    "time": "2025-07-18T14:30:00Z"
+  },
+  "depends": [
+    {
+      "name": "log4j-core",
+      "vendor": "org.apache.logging.log4j",
+      "version": "2.14.1",
+      "language": "java",
+      "path": ["/project/pom.xml"],
+      "licenses": [{"name": "Apache-2.0"}],
+      "vulnerabilities": [
+        {
+          "id": "CUSTOM-ID-0003",
+          "cve_id": "CVE-2021-44228",
+          "cnnvd_id": "CNNVD-202112-799",
+          "cnvd_id": "CNVD-2021-100238",
+          "name": "Apache Log4j2 远程代码执行漏洞",
+          "description": "Apache Log4j2 2.0-beta9 through 2.15.0 JNDI features used in configuration, log messages, and parameters do not protect against attacker controlled LDAP and other JNDI related endpoints.",
+          "suggestion": "目前厂商已发布升级补丁以修复漏洞，补丁获取链接：https://logging.apache.org/log4j/2.x/security.html",
+          "attack_type": "远程",
+          "release_date": "2021-12-10",
+          "security_level_id": 1,
+          "exploit_level_id": 1,
+          "version": "[2.0-beta9,2.12.2)||[2.13.0,2.15.0)"
+        },
+        {
+          "id": "CUSTOM-ID-0005",
+          "cve_id": "CVE-2021-45105",
+          "cnnvd_id": "CNNVD-202112-1493",
+          "cnvd_id": "CNVD-2021-101661",
+          "name": "Apache Log4j2 拒绝服务漏洞",
+          "description": "Apache Log4j2 versions 2.0-alpha1 through 2.16.0 (excluding 2.12.3) did not protect from uncontrolled recursion from self-referential lookups.",
+          "suggestion": "升级至 Log4j 2.17.0 或 2.12.3",
+          "attack_type": "远程",
+          "release_date": "2021-12-18",
+          "security_level_id": 2,
+          "exploit_level_id": 0,
+          "version": "[2.0.0,2.12.3)||[2.13.0,2.17.0)"
+        }
+      ]
+    },
+    {
+      "name": "jackson-databind",
+      "vendor": "com.fasterxml.jackson.core",
+      "version": "2.9.8",
+      "language": "java",
+      "path": ["/project/pom.xml"],
+      "licenses": [{"name": "Apache-2.0"}],
+      "vulnerabilities": []
+    },
+    {
+      "name": "guava",
+      "vendor": "com.google.guava",
+      "version": "30.0-jre",
+      "language": "java",
+      "path": ["/project/pom.xml"],
+      "licenses": [{"name": "Apache-2.0"}],
+      "vulnerabilities": []
+    },
+    {
+      "name": "spring-core",
+      "vendor": "org.springframework",
+      "version": "5.3.20",
+      "language": "java",
+      "path": ["/project/pom.xml"],
+      "licenses": [{"name": "Apache-2.0"}],
+      "vulnerabilities": [
+        {
+          "id": "CUSTOM-ID-0101",
+          "cve_id": "CVE-2022-22965",
+          "cnnvd_id": "",
+          "cnvd_id": "",
+          "name": "Spring Framework 远程代码执行漏洞",
+          "description": "Spring Framework 5.3.0 to 5.3.17 存在远程代码执行漏洞",
+          "suggestion": "升级至 5.3.18 或更高版本",
+          "attack_type": "远程",
+          "release_date": "2022-03-31",
+          "security_level_id": 1,
+          "exploit_level_id": 1,
+          "version": "[5.3.0,5.3.18)"
+        }
+      ]
+    },
+    {
+      "name": "log4j-core",
+      "vendor": "org.apache.logging.log4j",
+      "version": "2.14.1",
+      "language": "java",
+      "path": ["/project/lib/log4j-core.jar"],
+      "licenses": [{"name": "Apache-2.0"}],
+      "vulnerabilities": [
+        {
+          "id": "CUSTOM-ID-0003",
+          "cve_id": "CVE-2021-44228",
+          "cnnvd_id": "CNNVD-202112-799",
+          "cnvd_id": "CNVD-2021-100238",
+          "name": "Apache Log4j2 远程代码执行漏洞",
+          "description": "Apache Log4j2 2.0-beta9 through 2.15.0 JNDI features...",
+          "suggestion": "升级至 2.15.0 或更高版本",
+          "attack_type": "远程",
+          "release_date": "2021-12-10",
+          "security_level_id": 1,
+          "exploit_level_id": 1,
+          "version": "[2.0-beta9,2.12.2)||[2.13.0,2.15.0)"
+        }
+      ]
+    },
+    {
+      "name": "express",
+      "vendor": "",
+      "version": "4.18.2",
+      "language": "javascript",
+      "path": ["/project/package.json"],
+      "licenses": [{"name": "MIT"}],
+      "vulnerabilities": []
+    },
+    {
+      "name": "lodash",
+      "vendor": "",
+      "version": "4.17.21",
+      "language": "javascript",
+      "path": ["/project/package.json"],
+      "licenses": [{"name": "MIT"}],
+      "vulnerabilities": []
+    }
+  ]
+}

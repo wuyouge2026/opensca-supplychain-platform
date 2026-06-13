@@ -1,0 +1,39 @@
+# 风险发现基础分值映射
+risk_base_scores:
+  # 恶意依赖
+  malicious.confirmed: 95
+  malicious.suspected: 80
+
+  # 漏洞风险
+  vulnerability.cvss_9_10: 85
+  vulnerability.cvss_7_9: 70
+  vulnerability.cvss_4_7: 50
+  vulnerability.cvss_0_4: 25
+
+  # 来源风险
+  source.git: 48
+  source.url: 48
+  source.local: 38
+
+  # 版本风险
+  version.unpinned: 42
+  version.prerelease: 18
+
+  # 仓库风险
+  registry.unapproved: 68
+
+  # 许可证风险
+  license.strong_copyleft: 70
+  license.incompatible: 80
+  license.unknown: 40
+
+  # 废弃组件
+  component.deprecated: 35
+
+# 等级映射（0-100，越高越危险）
+severity_levels:
+  none: [0, 15)
+  low: [15, 40)
+  medium: [40, 65)
+  high: [65, 85)
+  critical: [85, 101)

@@ -1,0 +1,152 @@
+<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+  <h2 class="text-2xl font-bold text-gray-900 mb-2">综合评分仪表盘</h2>
+  <p class="text-sm text-gray-500 mb-8">六维风险评分及统计概览</p>
+
+  <!-- 统计摘要卡片 -->
+  <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
+    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5 text-center">
+      <div class="text-3xl font-bold text-gray-900">{{ summary.total_components }}</div>
+      <div class="text-xs text-gray-500 mt-1">总组件数</div>
+    </div>
+    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5 text-center">
+      <div class="text-3xl font-bold text-gray-900">{{ summary.total_findings }}</div>
+      <div class="text-xs text-gray-500 mt-1">发现总数</div>
+    </div>
+    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5 text-center">
+      <div class="text-3xl font-bold text-red-600">{{ summary.critical_count + summary.high_count }}</div>
+      <div class="text-xs text-gray-500 mt-1">Critical/High</div>
+    </div>
+    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5 text-center">
+      {% set pass_rate = ((summary.total_components - summary.critical_count - summary.high_count) / summary.total_components * 100) | round(1) if summary.total_components > 0 else 100 %}
+      <div class="text-3xl font-bold {% if pass_rate >= 80 %}text-green-600{% elif pass_rate >= 50 %}text-yellow-500{% else %}text-red-600{% endif %}">{{ pass_rate }}%</div>
+      <div class="text-xs text-gray-500 mt-1">通过率</div>
+    </div>
+  </div>
+
+  <!-- 雷达图 + 仪表盘 -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+    <!-- 雷达图 -->
+    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+      <h3 class="text-lg font-semibold text-gray-900 mb-4">六维风险雷达图</h3>
+      <div id="radarChart" class="w-full h-80"></div>
+    </div>
+
+    <!-- 评分仪表 -->
+    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+      <h3 class="text-lg font-semibold text-gray-900 mb-4">总体评分</h3>
+      <div id="gaugeChart" class="w-full h-80"></div>
+    </div>
+  </div>
+
+  <!-- 风险等级分布柱状图 -->
+  <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+    <h3 class="text-lg font-semibold text-gray-900 mb-4">组件风险等级分布</h3>
+    <div id="barChart" class="w-full h-64"></div>
+  </div>
+</div>
+
+<script>
+  document.addEventListener('DOMContentLoaded', function () {
+    // 雷达图
+    var radarChart = echarts.init(document.getElementById('radarChart'));
+    radarChart.setOption({
+      radar: {
+        indicator: [
+          { name: '恶意依赖', max: 100 },
+          { name: '漏洞风险', max: 100 },
+          { name: '来源风险', max: 100 },
+          { name: '版本策略', max: 100 },
+          { name: '许可证', max: 100 },
+          { name: '废弃组件', max: 100 },
+        ],
+        shape: 'circle',
+        splitArea: { areaStyle: { color: ['rgba(239, 68, 68, 0.02)', 'rgba(249, 115, 22, 0.02)', 'rgba(234, 179, 8, 0.02)', 'rgba(34, 197, 94, 0.02)'] } },
+        axisLine: { lineStyle: { color: 'rgba(0,0,0,0.1)' } },
+        splitLine: { lineStyle: { color: 'rgba(0,0,0,0.1)' } },
+      },
+      series: [{
+        type: 'radar',
+        data: [{ value: {{ radar_dimension_scores | tojson }}, name: '风险评分' }],
+        areaStyle: { color: 'rgba(239, 68, 68, 0.2)' },
+        lineStyle: { color: '#dc2626', width: 2 },
+        itemStyle: { color: '#dc2626' },
+        symbol: 'circle',
+        symbolSize: 6,
+      }]
+    });
+
+    // 仪表盘
+    var gaugeChart = echarts.init(document.getElementById('gaugeChart'));
+    var score = {{ project_score }};
+    var gaugeColor;
+    if (score >= 85) gaugeColor = '#dc2626';
+    else if (score >= 65) gaugeColor = '#f97316';
+    else if (score >= 40) gaugeColor = '#eab308';
+    else if (score >= 15) gaugeColor = '#22c55e';
+    else gaugeColor = '#16a34a';
+
+    gaugeChart.setOption({
+      series: [{
+        type: 'gauge',
+        startAngle: 200,
+        endAngle: -20,
+        min: 0,
+        max: 100,
+        pointer: { show: true, length: '60%', width: 4 },
+        progress: { show: true, width: 12, itemStyle: { color: gaugeColor } },
+        axisLine: {
+          lineStyle: { width: 12, color: [
+            [0.14, '#16a34a'],
+            [0.39, '#22c55e'],
+            [0.64, '#eab308'],
+            [0.84, '#f97316'],
+            [1, '#dc2626'],
+          ]}
+        },
+        axisTick: { show: false },
+        splitLine: { show: false },
+        axisLabel: { show: false },
+        detail: {
+          formatter: '{value}',
+          fontSize: 32,
+          fontWeight: 'bold',
+          color: gaugeColor,
+        },
+        data: [{ value: score, name: '综合评分' }],
+      }]
+    });
+
+    // 柱状图
+    var barChart = echarts.init(document.getElementById('barChart'));
+    barChart.setOption({
+      xAxis: {
+        type: 'category',
+        data: ['无风险', '低风险', '中风险', '高风险', '极危'],
+        axisLabel: { color: '#6b7280' },
+      },
+      yAxis: {
+        type: 'value',
+        axisLabel: { color: '#6b7280' },
+      },
+      series: [{
+        type: 'bar',
+        data: [
+          { value: {{ summary.none_count }}, itemStyle: { color: '#16a34a' } },
+          { value: {{ summary.low_count }}, itemStyle: { color: '#22c55e' } },
+          { value: {{ summary.medium_count }}, itemStyle: { color: '#eab308' } },
+          { value: {{ summary.high_count }}, itemStyle: { color: '#f97316' } },
+          { value: {{ summary.critical_count }}, itemStyle: { color: '#dc2626' } },
+        ],
+        barWidth: '40%',
+        label: { show: true, position: 'top', color: '#6b7280' },
+      }],
+      grid: { left: 50, right: 20, top: 20, bottom: 30 },
+    });
+
+    window.addEventListener('resize', function () {
+      radarChart.resize();
+      gaugeChart.resize();
+      barChart.resize();
+    });
+  });
+</script>

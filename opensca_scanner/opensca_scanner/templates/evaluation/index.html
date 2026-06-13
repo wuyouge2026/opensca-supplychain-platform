@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>供应链安全评估报告 - {{ project_name }}</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap');
+  * { font-family: 'Noto Sans SC', sans-serif; }
+  .severity-critical { color: #dc2626; }
+  .severity-high { color: #f97316; }
+  .severity-medium { color: #eab308; }
+  .severity-low { color: #22c55e; }
+  .severity-info { color: #16a34a; }
+  .bg-severity-none { background-color: #16a34a; }
+  .bg-severity-low { background-color: #22c55e; }
+  .bg-severity-medium { background-color: #eab308; }
+  .bg-severity-high { background-color: #f97316; }
+  .bg-severity-critical { background-color: #dc2626; }
+  .priority-P0 { background-color: #dc2626; color: white; }
+  .priority-P1 { background-color: #f97316; color: white; }
+  .priority-P2 { background-color: #eab308; }
+  .priority-P3 { background-color: #6b7280; color: white; }
+  .page-break { page-break-before: always; }
+  html { scroll-behavior: smooth; }
+  section { scroll-margin-top: 60px; }
+  @media print {
+    .no-print { display: none !important; }
+    body { font-size: 12pt; }
+    nav { display: none !important; }
+  }
+</style>
+</head>
+<body class="bg-gray-50 text-gray-900 pt-14">
+
+  <!-- 导航栏（不打印） -->
+  <div class="no-print">{% include "evaluation/nav.html" %}</div>
+
+  <!-- 封面 -->
+  <section id="cover">{% include "evaluation/cover.html" %}</section>
+
+  <!-- 仪表盘 -->
+  <section id="dashboard" class="page-break">{% include "evaluation/dashboard.html" %}</section>
+
+  <!-- 可达性 -->
+  <section id="reachability" class="page-break">{% include "evaluation/reachability.html" %}</section>
+
+  <!-- 风险列表 -->
+  <section id="risks" class="page-break">{% include "evaluation/risk_list.html" %}</section>
+
+  <!-- 二进制扫描 -->
+  <section id="binary" class="page-break">{% include "evaluation/binary_scan.html" %}</section>
+
+  <!-- 合规 -->
+  <section id="compliance" class="page-break">{% include "evaluation/compliance.html" %}</section>
+
+  <!-- SBOM -->
+  <section id="sbom" class="page-break">{% include "evaluation/sbom.html" %}</section>
+
+  <!-- 附录 -->
+  <section id="appendix" class="page-break">{% include "evaluation/appendix.html" %}</section>
+
+  <!-- 页面导航高亮脚本 -->
+  <script>
+    document.addEventListener('DOMContentLoaded', function () {
+      var sections = document.querySelectorAll('section');
+      var navLinks = document.querySelectorAll('.nav-link');
+
+      function updateActiveLink() {
+        var scrollPos = window.scrollY + 100;
+        var current = 'cover';
+
+        sections.forEach(function (section) {
+          var top = section.offsetTop;
+          var height = section.offsetHeight;
+          if (scrollPos >= top && scrollPos < top + height) {
+            current = section.getAttribute('id');
+          }
+        });
+
+        navLinks.forEach(function (link) {
+          link.classList.remove('active');
+          if (link.getAttribute('data-section') === current) {
+            link.classList.add('active');
+          }
+        });
+      }
+
+      window.addEventListener('scroll', updateActiveLink);
+      updateActiveLink();
+    });
+  </script>
+</body>
+</html>

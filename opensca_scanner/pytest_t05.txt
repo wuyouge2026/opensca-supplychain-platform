@@ -1,0 +1,596 @@
+============================= test session starts =============================
+platform win32 -- Python 3.13.12, pytest-9.0.3, pluggy-1.6.0 -- C:\Users\Thinkpad\.workbuddy\binaries\python\versions\3.13.12\python.exe
+cachedir: .pytest_cache
+rootdir: D:\Thinkpad\Desktop\ÐÂµÄ\¹©Ó¦Á´\opensca\opensca_scanner
+configfile: pyproject.toml
+plugins: anyio-4.13.0
+collecting ... collected 145 items
+
+tests/test_cli.py::TestOpenSCAResultParser::test_parse_empty PASSED      [  0%]
+tests/test_cli.py::TestOpenSCAResultParser::test_parse_full PASSED       [  1%]
+tests/test_cli.py::TestOpenSCAResultParser::test_parse_no_depends PASSED [  2%]
+tests/test_cli.py::TestOpenSCAResultParser::test_parse_missing_fields PASSED [  2%]
+tests/test_cli.py::TestOpenSCAResultParser::test_parse_info_time_formats PASSED [  3%]
+tests/test_cli.py::TestOpenSCAResultParser::test_parse_licenses_list_of_dicts PASSED [  4%]
+tests/test_cli.py::TestOpenSCAResultParser::test_parse_deduplicates_vulnerabilities PASSED [  4%]
+tests/test_cli.py::TestScanEngine::test_engine_init PASSED               [  5%]
+tests/test_cli.py::TestScanEngine::test_engine_run_mock FAILED           [  6%]
+tests/test_cli.py::TestScanEngine::test_engine_generates_report PASSED   [  6%]
+tests/test_cli.py::TestScanEngine::test_engine_builds_correct_report_structure PASSED [  7%]
+tests/test_cli.py::TestScanEngine::test_engine_with_demo_file ERROR      [  8%]
+tests/test_cli.py::TestScanEngine::test_engine_selective_rules PASSED    [  8%]
+tests/test_cli.py::TestCLI::test_version PASSED                          [  9%]
+tests/test_cli.py::TestCLI::test_scan_mock ERROR                         [ 10%]
+tests/test_integration.py::TestIntegration::test_full_pipeline_with_demo_data PASSED [ 11%]
+tests/test_integration.py::TestIntegration::test_risk_findings_are_generated PASSED [ 11%]
+tests/test_integration.py::TestIntegration::test_report_output_files ERROR [ 12%]
+tests/test_integration.py::TestIntegration::test_end_to_end_with_selective_rules ERROR [ 13%]
+tests/test_integration.py::TestIntegration::test_empty_project_scan ERROR [ 13%]
+tests/test_models.py::TestComponent::test_default_values PASSED          [ 14%]
+tests/test_models.py::TestComponent::test_name_version_required PASSED   [ 15%]
+tests/test_models.py::TestComponent::test_full_construction PASSED       [ 15%]
+tests/test_models.py::TestVulnerability::test_default_values PASSED      [ 16%]
+tests/test_models.py::TestVulnerability::test_id_required PASSED         [ 17%]
+tests/test_models.py::TestFinding::test_required_fields PASSED           [ 17%]
+tests/test_models.py::TestFinding::test_full_construction PASSED         [ 18%]
+tests/test_models.py::TestOpenSCAResult::test_default_factory PASSED     [ 19%]
+tests/test_models.py::TestEnhancedComponent::test_default_values PASSED  [ 20%]
+tests/test_models.py::TestDimensionScores::test_default_values PASSED    [ 20%]
+tests/test_models.py::TestReport::test_minimal_construction PASSED       [ 21%]
+tests/test_models.py::TestReport::test_json_serialization_roundtrip PASSED [ 22%]
+tests/test_models.py::TestScanRequest::test_default_values PASSED        [ 22%]
+tests/test_opensca_wrapper.py::TestOpenSCAWrapperMock::test_mock_mode_returns_dict PASSED [ 23%]
+tests/test_opensca_wrapper.py::TestOpenSCAWrapperMock::test_mock_mode_empty_result PASSED [ 24%]
+tests/test_opensca_wrapper.py::TestOpenSCAWrapperMock::test_mock_mode_with_demo_file PASSED [ 24%]
+tests/test_opensca_wrapper.py::TestOpenSCAWrapperMock::test_generate_sbom_mock PASSED [ 25%]
+tests/test_parser.py::TestOpenSCAParser::test_parse_normal PASSED        [ 26%]
+tests/test_parser.py::TestOpenSCAParser::test_parse_empty_depends PASSED [ 26%]
+tests/test_parser.py::TestOpenSCAParser::test_parse_missing_depends PASSED [ 27%]
+tests/test_parser.py::TestOpenSCAParser::test_parse_missing_info PASSED  [ 28%]
+tests/test_parser.py::TestOpenSCAParser::test_parse_missing_fields_in_dep PASSED [ 28%]
+tests/test_parser.py::TestOpenSCAParser::test_parse_vulnerabilities_without_version_field PASSED [ 29%]
+tests/test_parser.py::TestOpenSCAParser::test_component_deduplication PASSED [ 30%]
+tests/test_parser.py::TestOpenSCAParser::test_vulnerability_deduplication PASSED [ 31%]
+tests/test_parser.py::TestOpenSCAParser::test_parse_licenses_as_list_of_dicts PASSED [ 31%]
+tests/test_parser.py::TestOpenSCAParser::test_parse_datetime_iso PASSED  [ 32%]
+tests/test_parser.py::TestOpenSCAParser::test_parse_datetime_simple PASSED [ 33%]
+tests/test_parser.py::TestOpenSCAParser::test_parse_datetime_invalid PASSED [ 33%]
+tests/test_parser.py::TestOpenSCAParser::test_from_fixture_file PASSED   [ 34%]
+tests/test_pipeline.py::TestPipelineInit::test_init_rules_empty PASSED   [ 35%]
+tests/test_pipeline.py::TestPipelineRegisterRule::test_register_rule_sorts_by_priority PASSED [ 35%]
+tests/test_pipeline.py::TestPipelineRun::test_run_with_cn_vuln_rule_returns_findings PASSED [ 36%]
+tests/test_pipeline.py::TestPipelineRun::test_run_with_cn_vuln_rule_risk_scores PASSED [ 37%]
+tests/test_pipeline.py::TestPipelineRun::test_run_empty_rules PASSED     [ 37%]
+tests/test_report.py::TestJSONRenderer::test_json_render_output PASSED   [ 38%]
+tests/test_report.py::TestJSONRenderer::test_json_structure PASSED       [ 39%]
+tests/test_report.py::TestJSONRenderer::test_json_empty_report PASSED    [ 40%]
+tests/test_report.py::TestJSONRenderer::test_json_report_can_be_serialized PASSED [ 40%]
+tests/test_report.py::TestHTMLRenderer::test_html_render_output PASSED   [ 41%]
+tests/test_report.py::TestHTMLRenderer::test_html_contains_sections PASSED [ 42%]
+tests/test_report.py::TestHTMLRenderer::test_html_empty_report PASSED    [ 42%]
+tests/test_report.py::TestHTMLRenderer::test_html_renderer_with_custom_template_dir PASSED [ 43%]
+tests/test_rules.py::TestBaseRule::test_cannot_instantiate_directly PASSED [ 44%]
+tests/test_rules.py::TestCNVulnRule::test_rule_attributes PASSED         [ 44%]
+tests/test_rules.py::TestCNVulnRule::test_match_log4j_vulnerability PASSED [ 45%]
+tests/test_rules.py::TestCNVulnRule::test_not_match_log4j_fixed_version PASSED [ 46%]
+tests/test_rules.py::TestCNVulnRule::test_not_match_unrelated_component PASSED [ 46%]
+tests/test_rules.py::TestCNVulnRule::test_match_log4j_boundary_version PASSED [ 47%]
+tests/test_rules.py::TestCNVulnRule::test_match_multiple_vulnerabilities PASSED [ 48%]
+tests/test_rules.py::TestCNVulnRule::test_finding_has_correct_structure PASSED [ 48%]
+tests/test_rules.py::TestCNVulnRule::test_rule_with_empty_db_path PASSED [ 49%]
+tests/test_rules.py::TestCNVulnRule::test_rule_with_nonexistent_db_path PASSED [ 50%]
+tests/test_rules.py::TestCNVulnRule::test_finding_severity_mapping PASSED [ 51%]
+tests/test_rules.py::TestMaliciousRule::test_rule_attributes PASSED      [ 51%]
+tests/test_rules.py::TestMaliciousRule::test_exact_match PASSED          [ 52%]
+tests/test_rules.py::TestMaliciousRule::test_fuzzy_match PASSED          [ 53%]
+tests/test_rules.py::TestMaliciousRule::test_no_match PASSED             [ 53%]
+tests/test_rules.py::TestMaliciousRule::test_case_sensitivity PASSED     [ 54%]
+tests/test_rules.py::TestMaliciousRule::test_finding_structure PASSED    [ 55%]
+tests/test_rules.py::TestMaliciousRule::test_levenshtein_distance PASSED [ 55%]
+tests/test_rules.py::TestMaliciousRule::test_empty_blacklist_path PASSED [ 56%]
+tests/test_rules.py::TestSourceRiskRule::test_rule_attributes PASSED     [ 57%]
+tests/test_rules.py::TestSourceRiskRule::test_match_malware_host PASSED  [ 57%]
+tests/test_rules.py::TestSourceRiskRule::test_safe_domain PASSED         [ 58%]
+tests/test_rules.py::TestSourceRiskRule::test_unknown_source PASSED      [ 59%]
+tests/test_rules.py::TestSourceRiskRule::test_no_purl_info PASSED        [ 60%]
+tests/test_rules.py::TestSourceRiskRule::test_match_domain_method PASSED [ 60%]
+tests/test_rules.py::TestSourceRiskRule::test_context_source PASSED      [ 61%]
+tests/test_rules.py::TestVersionPolicyRule::test_rule_attributes PASSED  [ 62%]
+tests/test_rules.py::TestVersionPolicyRule::test_unpinned_wildcard PASSED [ 62%]
+tests/test_rules.py::TestVersionPolicyRule::test_unpinned_x_wildcard PASSED [ 63%]
+tests/test_rules.py::TestVersionPolicyRule::test_unpinned_caret PASSED   [ 64%]
+tests/test_rules.py::TestVersionPolicyRule::test_unpinned_tilde PASSED   [ 64%]
+tests/test_rules.py::TestVersionPolicyRule::test_prerelease_alpha PASSED [ 65%]
+tests/test_rules.py::TestVersionPolicyRule::test_prerelease_beta PASSED  [ 66%]
+tests/test_rules.py::TestVersionPolicyRule::test_prerelease_snapshot PASSED [ 66%]
+tests/test_rules.py::TestVersionPolicyRule::test_prerelease_rc PASSED    [ 67%]
+tests/test_rules.py::TestVersionPolicyRule::test_stable_version PASSED   [ 68%]
+tests/test_rules.py::TestVersionPolicyRule::test_semver_stable PASSED    [ 68%]
+tests/test_rules.py::TestVersionPolicyRule::test_empty_version PASSED    [ 69%]
+tests/test_rules.py::TestLicenseCheckRule::test_rule_attributes PASSED   [ 70%]
+tests/test_rules.py::TestLicenseCheckRule::test_permissive_mit PASSED    [ 71%]
+tests/test_rules.py::TestLicenseCheckRule::test_permissive_apache PASSED [ 71%]
+tests/test_rules.py::TestLicenseCheckRule::test_forbidden_sspl PASSED    [ 72%]
+tests/test_rules.py::TestLicenseCheckRule::test_forbidden_proprietary PASSED [ 73%]
+tests/test_rules.py::TestLicenseCheckRule::test_restrictive_gpl PASSED   [ 73%]
+tests/test_rules.py::TestLicenseCheckRule::test_restrictive_lgpl PASSED  [ 74%]
+tests/test_rules.py::TestLicenseCheckRule::test_unknown_license PASSED   [ 75%]
+tests/test_rules.py::TestLicenseCheckRule::test_no_license PASSED        [ 75%]
+tests/test_scoring.py::TestScoreCalculator::test_calculate_empty PASSED  [ 76%]
+tests/test_scoring.py::TestScoreCalculator::test_calculate_all_safe PASSED [ 77%]
+tests/test_scoring.py::TestScoreCalculator::test_calculate_with_critical_findings PASSED [ 77%]
+tests/test_scoring.py::TestScoreCalculator::test_calculate_dimension_scores PASSED [ 78%]
+tests/test_scoring.py::TestScoreCalculator::test_calculate_risk_level_critical PASSED [ 79%]
+tests/test_scoring.py::TestScoreCalculator::test_calculate_risk_level_mixed PASSED [ 80%]
+tests/test_scoring.py::TestScoreCalculator::test_custom_weights PASSED   [ 80%]
+tests/test_scoring.py::TestScoreCalculator::test_invalid_weights_path PASSED [ 81%]
+tests/test_scoring.py::TestScoreCalculator::test_dimension_scores_type PASSED [ 82%]
+tests/test_scoring.py::TestScoreCalculator::test_score_range PASSED      [ 82%]
+tests/test_version_range.py::TestCompareVersions::test_equal_versions PASSED [ 83%]
+tests/test_version_range.py::TestCompareVersions::test_less_than PASSED  [ 84%]
+tests/test_version_range.py::TestCompareVersions::test_greater_than PASSED [ 84%]
+tests/test_version_range.py::TestCompareVersions::test_different_segment_lengths PASSED [ 85%]
+tests/test_version_range.py::TestCompareVersions::test_prerelease_versions PASSED [ 86%]
+tests/test_version_range.py::TestCompareVersions::test_wildcard PASSED   [ 86%]
+tests/test_version_range.py::TestCompareVersions::test_empty_raises PASSED [ 87%]
+tests/test_version_range.py::TestVersionRangeParse::test_closed_interval PASSED [ 88%]
+tests/test_version_range.py::TestVersionRangeParse::test_open_interval PASSED [ 88%]
+tests/test_version_range.py::TestVersionRangeParse::test_left_closed_right_open PASSED [ 89%]
+tests/test_version_range.py::TestVersionRangeParse::test_left_open_right_closed PASSED [ 90%]
+tests/test_version_range.py::TestVersionRangeParse::test_exact_match PASSED [ 91%]
+tests/test_version_range.py::TestVersionRangeParse::test_union_intervals PASSED [ 91%]
+tests/test_version_range.py::TestVersionRangeParse::test_wildcard PASSED [ 92%]
+tests/test_version_range.py::TestVersionRangeParse::test_complex_union PASSED [ 93%]
+tests/test_version_range.py::TestVersionRangeParse::test_semver_prerelease_in_range PASSED [ 93%]
+tests/test_version_range.py::TestVersionRangeParse::test_empty_spec_raises PASSED [ 94%]
+tests/test_version_range.py::TestVersionRangeParse::test_invalid_format_raises PASSED [ 95%]
+tests/test_version_range.py::TestVersionRangeParse::test_contains_empty_version PASSED [ 95%]
+tests/test_version_range.py::TestVersionRangeParse::test_boundary_values PASSED [ 96%]
+tests/test_version_range.py::TestVersionRangeParse::test_three_segment_versions PASSED [ 97%]
+tests/test_version_range.py::TestVersionRangeParse::test_four_segment_versions PASSED [ 97%]
+tests/test_version_range.py::TestVersionRangeParse::test_open_low_bound PASSED [ 98%]
+tests/test_version_range.py::TestVersionRangeParse::test_open_high_bound PASSED [ 99%]
+tests/test_version_range.py::TestVersionRangeParse::test_real_world_log4shell PASSED [100%]
+
+=================================== ERRORS ====================================
+_________ ERROR at setup of TestScanEngine.test_engine_with_demo_file _________
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\runner.py:353: in from_call
+    result: TResult | None = func()
+                             ^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\runner.py:245: in <lambda>
+    lambda: runtest_hook(item=item, **kwds),
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_hooks.py:512: in __call__
+    return self._hookexec(self.name, self._hookimpls.copy(), kwargs, firstresult)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_manager.py:120: in _hookexec
+    return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\logging.py:843: in pytest_runtest_setup
+    yield
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\capture.py:895: in pytest_runtest_setup
+    return (yield)
+            ^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\runner.py:165: in pytest_runtest_setup
+    item.session._setupstate.setup(item)
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\runner.py:523: in setup
+    col.setup()
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\python.py:1723: in setup
+    self._request._fillfixtures()
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:707: in _fillfixtures
+    item.funcargs[argname] = self.getfixturevalue(argname)
+                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:539: in getfixturevalue
+    fixturedef = self._get_active_fixturedef(argname)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:627: in _get_active_fixturedef
+    fixturedef.execute(request=subrequest)
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:1068: in execute
+    fixturedef = request._get_active_fixturedef(argname)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:627: in _get_active_fixturedef
+    fixturedef.execute(request=subrequest)
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:1110: in execute
+    result: FixtureValue = ihook.pytest_fixture_setup(
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_hooks.py:512: in __call__
+    return self._hookexec(self.name, self._hookimpls.copy(), kwargs, firstresult)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_manager.py:120: in _hookexec
+    return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_callers.py:53: in run_old_style_hookwrapper
+    return result.get_result()
+           ^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_callers.py:38: in run_old_style_hookwrapper
+    res = yield
+          ^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\setuponly.py:36: in pytest_fixture_setup
+    return (yield)
+            ^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:1202: in pytest_fixture_setup
+    result = call_fixture_func(fixturefunc, request, kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:908: in call_fixture_func
+    fixture_result = next(generator)
+                     ^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\tmpdir.py:289: in tmp_path
+    path = _mk_tmp(request, tmp_path_factory)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\tmpdir.py:276: in _mk_tmp
+    return factory.mktemp(name, numbered=True)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\tmpdir.py:131: in mktemp
+    basename = self._ensure_relative_to_basetemp(basename)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\tmpdir.py:112: in _ensure_relative_to_basetemp
+    if (self.getbasetemp() / basename).resolve().parent != self.getbasetemp():
+        ^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\tmpdir.py:208: in getbasetemp
+    basetemp = make_numbered_dir_with_cleanup(
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\pathlib.py:407: in make_numbered_dir_with_cleanup
+    raise e
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\pathlib.py:388: in make_numbered_dir_with_cleanup
+    p = make_numbered_dir(root, prefix, mode)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\pathlib.py:229: in make_numbered_dir
+    max_existing = max(map(parse_num, find_suffixes(root, prefix)), default=-1)
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\pathlib.py:188: in extract_suffixes
+    for entry in iter:
+                 ^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\pathlib.py:176: in find_prefixed
+    for x in os.scandir(root):
+             ^^^^^^^^^^^^^^^^
+E   PermissionError: [WinError 5] ¾Ü¾ø·ÃÎÊ¡£: 'C:\\Users\\Thinkpad\\AppData\\Local\\Temp\\pytest-of-Thinkpad'
+__________________ ERROR at setup of TestCLI.test_scan_mock ___________________
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\runner.py:353: in from_call
+    result: TResult | None = func()
+                             ^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\runner.py:245: in <lambda>
+    lambda: runtest_hook(item=item, **kwds),
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_hooks.py:512: in __call__
+    return self._hookexec(self.name, self._hookimpls.copy(), kwargs, firstresult)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_manager.py:120: in _hookexec
+    return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\logging.py:843: in pytest_runtest_setup
+    yield
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\capture.py:895: in pytest_runtest_setup
+    return (yield)
+            ^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\runner.py:165: in pytest_runtest_setup
+    item.session._setupstate.setup(item)
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\runner.py:523: in setup
+    col.setup()
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\python.py:1723: in setup
+    self._request._fillfixtures()
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:707: in _fillfixtures
+    item.funcargs[argname] = self.getfixturevalue(argname)
+                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:539: in getfixturevalue
+    fixturedef = self._get_active_fixturedef(argname)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:627: in _get_active_fixturedef
+    fixturedef.execute(request=subrequest)
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:1110: in execute
+    result: FixtureValue = ihook.pytest_fixture_setup(
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_hooks.py:512: in __call__
+    return self._hookexec(self.name, self._hookimpls.copy(), kwargs, firstresult)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_manager.py:120: in _hookexec
+    return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_callers.py:53: in run_old_style_hookwrapper
+    return result.get_result()
+           ^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_callers.py:38: in run_old_style_hookwrapper
+    res = yield
+          ^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\setuponly.py:36: in pytest_fixture_setup
+    return (yield)
+            ^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:1202: in pytest_fixture_setup
+    result = call_fixture_func(fixturefunc, request, kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:908: in call_fixture_func
+    fixture_result = next(generator)
+                     ^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\tmpdir.py:289: in tmp_path
+    path = _mk_tmp(request, tmp_path_factory)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\tmpdir.py:276: in _mk_tmp
+    return factory.mktemp(name, numbered=True)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\tmpdir.py:131: in mktemp
+    basename = self._ensure_relative_to_basetemp(basename)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\tmpdir.py:112: in _ensure_relative_to_basetemp
+    if (self.getbasetemp() / basename).resolve().parent != self.getbasetemp():
+        ^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\tmpdir.py:208: in getbasetemp
+    basetemp = make_numbered_dir_with_cleanup(
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\pathlib.py:407: in make_numbered_dir_with_cleanup
+    raise e
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\pathlib.py:388: in make_numbered_dir_with_cleanup
+    p = make_numbered_dir(root, prefix, mode)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\pathlib.py:229: in make_numbered_dir
+    max_existing = max(map(parse_num, find_suffixes(root, prefix)), default=-1)
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\pathlib.py:188: in extract_suffixes
+    for entry in iter:
+                 ^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\pathlib.py:176: in find_prefixed
+    for x in os.scandir(root):
+             ^^^^^^^^^^^^^^^^
+E   PermissionError: [WinError 5] ¾Ü¾ø·ÃÎÊ¡£: 'C:\\Users\\Thinkpad\\AppData\\Local\\Temp\\pytest-of-Thinkpad'
+_________ ERROR at setup of TestIntegration.test_report_output_files __________
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\runner.py:353: in from_call
+    result: TResult | None = func()
+                             ^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\runner.py:245: in <lambda>
+    lambda: runtest_hook(item=item, **kwds),
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_hooks.py:512: in __call__
+    return self._hookexec(self.name, self._hookimpls.copy(), kwargs, firstresult)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_manager.py:120: in _hookexec
+    return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\logging.py:843: in pytest_runtest_setup
+    yield
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\capture.py:895: in pytest_runtest_setup
+    return (yield)
+            ^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\runner.py:165: in pytest_runtest_setup
+    item.session._setupstate.setup(item)
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\runner.py:523: in setup
+    col.setup()
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\python.py:1723: in setup
+    self._request._fillfixtures()
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:707: in _fillfixtures
+    item.funcargs[argname] = self.getfixturevalue(argname)
+                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:539: in getfixturevalue
+    fixturedef = self._get_active_fixturedef(argname)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:627: in _get_active_fixturedef
+    fixturedef.execute(request=subrequest)
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:1110: in execute
+    result: FixtureValue = ihook.pytest_fixture_setup(
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_hooks.py:512: in __call__
+    return self._hookexec(self.name, self._hookimpls.copy(), kwargs, firstresult)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_manager.py:120: in _hookexec
+    return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_callers.py:53: in run_old_style_hookwrapper
+    return result.get_result()
+           ^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_callers.py:38: in run_old_style_hookwrapper
+    res = yield
+          ^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\setuponly.py:36: in pytest_fixture_setup
+    return (yield)
+            ^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:1202: in pytest_fixture_setup
+    result = call_fixture_func(fixturefunc, request, kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:908: in call_fixture_func
+    fixture_result = next(generator)
+                     ^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\tmpdir.py:289: in tmp_path
+    path = _mk_tmp(request, tmp_path_factory)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\tmpdir.py:276: in _mk_tmp
+    return factory.mktemp(name, numbered=True)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\tmpdir.py:131: in mktemp
+    basename = self._ensure_relative_to_basetemp(basename)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\tmpdir.py:112: in _ensure_relative_to_basetemp
+    if (self.getbasetemp() / basename).resolve().parent != self.getbasetemp():
+        ^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\tmpdir.py:208: in getbasetemp
+    basetemp = make_numbered_dir_with_cleanup(
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\pathlib.py:407: in make_numbered_dir_with_cleanup
+    raise e
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\pathlib.py:388: in make_numbered_dir_with_cleanup
+    p = make_numbered_dir(root, prefix, mode)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\pathlib.py:229: in make_numbered_dir
+    max_existing = max(map(parse_num, find_suffixes(root, prefix)), default=-1)
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\pathlib.py:188: in extract_suffixes
+    for entry in iter:
+                 ^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\pathlib.py:176: in find_prefixed
+    for x in os.scandir(root):
+             ^^^^^^^^^^^^^^^^
+E   PermissionError: [WinError 5] ¾Ü¾ø·ÃÎÊ¡£: 'C:\\Users\\Thinkpad\\AppData\\Local\\Temp\\pytest-of-Thinkpad'
+___ ERROR at setup of TestIntegration.test_end_to_end_with_selective_rules ____
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\runner.py:353: in from_call
+    result: TResult | None = func()
+                             ^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\runner.py:245: in <lambda>
+    lambda: runtest_hook(item=item, **kwds),
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_hooks.py:512: in __call__
+    return self._hookexec(self.name, self._hookimpls.copy(), kwargs, firstresult)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_manager.py:120: in _hookexec
+    return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\logging.py:843: in pytest_runtest_setup
+    yield
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\capture.py:895: in pytest_runtest_setup
+    return (yield)
+            ^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\runner.py:165: in pytest_runtest_setup
+    item.session._setupstate.setup(item)
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\runner.py:523: in setup
+    col.setup()
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\python.py:1723: in setup
+    self._request._fillfixtures()
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:707: in _fillfixtures
+    item.funcargs[argname] = self.getfixturevalue(argname)
+                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:539: in getfixturevalue
+    fixturedef = self._get_active_fixturedef(argname)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:627: in _get_active_fixturedef
+    fixturedef.execute(request=subrequest)
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:1110: in execute
+    result: FixtureValue = ihook.pytest_fixture_setup(
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_hooks.py:512: in __call__
+    return self._hookexec(self.name, self._hookimpls.copy(), kwargs, firstresult)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_manager.py:120: in _hookexec
+    return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_callers.py:53: in run_old_style_hookwrapper
+    return result.get_result()
+           ^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_callers.py:38: in run_old_style_hookwrapper
+    res = yield
+          ^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\setuponly.py:36: in pytest_fixture_setup
+    return (yield)
+            ^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:1202: in pytest_fixture_setup
+    result = call_fixture_func(fixturefunc, request, kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:908: in call_fixture_func
+    fixture_result = next(generator)
+                     ^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\tmpdir.py:289: in tmp_path
+    path = _mk_tmp(request, tmp_path_factory)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\tmpdir.py:276: in _mk_tmp
+    return factory.mktemp(name, numbered=True)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\tmpdir.py:131: in mktemp
+    basename = self._ensure_relative_to_basetemp(basename)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\tmpdir.py:112: in _ensure_relative_to_basetemp
+    if (self.getbasetemp() / basename).resolve().parent != self.getbasetemp():
+        ^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\tmpdir.py:208: in getbasetemp
+    basetemp = make_numbered_dir_with_cleanup(
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\pathlib.py:407: in make_numbered_dir_with_cleanup
+    raise e
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\pathlib.py:388: in make_numbered_dir_with_cleanup
+    p = make_numbered_dir(root, prefix, mode)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\pathlib.py:229: in make_numbered_dir
+    max_existing = max(map(parse_num, find_suffixes(root, prefix)), default=-1)
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\pathlib.py:188: in extract_suffixes
+    for entry in iter:
+                 ^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\pathlib.py:176: in find_prefixed
+    for x in os.scandir(root):
+             ^^^^^^^^^^^^^^^^
+E   PermissionError: [WinError 5] ¾Ü¾ø·ÃÎÊ¡£: 'C:\\Users\\Thinkpad\\AppData\\Local\\Temp\\pytest-of-Thinkpad'
+__________ ERROR at setup of TestIntegration.test_empty_project_scan __________
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\runner.py:353: in from_call
+    result: TResult | None = func()
+                             ^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\runner.py:245: in <lambda>
+    lambda: runtest_hook(item=item, **kwds),
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_hooks.py:512: in __call__
+    return self._hookexec(self.name, self._hookimpls.copy(), kwargs, firstresult)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_manager.py:120: in _hookexec
+    return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\logging.py:843: in pytest_runtest_setup
+    yield
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\capture.py:895: in pytest_runtest_setup
+    return (yield)
+            ^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\runner.py:165: in pytest_runtest_setup
+    item.session._setupstate.setup(item)
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\runner.py:523: in setup
+    col.setup()
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\python.py:1723: in setup
+    self._request._fillfixtures()
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:707: in _fillfixtures
+    item.funcargs[argname] = self.getfixturevalue(argname)
+                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:539: in getfixturevalue
+    fixturedef = self._get_active_fixturedef(argname)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:627: in _get_active_fixturedef
+    fixturedef.execute(request=subrequest)
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:1110: in execute
+    result: FixtureValue = ihook.pytest_fixture_setup(
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_hooks.py:512: in __call__
+    return self._hookexec(self.name, self._hookimpls.copy(), kwargs, firstresult)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_manager.py:120: in _hookexec
+    return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_callers.py:53: in run_old_style_hookwrapper
+    return result.get_result()
+           ^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\pluggy\_callers.py:38: in run_old_style_hookwrapper
+    res = yield
+          ^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\setuponly.py:36: in pytest_fixture_setup
+    return (yield)
+            ^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:1202: in pytest_fixture_setup
+    result = call_fixture_func(fixturefunc, request, kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\fixtures.py:908: in call_fixture_func
+    fixture_result = next(generator)
+                     ^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\tmpdir.py:289: in tmp_path
+    path = _mk_tmp(request, tmp_path_factory)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\tmpdir.py:276: in _mk_tmp
+    return factory.mktemp(name, numbered=True)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\tmpdir.py:131: in mktemp
+    basename = self._ensure_relative_to_basetemp(basename)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\tmpdir.py:112: in _ensure_relative_to_basetemp
+    if (self.getbasetemp() / basename).resolve().parent != self.getbasetemp():
+        ^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\tmpdir.py:208: in getbasetemp
+    basetemp = make_numbered_dir_with_cleanup(
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\pathlib.py:407: in make_numbered_dir_with_cleanup
+    raise e
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\pathlib.py:388: in make_numbered_dir_with_cleanup
+    p = make_numbered_dir(root, prefix, mode)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\pathlib.py:229: in make_numbered_dir
+    max_existing = max(map(parse_num, find_suffixes(root, prefix)), default=-1)
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\pathlib.py:188: in extract_suffixes
+    for entry in iter:
+                 ^^^^
+C:\Users\Thinkpad\AppData\Roaming\Python\Python313\site-packages\_pytest\pathlib.py:176: in find_prefixed
+    for x in os.scandir(root):
+             ^^^^^^^^^^^^^^^^
+E   PermissionError: [WinError 5] ¾Ü¾ø·ÃÎÊ¡£: 'C:\\Users\\Thinkpad\\AppData\\Local\\Temp\\pytest-of-Thinkpad'
+================================== FAILURES ===================================
+_____________________ TestScanEngine.test_engine_run_mock _____________________
+tests\test_cli.py:213: in test_engine_run_mock
+    report = engine.run(
+opensca_scanner\cli\scan_engine.py:104: in run
+    enhanced_components, all_findings = pipeline.run(opensca_result)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   ValueError: not enough values to unpack (expected 2, got 0)
+=========================== short test summary info ===========================
+FAILED tests/test_cli.py::TestScanEngine::test_engine_run_mock - ValueError: ...
+ERROR tests/test_cli.py::TestScanEngine::test_engine_with_demo_file - Permiss...
+ERROR tests/test_cli.py::TestCLI::test_scan_mock - PermissionError: [WinError...
+ERROR tests/test_integration.py::TestIntegration::test_report_output_files - ...
+ERROR tests/test_integration.py::TestIntegration::test_end_to_end_with_selective_rules
+ERROR tests/test_integration.py::TestIntegration::test_empty_project_scan - P...
+=================== 1 failed, 139 passed, 5 errors in 1.69s ===================
