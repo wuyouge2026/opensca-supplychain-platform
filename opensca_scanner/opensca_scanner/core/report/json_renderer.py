@@ -134,6 +134,7 @@ class JSONRenderer(ReportRenderer):
                 "extra_data": f.extra_data,
                 "component_name": f.component_name,
                 "component_version": f.component_version,
+                "status": f.status,
             }
             for f in findings
         ]

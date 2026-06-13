@@ -1,0 +1,156 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "opensca-scanner.fullname" . }}-api
+  labels:
+    app.kubernetes.io/name: opensca-scanner-api
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  replicas: {{ .Values.api.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: opensca-scanner-api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: opensca-scanner-api
+    spec:
+      containers:
+        - name: api
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - containerPort: {{ .Values.api.port }}
+              name: http
+          env:
+            - name: OPESCA_JWT_SECRET
+              value: {{ .Values.auth.jwtSecret | quote }}
+            - name: LOG_LEVEL
+              value: {{ .Values.logLevel }}
+            - name: DATABASE_TYPE
+              value: {{ .Values.database.type }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "opensca-scanner.fullname" . }}-config
+          resources:
+            {{- toYaml .Values.api.resources | nindent 12 }}
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: {{ .Values.api.port }}
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: {{ .Values.api.port }}
+            initialDelaySeconds: 5
+            periodSeconds: 10
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "opensca-scanner.fullname" . }}-web
+  labels:
+    app.kubernetes.io/name: opensca-scanner-web
+spec:
+  replicas: {{ .Values.web.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: opensca-scanner-web
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: opensca-scanner-web
+    spec:
+      containers:
+        - name: web
+          image: "nginx:alpine"
+          ports:
+            - containerPort: {{ .Values.web.port }}
+              name: http
+          volumeMounts:
+            - name: web-static
+              mountPath: /usr/share/nginx/html
+          resources:
+            {{- toYaml .Values.web.resources | nindent 12 }}
+      volumes:
+        - name: web-static
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "opensca-scanner.fullname" . }}-api
+spec:
+  selector:
+    app.kubernetes.io/name: opensca-scanner-api
+  ports:
+    - port: {{ .Values.api.port }}
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "opensca-scanner.fullname" . }}-web
+spec:
+  selector:
+    app.kubernetes.io/name: opensca-scanner-web
+  ports:
+    - port: {{ .Values.web.port }}
+      targetPort: http
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "opensca-scanner.fullname" . }}-config
+data:
+  SCAN_OUTPUT_DIR: /data/scans
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "opensca-scanner.fullname" . }}-data
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ .Values.persistence.size }}
+  {{- if .Values.persistence.storageClass }}
+  storageClassName: {{ .Values.persistence.storageClass }}
+  {{- end }}
+---
+{{- if .Values.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "opensca-scanner.fullname" . }}
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /
+spec:
+  {{- if .Values.ingress.tls }}
+  tls:
+    - hosts:
+        - {{ .Values.ingress.host }}
+      secretName: {{ include "opensca-scanner.fullname" . }}-tls
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.host }}
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "opensca-scanner.fullname" . }}-api
+                port:
+                  number: {{ .Values.api.port }}
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "opensca-scanner.fullname" . }}-web
+                port:
+                  number: {{ .Values.web.port }}
+{{- end }}

@@ -33,7 +33,7 @@ class TestIntegration:
 
             with tempfile.TemporaryDirectory() as tmpdir:
                 report = engine.run(
-                    project_path="/test/project",
+                    project_path=tmpdir,
                     output_formats=["json"],
                     output_dir=tmpdir,
                 )
@@ -77,8 +77,8 @@ class TestIntegration:
 
             with tempfile.TemporaryDirectory() as tmpdir:
                 report = engine.run(
-                    project_path="/test/project",
-                    output_formats=[],
+                    project_path=tmpdir,
+                    output_formats=["json"],
                     output_dir=tmpdir,
                 )
 
@@ -121,7 +121,7 @@ class TestIntegration:
             with tempfile.TemporaryDirectory() as tmpdir:
                 tmp_path = Path(tmpdir)
                 report = engine.run(
-                    project_path="/test/project",
+                    project_path=tmpdir,
                     output_formats=["json", "html"],
                     output_dir=tmpdir,
                 )
@@ -163,7 +163,7 @@ class TestIntegration:
 
             with tempfile.TemporaryDirectory() as tmpdir:
                 report = engine.run(
-                    project_path="/test/project",
+                    project_path=tmpdir,
                     output_formats=["json"],
                     output_dir=tmpdir,
                 )
@@ -199,7 +199,7 @@ class TestIntegration:
 
             with tempfile.TemporaryDirectory() as tmpdir:
                 report = engine.run(
-                    project_path="/empty/project",
+                    project_path=tmpdir,
                     output_formats=["json"],
                     output_dir=tmpdir,
                 )

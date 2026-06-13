@@ -52,7 +52,7 @@ SEVERITY_LEVELS: list[tuple[float, float, str, str]] = [
     (15, 40, "Low", "低风险"),
     (40, 65, "Medium", "中风险"),
     (65, 85, "High", "高风险"),
-    (85, 100, "Critical", "极危"),
+    (85, 100.001, "Critical", "极危"),
 ]
 
 # rule_id 到 category 和中文名的映射

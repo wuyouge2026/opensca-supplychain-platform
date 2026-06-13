@@ -1,0 +1,17 @@
+apiVersion: v2
+name: opensca-scanner
+description: OpenSCA Scanner - 供应链安全评估引擎
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+keywords:
+  - security
+  - sca
+  - supply-chain
+  - opensca
+home: https://github.com/your-repo/opensca-scanner
+sources:
+  - https://github.com/your-repo/opensca-scanner
+maintainers:
+  - name: OpenSCA Team
+    email: opensca@example.com

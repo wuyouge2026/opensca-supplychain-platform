@@ -203,9 +203,12 @@ class TestScanEngine:
                 mock_wrapper.return_value = mock_wrapper_instance
 
                 with TemporaryDirectory() as tmpdir:
+                    # 使用临时目录作为项目路径（绕过路径验证）
+                    project_dir = tmpdir
+
                     report = engine.run(
-                        project_path="/test/project",
-                        output_formats=[],
+                        project_path=project_dir,
+                        output_formats=["json"],
                         output_dir=tmpdir,
                     )
 
@@ -226,7 +229,7 @@ class TestScanEngine:
                 mock_wrapper.return_value = mock_instance
 
                 report = engine.run(
-                    project_path="/test/project",
+                    project_path=tmpdir,
                     output_formats=["json"],
                     output_dir=tmpdir,
                 )
@@ -273,8 +276,8 @@ class TestScanEngine:
 
             with TemporaryDirectory() as tmpdir:
                 report = engine.run(
-                    project_path="/test/project",
-                    output_formats=[],
+                    project_path=tmpdir,
+                    output_formats=["json"],
                     output_dir=tmpdir,
                 )
 
@@ -391,6 +394,8 @@ class TestCLIJsonStdout:
         mock_report.dimension_scores = mock_dim_scores
         mock_report.enhanced_components = []
         mock_report.sbom_entries = []
+        mock_report.executive_summary = None
+        mock_report.compliance_results = None
         return mock_report
 
     def test_json_stdout_output(self, runner, sample_opensca_json):

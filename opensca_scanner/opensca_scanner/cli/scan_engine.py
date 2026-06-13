@@ -72,6 +72,10 @@ class ScanEngine:
         dedup_strategy: str = "standard",
         enable_summary: bool = False,
         enable_compliance: bool = False,
+        enable_container_check: bool = False,
+        enable_lifecycle_check: bool = False,
+        dast_url: str = "",
+        dast_path: str = "",
     ):
         """初始化扫描引擎。
 
@@ -126,6 +130,10 @@ class ScanEngine:
         self.dedup_strategy = dedup_strategy
         self.enable_summary = enable_summary
         self.enable_compliance = enable_compliance
+        self.enable_container_check = enable_container_check
+        self.enable_lifecycle_check = enable_lifecycle_check
+        self.dast_url = dast_url
+        self.dast_path = dast_path
 
     def run(
         self,
@@ -441,6 +449,42 @@ class ScanEngine:
             except Exception as e:
                 logger.warning(f"Jelly 扫描失败: {e}")
 
+        # 3h. DAST 扫描（可选）
+        if self.dast_path and self.dast_url:
+            try:
+                from opensca_scanner.core.engines.dast_engine import DASTEngine
+
+                dast = DASTEngine(
+                    tool_path=self.dast_path,
+                    target_url=self.dast_url,
+                )
+                if dast.is_available():
+                    logger.info(f"正在执行 DAST 扫描: {self.dast_url}")
+                    dast_results = dast.scan()
+
+                    if dast_results:
+                        from opensca_scanner.core.aggregator.result_merger import ResultMerger
+                        merger = ResultMerger()
+                        dast_findings = merger.merge_to_findings_trivy(
+                            dast_results, calculator
+                        )
+                        all_findings.extend(dast_findings)
+
+                        # DAST 发现按 URL 关联
+                        for ec in enhanced_components:
+                            # DAST 发现为全局性质，关联到所有组件
+                            pass
+
+                        logger.info(
+                            f"DAST 扫描完成: {len(dast_results)} 个发现"
+                        )
+                else:
+                    logger.warning(
+                        f"DAST 工具不可用，已跳过: {self.dast_path}"
+                    )
+            except Exception as e:
+                logger.warning(f"DAST 扫描失败: {e}")
+
         # 4a. Finding 级别去重（P1.1 / P1.3 — 受 dedup_strategy 控制）
         if self.dedup_strategy != "none":
             try:
@@ -664,15 +708,17 @@ class ScanEngine:
             config_path=self.config_path,
             ai_config=ai_config,
             cn_vuln_db=self.cn_vuln_db,
+            enable_container_check=self.enable_container_check,
+            enable_lifecycle_check=self.enable_lifecycle_check,
         )
 
         # 按配置禁用特定规则
         _DISABLE_MAP = {
-            "enable_cn_vuln": "CN-VULN-001",
-            "enable_malicious": "MALICIOUS-001",
-            "enable_source_risk": "SOURCE-RISK-001",
-            "enable_version_policy": "VERSION-POLICY-001",
-            "enable_license_check": "LICENSE-CHECK-001",
+            "enable_cn_vuln": "CN_VULN_001",
+            "enable_malicious": "MALICIOUS_001",
+            "enable_source_risk": "SOURCE_RISK_001",
+            "enable_version_policy": "VERSION_POLICY_001",
+            "enable_license_check": "LICENSE_CHECK_001",
         }
         for attr, rule_id in _DISABLE_MAP.items():
             if not getattr(self, attr, True):

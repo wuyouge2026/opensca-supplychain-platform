@@ -230,6 +230,8 @@ def create_default_pipeline(
     config_path: str = "",
     ai_config: dict[str, Any] | None = None,
     cn_vuln_db: str = "",
+    enable_container_check: bool = False,
+    enable_lifecycle_check: bool = False,
 ) -> Pipeline:
     """创建预配置的默认管线，注册所有内置规则。
 
@@ -281,11 +283,24 @@ def create_default_pipeline(
         )
     )
     pipeline.register_rule(VersionPolicyRule())
+
+    # 组件生命周期检测规则（可选）
+    if enable_lifecycle_check:
+        from opensca_scanner.core.rules.component_lifecycle import ComponentLifecycleRule
+        pipeline.register_rule(ComponentLifecycleRule())
+        logger.info("组件生命周期检测已启用")
+
     pipeline.register_rule(
         LicenseCheckRule(
             license_db_path=os.path.join(rules_dir, "license_db.json")
         )
     )
+
+    # 容器配置合规检测规则（可选）
+    if enable_container_check:
+        from opensca_scanner.core.rules.container_config import ContainerConfigRule
+        pipeline.register_rule(ContainerConfigRule())
+        logger.info("容器配置合规检测已启用")
 
     # AI 恶意包检测规则（可选）
     if ai_config and ai_config.get("model_path"):

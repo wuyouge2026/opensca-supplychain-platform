@@ -1,0 +1,86 @@
+# OpenSCA Scanner Helm Chart
+#
+# 部署 OpenSCA Scanner API 服务 + Web 前端
+#
+# 安装：
+#   helm install opensca-scanner ./deploy/helm/opensca-scanner
+#
+# 配置：
+#   helm install opensca-scanner ./deploy/helm/opensca-scanner \
+#     --set api.replicaCount=3 \
+#     --set ingress.host=scan.example.com
+
+# ── 镜像配置 ──
+image:
+  repository: opensca-scanner
+  tag: latest
+  pullPolicy: IfNotPresent
+
+# ── API 服务 ──
+api:
+  replicaCount: 1
+  port: 8000
+  resources:
+    requests:
+      memory: "256Mi"
+      cpu: "250m"
+    limits:
+      memory: "1Gi"
+      cpu: "1"
+
+# ── Web 前端 ──
+web:
+  replicaCount: 1
+  port: 80
+  resources:
+    requests:
+      memory: "64Mi"
+      cpu: "100m"
+    limits:
+      memory: "256Mi"
+      cpu: "500m"
+
+# ── 数据库 ──
+database:
+  type: sqlite  # sqlite 或 postgresql
+  postgresql:
+    host: ""
+    port: 5432
+    database: opensca
+    username: opensca
+    password: ""
+
+# ── 存储 ──
+persistence:
+  enabled: true
+  size: 10Gi
+  storageClass: ""
+
+# ── 认证配置 ──
+auth:
+  jwtSecret: "change-this-in-production"
+  users:
+    admin: "admin123"
+    user: "user123"
+
+# ── 告警配置 ──
+alerting:
+  email:
+    smtpHost: ""
+    smtpPort: 587
+    smtpUser: ""
+    smtpPassword: ""
+    fromAddr: ""
+    toAddrs: []
+  webhook:
+    url: ""
+
+# ── 入口配置 ──
+ingress:
+  enabled: false
+  host: scan.example.com
+  tls: false
+
+# ── 其他 ──
+logLevel: INFO
+extraEnv: {}

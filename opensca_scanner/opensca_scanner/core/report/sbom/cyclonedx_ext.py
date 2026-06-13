@@ -76,7 +76,7 @@ def build_dependency_graph(
         bom_ref_map = {}
         for ec in components:
             comp = ec.component
-            ref = f"pkg:{comp.purl or f'{comp.name}@{comp.version}'}"
+            ref = comp.purl if comp.purl else f"pkg:generic/{comp.name}@{comp.version}"
             bom_ref_map[comp.name] = ref
 
         for dep in raw_deps:
@@ -94,7 +94,7 @@ def build_dependency_graph(
         # 无原始数据：标记所有组件为独立，生成空的依赖关系
         for ec in components:
             comp = ec.component
-            ref = f"pkg:{comp.purl or f'{comp.name}@{comp.version}'}"
+            ref = comp.purl if comp.purl else f"pkg:generic/{comp.name}@{comp.version}"
             dependency_edges.append({"ref": ref, "dependsOn": []})
 
     return dependency_edges
@@ -121,8 +121,12 @@ def generate_cyclonedx_sbom(
     for i, (ec, gb_entry) in enumerate(zip(components, gb_entries)):
         comp = ec.component
         sha256_hash = _compute_component_hash(comp)
-        cyclonedx_components.append({
-            "bom-ref": f"pkg:{comp.purl or f'{comp.name}@{comp.version}'}",
+
+        # Use normalized purl as bom-ref
+        bom_ref = comp.purl if comp.purl else f"pkg:generic/{comp.name}@{comp.version}"
+
+        component_entry = {
+            "bom-ref": bom_ref,
             "type": "library",
             "name": comp.name,
             "version": comp.version,
@@ -135,7 +139,33 @@ def generate_cyclonedx_sbom(
             "description": f"{comp.vendor}/{comp.name}" if comp.vendor else comp.name,
             # 国标扩展字段
             "gb_sbom": gb_entry,
-        })
+        }
+
+        # Add purl if available
+        if comp.purl:
+            component_entry["purl"] = comp.purl
+
+        # Add group (namespace) for maven/nuget packages
+        if comp.vendor:
+            component_entry["group"] = comp.vendor
+
+        # Add externalReferences from raw_metadata
+        refs = []
+        if comp.raw_metadata:
+            for src_key in ["source_repository_url", "vcs_url", "repository_url", "homepage"]:
+                val = comp.raw_metadata.get(src_key, "")
+                if val:
+                    ref_type = {
+                        "source_repository_url": "vcs",
+                        "vcs_url": "vcs",
+                        "repository_url": "distribution",
+                        "homepage": "website",
+                    }.get(src_key, "other")
+                    refs.append({"type": ref_type, "url": val})
+        if refs:
+            component_entry["externalReferences"] = refs
+
+        cyclonedx_components.append(component_entry)
 
     # 构建依赖关系
     dependencies = build_dependency_graph(components, opensca_result)

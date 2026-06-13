@@ -94,5 +94,47 @@
     "status": "failed",
     "created_at": "2026-06-13T16:17:03.710051",
     "error": "项目路径不存在: ./test_project"
+  },
+  "4fe9d5ba7bbe": {
+    "scan_id": "4fe9d5ba7bbe",
+    "status": "failed",
+    "created_at": "2026-06-13T16:19:50.223767",
+    "error": "项目路径不存在: ./test_project"
+  },
+  "51a34f5adf6e": {
+    "scan_id": "51a34f5adf6e",
+    "status": "failed",
+    "created_at": "2026-06-13T17:05:19.318624",
+    "error": "项目路径不存在: ./test_project"
+  },
+  "85687a503dec": {
+    "scan_id": "85687a503dec",
+    "status": "failed",
+    "created_at": "2026-06-13T17:05:35.905878",
+    "error": "项目路径不存在: ./test_project"
+  },
+  "031db43c272f": {
+    "scan_id": "031db43c272f",
+    "status": "failed",
+    "created_at": "2026-06-13T17:06:21.119563",
+    "error": "项目路径不存在: ./test_project"
+  },
+  "5ed7d461ab14": {
+    "scan_id": "5ed7d461ab14",
+    "status": "failed",
+    "created_at": "2026-06-13T17:10:51.723803",
+    "error": "项目路径不存在: ./test_project"
+  },
+  "9dd8ec9971c4": {
+    "scan_id": "9dd8ec9971c4",
+    "status": "failed",
+    "created_at": "2026-06-13T17:11:15.117703",
+    "error": "项目路径不存在: ./test_project"
+  },
+  "837285bd02d8": {
+    "scan_id": "837285bd02d8",
+    "status": "failed",
+    "created_at": "2026-06-13T17:11:58.489451",
+    "error": "项目路径不存在: ./test_project"
   }
 }

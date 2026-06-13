@@ -1,0 +1,226 @@
+# OpenSCA SAST CWE Top 25 规则集
+# Semgrep 规则配置（YAML 格式）
+# 目标：覆盖 2023 CWE Top 25 Most Dangerous Software Weaknesses
+#
+# 使用方法：
+#   opensca-scanner scan ./project --semgrep-path /usr/bin/semgrep --semgrep-config ./rules/sast/cwe_top_25/
+
+rules:
+  # CWE-79: Improper Neutralization of Input During Web Page Generation (XSS)
+  - id: "CWE-79-react-dangerously-set-html"
+    pattern: "dangerouslySetInnerHTML"
+    languages: [typescript, javascript]
+    severity: "ERROR"
+    message: "避免使用 dangerouslySetInnerHTML，防止 XSS 攻击"
+    metadata:
+      cwe: "CWE-79"
+      category: "security"
+      recommendation: "使用安全的渲染方法替代 dangerouslySetInnerHTML"
+
+  - id: "CWE-79-inner-html"
+    pattern: "innerHTML"
+    languages: [typescript, javascript]
+    severity: "ERROR"
+    message: "避免直接设置 innerHTML，可能导致 XSS"
+    metadata:
+      cwe: "CWE-79"
+      category: "security"
+
+  # CWE-89: SQL Injection
+  - id: "CWE-89-string-format-query"
+    patterns:
+      - pattern-either:
+          - pattern: "$DB.query(\"...\" + $VAR + \"...\")"
+          - pattern: "$DB.execute(\"...\" + $VAR + \"...\")"
+      - pattern-not: "$DB.query(\"...\" + escape($VAR) + \"...\")"
+    languages: [python, javascript, typescript, java]
+    severity: "ERROR"
+    message: "检测到 SQL 注入风险：使用字符串拼接构建 SQL 查询"
+    metadata:
+      cwe: "CWE-89"
+      category: "security"
+      recommendation: "使用参数化查询或 ORM 替代字符串拼接"
+
+  - id: "CWE-89-f-string-query"
+    patterns:
+      - pattern-either:
+          - pattern: "f\"SELECT ...{$VAR}...\""
+          - pattern: "f'SELECT ...{$VAR}...'"
+    languages: [python]
+    severity: "ERROR"
+    message: "检测到 SQL 注入风险：使用 f-string 构建 SQL 查询"
+    metadata:
+      cwe: "CWE-89"
+      category: "security"
+
+  # CWE-78: OS Command Injection
+  - id: "CWE-78-os-system"
+    patterns:
+      - pattern-either:
+          - pattern: "os.system($VAR)"
+          - pattern: "subprocess.call($VAR, shell=True)"
+          - pattern: "subprocess.Popen($VAR, shell=True)"
+          - pattern: "exec($VAR)"
+          - pattern: "eval($VAR)"
+    languages: [python]
+    severity: "ERROR"
+    message: "检测到 OS 命令注入风险：避免使用 shell 执行用户输入"
+    metadata:
+      cwe: "CWE-78"
+      category: "security"
+      recommendation: "避免使用 shell=True 参数，使用参数化命令执行"
+
+  - id: "CWE-78-child-process-exec"
+    patterns:
+      - pattern-either:
+          - pattern: "child_process.exec($VAR)"
+          - pattern: "child_process.execSync($VAR)"
+    languages: [javascript, typescript]
+    severity: "ERROR"
+    message: "检测到 OS 命令注入风险"
+    metadata:
+      cwe: "CWE-78"
+      category: "security"
+
+  # CWE-22: Path Traversal
+  - id: "CWE-22-path-traversal"
+    patterns:
+      - pattern: "open($ROOT + $USER_INPUT)"
+    languages: [python]
+    severity: "WARNING"
+    message: "检测到路径遍历风险：用户输入直接拼接文件路径"
+    metadata:
+      cwe: "CWE-22"
+      category: "security"
+      recommendation: "对用户输入进行路径规范化检查，限制访问范围"
+
+  # CWE-94: Code Injection
+  - id: "CWE-94-eval-user-input"
+    patterns:
+      - pattern-either:
+          - pattern: "eval($VAR)"
+          - pattern: "exec($VAR)"
+    languages: [python, javascript, typescript]
+    severity: "ERROR"
+    message: "检测到代码注入风险：不要对用户输入执行 eval/exec"
+    metadata:
+      cwe: "CWE-94"
+      category: "security"
+
+  # CWE-200: Exposure of Sensitive Information
+  - id: "CWE-200-hardcoded-secret"
+    patterns:
+      - pattern-either:
+          - pattern: "password = \"...\""
+          - pattern: "api_key = \"...\""
+          - pattern: "secret = \"...\""
+          - pattern: "token = \"...\""
+          - pattern: "PASSWORD = \"...\""
+    languages: [python, javascript, typescript, java, go, rust]
+    severity: "ERROR"
+    message: "检测到硬编码凭据：不要在代码中硬编码密码或密钥"
+    metadata:
+      cwe: "CWE-200"
+      category: "security"
+      recommendation: "使用环境变量或密钥管理服务存储凭据"
+
+  # CWE-502: Deserialization of Untrusted Data
+  - id: "CWE-502-pickle-loads"
+    patterns:
+      - pattern-either:
+          - pattern: "pickle.load($VAR)"
+          - pattern: "pickle.loads($VAR)"
+    languages: [python]
+    severity: "ERROR"
+    message: "检测到不安全的反序列化：不要对不可信数据执行 pickle.load"
+    metadata:
+      cwe: "CWE-502"
+      category: "security"
+
+  # CWE-326: Inadequate Encryption Strength
+  - id: "CWE-326-weak-crypto"
+    patterns:
+      - pattern-either:
+          - pattern: "hashlib.md5($VAR)"
+          - pattern: "hashlib.sha1($VAR)"
+          - pattern: "Crypto.Cipher.DES.new(...)"
+    languages: [python]
+    severity: "WARNING"
+    message: "检测到弱加密算法：避免使用 MD5/SHA1/DES"
+    metadata:
+      cwe: "CWE-326"
+      category: "security"
+      recommendation: "使用 SHA256 或更强的加密算法"
+
+  # CWE-295: Improper Certificate Validation
+  - id: "CWE-295-disable-ssl-verify"
+    patterns:
+      - pattern-either:
+          - pattern: "verify=False"
+          - pattern: "verify= False"
+          - pattern: "check_hostname=False"
+          - pattern: "ssl._create_unverified_context()"
+    languages: [python]
+    severity: "ERROR"
+    message: "检测到 SSL 验证被禁用"
+    metadata:
+      cwe: "CWE-295"
+      category: "security"
+
+  # CWE-798: Use of Hard-coded Credentials
+  - id: "CWE-798-hardcoded-credential"
+    patterns:
+      - pattern-either:
+          - pattern: "username = \"admin\" AND password = \"...\""
+          - pattern: "connection = pymongo.MongoClient(\"mongodb://$USER:$PASS@...\")"
+    languages: [python, javascript, typescript, java]
+    severity: "WARNING"
+    message: "检测到硬编码凭据"
+    metadata:
+      cwe: "CWE-798"
+      category: "security"
+
+  # CWE-276: Incorrect Default Permissions
+  - id: "CWE-276-world-writable"
+    patterns:
+      - pattern: "os.chmod($PATH, 0o777)"
+    languages: [python]
+    severity: "WARNING"
+    message: "检测到文件权限过于宽松（0o777）"
+    metadata:
+      cwe: "CWE-276"
+      category: "security"
+
+  # CWE-862: Missing Authorization
+  - id: "CWE-862-missing-auth"
+    patterns:
+      - pattern: "@app.route(\"$ROUTE\")"
+      - pattern-note: "检查是否需要添加 @login_required 或认证装饰器"
+    languages: [python]
+    severity: "WARNING"
+    message: "检查路由是否需要认证"
+    metadata:
+      cwe: "CWE-862"
+      category: "security"
+
+  # CWE-400: Uncontrolled Resource Consumption
+  - id: "CWE-400-unlimited-upload"
+    patterns:
+      - pattern: "app.config['MAX_CONTENT_LENGTH'] = ..."
+    languages: [python]
+    severity: "INFO"
+    message: "检查上传文件大小限制配置"
+    metadata:
+      cwe: "CWE-400"
+      category: "best_practice"
+
+  # CWE-362: Race Condition
+  - id: "CWE-362-temp-file-race"
+    patterns:
+      - pattern: "tempfile.mktemp()"
+    languages: [python]
+    severity: "WARNING"
+    message: "使用 mktemp 可能存在竞态条件，推荐使用 mkstemp 或 TemporaryFile"
+    metadata:
+      cwe: "CWE-362"
+      category: "security"

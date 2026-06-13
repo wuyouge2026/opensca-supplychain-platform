@@ -12,6 +12,7 @@ from opensca_scanner.core.models import (
     OpenSCAResult,
     Vulnerability,
 )
+from opensca_scanner.core.purl_normalizer import generate_purl, normalize_purl
 
 logger = logging.getLogger(__name__)
 
@@ -131,8 +132,14 @@ class OpenSCAResultParser:
             if not isinstance(paths, list):
                 paths = []
 
-            # PURL
-            purl = entry.get("purl", "")
+            # PURL：规范化或生成
+            raw_purl = entry.get("purl", "")
+            if raw_purl:
+                purl = normalize_purl(raw_purl)
+            else:
+                purl = generate_purl(
+                    Component(name=name, version=version, vendor=vendor, language=language)
+                )
 
             component = Component(
                 name=name,

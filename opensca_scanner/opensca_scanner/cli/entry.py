@@ -205,6 +205,26 @@ def scan(
         "--enable-compliance/--no-compliance",
         help="启用等保 2.0 合规检查",
     ),
+    enable_container_check: bool = typer.Option(
+        False,
+        "--enable-container-check/--no-container-check",
+        help="启用容器镜像配置合规检测（Dockerfile 最佳实践检查）",
+    ),
+    dast_url: str = typer.Option(
+        "",
+        "--dast-url",
+        help="DAST 动态测试目标 URL（如 http://localhost:8080），需配合 --dast-path",
+    ),
+    dast_path: str = typer.Option(
+        "",
+        "--dast-path",
+        help="DAST 工具路径（如 /usr/local/bin/nuclei），留空则不启用",
+    ),
+    enable_lifecycle_check: bool = typer.Option(
+        False,
+        "--enable-lifecycle-check/--no-lifecycle-check",
+        help="启用组件生命周期检测（EOL/停服/过旧组件检查）",
+    ),
 ) -> None:
     """扫描项目依赖并生成供应链安全评估报告。"""
     # 解析输出格式
@@ -276,6 +296,10 @@ def scan(
         dedup_strategy=dedup_strategy,
         enable_summary=enable_summary,
         enable_compliance=enable_compliance,
+        enable_container_check=enable_container_check,
+        dast_url=dast_url,
+        dast_path=dast_path,
+        enable_lifecycle_check=enable_lifecycle_check,
     )
 
     # 运行扫描

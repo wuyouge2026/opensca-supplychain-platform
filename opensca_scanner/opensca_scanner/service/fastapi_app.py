@@ -14,9 +14,11 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Depends
+from pydantic import BaseModel
 
 from opensca_scanner.cli.scan_engine import ScanEngine
+from opensca_scanner.service.auth import require_auth
 from opensca_scanner.service.schemas import (
     HealthResponse,
     ScanRequest,
@@ -135,12 +137,68 @@ def _run_scan_task(
 
 @app.get("/health", response_model=HealthResponse)
 def health_check() -> HealthResponse:
-    """健康检查端点。"""
+    """健康检查端点（无需认证）。"""
     from opensca_scanner import __version__
     return HealthResponse(
         status="ok",
         version=__version__,
     )
+
+
+# ─────────────────────────────────────────────
+# 用户认证端点
+# ─────────────────────────────────────────────
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class LoginResponse(BaseModel):
+    token: str
+    username: str
+    role: str
+    message: str
+
+
+USER_DB = {
+    "admin": {"password": "admin123", "role": "admin", "name": "管理员"},
+    "user": {"password": "user123", "role": "user", "name": "普通用户"},
+}
+
+
+@app.post("/auth/login", response_model=LoginResponse)
+def login(req: LoginRequest) -> LoginResponse:
+    """用户登录，返回 JWT token。"""
+    from opensca_scanner.service.auth import authenticate
+
+    token = authenticate(req.username, req.password)
+    if not token:
+        raise HTTPException(
+            status_code=401,
+            detail="用户名或密码错误",
+        )
+
+    user = USER_DB.get(req.username, {})
+    return LoginResponse(
+        token=token,
+        username=req.username,
+        role=user.get("role", "user"),
+        message="登录成功",
+    )
+
+
+@app.get("/auth/me")
+def get_current_user_info(
+    user: dict = Depends(require_auth),
+) -> dict:
+    """获取当前用户信息（需认证）。"""
+    return {"username": user["username"], "role": user["role"], "name": user["name"]}
+
+
+# ─────────────────────────────────────────────
+# 扫描任务端点
+# ─────────────────────────────────────────────
 
 
 @app.post("/scan", response_model=ScanResponse)

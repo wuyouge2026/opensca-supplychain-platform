@@ -81,6 +81,7 @@ class Finding(BaseModel):
     extra_data: dict[str, Any] = Field(default_factory=dict)
     component_name: str = ""
     component_version: str = ""
+    status: str = "open"  # 漏洞状态: open | in_review | confirmed | closed | false_positive
 
 
 class EnhancedComponent(BaseModel):
