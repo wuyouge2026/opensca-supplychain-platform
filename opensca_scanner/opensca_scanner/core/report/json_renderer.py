@@ -86,6 +86,8 @@ class JSONRenderer(ReportRenderer):
                 report.enhanced_components
             ),
             "sbom": report.sbom_entries,
+            "executive_summary": report.executive_summary,
+            "compliance_results": report.compliance_results,
         }
 
     def _dimension_scores_to_dict(self, ds: Any) -> dict[str, float]:

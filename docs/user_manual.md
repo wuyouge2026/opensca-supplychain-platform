@@ -188,6 +188,10 @@ opensca-scanner scan ./my-project --demo ./db-demo.json
 | `--llm-endpoint` | 字符串 | `https://api.deepseek.com/...` | LLM API 端点 |
 | `--anonymize-paths` | 标志 | `False` | 脱敏处理：将绝对路径替换为相对路径 |
 | `--audit-log` | 字符串 | `""` | 审计日志输出路径，留空则不记录 |
+| `--sbom-sign-key` | 字符串 | `""` | SBOM 签名私钥路径（PEM 格式） |
+| `--dedup-strategy` | 字符串 | `standard` | 去重策略：`standard`=后胜出+合并, `aggressive`=保留更高CVSS, `minimal`=仅CVE |
+| `--enable-summary/--no-summary` | 标志 | `False` | 启用风险摘要生成（含执行摘要和TOP N推荐） |
+| `--enable-compliance/--no-compliance` | 标志 | `False` | 启用等保 2.0 合规检查（含 6 个控制项映射） |
 
 #### 外部引擎用法示例
 
@@ -207,6 +211,25 @@ opensca-scanner scan ./my-project \
 ```
 
 > 所有引擎均为可选，传路径即启用，留空则自动跳过，互不影响。
+
+#### P2 深度分析用法示例
+
+```bash
+# 启用风险摘要生成（在执行摘要页显示 TOP N 风险点）
+opensca-scanner scan ./my-project --enable-summary
+
+# 启用等保 2.0 合规检查（在报告中显示合规状态映射）
+opensca-scanner scan ./my-project --enable-compliance
+
+# 同时启用摘要 + 合规检查
+opensca-scanner scan ./my-project --enable-summary --enable-compliance
+
+# 完整 P2 深度分析
+opensca-scanner scan ./my-project \
+  --enable-summary \
+  --enable-compliance \
+  --report-template evaluation
+```
 
 ### 3.2 serve — 启动 API 服务
 
@@ -262,6 +285,18 @@ opensca-scanner version
 ```
 
 输出引擎名称和版本号。
+
+### 3.5 vulndb-update — 漏洞库增量更新
+
+从 JSON 文件增量更新国内漏洞库 SQLite 数据库。
+
+```bash
+# 从 JSON 文件更新到指定数据库
+opensca-scanner vulndb-update ./vulndb_data.json --db ./vulndb.sqlite
+
+# 使用默认数据库路径（./vulndb.sqlite）
+opensca-scanner vulndb-update ./vulndb_data.json
+```
 
 ---
 
@@ -421,6 +456,41 @@ rules:
    ```bash
    opensca-scanner scan ./project --ai --ai-model-path ./models/chinese-roberta-wwm-ext
    ```
+
+### 6.1 模型微调
+
+项目中提供了完整的微调脚本，位于 `opensca_scanner/scripts/fine_tune/` 目录：
+
+| 脚本 | 说明 |
+|------|------|
+| `prepare_dataset.py` | 数据集准备与预处理（格式转换、tokenization） |
+| `train.py` | 恶意包分类模型微调（基于 transformers Trainer） |
+| `evaluate.py` | 模型评估（精度、召回率、F1 分数） |
+| `export_onnx.py` | 导出 ONNX 格式以加速推理 |
+| `train_summarizer.py` | BART 摘要模型微调脚本 |
+
+**使用前提**：
+- 需要安装额外依赖：`pip install torch transformers datasets onnx onnxruntime`
+- 需要准备标注数据集（CSV/JSON 格式，含组件名和恶意/正常标签）
+
+**微调示例**（在项目根目录运行）：
+```bash
+# 1. 准备数据集
+python opensca_scanner/scripts/fine_tune/prepare_dataset.py \
+  --input ./data/malicious_packages.csv \
+  --output ./data/processed/
+
+# 2. 执行微调
+python opensca_scanner/scripts/fine_tune/train.py \
+  --base-model ./models/chinese-roberta-wwm-ext \
+  --train-data ./data/processed/train.json \
+  --output-dir ./models/fine-tuned/
+
+# 3. 评估
+python opensca_scanner/scripts/fine_tune/evaluate.py \
+  --model-path ./models/fine-tuned/ \
+  --test-data ./data/processed/test.json
+```
 
 ### 模型微调（可选）
 

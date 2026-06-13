@@ -70,6 +70,8 @@ class ScanEngine:
         audit_log: str = "",
         sbom_sign_key: str = "",
         dedup_strategy: str = "standard",
+        enable_summary: bool = False,
+        enable_compliance: bool = False,
     ):
         """初始化扫描引擎。
 
@@ -89,6 +91,8 @@ class ScanEngine:
             ai_model_path: NLP 模型路径
             ai_threshold: AI 分析阈值
             cn_vuln_db: 国内漏洞库 SQLite 数据库路径（优先于 JSON 文件）
+            enable_summary: 启用风险摘要生成
+            enable_compliance: 启用等保合规检查
         """
         self.cli_path = cli_path
         self.mock = mock
@@ -120,6 +124,8 @@ class ScanEngine:
         self.audit_log = audit_log
         self.sbom_sign_key = sbom_sign_key
         self.dedup_strategy = dedup_strategy
+        self.enable_summary = enable_summary
+        self.enable_compliance = enable_compliance
 
     def run(
         self,
@@ -489,6 +495,30 @@ class ScanEngine:
             dimension_scores=dimension_scores,
             overall_level=overall_level,
         )
+
+        # 5a. 生成执行摘要（可选）— 附加到已构建的 Report 对象
+        if self.enable_summary:
+            try:
+                from opensca_scanner.core.nlp.summarizer import RiskSummarizer
+                summarizer = RiskSummarizer()
+                executive_summary = summarizer.generate_executive_summary(report)
+                report.executive_summary = executive_summary
+                logger.info("执行摘要生成完成")
+            except Exception as e:
+                logger.warning(f"执行摘要生成失败: {e}")
+
+        # 5b. 等保合规检查（可选）— 附加到已构建的 Report 对象
+        if self.enable_compliance:
+            try:
+                from opensca_scanner.core.compliance.checker import ComplianceChecker
+                checker = ComplianceChecker()
+                compliance_results = checker.check(all_findings)
+                report.compliance_results = compliance_results
+                logger.info(f"等保合规检查完成: {len(compliance_results)} 个控制项")
+            except Exception as e:
+                logger.warning(f"等保合规检查失败: {e}")
+
+        # 6. 渲染报告
 
         # 6. 渲染报告
         renderers = self._create_renderers(output_formats)

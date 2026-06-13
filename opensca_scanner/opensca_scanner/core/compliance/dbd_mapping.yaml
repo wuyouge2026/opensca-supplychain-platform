@@ -1,56 +1,67 @@
-# 等保 2.0 — 安全计算环境控制项映射
-version: "2.0"
+# 等保 2.0 安全通用要求映射配置
+# 将 OpenSCA 检测规则映射到 GB/T 22239-2019 控制项
 items:
   - id: "8.1.1"
     name: "身份鉴别"
     description: "应对登录用户进行身份标识和鉴别"
-    evaluation_items:
-      - "检查组件来源的可信度（来源风险检测）"
-      - "检查是否存在伪造/恶意组件"
-    related_rules: ["MALICIOUS", "SOURCE_RISK"]
     severity: "high"
-  
+    related_rules:
+      - "MALICIOUS"
+      - "CN_VULN"
+    evaluation_items:
+      - "应采用口令、密码技术、生物技术等两种或以上组合进行身份鉴别"
+      - "应提供身份标识和鉴别失败处理功能"
+
   - id: "8.1.2"
     name: "访问控制"
-    description: "应根据安全策略控制用户对客体的访问"
+    description: "应对用户和数据实施访问控制"
+    severity: "high"
+    related_rules:
+      - "MALICIOUS"
+      - "SOURCE_RISK"
     evaluation_items:
-      - "检查组件是否使用安全的版本策略"
-      - "检查未固定版本的风险"
-    related_rules: ["VERSION_POLICY"]
-    severity: "medium"
-  
+      - "应授予不同账户所需的最小权限"
+      - "应提供对重要信息资源的访问控制功能"
+
   - id: "8.1.3"
     name: "安全审计"
-    description: "应启用安全审计功能，审计覆盖到每个用户"
+    description: "应提供安全审计功能，记录重要安全事件"
+    severity: "medium"
+    related_rules:
+      - "CN_VULN"
+      - "VERSION"
     evaluation_items:
-      - "检查组件是否存在已知漏洞（CVE）"
-      - "检查漏洞的可达性"
-    related_rules: ["CN_VULN", "VULN"]
-    severity: "high"
-  
+      - "应记录用户操作和重要安全事件"
+      - "审计记录应包括日期、时间、类型、主体标识等"
+
   - id: "8.1.4"
     name: "入侵防范"
-    description: "应能够检测到对重要节点进行入侵的行为"
-    evaluation_items:
-      - "检查是否存在恶意代码/恶意包"
-      - "检查 AI 模型检测的恶意包"
-    related_rules: ["MALICIOUS", "AI_MALICIOUS"]
+    description: "应检测和防范恶意代码和攻击行为"
     severity: "critical"
-  
-  - id: "8.1.5"
-    name: "恶意代码防范"
-    description: "应安装防恶意代码软件，并及时更新"
+    related_rules:
+      - "MALICIOUS"
+      - "AI_MALICIOUS"
     evaluation_items:
-      - "检查供应链中的恶意包"
-      - "SAST 代码安全扫描"
-    related_rules: ["MALICIOUS", "SEMGREP"]
+      - "应能够检测恶意代码和未知攻击"
+      - "应能够对关键程序进行完整性检测"
+
+  - id: "8.1.5"
+    name: "数据完整性"
+    description: "应确保重要数据在传输和存储过程中的完整性"
     severity: "high"
-  
+    related_rules:
+      - "LICENSE"
+      - "MALICIOUS"
+    evaluation_items:
+      - "应采用校验技术保证数据传输完整性"
+      - "应具备数据完整性验证机制"
+
   - id: "8.1.6"
     name: "剩余信息保护"
-    description: "应保证信息资源不被非法读取或篡改"
-    evaluation_items:
-      - "检查许可证合规性"
-      - "检查废弃/过时组件"
-    related_rules: ["LICENSE_CHECK"]
+    description: "应保护信息在释放或重用前的安全性"
     severity: "low"
+    related_rules:
+      - "LICENSE"
+    evaluation_items:
+      - "应确保存储空间被释放或重用前得到完全清除"
+      - "应确保文件目录等资源被释放前得到清除"

@@ -195,6 +195,16 @@ def scan(
         "--dedup-strategy",
         help="去重策略：standard=后胜出+信息合并, aggressive=保留更高CVSS分, minimal=仅CVE去重",
     ),
+    enable_summary: bool = typer.Option(
+        False,
+        "--enable-summary/--no-summary",
+        help="启用风险摘要生成（含执行摘要和TOP N推荐）",
+    ),
+    enable_compliance: bool = typer.Option(
+        False,
+        "--enable-compliance/--no-compliance",
+        help="启用等保 2.0 合规检查",
+    ),
 ) -> None:
     """扫描项目依赖并生成供应链安全评估报告。"""
     # 解析输出格式
@@ -264,6 +274,8 @@ def scan(
         audit_log=audit_log,
         sbom_sign_key=sbom_sign_key,
         dedup_strategy=dedup_strategy,
+        enable_summary=enable_summary,
+        enable_compliance=enable_compliance,
     )
 
     # 运行扫描
@@ -306,6 +318,31 @@ def _nullcontext():
 def version() -> None:
     """输出版本信息。"""
     console.print(f"OpenSCA Scanner v{__version__}")
+
+
+@app.command()
+def vulndb_update(
+    json_path: str = typer.Argument(
+        ..., help="漏洞库 JSON 文件路径"
+    ),
+    db_path: str = typer.Option(
+        "./vulndb.sqlite",
+        "--db",
+        "-d",
+        help="目标 SQLite 数据库路径",
+    ),
+) -> None:
+    """从 JSON 文件增量更新国内漏洞库。"""
+    import os as _os_mod
+    if not _os_mod.path.isfile(json_path):
+        console.print(f"[red]JSON 文件不存在: {json_path}[/red]")
+        raise typer.Exit(code=1)
+
+    from opensca_scanner.core.vulndb.updater import VulnDBUpdater
+
+    updater = VulnDBUpdater(db_path)
+    count = updater.update_from_json(json_path)
+    console.print(f"[green]已更新 {count} 条漏洞记录到 {db_path}[/green]")
 
 
 @app.command()

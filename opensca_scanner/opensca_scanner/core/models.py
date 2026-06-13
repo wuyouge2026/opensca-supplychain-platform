@@ -121,3 +121,11 @@ class Report(BaseModel):
     sbom_entries: list[dict[str, Any]] = Field(default_factory=list)
     tool_name: str = ""
     tool_version: str = ""
+    executive_summary: dict[str, Any] | None = Field(
+        default=None,
+        description="执行摘要，包含 summary/top_risks/recommendations",
+    )
+    compliance_results: list[dict[str, Any]] | None = Field(
+        default=None,
+        description="等保合规检查结果",
+    )

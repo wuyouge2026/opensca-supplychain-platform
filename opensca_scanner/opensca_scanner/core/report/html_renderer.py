@@ -233,6 +233,9 @@ class HTMLRenderer(ReportRenderer):
             "sbom_entries": sbom_entries,
             "license_analysis": license_analysis,
             "has_any_license_data": has_any_license_data,
+            # P2 深度分析集成字段
+            "executive_summary": report.executive_summary,
+            "compliance_results": report.compliance_results,
         }
 
     def _build_evaluation_context(self, report: Report) -> dict:
