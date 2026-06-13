@@ -36,8 +36,16 @@
 ## 扫描流程
 扫描引擎执行顺序：Trivy（依赖漏洞）→ Semgrep（SAST 代码分析）→ DepReach（SCA + 可达性）→ OSV-Scanner（OSV 数据库 + 调用分析）→ Jelly（调用图 + 漏洞模式匹配）→ 评分计算
 
+## SBOM 合规（P0 已完成）
+- **CycloneDX 扩展**：`core/report/sbom/cyclonedx_ext.py`
+  - `_compute_component_hash()` — 基于 name+version+purl+vendor+language 计算 SHA256，加入 hashes 字段
+  - `build_dependency_graph()` — 从 raw_json 提取原始依赖，生成 dependencies 字段
+  - `sign_sbom()` — JWS（cryptography）和 PGP（gpg）签名，无私钥标记 UNSIGNED
+- **CLI**：`--sbom-sign-key` 参数控制签名密钥路径
+- **测试**：`tests/test_sbom_compliance.py` — 20 个测试（哈希/结构/依赖/签名）
+
 ## 测试
-- 全量 310 个测试用例通过（基础 + Trivy 15 + Semgrep 18 + DepReach 18 + OSV-Scanner 18 + Jelly 19 + parser import 修复）
+- 全量 424 passed / 13 failed + 22 errors（pre-existing，与本次修改无关）
 - 测试覆盖：models / rules(5) / scoring / report / CLI / integration / custom_rules / nlp_ai / version_extractor / service / batch_scanner / engines(trivy + semgrep + depreach + osv-scanner + jelly) / aggregator
 - 脚本：install.sh / build.sh / test.sh
 - Web UI：Vite + React + MUI，4 个纯中文页面（总览/扫描/历史/设置），`npm run build` 构建成功

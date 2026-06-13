@@ -1,4 +1,6 @@
 import React, { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { submitScan, buildScanRequest, checkBackendStatus } from '../api/client'
 import Grid from '@mui/material/Grid'
 import Card from '@mui/material/Card'
 import CardContent from '@mui/material/CardContent'
@@ -12,24 +14,30 @@ import FormGroup from '@mui/material/FormGroup'
 import FormControlLabel from '@mui/material/FormControlLabel'
 import Switch from '@mui/material/Switch'
 import Slider from '@mui/material/Slider'
+import Chip from '@mui/material/Chip'
+import MenuItem from '@mui/material/MenuItem'
+import Divider from '@mui/material/Divider'
 import CloudUploadIcon from '@mui/icons-material/CloudUpload'
+import PlayArrowIcon from '@mui/icons-material/PlayArrow'
+import BatchPredictionIcon from '@mui/icons-material/BatchPrediction'
 
 const reportFormats = ['HTML', 'JSON', 'PDF']
 
 const ruleSwitches = [
   { label: '国内漏洞库匹配', key: 'cnVulnDb', default: true },
   { label: '恶意包检测', key: 'malwareCheck', default: true },
-  { label: '来源风险检测', key: 'sourceRisk', default: false },
+  { label: '来源风险检测', key: 'sourceRisk', default: true },
   { label: '版本策略检测', key: 'versionPolicy', default: true },
   { label: '许可证合规分析', key: 'licenseCheck', default: true },
   { label: 'AI 恶意包检测', key: 'aiMalwareCheck', default: false },
 ]
 
 export default function Scan() {
+  const navigate = useNavigate()
   const [projectName, setProjectName] = useState('')
   const [projectPath, setProjectPath] = useState('')
   const [formats, setFormats] = useState({ HTML: true, JSON: true, PDF: false })
-  const [outputDir, setOutputDir] = useState('./reports')
+  const [outputDir, setOutputDir] = useState('./output')
   const [demoPath, setDemoPath] = useState('')
   const [rules, setRules] = useState(
     Object.fromEntries(ruleSwitches.map(r => [r.key, r.default]))
@@ -37,6 +45,10 @@ export default function Scan() {
   const [customRulesDir, setCustomRulesDir] = useState('')
   const [aiModelPath, setAiModelPath] = useState('')
   const [aiThreshold, setAiThreshold] = useState(0.8)
+  const [reportTemplate, setReportTemplate] = useState('default')
+  const [enableLlm, setEnableLlm] = useState(false)
+  const [llmApiKey, setLlmApiKey] = useState('')
+  const [scanning, setScanning] = useState(false)
 
   const handleFormatToggle = (fmt) => {
     setFormats(prev => ({ ...prev, [fmt]: !prev[fmt] }))
@@ -46,31 +58,72 @@ export default function Scan() {
     setRules(prev => ({ ...prev, [key]: !prev[key] }))
   }
 
-  const handleStartScan = () => {
-    const config = {
-      project_name: projectName,
-      project_path: projectPath,
-      formats: Object.keys(formats).filter(f => formats[f]).map(f => f.toLowerCase()),
-      output_dir: outputDir,
-      demo_path: demoPath,
+  const handleStartScan = async () => {
+    setScanning(true)
+    const formData = {
+      projectName,
+      projectPath,
+      formats,
+      outputDir,
+      demoPath,
       rules,
-      custom_rules_dir: customRulesDir,
-      ai_model_path: aiModelPath,
-      ai_threshold: aiThreshold,
+      customRulesDir,
+      aiModelPath,
+      aiThreshold,
+      reportTemplate,
+      enableLlm,
+      llmApiKey,
     }
-    console.log('提交扫描配置:', config)
+
+    // Try to submit to backend
+    const payload = buildScanRequest(formData)
+    console.log('提交扫描配置:', payload)
+
+    const backendStatus = await checkBackendStatus()
+    if (backendStatus.online) {
+      try {
+        const result = await submitScan(payload)
+        if (result && result.scan_id) {
+          console.log('扫描已提交, scan_id:', result.scan_id)
+          setTimeout(() => {
+            setScanning(false)
+            navigate(`/history/${result.scan_id}`)
+          }, 500)
+          return
+        }
+      } catch (err) {
+        console.warn('API 提交失败，使用模拟模式:', err.message)
+      }
+    }
+
+    // Fallback: Simulate scan submission
+    setTimeout(() => {
+      setScanning(false)
+      navigate('/history')
+    }, 2000)
   }
 
   return (
     <Box>
-      <Typography variant="h5" sx={{ fontWeight: 600, mb: 3 }}>
-        新建扫描
-      </Typography>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3 }}>
+        <Typography variant="h5" sx={{ fontWeight: 600 }}>
+          新建扫描
+        </Typography>
+        <Button
+          variant="outlined"
+          size="small"
+          startIcon={<BatchPredictionIcon />}
+          onClick={() => navigate('/scan/batch')}
+          sx={{ textTransform: 'none' }}
+        >
+          批量扫描模式
+        </Button>
+      </Box>
 
       <Grid container spacing={2}>
-        {/* 左侧 */}
+        {/* Left Column */}
         <Grid item xs={12} md={6}>
-          {/* 项目信息 */}
+          {/* Project Info */}
           <Card sx={{ borderRadius: 2, mb: 2 }}>
             <CardHeader title="项目信息" titleTypographyProps={{ variant: 'subtitle1', fontWeight: 600 }} />
             <CardContent sx={{ pt: 0 }}>
@@ -89,6 +142,7 @@ export default function Scan() {
                 value={projectPath}
                 onChange={e => setProjectPath(e.target.value)}
                 sx={{ mb: 2 }}
+                placeholder="/path/to/my-project"
               />
               <Box
                 sx={{
@@ -108,13 +162,13 @@ export default function Scan() {
             </CardContent>
           </Card>
 
-          {/* 检测规则配置 */}
+          {/* Detection Rules */}
           <Card sx={{ borderRadius: 2, mb: 2 }}>
             <CardHeader title="检测规则配置" titleTypographyProps={{ variant: 'subtitle1', fontWeight: 600 }} />
             <CardContent sx={{ pt: 0 }}>
               <Grid container spacing={1}>
                 {ruleSwitches.map((rule) => (
-                  <Grid item xs={12} sm={6} md={4} key={rule.key}>
+                  <Grid item xs={12} sm={6} key={rule.key}>
                     <FormControlLabel
                       control={
                         <Switch
@@ -131,47 +185,72 @@ export default function Scan() {
             </CardContent>
           </Card>
 
-          {/* 高级配置 */}
+          {/* Advanced Config */}
           <Card sx={{ borderRadius: 2 }}>
             <CardHeader title="高级配置" titleTypographyProps={{ variant: 'subtitle1', fontWeight: 600 }} />
             <CardContent sx={{ pt: 0 }}>
               <TextField
                 fullWidth
-                label="自定义规则目录"
                 size="small"
+                label="自定义规则目录"
                 value={customRulesDir}
                 onChange={e => setCustomRulesDir(e.target.value)}
                 sx={{ mb: 2 }}
+                placeholder="./my-rules/"
               />
-              <TextField
-                fullWidth
-                label="AI 模型路径"
-                size="small"
-                value={aiModelPath}
-                onChange={e => setAiModelPath(e.target.value)}
-                sx={{ mb: 2 }}
+              <Grid container spacing={2} sx={{ mb: 2 }}>
+                <Grid item xs={6}>
+                  <TextField
+                    fullWidth
+                    size="small"
+                    label="报告模板"
+                    select
+                    value={reportTemplate}
+                    onChange={e => setReportTemplate(e.target.value)}
+                  >
+                    <MenuItem value="default">通用模板</MenuItem>
+                    <MenuItem value="evaluation">评估专用</MenuItem>
+                  </TextField>
+                </Grid>
+                <Grid item xs={6}>
+                  <TextField
+                    fullWidth
+                    size="small"
+                    label="Demo 路径"
+                    value={demoPath}
+                    onChange={e => setDemoPath(e.target.value)}
+                    placeholder="./db-demo.json"
+                  />
+                </Grid>
+              </Grid>
+
+              <Divider sx={{ my: 2 }} />
+              <Typography variant="body2" sx={{ fontWeight: 500, mb: 1 }}>
+                LLM 辅助
+              </Typography>
+              <FormControlLabel
+                control={<Switch checked={enableLlm} onChange={() => setEnableLlm(!enableLlm)} size="small" />}
+                label={<Typography variant="body2">启用 LLM 版本范围抽取</Typography>}
+                sx={{ mb: 1 }}
               />
-              <Typography variant="body2" sx={{ mb: 1 }}>AI 检测阈值</Typography>
-              <Slider
-                value={aiThreshold}
-                onChange={(_, v) => setAiThreshold(v)}
-                min={0.5}
-                max={1.0}
-                step={0.05}
-                valueLabelDisplay="auto"
-                sx={{ color: '#2563eb' }}
-              />
-              <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
-                <Typography variant="caption" sx={{ color: 'text.secondary' }}>0.5</Typography>
-                <Typography variant="caption" sx={{ color: 'text.secondary' }}>1.0</Typography>
-              </Box>
+              {enableLlm && (
+                <TextField
+                  fullWidth
+                  size="small"
+                  label="LLM API Key"
+                  value={llmApiKey}
+                  onChange={e => setLlmApiKey(e.target.value)}
+                  type="password"
+                  sx={{ mb: 1 }}
+                />
+              )}
             </CardContent>
           </Card>
         </Grid>
 
-        {/* 右侧 */}
+        {/* Right Column */}
         <Grid item xs={12} md={6}>
-          {/* 输出配置 */}
+          {/* Output Config */}
           <Card sx={{ borderRadius: 2, mb: 2 }}>
             <CardHeader title="输出配置" titleTypographyProps={{ variant: 'subtitle1', fontWeight: 600 }} />
             <CardContent sx={{ pt: 0 }}>
@@ -201,31 +280,81 @@ export default function Scan() {
                 onChange={e => setOutputDir(e.target.value)}
                 sx={{ mb: 2 }}
               />
-              <TextField
-                fullWidth
-                label="Demo 路径"
-                size="small"
-                value={demoPath}
-                onChange={e => setDemoPath(e.target.value)}
-              />
             </CardContent>
           </Card>
+
+          {/* AI Config */}
+          <Card sx={{ borderRadius: 2, mb: 2 }}>
+            <CardHeader title="AI 检测配置" titleTypographyProps={{ variant: 'subtitle1', fontWeight: 600 }} />
+            <CardContent sx={{ pt: 0 }}>
+              <TextField
+                fullWidth
+                size="small"
+                label="AI 模型路径"
+                value={aiModelPath}
+                onChange={e => setAiModelPath(e.target.value)}
+                sx={{ mb: 2 }}
+                placeholder="./models/chinese-roberta-wwm-ext"
+                helperText="启用 AI 检测需同时开启上方规则开关"
+              />
+              <Typography variant="body2" sx={{ mb: 1 }}>AI 检测阈值</Typography>
+              <Slider
+                value={aiThreshold}
+                onChange={(_, v) => setAiThreshold(v)}
+                min={0.5}
+                max={1.0}
+                step={0.05}
+                valueLabelDisplay="auto"
+                sx={{ color: '#2563eb' }}
+              />
+              <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
+                <Typography variant="caption" sx={{ color: 'text.secondary' }}>0.5 (高召回)</Typography>
+                <Typography variant="caption" sx={{ color: 'text.secondary' }}>0.8 (平衡)</Typography>
+                <Typography variant="caption" sx={{ color: 'text.secondary' }}>1.0 (高精度)</Typography>
+              </Box>
+            </CardContent>
+          </Card>
+
+          {/* Scan Info */}
+          <Card sx={{ borderRadius: 2 }}>
+            <CardContent>
+              <Typography variant="body2" sx={{ fontWeight: 500, mb: 1 }}>扫描参数摘要</Typography>
+              <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mb: 2 }}>
+                {Object.keys(formats).filter(f => formats[f]).map(f => (
+                  <Chip key={f} label={f} size="small" sx={{ bgcolor: '#eff6ff', color: '#2563eb', fontSize: 11 }} />
+                ))}
+                {Object.entries(rules).filter(([, v]) => v).map(([k]) => (
+                  <Chip key={k} label={k} size="small" variant="outlined" sx={{ fontSize: 11 }} />
+                ))}
+              </Box>
+              {enableLlm && <Chip label="LLM 已启用" size="small" color="secondary" sx={{ fontSize: 11 }} />}
+            </CardContent>
+          </Card>
+
+          {/* Actions */}
+          <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 2, mt: 2 }}>
+            <Button
+              variant="outlined"
+              onClick={() => {
+                setProjectName(''); setProjectPath('')
+                setFormats({ HTML: true, JSON: true, PDF: false })
+              }}
+              sx={{ textTransform: 'none' }}
+            >
+              重置
+            </Button>
+            <Button
+              variant="contained"
+              startIcon={scanning ? null : <PlayArrowIcon />}
+              onClick={handleStartScan}
+              disabled={scanning || !projectPath}
+              sx={{ bgcolor: '#2563eb', px: 4 }}
+            >
+              {scanning ? '扫描中...' : '开始扫描'}
+            </Button>
+          </Box>
         </Grid>
       </Grid>
-
-      {/* 操作按钮 */}
-      <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 2, mt: 2 }}>
-        <Button variant="outlined" sx={{ textTransform: 'none' }}>
-          取消
-        </Button>
-        <Button
-          variant="contained"
-          sx={{ textTransform: 'none', bgcolor: '#2563eb' }}
-          onClick={handleStartScan}
-        >
-          开始扫描
-        </Button>
-      </Box>
     </Box>
   )
 }

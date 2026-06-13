@@ -11,11 +11,13 @@
 
 **opensca-scanner** 是一个基于 [OpenSCA](https://github.com/XmirrorSecurity/OpenSCA-cli) 开源项目的供应链安全评估引擎，在依赖解析与漏洞匹配的基础能力上扩展了：
 
-- **多维度风险检测** — 国内漏洞库（CNNVD/CNVD）、恶意包检测、来源风险、版本策略、许可证合规
+- **多维度风险检测** — 国内漏洞库（CNNVD/CNVD）SQLite 索引、恶意包检测、来源风险、版本策略、许可证合规
 - **自定义规则引擎** — 通过 YAML/JSON 文件定义自己的检测规则，无需编写代码
-- **AI 智能分析** — 基于 Chinese RoBERTa 模型的恶意包检测
-- **综合评分模型** — 六维加权评分（0-100），可解释、可追溯
-- **多格式报告** — HTML 报告（ECharts 可视化）+ JSON 报告 + PDF 报告
+- **AI 智能分析** — 基于 Chinese RoBERTa 模型的恶意包检测（含 ONNX 加速推理）
+- **综合评分模型** — 六维加权评分（0-100）+ 可达性因子降权，可解释、可追溯
+- **多格式报告** — 评估模板（8 页）/通用模板 + HTML/JSON/PDF/CycloneDX SBOM
+- **等保合规映射** — 自动匹配等保 2.0 六大控制项，生成合规对照表
+- **LLM 辅助分析** — DeepSeek/OpenAI 驱动的版本抽取与执行摘要
 - **REST API 服务** — 通过 FastAPI 提供远程调用接口
 - **批量扫描** — 支持多项目并发扫描与合并报告
 - **外部引擎集成** — 可插拔架构，支持集成 Trivy、Semgrep、DepReach、OSV-Scanner、Jelly 等第三方安全工具
@@ -152,15 +154,51 @@ opensca-scanner scan ./my-project \
 
 扫描执行顺序：Trivy → Semgrep → DepReach → OSV-Scanner → Jelly → 评分计算
 
+### 评估服务专用功能
+
+```bash
+# 评估模板 + 国内漏洞库 + SBOM
+opensca-scanner scan ./my-project \
+  --report-template evaluation \
+  --cn-vuln-db ./vulndb.sqlite \
+  --format html,cyclonedx
+
+# 等保合规 + 脱敏 + 审计日志
+opensca-scanner scan ./my-project \
+  --report-template evaluation \
+  --anonymize-paths \
+  --audit-log ./audit/scan.log
+
+# LLM 辅助版本抽取 + 执行摘要
+opensca-scanner scan ./my-project \
+  --enable-llm --llm-api-key "sk-xxx" \
+  --report-template evaluation
+```
+
+### AI 模型微调
+
+```bash
+# 准备数据集 → 微调 → ONNX 导出
+python scripts/fine_tune/prepare_dataset.py --output ./data/dataset.json
+python scripts/fine_tune/train.py \
+  --dataset-path ./data/dataset.json \
+  --output-dir ./models/fine-tuned
+python scripts/fine_tune/export_onnx.py --model-path ./models/fine-tuned
+
+# 启用 AI 检测（自动 ONNX 加速）
+opensca-scanner scan ./my-project --ai --ai-model-path ./models/fine-tuned
+```
+
 ## 报告格式
 
 | 格式 | 说明 |
 |------|------|
-| **HTML** | 8 页单页应用，含雷达图、评分仪表、风险列表、SBOM 清单、许可证分析 |
+| **HTML** | 通用模板（8 页）或评估模板（8 页含可达性/等保/SBOM），ECharts 可视化 |
 | **JSON** | 结构化数据，适用于程序化消费和管道集成 |
 | **PDF** | HTML→PDF 渲染，适合正式交付 |
+| **CycloneDX** | SBOM 输出，含 GB/T 43698 国标扩展字段 |
 
-HTML 报告包含的页面：
+HTML 通用报告包含的页面：
 1. 📄 **封面** — 项目信息概览
 2. 📊 **综合评分** — 雷达图 + 评分仪表 + 统计
 3. ⚠️ **风险列表** — 按严重程度排序的所有发现
@@ -169,16 +207,21 @@ HTML 报告包含的页面：
 6. 📜 **许可证分析** — 合规/违规/未知分类
 7. 📑 **附录** — 分析方法说明
 
+评估模板额外包含：
+8. 🔬 **可达性分析** — 高亮可达/不可达漏洞
+9. 📜 **等保合规对照表** — 6 项控制项自动匹配
+10. 🤖 **执行摘要** — LLM/模板生成 TOP 风险 + 修复建议
+
 ## 开发
 
 ```bash
 # 安装开发依赖
 pip install -e ".[dev]"
 
-# 运行测试
-cd opensca_scanner && python -m pytest tests/ -q
+# 运行全部测试
+python -m pytest opensca_scanner/tests/ -q
 
-# 运行全部测试（含引擎模块）
+# 运行测试 + 详细信息
 python -m pytest opensca_scanner/tests/ --tb=short -q
 
 # 仅运行某个引擎的测试
@@ -209,36 +252,36 @@ opensca_scanner/
 │   ├── pipeline.py     # 规则编排器
 │   ├── rules/          # 风险检测规则
 │   │   ├── base.py     # 规则基类
-│   │   ├── cn_vuln.py  # 国内漏洞库
+│   │   ├── cn_vuln.py  # 国内漏洞库（支持 SQLite）
 │   │   ├── malicious.py# 恶意包检测
 │   │   ├── ai_malicious.py # AI 恶意包检测
 │   │   ├── custom_rule.py  # 自定义规则
 │   │   └── ...
 │   ├── engines/        # 外部引擎封装
-│   │   ├── trivy_engine.py    # Trivy 扫描引擎
-│   │   ├── semgrep_engine.py  # Semgrep 扫描引擎
-│   │   ├── depreach_engine.py # DepReach 扫描引擎
-│   │   ├── osvscanner_engine.py # OSV-Scanner 扫描引擎
-│   │   └── jelly_engine.py    # Jelly 扫描引擎
+│   │   ├── trivy_engine.py    # Trivy（fs + image 模式）
+│   │   ├── semgrep_engine.py  # Semgrep
+│   │   ├── depreach_engine.py # DepReach
+│   │   ├── osvscanner_engine.py # OSV-Scanner
+│   │   └── jelly_engine.py    # Jelly
 │   ├── aggregator/     # 结果聚合
 │   │   └── result_merger.py   # 多引擎结果去重合并
 │   ├── nlp/            # NLP 分析模块
-│   │   ├── detector.py # 恶意包检测器
-│   │   └── version_extractor.py # 版本范围提取
-│   ├── scoring/        # 评分模型
-│   └── report/         # 报告渲染
+│   │   ├── detector.py # 恶意包检测器（PyTorch + ONNX）
+│   │   ├── version_extractor.py # 版本范围提取（semver + 缓存）
+│   │   ├── summarizer.py    # 风险摘要生成 + 执行摘要
+│   │   └── llm_extractor.py # LLM 辅助版本抽取
+│   ├── scoring/        # 评分模型（含可达性因子）
+│   ├── report/         # 报告渲染
+│   │   └── sbom/       # CycloneDX 国标 SBOM 生成
+│   ├── vulndb/         # 国内漏洞库 SQLite 索引
+│   └── compliance/     # 等保 2.0 合规映射
 ├── service/            # FastAPI 服务
-│   ├── fastapi_app.py  # API 应用
-│   ├── schemas.py      # API Schema
-│   └── batch_scanner.py# 批量扫描
 ├── rules/              # 规则数据文件
 ├── templates/          # HTML 报告模板
+│   └── evaluation/     # 评估服务专用模板（8 页）
+├── scripts/
+│   └── fine_tune/      # AI 模型微调管线
 └── tests/              # 测试用例
-    ├── test_trivy_engine.py
-    ├── test_semgrep_engine.py
-    ├── test_depreach_engine.py
-    ├── test_osvscanner_engine.py
-    └── test_jelly_engine.py
 ```
 
 ## 许可证

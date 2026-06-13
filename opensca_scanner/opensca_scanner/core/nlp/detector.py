@@ -2,6 +2,7 @@
 
 基于 transformers 的序列分类模型，判断组件是否为恶意包。
 默认使用 chinese-roberta-wwm-ext 作为 backbone。
+支持 PyTorch 和 ONNX Runtime 两种推理引擎。
 """
 
 import logging
@@ -24,6 +25,7 @@ class MaliciousDetector:
         model_path: 模型路径（含 fine-tuned 权重或 base model）
         device: 推理设备（cpu / cuda）
         threshold: 判定为恶意的概率阈值
+        use_onnx: 是否使用 ONNX Runtime 加速推理
     """
 
     def __init__(
@@ -31,6 +33,7 @@ class MaliciousDetector:
         model_path: str,
         device: str = "cpu",
         threshold: float = 0.8,
+        use_onnx: bool = False,
     ):
         """初始化检测器。
 
@@ -38,23 +41,38 @@ class MaliciousDetector:
             model_path: 模型路径（可同时包含 tokenizer 和 model weights）
             device: 推理设备
             threshold: 判定为恶意的概率阈值
+            use_onnx: 是否使用 ONNX Runtime 加速推理（自动检测 ONNX 文件）
         """
         self.model_path = model_path
         self.device = device
         self.threshold = threshold
+        self.use_onnx = use_onnx and self._onnx_available()
         self._tokenizer = None
         self._model = None
+        self._onnx_session = None
+
+    def _onnx_available(self) -> bool:
+        """检查 ONNX 模型文件是否存在。"""
+        onnx_path = os.path.join(self.model_path, "onnx", "model.onnx")
+        return os.path.isfile(onnx_path)
 
     @property
     def tokenizer(self):
-        """懒加载 tokenizer。"""
+        """懒加载 tokenizer。
+
+        如果使用 ONNX，优先从 onnx 子目录加载 tokenizer。
+        """
         if self._tokenizer is None:
-            self._tokenizer = AutoTokenizer.from_pretrained(self.model_path)
+            if self.use_onnx:
+                onnx_dir = os.path.join(self.model_path, "onnx")
+                self._tokenizer = AutoTokenizer.from_pretrained(onnx_dir)
+            else:
+                self._tokenizer = AutoTokenizer.from_pretrained(self.model_path)
         return self._tokenizer
 
     @property
     def model(self):
-        """懒加载 model。"""
+        """懒加载 model（仅 PyTorch 模式）。"""
         if self._model is None:
             logger.info(f"正在加载 AI 模型: {self.model_path}")
             self._model = AutoModelForSequenceClassification.from_pretrained(
@@ -64,6 +82,17 @@ class MaliciousDetector:
             self._model.to(self.device)
             logger.info("AI 模型加载完成")
         return self._model
+
+    @property
+    def onnx_session(self):
+        """懒加载 ONNX Runtime 会话。"""
+        if self._onnx_session is None and self.use_onnx:
+            import onnxruntime as ort
+            onnx_path = os.path.join(self.model_path, "onnx", "model.onnx")
+            logger.info(f"正在加载 ONNX 模型: {onnx_path}")
+            self._onnx_session = ort.InferenceSession(onnx_path)
+            logger.info("ONNX 模型加载完成")
+        return self._onnx_session
 
     def predict(
         self,
@@ -92,16 +121,31 @@ class MaliciousDetector:
         malicious_prob 将接近 0.5（无意义），is_malicious 应为 False。
         检测器会通过 logits 的绝对值判断模型是否已被 fine-tune。
         """
+        if self.use_onnx:
+            return self._predict_onnx(package_name, description, vendor, ecosystem)
+        return self._predict_pytorch(package_name, description, vendor, ecosystem)
+
+    def _build_input_text(self, package_name: str, description: str, vendor: str, ecosystem: str) -> str:
+        """构建统一的模型输入文本。"""
+        text_parts = [f"Package: {package_name}"]
+        if description:
+            text_parts.append(f"Description: {description[:512]}")
+        if vendor:
+            text_parts.append(f"Vendor: {vendor}")
+        if ecosystem:
+            text_parts.append(f"Ecosystem: {ecosystem}")
+        return "\n".join(text_parts)
+
+    def _predict_pytorch(
+        self,
+        package_name: str,
+        description: str = "",
+        vendor: str = "",
+        ecosystem: str = "",
+    ) -> dict[str, Any]:
+        """使用 PyTorch 引擎推理。"""
         try:
-            # 构建输入文本
-            text_parts = [f"Package: {package_name}"]
-            if description:
-                text_parts.append(f"Description: {description[:512]}")
-            if vendor:
-                text_parts.append(f"Vendor: {vendor}")
-            if ecosystem:
-                text_parts.append(f"Ecosystem: {ecosystem}")
-            text = "\n".join(text_parts)
+            text = self._build_input_text(package_name, description, vendor, ecosystem)
 
             inputs = self.tokenizer(
                 text,
@@ -121,7 +165,6 @@ class MaliciousDetector:
             benign_prob = float(probs[0, 0].cpu().numpy())
 
             # 检测模型是否有意义的分类能力
-            # 如果 logits 绝对值都很小（接近随机初始化），标记为未训练
             logit_magnitude = float(torch.abs(logits).max().cpu().numpy())
             is_fine_tuned = logit_magnitude > 1.0
 
@@ -135,7 +178,60 @@ class MaliciousDetector:
                 "error": None,
             }
         except Exception as e:
-            logger.error(f"AI 模型推理失败: {e}", exc_info=True)
+            logger.error(f"PyTorch 模型推理失败: {e}", exc_info=True)
+            return {
+                "malicious_prob": 0.0,
+                "benign_prob": 1.0,
+                "is_malicious": False,
+                "is_fine_tuned": False,
+                "error": str(e),
+            }
+
+    def _predict_onnx(
+        self,
+        package_name: str,
+        description: str = "",
+        vendor: str = "",
+        ecosystem: str = "",
+    ) -> dict[str, Any]:
+        """使用 ONNX Runtime 引擎推理。"""
+        try:
+            text = self._build_input_text(package_name, description, vendor, ecosystem)
+
+            inputs = self.tokenizer(
+                text,
+                return_tensors="np",
+                truncation=True,
+                max_length=256,
+                padding="max_length",
+            )
+
+            outputs = self.onnx_session.run(
+                ["logits"],
+                {
+                    "input_ids": inputs["input_ids"],
+                    "attention_mask": inputs["attention_mask"],
+                },
+            )
+            logits = outputs[0]
+            probs_tensor = torch.softmax(torch.tensor(logits), dim=-1)
+            malicious_prob = float(probs_tensor[0, 1].numpy())
+            benign_prob = float(probs_tensor[0, 0].numpy())
+
+            logit_magnitude = float(abs(logits).max())
+            is_fine_tuned = logit_magnitude > 1.0
+
+            is_malicious = is_fine_tuned and malicious_prob > self.threshold
+
+            return {
+                "malicious_prob": malicious_prob,
+                "benign_prob": benign_prob,
+                "is_malicious": is_malicious,
+                "is_fine_tuned": is_fine_tuned,
+                "error": None,
+            }
+        except Exception as e:
+            logger.error(f"ONNX 模型推理失败: {e}", exc_info=True)
             return {
                 "malicious_prob": 0.0,
                 "benign_prob": 1.0,

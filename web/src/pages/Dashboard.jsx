@@ -1,4 +1,6 @@
-import React from 'react'
+import React, { useState, useEffect } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { checkBackendStatus } from '../api/client'
 import Grid from '@mui/material/Grid'
 import Card from '@mui/material/Card'
 import CardContent from '@mui/material/CardContent'
@@ -11,15 +13,23 @@ import TableCell from '@mui/material/TableCell'
 import TableContainer from '@mui/material/TableContainer'
 import TableHead from '@mui/material/TableHead'
 import TableRow from '@mui/material/TableRow'
-import Chip from '@mui/material/Chip'
 import Button from '@mui/material/Button'
+import Chip from '@mui/material/Chip'
+import SecurityIcon from '@mui/icons-material/Security'
+import HistoryIcon from '@mui/icons-material/History'
+import RuleIcon from '@mui/icons-material/Rule'
+import DnsIcon from '@mui/icons-material/Dns'
+import ArrowForwardIcon from '@mui/icons-material/ArrowForward'
+import WarningAmberIcon from '@mui/icons-material/WarningAmber'
+import CheckCircleIcon from '@mui/icons-material/CheckCircle'
+import ErrorIcon from '@mui/icons-material/Error'
 import { severityLabel, severityColor } from '../utils'
 
 const kpiData = [
-  { label: '项目总数', value: '12', color: '#2563eb' },
-  { label: '今日扫描', value: '8', color: '#22c55e' },
-  { label: '极危风险', value: '3', color: '#dc2626' },
-  { label: '平均评分', value: '66.3', color: '#f97316' },
+  { label: '项目总数', value: '12', color: '#2563eb', icon: <SecurityIcon /> },
+  { label: '今日扫描', value: '8', color: '#22c55e', icon: <HistoryIcon /> },
+  { label: '极危风险', value: '3', color: '#dc2626', icon: <WarningAmberIcon /> },
+  { label: '平均评分', value: '66.3', color: '#f97316', icon: <CheckCircleIcon /> },
 ]
 
 const riskDistribution = [
@@ -30,33 +40,79 @@ const riskDistribution = [
 ]
 
 const recentScans = [
-  { name: 'spring-boot-app', time: '2024-01-15 14:30', score: 72, level: 'medium' },
-  { name: 'react-frontend', time: '2024-01-15 13:20', score: 85, level: 'low' },
-  { name: 'node-api-service', time: '2024-01-15 11:45', score: 45, level: 'critical' },
+  { name: 'spring-boot-app', time: '2026-06-13 14:30', score: 72, level: 'medium' },
+  { name: 'react-frontend', time: '2026-06-13 13:20', score: 85, level: 'low' },
+  { name: 'node-api-service', time: '2026-06-13 11:45', score: 45, level: 'critical' },
 ]
 
 const allProjects = [
-  { name: 'spring-boot-app', lastScan: '2024-01-15 14:30', components: 156, findings: 12, score: 72, level: 'medium' },
-  { name: 'react-frontend', lastScan: '2024-01-15 13:20', components: 89, findings: 3, score: 85, level: 'low' },
-  { name: 'node-api-service', lastScan: '2024-01-15 11:45', components: 234, findings: 28, score: 45, level: 'critical' },
-  { name: 'python-ml-pipeline', lastScan: '2024-01-14 16:10', components: 67, findings: 5, score: 78, level: 'medium' },
-  { name: 'go-micro-service', lastScan: '2024-01-14 10:00', components: 45, findings: 1, score: 95, level: 'safe' },
+  { name: 'spring-boot-app', lastScan: '2026-06-13 14:30', components: 156, findings: 12, score: 72, level: 'medium' },
+  { name: 'react-frontend', lastScan: '2026-06-13 13:20', components: 89, findings: 3, score: 85, level: 'low' },
+  { name: 'node-api-service', lastScan: '2026-06-13 11:45', components: 234, findings: 28, score: 45, level: 'critical' },
+  { name: 'python-ml-pipeline', lastScan: '2026-06-12 16:10', components: 67, findings: 5, score: 78, level: 'medium' },
+  { name: 'go-micro-service', lastScan: '2026-06-12 10:00', components: 45, findings: 1, score: 95, level: 'safe' },
+]
+
+const quickActions = [
+  { label: '新建扫描', path: '/scan', color: '#2563eb', icon: <SecurityIcon /> },
+  { label: '批量扫描', path: '/scan/batch', color: '#7c3aed', icon: <DnsIcon /> },
+  { label: '检测规则', path: '/rules', color: '#059669', icon: <RuleIcon /> },
+  { label: '扫描历史', path: '/history', color: '#d97706', icon: <HistoryIcon /> },
 ]
 
 export default function Dashboard() {
+  const navigate = useNavigate()
+  const [backendOnline, setBackendOnline] = useState(null) // null = checking
+
+  useEffect(() => {
+    checkBackendStatus().then(status => {
+      setBackendOnline(status.online)
+    }).catch(() => {
+      setBackendOnline(false)
+    })
+  }, [])
+
   return (
     <Box>
-      <Typography variant="h5" sx={{ fontWeight: 600, mb: 3 }}>
-        总览控制台
-      </Typography>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          <Typography variant="h5" sx={{ fontWeight: 600 }}>
+            总览控制台
+          </Typography>
+          <Chip
+            label={backendOnline === null ? '检测中...' : backendOnline ? '后端已连接' : '后端未连接'}
+            size="small"
+            icon={backendOnline ? <CheckCircleIcon /> : backendOnline === false ? <ErrorIcon /> : null}
+            sx={{
+              fontSize: 11,
+              bgcolor: backendOnline === null ? '#f1f5f9' : backendOnline ? '#f0fdf4' : '#fef2f2',
+              color: backendOnline === null ? '#64748b' : backendOnline ? '#16a34a' : '#dc2626',
+            }}
+          />
+        </Box>
+        <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+          v3.0.0 | 供应链安全评估引擎
+        </Typography>
+      </Box>
 
-      {/* KPI 卡片 */}
+      {/* KPI Cards */}
       <Grid container spacing={2} sx={{ mb: 3 }}>
         {kpiData.map((kpi, i) => (
           <Grid item xs={6} md={3} key={i}>
-            <Card sx={{ borderRadius: 2 }}>
+            <Card
+              sx={{
+                borderRadius: 2,
+                cursor: 'pointer',
+                transition: 'all 0.2s',
+                '&:hover': { transform: 'translateY(-2px)', boxShadow: 3 },
+              }}
+              onClick={() => kpi.label === '极危风险' ? navigate('/history') : null}
+            >
               <CardContent sx={{ textAlign: 'center', py: 3 }}>
-                <Typography variant="body2" sx={{ color: 'text.secondary', mb: 1 }}>
+                <Box sx={{ color: kpi.color, mb: 1, '& .MuiSvgIcon-root': { fontSize: 28 } }}>
+                  {kpi.icon}
+                </Box>
+                <Typography variant="body2" sx={{ color: 'text.secondary', mb: 0.5 }}>
                   {kpi.label}
                 </Typography>
                 <Typography variant="h4" sx={{ fontWeight: 700, color: kpi.color }}>
@@ -69,8 +125,41 @@ export default function Dashboard() {
       </Grid>
 
       <Grid container spacing={2} sx={{ mb: 3 }}>
-        {/* 风险等级分布 */}
-        <Grid item xs={12} md={6}>
+        {/* Quick Actions */}
+        <Grid item xs={12} md={4}>
+          <Card sx={{ borderRadius: 2, height: '100%' }}>
+            <CardContent>
+              <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 2 }}>
+                快捷操作
+              </Typography>
+              <Grid container spacing={1}>
+                {quickActions.map((action) => (
+                  <Grid item xs={6} key={action.label}>
+                    <Button
+                      fullWidth
+                      variant="outlined"
+                      startIcon={action.icon}
+                      onClick={() => navigate(action.path)}
+                      sx={{
+                        textTransform: 'none',
+                        justifyContent: 'flex-start',
+                        borderColor: `${action.color}30`,
+                        color: action.color,
+                        '&:hover': { borderColor: action.color, bgcolor: `${action.color}08` },
+                        py: 1.5,
+                      }}
+                    >
+                      {action.label}
+                    </Button>
+                  </Grid>
+                ))}
+              </Grid>
+            </CardContent>
+          </Card>
+        </Grid>
+
+        {/* Risk Distribution */}
+        <Grid item xs={12} md={4}>
           <Card sx={{ borderRadius: 2, height: '100%' }}>
             <CardContent>
               <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 2 }}>
@@ -98,15 +187,32 @@ export default function Dashboard() {
           </Card>
         </Grid>
 
-        {/* 最近扫描 */}
-        <Grid item xs={12} md={6}>
+        {/* Recent Scans */}
+        <Grid item xs={12} md={4}>
           <Card sx={{ borderRadius: 2, height: '100%' }}>
             <CardContent>
-              <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 2 }}>
-                最近扫描
-              </Typography>
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
+                <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                  最近扫描
+                </Typography>
+                <Button size="small" onClick={() => navigate('/history')} endIcon={<ArrowForwardIcon />} sx={{ textTransform: 'none' }}>
+                  查看全部
+                </Button>
+              </Box>
               {recentScans.map((item, i) => (
-                <Box key={i} sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', py: 1, borderBottom: i < recentScans.length - 1 ? '1px solid #f0f0f0' : 'none' }}>
+                <Box
+                  key={i}
+                  sx={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    py: 1.5,
+                    cursor: 'pointer',
+                    borderBottom: i < recentScans.length - 1 ? '1px solid #f0f0f0' : 'none',
+                    '&:hover': { bgcolor: '#f8fafc', mx: -1, px: 1, borderRadius: 1 },
+                  }}
+                  onClick={() => navigate(`/history/${item.name}`)}
+                >
                   <Box>
                     <Typography variant="body2" sx={{ fontWeight: 500 }}>{item.name}</Typography>
                     <Typography variant="caption" sx={{ color: 'text.secondary' }}>{item.time}</Typography>
@@ -118,12 +224,7 @@ export default function Dashboard() {
                     <Chip
                       label={severityLabel[item.level]}
                       size="small"
-                      sx={{
-                        bgcolor: severityColor[item.level],
-                        color: '#fff',
-                        fontSize: 12,
-                        fontWeight: 500,
-                      }}
+                      sx={{ bgcolor: severityColor[item.level], color: '#fff', fontSize: 11, fontWeight: 500 }}
                     />
                   </Box>
                 </Box>
@@ -133,14 +234,14 @@ export default function Dashboard() {
         </Grid>
       </Grid>
 
-      {/* 全部项目表格 */}
+      {/* All Projects Table */}
       <Card sx={{ borderRadius: 2 }}>
         <CardContent>
           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
             <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
               全部项目
             </Typography>
-            <Button size="small" sx={{ textTransform: 'none', color: '#2563eb' }}>
+            <Button size="small" onClick={() => navigate('/history')} endIcon={<ArrowForwardIcon />} sx={{ textTransform: 'none' }}>
               查看全部
             </Button>
           </Box>
@@ -158,22 +259,31 @@ export default function Dashboard() {
               </TableHead>
               <TableBody>
                 {allProjects.map((row, i) => (
-                  <TableRow key={i}>
-                    <TableCell>{row.name}</TableCell>
-                    <TableCell>{row.lastScan}</TableCell>
-                    <TableCell>{row.components}</TableCell>
-                    <TableCell>{row.findings}</TableCell>
-                    <TableCell sx={{ color: severityColor[row.level], fontWeight: 500 }}>{row.score}</TableCell>
+                  <TableRow key={i} sx={{ cursor: 'pointer', '&:hover': { bgcolor: '#f8fafc' } }} onClick={() => navigate(`/history/${row.name}`)}>
+                    <TableCell>
+                      <Typography variant="body2" sx={{ fontWeight: 500 }}>{row.name}</Typography>
+                    </TableCell>
+                    <TableCell>
+                      <Typography variant="body2" sx={{ fontSize: 13 }}>{row.lastScan}</Typography>
+                    </TableCell>
+                    <TableCell>
+                      <Typography variant="body2" sx={{ fontWeight: 500, color: '#2563eb' }}>{row.components}</Typography>
+                    </TableCell>
+                    <TableCell>
+                      <Typography variant="body2" sx={{ fontWeight: 500, color: row.findings > 0 ? '#dc2626' : '#16a34a' }}>
+                        {row.findings}
+                      </Typography>
+                    </TableCell>
+                    <TableCell>
+                      <Typography variant="body2" sx={{ fontWeight: 600, color: severityColor[row.level] }}>
+                        {row.score}
+                      </Typography>
+                    </TableCell>
                     <TableCell>
                       <Chip
                         label={severityLabel[row.level]}
                         size="small"
-                        sx={{
-                          bgcolor: severityColor[row.level],
-                          color: '#fff',
-                          fontSize: 12,
-                          fontWeight: 500,
-                        }}
+                        sx={{ bgcolor: severityColor[row.level], color: '#fff', fontSize: 11, fontWeight: 500 }}
                       />
                     </TableCell>
                   </TableRow>

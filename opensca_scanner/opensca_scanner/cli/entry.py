@@ -145,6 +145,21 @@ def scan(
         "--ai-threshold",
         help="AI 分析阈值（0.0-1.0），越高越严格",
     ),
+    enable_llm: bool = typer.Option(
+        False,
+        "--enable-llm",
+        help="启用 LLM 辅助版本范围抽取（需配置 API key）",
+    ),
+    llm_api_key: str = typer.Option(
+        "",
+        "--llm-api-key",
+        help="LLM API Key（如 DeepSeek API key）",
+    ),
+    llm_endpoint: str = typer.Option(
+        "https://api.deepseek.com/v1/chat/completions",
+        "--llm-endpoint",
+        help="LLM API 端点",
+    ),
     cli_path: str = typer.Option(
         "",
         "--cli-path",
@@ -170,6 +185,16 @@ def scan(
         "--audit-log",
         help="审计日志输出路径（如 ./audit/scan.log），留空则不记录",
     ),
+    sbom_sign_key: str = typer.Option(
+        "",
+        "--sbom-sign-key",
+        help="SBOM 签名私钥路径（PEM 格式），签入 CycloneDX 的 signature 字段",
+    ),
+    dedup_strategy: str = typer.Option(
+        "standard",
+        "--dedup-strategy",
+        help="去重策略：standard=后胜出+信息合并, aggressive=保留更高CVSS分, minimal=仅CVE去重",
+    ),
 ) -> None:
     """扫描项目依赖并生成供应链安全评估报告。"""
     # 解析输出格式
@@ -178,6 +203,15 @@ def scan(
         for f in output_formats.split(",")
         if f.strip()
     ]
+
+    # 验证去重策略
+    valid_strategies = ["standard", "aggressive", "minimal"]
+    if dedup_strategy not in valid_strategies:
+        console.print(
+            f"[red]无效的去重策略 '{dedup_strategy}'，"
+            f"可选值: {', '.join(valid_strategies)}[/red]"
+        )
+        raise typer.Exit(code=1)
 
     if not json_stdout:
         console.print("[bold]OpenSCA 供应链安全评估[/bold]")
@@ -221,10 +255,15 @@ def scan(
         enable_ai=enable_ai,
         ai_model_path=final_ai_model_path,
         ai_threshold=ai_threshold,
+        enable_llm=enable_llm,
+        llm_api_key=llm_api_key,
+        llm_endpoint=llm_endpoint,
         cn_vuln_db=cn_vuln_db,
         report_template=report_template,
         anonymize_paths=anonymize_paths,
         audit_log=audit_log,
+        sbom_sign_key=sbom_sign_key,
+        dedup_strategy=dedup_strategy,
     )
 
     # 运行扫描
@@ -393,6 +432,21 @@ def scan_multi(
         "--ai-threshold",
         help="AI 检测阈值",
     ),
+    enable_llm: bool = typer.Option(
+        False,
+        "--enable-llm",
+        help="启用 LLM 辅助版本范围抽取",
+    ),
+    llm_api_key: str = typer.Option(
+        "",
+        "--llm-api-key",
+        help="LLM API Key",
+    ),
+    llm_endpoint: str = typer.Option(
+        "https://api.deepseek.com/v1/chat/completions",
+        "--llm-endpoint",
+        help="LLM API 端点",
+    ),
     custom_rules_path: str = typer.Option(
         "",
         "--custom-rules",
@@ -457,6 +511,9 @@ def scan_multi(
         enable_ai=enable_ai,
         ai_model_path=ai_model_path,
         ai_threshold=ai_threshold,
+        enable_llm=enable_llm,
+        llm_api_key=llm_api_key,
+        llm_endpoint=llm_endpoint,
         custom_rules_path=custom_rules_path,
         cn_vuln_db=cn_vuln_db,
         report_template=report_template,

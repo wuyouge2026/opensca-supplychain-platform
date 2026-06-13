@@ -76,5 +76,23 @@
     "status": "failed",
     "created_at": "2026-06-13T13:16:10.063532",
     "error": "项目路径不存在: ./test_project"
+  },
+  "f2429096b817": {
+    "scan_id": "f2429096b817",
+    "status": "failed",
+    "created_at": "2026-06-13T13:28:42.280914",
+    "error": "项目路径不存在: ./test_project"
+  },
+  "f9cddde53b00": {
+    "scan_id": "f9cddde53b00",
+    "status": "failed",
+    "created_at": "2026-06-13T15:50:37.806678",
+    "error": "项目路径不存在: ./test_project"
+  },
+  "b5a219d09633": {
+    "scan_id": "b5a219d09633",
+    "status": "failed",
+    "created_at": "2026-06-13T16:17:03.710051",
+    "error": "项目路径不存在: ./test_project"
   }
 }

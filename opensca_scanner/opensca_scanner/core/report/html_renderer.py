@@ -373,6 +373,21 @@ class HTMLRenderer(ReportRenderer):
         sev_order = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4, "none": 5}
         all_risk_items.sort(key=lambda x: sev_order.get(x["severity"], 99))
 
+        # 5. 执行摘要
+        try:
+            from opensca_scanner.core.nlp.summarizer import RiskSummarizer
+            summarizer = RiskSummarizer()
+            exec_summary = summarizer.generate_executive_summary(report, top_n=3)
+
+            executive_summary_text = exec_summary["summary"]
+            top_risks = exec_summary["top_risks"]
+            recommendations = exec_summary["recommendations"]
+        except Exception as e:
+            logger.warning(f"生成执行摘要失败: {e}")
+            executive_summary_text = ""
+            top_risks = []
+            recommendations = []
+
         return {
             "reachability_findings": reachability_findings,
             "reachability_stats": {
@@ -385,6 +400,9 @@ class HTMLRenderer(ReportRenderer):
             "compliance_summary": compliance_summary,
             "binary_scans": binary_scans,
             "all_risk_items": all_risk_items,
+            "executive_summary_text": executive_summary_text,
+            "top_risks": top_risks,
+            "recommendations": recommendations,
         }
 
     def _check_reachability(self, finding) -> bool | None:

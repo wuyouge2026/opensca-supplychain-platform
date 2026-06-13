@@ -1,6 +1,39 @@
 <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
   <h2 class="text-2xl font-bold text-gray-900 mb-6">附录 + 修复操作指引</h2>
 
+  <!-- 执行摘要 -->
+  {% if executive_summary_text %}
+  <section class="mb-8">
+    <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-6">
+      <h3 class="text-lg font-semibold text-gray-900 mb-4">执行摘要</h3>
+      <div class="bg-gray-50 p-4 rounded-lg">
+        <p class="text-gray-700">{{ executive_summary_text }}</p>
+      </div>
+
+      {% if top_risks %}
+      <h4 class="text-sm font-semibold text-gray-700 mt-6 mb-3">TOP 风险点</h4>
+      <div class="space-y-3">
+        {% for risk in top_risks %}
+        <div class="flex items-center p-3 rounded
+          {% if risk.severity == 'critical' %}bg-red-50
+          {% elif risk.severity == 'high' %}bg-orange-50
+          {% else %}bg-yellow-50{% endif %}">
+          <span class="font-bold mr-2 text-sm">{{ risk.id }}</span>
+          <span class="text-sm text-gray-700">{{ risk.component }}</span>
+          <span class="ml-auto text-xs px-2 py-0.5 rounded font-medium
+            {% if risk.severity == 'critical' %}bg-red-200 text-red-800
+            {% elif risk.severity == 'high' %}bg-orange-200 text-orange-800
+            {% else %}bg-yellow-200 text-yellow-800{% endif %}">
+            {{ risk.severity }}
+          </span>
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+  </section>
+  {% endif %}
+
   <!-- 分析方法说明 -->
   <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-6">
     <h3 class="text-lg font-semibold text-gray-900 mb-4">分析方法说明</h3>

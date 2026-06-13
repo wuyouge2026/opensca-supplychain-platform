@@ -62,9 +62,14 @@ class ScanEngine:
         report_template: str = "default",
         ai_model_path: str = "",
         ai_threshold: float = 0.8,
+        enable_llm: bool = False,
+        llm_api_key: str = "",
+        llm_endpoint: str = "",
         cn_vuln_db: str = "",
         anonymize_paths: bool = False,
         audit_log: str = "",
+        sbom_sign_key: str = "",
+        dedup_strategy: str = "standard",
     ):
         """初始化扫描引擎。
 
@@ -106,10 +111,15 @@ class ScanEngine:
         self.enable_ai = enable_ai
         self.ai_model_path = ai_model_path
         self.ai_threshold = ai_threshold
+        self.enable_llm = enable_llm
+        self.llm_api_key = llm_api_key
+        self.llm_endpoint = llm_endpoint
         self.cn_vuln_db = cn_vuln_db
         self.report_template = report_template
         self.anonymize_paths = anonymize_paths
         self.audit_log = audit_log
+        self.sbom_sign_key = sbom_sign_key
+        self.dedup_strategy = dedup_strategy
 
     def run(
         self,
@@ -170,6 +180,32 @@ class ScanEngine:
                             for r in range_info["affected_ranges"]
                         )
                         vuln.affected_version = ranges_str
+
+            # LLM 辅助版本范围抽取（对正则失败的回退）
+            if self.enable_llm and self.llm_api_key:
+                try:
+                    from opensca_scanner.core.nlp.llm_extractor import \
+                        LLMExtractor
+                    llm_extractor = LLMExtractor(
+                        api_key=self.llm_api_key,
+                        api_endpoint=self.llm_endpoint,
+                    )
+                    for vuln in opensca_result.vulnerabilities:
+                        if vuln.description and not vuln.affected_version:
+                            # 先用正则提取（已有）
+                            range_info = extractor.extract(vuln.description)
+                            # 如果置信度低且无匹配，尝试 LLM
+                            if range_info.get("confidence") == "low" and not range_info.get("raw_matches"):
+                                llm_result = llm_extractor.extract(vuln.description)
+                                if llm_result.get("affected_ranges"):
+                                    ranges_str = "; ".join(
+                                        f"{r['start']} - {r['end']}"
+                                        for r in llm_result["affected_ranges"]
+                                    )
+                                    vuln.affected_version = ranges_str
+                    llm_extractor.close()
+                except Exception as e:
+                    logger.warning(f"LLM 版本抽取失败: {e}")
         except Exception as e:
             logger.warning(f"版本范围提取失败: {e}")
 
@@ -399,18 +435,40 @@ class ScanEngine:
             except Exception as e:
                 logger.warning(f"Jelly 扫描失败: {e}")
 
-        # 4a. 重新计算每个组件的风险分
+        # 4a. Finding 级别去重（P1.1 / P1.3 — 受 dedup_strategy 控制）
+        if self.dedup_strategy != "none":
+            try:
+                from opensca_scanner.core.aggregator.result_merger import ResultMerger
+                merger = ResultMerger()
+                for ec in enhanced_components:
+                    ec.findings = merger.deduplicate_findings(
+                        ec.findings,
+                        strategy=self.dedup_strategy,
+                    )
+                # 重建 all_findings 保持一致性
+                all_findings = []
+                for ec in enhanced_components:
+                    all_findings.extend(ec.findings)
+                logger.info(
+                    f"Finding 去重完成，策略={self.dedup_strategy}, "
+                    f"组件={len(enhanced_components)}, "
+                    f"发现={len(all_findings)}"
+                )
+            except Exception as e:
+                logger.warning(f"Finding 去重失败（继续执行）: {e}")
+
+        # 4c. 重新计算每个组件的风险分
         for ec in enhanced_components:
             ec.risk_score = calculator.calculate_component_score(ec.findings)
             from opensca_scanner.core.scoring.calculator import get_severity_label
             ec.risk_level = get_severity_label(ec.risk_score)
 
-        # 4b. 计算项目综合风险分
+        # 4d. 计算项目综合风险分
         overall_score, overall_level = calculator.calculate_project_score(
             enhanced_components
         )
 
-        # 4c. 计算维度评分
+        # 4e. 计算维度评分
         dim_dict = calculator.calculate_dimension_scores(all_findings)
         dimension_scores = DimensionScores(
             malicious_risk=dim_dict.get("malicious", 0.0),
@@ -469,7 +527,17 @@ class ScanEngine:
                     project_name=report.project_name,
                     components=enhanced_components,
                     gb_entries=gb_entries,
+                    opensca_result=opensca_result,
                 )
+
+                # 签名
+                if self.sbom_sign_key:
+                    from opensca_scanner.core.report.sbom.cyclonedx_ext import \
+                        sign_sbom
+                    sbom_data = sign_sbom(
+                        sbom_data,
+                        private_key_path=self.sbom_sign_key,
+                    )
 
                 sbom_path = os.path.join(output_dir, f"{Path(project_path).stem}_sbom.json")
                 with open(sbom_path, "w", encoding="utf-8") as f:

@@ -1,6 +1,6 @@
 # OpenSCA 供应链安全评估引擎 — 用户手册
 
-> 版本：2.0 | 最后更新：2026-06-13
+> 版本：3.0 | 最后更新：2026-06-13
 
 ---
 
@@ -52,6 +52,11 @@
 | **批量扫描** | 多项目列表批量处理与合并报告 |
 | **自定义规则** | YAML/JSON 配置驱动，无需编码 |
 | **外部引擎集成** | 可插拔架构，支持 Trivy/Semgrep/DepReach/OSV-Scanner/Jelly 等 5 种第三方工具 |
+| **国内漏洞库** | CNNVD/CNVD SQLite 索引，离线版本范围匹配 |
+| **等保合规** | 自动映射等保 2.0 六大控制项 |
+| **LLM 辅助** | DeepSeek/OpenAI 驱动的版本抽取与执行摘要 |
+| **国标 SBOM** | CycloneDX 输出，含 GB/T 43698—2024 扩展字段 |
+| **数据脱敏** | 扫描结果路径脱敏，审计日志记录 |
 
 ---
 
@@ -175,6 +180,14 @@ opensca-scanner scan ./my-project --demo ./db-demo.json
 | `--osvscanner-path` | 字符串 | `""` | OSV-Scanner CLI 路径（如 `/usr/bin/osv-scanner`） |
 | `--jelly-path` | 字符串 | `""` | Jelly CLI 路径（如 `/usr/bin/jelly`） |
 | `--jelly-vulns` | 字符串 | `""` | Jelly 漏洞模式 JSON 文件路径（需与 `--jelly-path` 同时设置） |
+| `--trivy-scan-type` | 字符串 | `fs` | Trivy 扫描模式：`fs`=文件系统扫描, `image`=Docker 镜像扫描 |
+| `--cn-vuln-db` | 字符串 | `""` | 国内漏洞库 SQLite 数据库路径 |
+| `--report-template` | 字符串 | `default` | 报告模板：`default`=通用, `evaluation`=评估专用（含可达性/合规/SBOM） |
+| `--enable-llm` | 标志 | `False` | 启用 LLM 辅助版本范围抽取（需配置 API key） |
+| `--llm-api-key` | 字符串 | `""` | LLM API Key（如 DeepSeek API key） |
+| `--llm-endpoint` | 字符串 | `https://api.deepseek.com/...` | LLM API 端点 |
+| `--anonymize-paths` | 标志 | `False` | 脱敏处理：将绝对路径替换为相对路径 |
+| `--audit-log` | 字符串 | `""` | 审计日志输出路径，留空则不记录 |
 
 #### 外部引擎用法示例
 

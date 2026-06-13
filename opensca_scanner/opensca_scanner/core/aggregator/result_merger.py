@@ -5,6 +5,7 @@
 
 import logging
 import os
+import re
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -17,21 +18,142 @@ class ResultMerger:
     优先级：Trivy > OpenSCA（保留更高评分的版本）。
     """
 
+    # ──────────────────────────────────────────
+    # P1.1 — Finding 级别去重
+    # ──────────────────────────────────────────
+
+    def deduplicate_findings(
+        self,
+        findings: list[Any],
+        strategy: str = "standard",
+    ) -> list[Any]:
+        """对 Finding 列表去重。
+
+        去重键：(rule_id, component_name, component_version)。
+        多引擎扫描时，同一漏洞可能被 Trivy / OSV-Scanner / DepReach 多次报告，
+        此函数避免同一 finding 在 EnhancedComponent.findings 中重复出现。
+
+        策略:
+        - standard: 后胜出 + 信息补充（默认）
+          新 finding 覆盖旧 finding，但保留旧 finding 中非空而新 finding 为空的字段。
+          多来源用 "+" 连接。
+        - aggressive: 后胜出 + CVSS 降级时保留更高分
+          在 standard 基础上，extra_data.cvss_score 取更高值。
+        - minimal: 仅按 key 去重，不做信息合并（最先出现的保留）。
+
+        Args:
+            findings: Finding 对象列表
+            strategy: 去重策略，可选 "standard" / "aggressive" / "minimal"
+
+        Returns:
+            去重后的 Finding 列表
+        """
+        from opensca_scanner.core.models import Finding
+
+        deduped: dict[str, Finding] = {}
+
+        for finding in findings:
+            key = (
+                f"{finding.rule_id}|"
+                f"{finding.component_name}|"
+                f"{finding.component_version}"
+            )
+
+            if key not in deduped:
+                deduped[key] = finding
+                continue
+
+            existing = deduped[key]
+
+            if strategy == "minimal":
+                # minimal 策略：不做合并，保留最先出现的
+                continue
+
+            # 后胜出：以新 finding 为基础构建合并结果
+            merged = Finding(
+                rule_id=finding.rule_id,
+                rule_name=finding.rule_name,
+                category=finding.category,
+                severity=finding.severity,
+                description=finding.description,
+                recommendation=finding.recommendation,
+                extra_data=dict(finding.extra_data),
+                component_name=finding.component_name,
+                component_version=finding.component_version,
+            )
+
+            # 保留旧 finding 中非空而新 finding 为空的字段
+            for attr in ["rule_name", "description", "severity", "recommendation"]:
+                old_val = getattr(existing, attr, None)
+                new_val = getattr(finding, attr, None)
+                if old_val and not new_val:
+                    setattr(merged, attr, old_val)
+
+            # Aggressive 策略：CVSS 降级时保留更高分
+            if strategy == "aggressive":
+                old_cvss = existing.extra_data.get("cvss_score", 0) or 0
+                new_cvss = finding.extra_data.get("cvss_score", 0) or 0
+                if old_cvss > new_cvss:
+                    merged.extra_data["cvss_score"] = old_cvss
+
+            # 来源标记合并（用 "+" 连接多来源）
+            existing_sources = existing.extra_data.get("source", "") or ""
+            new_source = finding.extra_data.get("source", "") or ""
+            sources_set: set[str] = set()
+            for s in existing_sources.split("+"):
+                if s.strip():
+                    sources_set.add(s.strip())
+            for s in new_source.split("+"):
+                if s.strip():
+                    sources_set.add(s.strip())
+            if sources_set:
+                merged.extra_data["source"] = "+".join(sorted(sources_set))
+
+            deduped[key] = merged
+
+        return list(deduped.values())
+
+    # ──────────────────────────────────────────
+    # P1.2 — 跨引擎 CVE / GHSA 关联
+    # ──────────────────────────────────────────
+
+    @staticmethod
+    def _extract_cve_from_description(text: str) -> str:
+        """从文本中提取 CVE ID。
+
+        Args:
+            text: 描述文本
+
+        Returns:
+            提取到的 CVE ID，未找到时返回空字符串
+        """
+        if not text:
+            return ""
+        match = re.search(r"CVE-\d{4}-\d{4,}", text, re.IGNORECASE)
+        return match.group(0).upper() if match else ""
+
+    # ──────────────────────────────────────────
+    # 以下为原始合并方法
+    # ──────────────────────────────────────────
+
     def merge_vulnerabilities(
         self,
         existing_vulns: list[dict[str, Any]],
         new_vulns: list[dict[str, Any]],
+        strategy: str = "standard",
     ) -> list[dict[str, Any]]:
-        """合并两批漏洞发现，按 CVE ID 去重。
+        """合并两批漏洞发现，按 CVE ID / GHSA 关联去重。
 
         合并策略：
-        1. 以 CVE ID 为唯一键
+        1. 以 CVE ID（或 GHSA ID）为唯一键
         2. 相同 CVE 时保留信息更丰富的版本
         3. 追加纯新增的发现
+        4. GHSA ↔ CVE 关联引擎发现视为同一漏洞合并
 
         Args:
             existing_vulns: 现有的漏洞列表（如 OpenSCA 的结果）
             new_vulns: 新发现的漏洞列表（如 Trivy 的结果）
+            strategy: 去重策略（"standard" / "aggressive" / "minimal"）
 
         Returns:
             去重合并后的漏洞列表
@@ -67,6 +189,47 @@ class ResultMerger:
                     existing_sources.append(new_source)
                 existing["_sources"] = existing_sources
                 existing["source"] = "+".join(existing_sources)
+
+        # P1.2 — 跨引擎 CVE / GHSA 关联
+        # 如果 engine A 报告了 CVE-XXXX，engine B 报告了 GHSA-xxxx（描述中包含该 CVE），
+        # 视为同一漏洞并合并信息。
+        ghsa_to_cve: dict[str, str] = {}
+        cve_to_ghsa: dict[str, list[str]] = {}
+        for vuln_id in list(merged.keys()):
+            if vuln_id.startswith("GHSA-"):
+                vuln = merged[vuln_id]
+                cve_id = self._extract_cve_from_description(
+                    vuln.get("description", "") + " " + vuln.get("title", "")
+                )
+                if cve_id and cve_id in merged:
+                    ghsa_to_cve[vuln_id] = cve_id
+                    cve_to_ghsa.setdefault(cve_id, []).append(vuln_id)
+
+        for ghsa_id, cve_id in ghsa_to_cve.items():
+            # 将 GHSA 漏洞信息合并到 CVE 漏洞中
+            cve_vuln = merged[cve_id]
+            ghsa_vuln = merged.pop(ghsa_id)
+
+            for key in ["title", "description", "fixed_version", "cvss_score"]:
+                if not cve_vuln.get(key) and ghsa_vuln.get(key):
+                    cve_vuln[key] = ghsa_vuln[key]
+                elif strategy == "aggressive" and key == "cvss_score":
+                    # aggressive 策略：保留更高分
+                    old_score = cve_vuln.get("cvss_score", 0) or 0
+                    new_score = ghsa_vuln.get("cvss_score", 0) or 0
+                    if new_score > old_score:
+                        cve_vuln[key] = new_score
+
+            # 合并来源
+            cve_sources = cve_vuln.get("_sources", [cve_vuln.get("source", "")])
+            ghsa_source = ghsa_vuln.get("source", "")
+            if ghsa_source and ghsa_source not in cve_sources:
+                cve_sources.append(ghsa_source)
+            cve_vuln["_sources"] = cve_sources
+            cve_vuln["source"] = "+".join(cve_sources)
+
+            # 记录关联的 GHSA ID
+            cve_vuln["linked_ghsa_ids"] = cve_to_ghsa.get(cve_id, [])
 
         return list(merged.values())
 
