@@ -491,26 +491,40 @@ rules:
 | `train_summarizer.py` | BART 摘要模型微调脚本 |
 
 **使用前提**：
-- 需要安装额外依赖：`pip install torch transformers datasets onnx onnxruntime`
-- 需要准备标注数据集（CSV/JSON 格式，含组件名和恶意/正常标签）
+- 需要安装额外依赖：先进入 `opensca_scanner/` 目录，再执行 `pip install -e ".[fine-tune]"`
+- 需要准备标注数据集（CSV/JSON/JSONL 格式，含组件名和恶意/正常标签）
+- 支持字段别名：`name`/`package_name`、`description`/`summary`、`ecosystem`/`language`、`label`/`is_malicious`
 
 **微调示例**（在项目根目录运行）：
 ```bash
-# 1. 准备数据集
-python opensca_scanner/scripts/fine_tune/prepare_dataset.py \
+# 1. 准备数据集并分层拆分
+opensca-finetune prepare \
   --input ./data/malicious_packages.csv \
-  --output ./data/processed/
+  --output ./data/processed \
+  --split
 
-# 2. 执行微调
-python opensca_scanner/scripts/fine_tune/train.py \
+# 2. 基于 chinese-roberta-wwm-ext 微调二分类模型
+opensca-finetune train \
   --base-model ./models/chinese-roberta-wwm-ext \
   --train-data ./data/processed/train.json \
-  --output-dir ./models/fine-tuned/
+  --validation-data ./data/processed/val.json \
+  --output-dir ./models/fine-tuned \
+  --num-epochs 5 \
+  --batch-size 16
 
-# 3. 评估
-python opensca_scanner/scripts/fine_tune/evaluate.py \
-  --model-path ./models/fine-tuned/ \
-  --test-data ./data/processed/test.json
+# 3. 评估并扫描候选阈值
+opensca-finetune evaluate \
+  --model-path ./models/fine-tuned \
+  --test-data ./data/processed/test.json \
+  --threshold 0.8 \
+  --output ./models/fine-tuned/eval.json
+
+# 4. 可选：导出 ONNX 以加速 CPU 推理
+python -m opensca_scanner.scripts.fine_tune.export_onnx \
+  --model-path ./models/fine-tuned
+
+# 5. 上线启用
+opensca-scanner scan ./project --ai --ai-model-path ./models/fine-tuned
 ```
 
 ### 模型微调（可选）

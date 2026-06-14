@@ -1,114 +1,242 @@
-"""基于 transformers 的恶意包检测微调脚本。"""
+"""Fine-tune a malicious package sequence classifier with transformers."""
 
+from __future__ import annotations
+
+import argparse
 import json
 import logging
 import os
+from pathlib import Path
+from typing import Any
 
-from datasets import Dataset
-from transformers import (
-    AutoModelForSequenceClassification,
-    AutoTokenizer,
-    EarlyStoppingCallback,
-    Trainer,
-    TrainingArguments,
-)
+from opensca_scanner.scripts.fine_tune.prepare_dataset import sample_to_text, split_samples
 
 logger = logging.getLogger(__name__)
+
+
+def _load_samples(dataset_path: str | Path) -> list[dict[str, Any]]:
+    with Path(dataset_path).open(encoding="utf-8") as f:
+        data = json.load(f)
+    samples = data.get("samples", data if isinstance(data, list) else [])
+    if not isinstance(samples, list):
+        raise ValueError(f"Dataset must contain a samples list: {dataset_path}")
+    if not samples:
+        raise ValueError(f"Dataset is empty: {dataset_path}")
+    return samples
+
+
+def _build_dataset(samples: list[dict[str, Any]], tokenizer: Any, max_length: int):
+    from datasets import Dataset
+
+    labels = [int(sample["label"]) for sample in samples]
+    texts = [sample_to_text(sample) for sample in samples]
+    encodings = tokenizer(texts, truncation=True, padding=True, max_length=max_length)
+    return Dataset.from_dict(
+        {
+            "input_ids": encodings["input_ids"],
+            "attention_mask": encodings["attention_mask"],
+            "labels": labels,
+        }
+    )
+
+
+def _compute_metrics(eval_pred: Any) -> dict[str, float]:
+    import numpy as np
+    from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score
+
+    logits, labels = eval_pred
+    predictions = np.argmax(logits, axis=-1)
+    return {
+        "accuracy": float(accuracy_score(labels, predictions)),
+        "f1": float(f1_score(labels, predictions, average="binary", zero_division=0)),
+        "precision": float(precision_score(labels, predictions, average="binary", zero_division=0)),
+        "recall": float(recall_score(labels, predictions, average="binary", zero_division=0)),
+    }
+
+
+def _training_arguments(**kwargs: Any):
+    """Create TrainingArguments across transformers versions."""
+    from transformers import TrainingArguments
+
+    try:
+        return TrainingArguments(**kwargs)
+    except TypeError as exc:
+        if "evaluation_strategy" not in str(exc):
+            raise
+        kwargs["eval_strategy"] = kwargs.pop("evaluation_strategy")
+        return TrainingArguments(**kwargs)
 
 
 def fine_tune(
     model_name: str = "hfl/chinese-roberta-wwm-ext",
     dataset_path: str = "./data/malicious_dataset.json",
     output_dir: str = "./models/fine-tuned",
-    num_epochs: int = 5,
+    validation_path: str | None = None,
+    num_epochs: float = 5,
     batch_size: int = 16,
     learning_rate: float = 2e-5,
+    max_length: int = 256,
+    weight_decay: float = 0.01,
+    warmup_ratio: float = 0.06,
+    seed: int = 42,
     use_early_stopping: bool = True,
-):
-    """执行模型微调。
+    early_stopping_patience: int = 2,
+    freeze_backbone: bool = False,
+    fp16: bool = False,
+    test_size: float = 0.2,
+) -> dict[str, Any]:
+    """Fine-tune and save a binary malicious package classifier.
 
-    Args:
-        model_name: 预训练模型名称或路径
-        dataset_path: 数据集 JSON 路径
-        output_dir: 输出目录
-        num_epochs: 训练轮数
-        batch_size: 批次大小
-        learning_rate: 学习率
-        use_early_stopping: 是否使用早停
+    ``model_name`` may be a Hugging Face model id such as
+    ``hfl/chinese-roberta-wwm-ext`` or a local model directory.
     """
-    # 加载数据集
-    with open(dataset_path, encoding="utf-8") as f:
-        data = json.load(f)
+    from transformers import (
+        AutoModelForSequenceClassification,
+        AutoTokenizer,
+        EarlyStoppingCallback,
+        Trainer,
+        set_seed,
+    )
 
-    samples = data.get("samples", [])
-    texts = [
-        f"Package: {s['name']}\nDescription: {s.get('description', '')}\nEcosystem: {s.get('ecosystem', '')}"
-        for s in samples
-    ]
-    labels = [s["label"] for s in samples]
+    set_seed(seed)
+    output = Path(output_dir)
+    output.mkdir(parents=True, exist_ok=True)
 
-    # 分词
     tokenizer = AutoTokenizer.from_pretrained(model_name)
-    encodings = tokenizer(texts, truncation=True, padding=True, max_length=256)
+    all_samples = _load_samples(dataset_path)
+    if validation_path:
+        train_samples = all_samples
+        eval_samples = _load_samples(validation_path)
+    else:
+        split = split_samples(all_samples, test_size=test_size, val_size=0.0, seed=seed)
+        train_samples = split["train"]
+        eval_samples = split["test"]
 
-    dataset = Dataset.from_dict({
-        "input_ids": encodings["input_ids"],
-        "attention_mask": encodings["attention_mask"],
-        "labels": labels,
-    })
-    dataset = dataset.train_test_split(test_size=0.2)
+    train_dataset = _build_dataset(train_samples, tokenizer, max_length=max_length)
+    eval_dataset = _build_dataset(eval_samples, tokenizer, max_length=max_length)
 
-    # 模型
     model = AutoModelForSequenceClassification.from_pretrained(model_name, num_labels=2)
 
-    # 训练参数
-    training_args = TrainingArguments(
-        output_dir=output_dir,
+    if freeze_backbone:
+        base_model = getattr(model, model.base_model_prefix, None)
+        if base_model is not None:
+            for param in base_model.parameters():
+                param.requires_grad = False
+            logger.info("Backbone frozen; training classification head only.")
+
+    metric_name = "f1"
+    training_args = _training_arguments(
+        output_dir=str(output),
         num_train_epochs=num_epochs,
         per_device_train_batch_size=batch_size,
         per_device_eval_batch_size=batch_size,
         learning_rate=learning_rate,
+        weight_decay=weight_decay,
+        warmup_ratio=warmup_ratio,
         evaluation_strategy="epoch",
         save_strategy="epoch",
         load_best_model_at_end=True,
-        metric_for_best_model="eval_loss",
+        metric_for_best_model=metric_name,
+        greater_is_better=True,
         logging_dir=os.path.join(output_dir, "logs"),
+        logging_steps=20,
         report_to="none",
+        seed=seed,
+        fp16=fp16,
     )
 
-    # Trainer
-    callbacks = [EarlyStoppingCallback(early_stopping_patience=2)] if use_early_stopping else []
+    callbacks = []
+    if use_early_stopping:
+        callbacks.append(EarlyStoppingCallback(early_stopping_patience=early_stopping_patience))
+
     trainer = Trainer(
         model=model,
         args=training_args,
-        train_dataset=dataset["train"],
-        eval_dataset=dataset["test"],
+        train_dataset=train_dataset,
+        eval_dataset=eval_dataset,
         callbacks=callbacks,
+        compute_metrics=_compute_metrics,
     )
 
-    # 训练
-    trainer.train()
+    logger.info(
+        "Starting fine-tune: model=%s train=%s eval=%s output=%s",
+        model_name,
+        len(train_dataset),
+        len(eval_dataset),
+        output_dir,
+    )
+    train_result = trainer.train()
+    metrics = trainer.evaluate()
 
-    # 保存
-    model.save_pretrained(output_dir)
-    tokenizer.save_pretrained(output_dir)
-    logger.info(f"模型已保存到 {output_dir}")
+    trainer.save_model(str(output))
+    tokenizer.save_pretrained(str(output))
 
-
-def compute_metrics(eval_pred):
-    """计算评估指标。"""
-    from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score
-
-    logits, labels = eval_pred
-    predictions = logits.argmax(axis=-1)
-    return {
-        "accuracy": accuracy_score(labels, predictions),
-        "f1": f1_score(labels, predictions, average="binary"),
-        "precision": precision_score(labels, predictions, average="binary"),
-        "recall": recall_score(labels, predictions, average="binary"),
+    metadata = {
+        "base_model": model_name,
+        "train_dataset": str(dataset_path),
+        "validation_dataset": str(validation_path or ""),
+        "train_samples": len(train_dataset),
+        "eval_samples": len(eval_dataset),
+        "max_length": max_length,
+        "threshold": 0.8,
+        "metrics": {key: float(value) for key, value in metrics.items() if isinstance(value, (int, float))},
+        "train_metrics": {
+            key: float(value)
+            for key, value in train_result.metrics.items()
+            if isinstance(value, (int, float))
+        },
     }
+    with (output / "opensca_finetune_metadata.json").open("w", encoding="utf-8") as f:
+        json.dump(metadata, f, ensure_ascii=False, indent=2)
+
+    logger.info("Fine-tuned model saved to %s", output)
+    return metadata
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Fine-tune the OpenSCA malicious package NLP model.")
+    parser.add_argument("--model-name", "--base-model", default="hfl/chinese-roberta-wwm-ext")
+    parser.add_argument("--dataset-path", "--train-data", default="./data/malicious_dataset.json")
+    parser.add_argument("--validation-path", "--validation-data")
+    parser.add_argument("--output-dir", default="./models/fine-tuned")
+    parser.add_argument("--num-epochs", type=float, default=5)
+    parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument("--learning-rate", type=float, default=2e-5)
+    parser.add_argument("--max-length", type=int, default=256)
+    parser.add_argument("--weight-decay", type=float, default=0.01)
+    parser.add_argument("--warmup-ratio", type=float, default=0.06)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--test-size", type=float, default=0.2)
+    parser.add_argument("--early-stopping", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--early-stopping-patience", type=int, default=2)
+    parser.add_argument("--freeze-backbone", action="store_true")
+    parser.add_argument("--fp16", action="store_true")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> dict[str, Any]:
+    args = build_arg_parser().parse_args(argv)
+    return fine_tune(
+        model_name=args.model_name,
+        dataset_path=args.dataset_path,
+        validation_path=args.validation_path,
+        output_dir=args.output_dir,
+        num_epochs=args.num_epochs,
+        batch_size=args.batch_size,
+        learning_rate=args.learning_rate,
+        max_length=args.max_length,
+        weight_decay=args.weight_decay,
+        warmup_ratio=args.warmup_ratio,
+        seed=args.seed,
+        use_early_stopping=args.early_stopping,
+        early_stopping_patience=args.early_stopping_patience,
+        freeze_backbone=args.freeze_backbone,
+        fp16=args.fp16,
+        test_size=args.test_size,
+    )
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO)
-    fine_tune()
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s:%(name)s:%(message)s")
+    result = main()
+    print(json.dumps(result, ensure_ascii=False, indent=2))

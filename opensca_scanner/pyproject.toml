@@ -32,6 +32,15 @@ pdf = [
 postgres = [
     "psycopg2-binary>=2.9",
 ]
+fine-tune = [
+    "datasets>=2.19",
+    "numpy>=1.26",
+    "onnx>=1.16",
+    "onnxruntime>=1.18",
+    "scikit-learn>=1.4",
+    "torch>=2.2",
+    "transformers>=4.40",
+]
 dev = [
     "pytest>=8.0",
     "pytest-cov>=5.0",
@@ -42,6 +51,7 @@ dev = [
 
 [project.scripts]
 opensca-scanner = "opensca_scanner.cli.entry:app"
+opensca-finetune = "opensca_scanner.scripts.fine_tune.cli:run"
 
 [tool.setuptools.packages.find]
 where = ["."]
