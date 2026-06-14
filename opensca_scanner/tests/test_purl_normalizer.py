@@ -8,25 +8,20 @@
 - SBOM CycloneDX 输出增强（PURL 字段、group、externalReferences）
 """
 
-import json
 
-import pytest
 
-from opensca_scanner.core.models import Component
+from opensca_scanner.cli.parser import OpenSCAResultParser
+from opensca_scanner.core.models import Component, EnhancedComponent
 from opensca_scanner.core.purl_normalizer import (
+    ECOSYSTEM_MAP,
     generate_purl,
     normalize_purl,
     validate_purl,
-    ECOSYSTEM_MAP,
 )
 from opensca_scanner.core.report.sbom.cyclonedx_ext import (
-    generate_cyclonedx_sbom,
-    _compute_component_hash,
     build_dependency_graph,
+    generate_cyclonedx_sbom,
 )
-from opensca_scanner.core.models import EnhancedComponent, OpenSCAResult
-from opensca_scanner.cli.parser import OpenSCAResultParser
-
 
 # =============================================================================
 # ECOSYSTEM_MAP 基础测试

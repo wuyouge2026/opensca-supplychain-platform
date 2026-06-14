@@ -1,9 +1,6 @@
 """OpenSCAWrapper 封装单元测试。"""
 
-import json
 from pathlib import Path
-
-import pytest
 
 from opensca_scanner.cli.opensca_wrapper import OpenSCAWrapper
 

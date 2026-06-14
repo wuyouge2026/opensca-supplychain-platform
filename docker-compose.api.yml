@@ -1,0 +1,65 @@
+# ═══════════════════════════════════════════════════════════
+# OpenSCA Scanner — 仅 API 服务版 Docker Compose
+# ═══════════════════════════════════════════════════════════
+#
+# 适用场景:
+#   - 本地开发调试
+#   - 轻量部署（无需 Celery 分布式扫描）
+#   - 测试 / CI 环境
+#
+# 使用:
+#   docker compose -f docker-compose.api.yml up -d
+#   # API: http://localhost:8000  (Swagger: http://localhost:8000/docs)
+#
+# 若需要持久化存储（PostgreSQL），可配合:
+#   docker compose -f docker-compose.api.yml -f docker-compose.infra.yml up -d
+#
+# ═══════════════════════════════════════════════════════════
+
+networks:
+  opensca-net:
+    driver: bridge
+
+volumes:
+  opensca-output:
+    driver: local
+  opensca-rules:
+    driver: local
+
+services:
+  # ──────────────────────────────────
+  # API 服务（FastAPI）
+  # ──────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: opensca-api
+    restart: unless-stopped
+    networks:
+      - opensca-net
+    volumes:
+      - opensca-output:/app/output
+      - opensca-rules:/app/opensca_scanner/rules
+      - ./config.json:/app/config.json:ro
+      - ./VERSION:/app/VERSION:ro
+      - ./opensca-cli:/app/opensca-cli:ro
+    environment:
+      # 不设 DATABASE_URL → 使用 JSON 文件存储（无需数据库）
+      # DATABASE_URL: "postgresql://opensca:password@postgres:5432/opensca"
+      REDIS_URL: ""
+      OPENSCA_REQUIRE_AUTH: ${OPENSCA_REQUIRE_AUTH:-false}
+      OPENSCA_ALLOW_DEFAULT_USERS: ${OPENSCA_ALLOW_DEFAULT_USERS:-true}
+      OPENSCA_JWT_SECRET: ${OPENSCA_JWT_SECRET:-dev-secret-do-not-use-in-prod}
+      OPENSCA_JWT_EXPIRY: "24"
+      OPENSCA_USERS: '${OPENSCA_USERS:-{}}'
+      OPENSCA_ENABLE_MOCK_DATA: ${OPENSCA_ENABLE_MOCK_DATA:-true}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LOG_LEVEL: DEBUG
+    ports:
+      - "8000:8000"
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.5"

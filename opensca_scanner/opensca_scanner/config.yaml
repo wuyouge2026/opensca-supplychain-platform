@@ -16,6 +16,17 @@ output:
   dir: "./output"                      # 报告输出目录
   formats: ["html", "json"]            # 默认输出格式
 
+# LLM 辅助配置（可选）
+# 用于在正则表达式匹配失败的场景下，通过 LLM 从 CVE 描述中提取版本范围
+# 支持 DeepSeek / OpenAI 兼容接口
+# 环境变量覆盖：LLM_API_KEY, LLM_ENDPOINT
+llm:
+  enabled: false                      # 是否启用 LLM 辅助版本范围提取
+  api_key: ""                         # API Key，也可以通过 LLM_API_KEY 环境变量设置
+  endpoint: "https://api.deepseek.com/v1/chat/completions"  # API 端点
+  model: "deepseek-chat"              # 模型名称
+  max_retries: 2                      # API 调用最大重试次数
+
 scoring:
   weights:
     vulnerability_density: 0.30

@@ -7,18 +7,15 @@
 """
 
 import hashlib
-import json
 
-import pytest
-
+from opensca_scanner.core.models import Component, EnhancedComponent, OpenSCAResult
 from opensca_scanner.core.report.sbom.cyclonedx_ext import (
-    generate_cyclonedx_sbom,
-    sign_sbom,
     _compute_component_hash,
     build_dependency_graph,
+    generate_cyclonedx_sbom,
+    sign_sbom,
 )
 from opensca_scanner.core.report.sbom.gb_t_43698 import map_component_to_gb
-from opensca_scanner.core.models import Component, EnhancedComponent, OpenSCAResult
 
 
 class TestComponentHash:
@@ -54,7 +51,7 @@ class TestComponentHash:
         comp = Component(name="pkg", version="1.0", purl="pkg:npm/pkg@1.0")
         h = _compute_component_hash(comp)
         # 应与使用 purl 计算的结果一致
-        expected = hashlib.sha256("pkg:npm/pkg@1.0".encode("utf-8")).hexdigest()
+        expected = hashlib.sha256(b"pkg:npm/pkg@1.0").hexdigest()
         assert h == expected
 
     def test_hash_with_vendor_and_language(self):
@@ -194,3 +191,103 @@ class TestSBOMSigning:
         assert set(signed.keys()) == original_keys | {"signature"}
         assert signed["bomFormat"] == "CycloneDX"
         assert len(signed["components"]) == 1
+
+
+class TestSBOMEndToEnd:
+    """SBOM 端到端集成测试（P0 #1/#2/#3）。"""
+
+    def test_cyclonedx_sbom_from_scan_engine(self, sample_opensca_json: dict):
+        """通过 ScanEngine 完整管线生成 CycloneDX SBOM 并验证 P0 字段。"""
+        import tempfile
+        from unittest.mock import MagicMock, patch
+
+        from opensca_scanner.cli.scan_engine import ScanEngine
+        from opensca_scanner.core.report.sbom.cyclonedx_ext import (
+            generate_cyclonedx_sbom,
+            sign_sbom,
+        )
+        from opensca_scanner.core.report.sbom.gb_t_43698 import (
+            validate_gb_sbom,
+        )
+
+        engine = ScanEngine(mock=True)
+        with patch("opensca_scanner.cli.scan_engine.OpenSCAWrapper") as mock_wrapper:
+            mock_instance = MagicMock()
+            mock_instance.scan.return_value = sample_opensca_json
+            mock_wrapper.return_value = mock_instance
+
+            with tempfile.TemporaryDirectory() as tmpdir:
+                report = engine.run(
+                    project_path=tmpdir,
+                    output_formats=["json", "cyclonedx"],
+                    output_dir=tmpdir,
+                )
+
+                # 验证 report 的 sbom_entries
+                assert len(report.sbom_entries) > 0, "Report 必须包含 SBOM 条目"
+
+                # 手动生成 CycloneDX SBOM 进行验证
+                gb_entries = []
+                for ec in report.enhanced_components:
+                    gb_entry = map_component_to_gb(ec.component, ec.findings)
+                    gb_entries.append(gb_entry)
+
+                # 国标校验
+                errors = validate_gb_sbom(gb_entries)
+                assert len(errors) == 0, f"GB SBOM 校验失败: {errors}"
+
+                sbom_data = generate_cyclonedx_sbom(
+                    project_name=report.project_name,
+                    components=report.enhanced_components,
+                    gb_entries=gb_entries,
+                )
+
+                # P0 #1: 组件哈希值
+                assert "components" in sbom_data
+                for comp in sbom_data["components"]:
+                    assert "hashes" in comp, f"组件 {comp['name']} 缺少 hashes 字段"
+                    assert comp["hashes"][0]["alg"] == "SHA-256"
+                    assert len(comp["hashes"][0]["content"]) == 64
+
+                # P0 #2: 依赖关系边列表
+                assert "dependencies" in sbom_data
+                assert len(sbom_data["dependencies"]) >= 1
+                for dep in sbom_data["dependencies"]:
+                    assert "ref" in dep
+                    assert "dependsOn" in dep
+
+                # P0 #3: 数字签名
+                signed = sign_sbom(sbom_data)
+                assert "signature" in signed
+                assert signed["signature"]["algorithm"] == "SHA-256"
+                assert signed["signature"]["signer"]["name"] == "opensca-scanner"
+
+                # CycloneDX 1.5 标准字段
+                assert sbom_data["bomFormat"] == "CycloneDX"
+                assert sbom_data["specVersion"] == "1.5"
+                assert "serialNumber" in sbom_data
+                assert sbom_data["serialNumber"].startswith("urn:uuid:")
+                assert "metadata" in sbom_data
+
+                # Component 结构完整性
+                for comp in sbom_data["components"]:
+                    assert "bom-ref" in comp
+                    assert "type" in comp
+                    assert "name" in comp
+                    assert "version" in comp
+                    assert comp["bom-ref"].startswith("pkg:")
+
+    def test_sbom_with_sign_key_config(self):
+        """验证 sbom_sign_key 参数可通过 ScanEngine 配置传递。"""
+        from opensca_scanner.core.report.sbom.cyclonedx_ext import sign_sbom
+
+        ec = EnhancedComponent(component=Component(name="test", version="1.0"))
+        sbom = generate_cyclonedx_sbom("test", [ec], [{}])
+
+        # 无私钥时标记为 UNSIGNED
+        signed_no_key = sign_sbom(sbom, private_key_path="")
+        assert signed_no_key["signature"]["value"] == "UNSIGNED"
+
+        # 关键字段不被破坏
+        assert signed_no_key["bomFormat"] == "CycloneDX"
+        assert len(signed_no_key["components"]) == 1

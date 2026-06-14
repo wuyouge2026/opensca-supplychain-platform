@@ -92,9 +92,8 @@ class TrivyEngine:
 
             if result.stdout:
                 return self._parse_output(result.stdout)
-            else:
-                logger.warning("Trivy 无输出")
-                return []
+            logger.warning("Trivy 无输出")
+            return []
 
         except FileNotFoundError:
             logger.error(

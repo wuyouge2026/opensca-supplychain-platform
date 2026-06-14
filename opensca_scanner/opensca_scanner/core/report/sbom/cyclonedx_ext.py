@@ -11,7 +11,6 @@ import hashlib
 import json
 import logging
 from datetime import datetime
-from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -118,7 +117,7 @@ def generate_cyclonedx_sbom(
         CycloneDX JSON dict
     """
     cyclonedx_components = []
-    for i, (ec, gb_entry) in enumerate(zip(components, gb_entries)):
+    for _i, (ec, gb_entry) in enumerate(zip(components, gb_entries, strict=False)):
         comp = ec.component
         sha256_hash = _compute_component_hash(comp)
 
@@ -219,10 +218,11 @@ def sign_sbom(
 
     try:
         if signature_type == "jws":
+            import base64
+
+            from cryptography.hazmat.backends import default_backend
             from cryptography.hazmat.primitives import hashes, serialization
             from cryptography.hazmat.primitives.asymmetric import padding
-            from cryptography.hazmat.backends import default_backend
-            import base64
 
             # 加载私钥
             with open(private_key_path, "rb") as f:
@@ -255,7 +255,7 @@ def sign_sbom(
                 json.dump(sbom_data, f, separators=(",", ":"), sort_keys=True)
                 tmp_path = f.name
 
-            result = subprocess.run(
+            subprocess.run(
                 ["gpg", "--detach-sign", "--armor", tmp_path],
                 capture_output=True, text=True,
             )
@@ -263,7 +263,7 @@ def sign_sbom(
             import os
             sig_path = tmp_path + ".asc"
             if os.path.exists(sig_path):
-                with open(sig_path, "r") as f:
+                with open(sig_path) as f:
                     sig_value = f.read()
                 os.unlink(sig_path)
                 os.unlink(tmp_path)

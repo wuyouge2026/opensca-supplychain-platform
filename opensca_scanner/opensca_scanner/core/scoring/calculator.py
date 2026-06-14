@@ -136,7 +136,7 @@ class ScoreCalculator:
         if not wpath.exists():
             return
         try:
-            with open(wpath, "r", encoding="utf-8") as f:
+            with open(wpath, encoding="utf-8") as f:
                 data = yaml.safe_load(f)
             if data and "risk_base_scores" in data:
                 self.risk_base_scores.update(data["risk_base_scores"])
@@ -198,23 +198,21 @@ class ScoreCalculator:
                     return self.REACHABILITY_FACTORS["reachable"]
             return self.REACHABILITY_FACTORS["unreachable"]
 
-        elif source == "osv-scanner":
+        if source == "osv-scanner":
             # OSV-Scanner: is_called=True/False/None
             is_called = extra.get("is_called")
             if is_called is True:
                 return self.REACHABILITY_FACTORS["reachable"]
-            elif is_called is False:
+            if is_called is False:
                 return self.REACHABILITY_FACTORS["unreachable"]
-            else:
-                return self.REACHABILITY_FACTORS["unknown"]
+            return self.REACHABILITY_FACTORS["unknown"]
 
-        elif source in ("trivy", "semgrep", "jelly"):
+        if source in ("trivy", "semgrep", "jelly"):
             # 这些引擎暂无可达性信息，保守降权
             return self.REACHABILITY_FACTORS["unknown"]
 
-        else:
-            # Pipeline 规则或未知来源，不降权
-            return self.REACHABILITY_FACTORS["no_info"]
+        # Pipeline 规则或未知来源，不降权
+        return self.REACHABILITY_FACTORS["no_info"]
 
     def calculate_component_score(self, findings: list[Finding]) -> float:
         """计算单个组件的风险分。
@@ -337,7 +335,7 @@ class ScoreCalculator:
         grouped: dict[str, list[dict[str, Any]]] = {}
         for f in all_findings:
             cat = self._get_finding_category(f)
-            cat_cn = RULE_CATEGORY.get(f.rule_id, ("", f.rule_id))[1] if f.rule_id in RULE_CATEGORY else f.rule_id
+            RULE_CATEGORY.get(f.rule_id, ("", f.rule_id))[1] if f.rule_id in RULE_CATEGORY else f.rule_id
             if cat not in grouped:
                 grouped[cat] = []
             base = self.risk_base_scores.get(f.rule_id, 0.0)

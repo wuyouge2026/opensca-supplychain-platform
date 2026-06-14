@@ -82,18 +82,13 @@ def generate_purl(component) -> str:
             name = parts[1]
 
     # Handle maven packages with vendor
-    elif pkg_type == "maven" and vendor:
-        namespace = vendor.lower().strip()
-
-    # Generic vendor as namespace
-    elif vendor:
+    elif pkg_type == "maven" and vendor or vendor:
         namespace = vendor.lower().strip()
 
     # 3. Build PURL
     if namespace:
         return f"pkg:{pkg_type}/{namespace}/{name}@{version}"
-    else:
-        return f"pkg:{pkg_type}/{name}@{version}"
+    return f"pkg:{pkg_type}/{name}@{version}"
 
 
 def normalize_purl(purl: str, component=None) -> str:
@@ -213,7 +208,7 @@ def validate_purl(purl: str) -> bool:
                 return False
         return True
 
-    elif len(parts) == 3:
+    if len(parts) == 3:
         # pkg:type/namespace/name@version or pkg:type/namespace/name
         namespace = parts[1]
         name_part = parts[2]

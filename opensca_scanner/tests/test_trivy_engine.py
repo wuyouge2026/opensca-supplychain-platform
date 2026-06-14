@@ -3,8 +3,6 @@
 import json
 import subprocess
 
-import pytest
-
 from opensca_scanner.core.engines.trivy_engine import TrivyEngine
 
 

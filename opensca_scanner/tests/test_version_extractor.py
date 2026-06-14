@@ -1,13 +1,12 @@
 """增强版版本范围匹配测试。"""
 
-import pytest
 
 from opensca_scanner.core.nlp.version_extractor import (
     VersionRangeExtractor,
-    _parse_semver,
     _compare_semver_tuples,
-    _tuple_to_str,
+    _parse_semver,
     _parse_semver_or_high,
+    _tuple_to_str,
 )
 
 

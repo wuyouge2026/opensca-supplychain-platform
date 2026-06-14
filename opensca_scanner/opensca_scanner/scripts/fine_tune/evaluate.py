@@ -29,7 +29,7 @@ def evaluate(
         {"f1": float, "precision": float, "recall": float, "accuracy": float}
     """
     # 加载数据集
-    with open(dataset_path, "r", encoding="utf-8") as f:
+    with open(dataset_path, encoding="utf-8") as f:
         data = json.load(f)
 
     samples = data.get("samples", [])

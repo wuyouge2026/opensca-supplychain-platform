@@ -215,14 +215,11 @@ class CustomRuleLoader:
         Returns:
             CustomRule 实例列表
         """
-        with open(filepath, "r", encoding="utf-8") as f:
+        with open(filepath, encoding="utf-8") as f:
             content = f.read()
 
         ext = os.path.splitext(filepath)[1].lower()
-        if ext == ".json":
-            data = json.loads(content)
-        else:
-            data = yaml.safe_load(content)
+        data = json.loads(content) if ext == ".json" else yaml.safe_load(content)
 
         if not data or "rules" not in data:
             logger.warning(f"自定义规则文件缺少 rules 字段: {filepath}")

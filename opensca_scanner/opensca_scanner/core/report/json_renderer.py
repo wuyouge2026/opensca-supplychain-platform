@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any
 
 from opensca_scanner.core.models import (
-    Component,
     EnhancedComponent,
     Finding,
     Report,

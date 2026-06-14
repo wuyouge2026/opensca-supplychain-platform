@@ -155,6 +155,7 @@ class Pipeline:
         return {
             "component_map": component_map,
             "components": result.components,
+            "all_components": result.components,  # 给 LicenseCompatibilityRule 使用
             "vulnerabilities": result.vulnerabilities,
         }
 
@@ -232,6 +233,8 @@ def create_default_pipeline(
     cn_vuln_db: str = "",
     enable_container_check: bool = False,
     enable_lifecycle_check: bool = False,
+    enable_activity_check: bool = False,
+    enable_license_compat: bool = True,
 ) -> Pipeline:
     """创建预配置的默认管线，注册所有内置规则。
 
@@ -251,13 +254,13 @@ def create_default_pipeline(
     Returns:
         已注册所有默认规则的 Pipeline 实例
     """
+    import os
+
     from opensca_scanner.core.rules.cn_vuln import CNVulnRule
+    from opensca_scanner.core.rules.license_check import LicenseCheckRule
     from opensca_scanner.core.rules.malicious import MaliciousRule
     from opensca_scanner.core.rules.source_risk import SourceRiskRule
     from opensca_scanner.core.rules.version_policy import VersionPolicyRule
-    from opensca_scanner.core.rules.license_check import LicenseCheckRule
-
-    import os
 
     rules_dir = os.path.join(
         os.path.dirname(os.path.dirname(__file__)), "rules"
@@ -295,6 +298,21 @@ def create_default_pipeline(
             license_db_path=os.path.join(rules_dir, "license_db.json")
         )
     )
+
+    # 多许可证兼容性检测规则（默认启用）
+    if enable_license_compat:
+        from opensca_scanner.core.rules.license_compatibility import LicenseCompatibilityRule
+        pipeline.register_rule(LicenseCompatibilityRule())
+        logger.debug("多许可证兼容性检测已注册")
+
+    # 组件维护活跃度评分规则（默认关闭，需显式启用 enable_activity_check）
+    if enable_activity_check:
+        from opensca_scanner.core.rules.activity_score import ActivityScoreRule
+        pipeline.register_rule(ActivityScoreRule(
+            github_token=os.environ.get("GITHUB_TOKEN", ""),
+            enable_api=False,
+        ))
+        logger.debug("组件维护活跃度评分已注册")
 
     # 容器配置合规检测规则（可选）
     if enable_container_check:

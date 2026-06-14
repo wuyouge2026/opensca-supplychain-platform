@@ -7,8 +7,8 @@ import logging
 from typing import Any
 
 from opensca_scanner.core.models import Component, Finding
-from opensca_scanner.core.rules.base import BaseRule
 from opensca_scanner.core.nlp.detector import MaliciousDetector
+from opensca_scanner.core.rules.base import BaseRule
 
 logger = logging.getLogger(__name__)
 

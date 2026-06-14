@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from opensca_scanner.core.models import OpenSCAResult
 from opensca_scanner.cli.parser import OpenSCAResultParser as OpenSCAParser
+from opensca_scanner.core.models import OpenSCAResult
 
 
 @pytest.fixture
@@ -20,7 +20,7 @@ def opensca_output_json() -> dict:
     """加载测试 fixtures 中的 OpenSCA 输出样例。"""
     fixtures_dir = Path(__file__).parent / "fixtures"
     json_path = fixtures_dir / "opensca_output.json"
-    with open(json_path, "r", encoding="utf-8") as f:
+    with open(json_path, encoding="utf-8") as f:
         return json.load(f)
 
 

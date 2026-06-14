@@ -4,8 +4,6 @@
 在 scan_engine 和 CLI 中的集成正确性。
 """
 
-import json
-import os
 import tempfile
 from pathlib import Path
 
@@ -19,12 +17,9 @@ from opensca_scanner.core.models import (
     DimensionScores,
     EnhancedComponent,
     Finding,
-    OpenSCAResult,
     Report,
-    Vulnerability,
 )
 from opensca_scanner.core.report.json_renderer import JSONRenderer
-
 
 # ─────────────────────────────────────────────
 # 测试夹具：创建模拟扫描引擎
@@ -290,7 +285,7 @@ class TestScanCLIIntegration:
         # 创建一个临时的 mock 扫描目标（空目录）
         with tempfile.TemporaryDirectory() as tmpdir:
             runner = CliRunner()
-            result = runner.invoke(
+            runner.invoke(
                 app,
                 [
                     "scan",
@@ -316,7 +311,6 @@ class TestFineTuneScripts:
 
     def test_fine_tune_scripts_exist(self):
         """验证所有微调脚本文件存在。"""
-        from pathlib import Path
         scripts_dir = Path(__file__).parent.parent / "opensca_scanner" / "scripts" / "fine_tune"
         expected_files = [
             "__init__.py",

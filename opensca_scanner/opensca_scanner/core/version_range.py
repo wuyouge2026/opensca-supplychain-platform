@@ -9,8 +9,7 @@
 """
 
 import re
-from dataclasses import dataclass, field
-from typing import List, Union
+from dataclasses import dataclass
 
 
 def _parse_prerelease_suffix(part: str) -> tuple[int, str]:
@@ -95,17 +94,16 @@ def compare_versions(v1: str, v2: str) -> int:
             return -1
         if not pre1 and pre2:
             return 1
-        if pre1 and pre2:
-            if pre1 != pre2:
-                # 使用带数字感知的比较
-                # beta9 < beta10
-                prefix1, num_suffix1 = _parse_prerelease_suffix(pre1)
-                prefix2, num_suffix2 = _parse_prerelease_suffix(pre2)
-                if prefix1 != prefix2:
-                    return -1 if prefix1 < prefix2 else 1
-                if num_suffix1 != num_suffix2:
-                    return -1 if num_suffix1 < num_suffix2 else 1
-                return -1 if pre1 < pre2 else 1
+        if pre1 and pre2 and pre1 != pre2:
+            # 使用带数字感知的比较
+            # beta9 < beta10
+            prefix1, num_suffix1 = _parse_prerelease_suffix(pre1)
+            prefix2, num_suffix2 = _parse_prerelease_suffix(pre2)
+            if prefix1 != prefix2:
+                return -1 if prefix1 < prefix2 else 1
+            if num_suffix1 != num_suffix2:
+                return -1 if num_suffix1 < num_suffix2 else 1
+            return -1 if pre1 < pre2 else 1
 
     return 0
 
@@ -201,7 +199,7 @@ class VersionRange:
     - *           通配符（匹配任意版本）
     """
 
-    def __init__(self, intervals: List[VersionInterval]):
+    def __init__(self, intervals: list[VersionInterval]):
         self.intervals = intervals
 
     @classmethod
@@ -299,7 +297,4 @@ class VersionRange:
         if not version or not version.strip():
             return False
 
-        for interval in self.intervals:
-            if interval.contains(version.strip()):
-                return True
-        return False
+        return any(interval.contains(version.strip()) for interval in self.intervals)

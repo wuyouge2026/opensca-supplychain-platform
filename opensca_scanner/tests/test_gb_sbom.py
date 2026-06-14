@@ -1,17 +1,14 @@
 """国标 SBOM 单元测试。"""
 
-import json
-from pathlib import Path
 
-import pytest
 
+from opensca_scanner.core.models import Component, EnhancedComponent, Finding
+from opensca_scanner.core.report.sbom.cyclonedx_ext import generate_cyclonedx_sbom
 from opensca_scanner.core.report.sbom.gb_t_43698 import (
     GB_SBOM_FIELDS,
     map_component_to_gb,
     validate_gb_sbom,
 )
-from opensca_scanner.core.report.sbom.cyclonedx_ext import generate_cyclonedx_sbom
-from opensca_scanner.core.models import Component, Finding, EnhancedComponent
 
 
 class TestGBSBOMFields:

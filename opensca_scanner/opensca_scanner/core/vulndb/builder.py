@@ -4,7 +4,6 @@ import json
 import logging
 import sqlite3
 from pathlib import Path
-from typing import Any
 
 from opensca_scanner.core.vulndb.models import get_create_table_sqls
 
@@ -36,7 +35,7 @@ class VulnDBBuilder:
             logger.error(f"JSON 文件不存在: {json_path}")
             return 0
 
-        with open(json_path, "r", encoding="utf-8") as f:
+        with open(json_path, encoding="utf-8") as f:
             data = json.load(f)
 
         # 支持两种格式：列表 或 {"vulnerabilities": [...]}
@@ -66,7 +65,7 @@ class VulnDBBuilder:
         for record in records:
             try:
                 cursor.execute(
-                    """INSERT OR REPLACE INTO cn_vuln 
+                    """INSERT OR REPLACE INTO cn_vuln
                     (id, cve_id, cnnvd_id, cnvd_id, name, description, suggestion,
                      vendor, product, version_range, attack_type, release_date,
                      security_level_id, exploit_level_id, source)

@@ -4,7 +4,6 @@ import json
 import os
 import sqlite3
 import tempfile
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -126,7 +125,7 @@ class TestLLMExtractor:
             "affected_ranges": [],
             "fixed_versions": [],
         }) as mock_call:
-            result = llm_extractor_with_key.extract(description)
+            llm_extractor_with_key.extract(description)
             assert mock_call.call_count == 1
 
     @patch("opensca_scanner.core.nlp.llm_extractor.requests.post")

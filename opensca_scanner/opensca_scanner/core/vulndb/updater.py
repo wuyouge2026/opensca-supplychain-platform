@@ -5,7 +5,6 @@
 """
 
 import logging
-from pathlib import Path
 
 from opensca_scanner.core.vulndb.builder import VulnDBBuilder
 

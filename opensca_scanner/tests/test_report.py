@@ -2,7 +2,6 @@
 
 import json
 import os
-import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -170,7 +169,7 @@ class TestJSONRenderer:
             assert result == output_path
             assert Path(output_path).exists()
 
-            with open(output_path, "r", encoding="utf-8") as f:
+            with open(output_path, encoding="utf-8") as f:
                 data = json.load(f)
 
             assert data["project_name"] == "test-project"
@@ -283,7 +282,7 @@ class TestHTMLRenderer:
 
         try:
             html_renderer.render(sample_report, output_path)
-            with open(output_path, "r", encoding="utf-8") as f:
+            with open(output_path, encoding="utf-8") as f:
                 content = f.read()
 
             # 包含关键页面元素
@@ -323,7 +322,7 @@ class TestHTMLRenderer:
             result = html_renderer.render(empty_report, output_path)
             assert result == output_path
 
-            with open(output_path, "r", encoding="utf-8") as f:
+            with open(output_path, encoding="utf-8") as f:
                 content = f.read()
 
             assert "empty-project" in content

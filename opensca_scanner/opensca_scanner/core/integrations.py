@@ -6,7 +6,6 @@
 3. 通用 Webhook — 自定义回调
 """
 
-import json
 import logging
 from typing import Any
 

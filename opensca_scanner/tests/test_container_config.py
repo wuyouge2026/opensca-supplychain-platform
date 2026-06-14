@@ -1,12 +1,11 @@
 """容器镜像配置合规检测规则测试。"""
 
-import pytest
 
+from opensca_scanner.core.models import Component
 from opensca_scanner.core.rules.container_config import (
-    ContainerConfigRule,
     CONTAINER_CHECKS,
+    ContainerConfigRule,
 )
-from opensca_scanner.core.models import Component, Finding
 
 
 class TestContainerConfigRule:
@@ -31,63 +30,67 @@ class TestContainerConfigRule:
 
     def test_dockerfile_root_user_detected(self):
         """检测到 root 用户运行。"""
-        import tempfile, os
+        import os
+        import tempfile
         with tempfile.TemporaryDirectory() as tmpdir:
             df_path = os.path.join(tmpdir, "Dockerfile")
             with open(df_path, "w") as f:
                 f.write("FROM ubuntu:22.04\nRUN apt-get update\n")
                 # 没有 USER 指令 → 默认 root
-            
+
             comp = Component(name="my-image", version="1.0", paths=[df_path])
             rule = ContainerConfigRule()
             findings = rule.analyze(comp, {})
-            
+
             # 应该检测到缺少健康检查 + root 用户
             finding_ids = {f.rule_id for f in findings}
             assert "CONTAINER-ROOT-USER" in finding_ids
 
     def test_dockerfile_no_healthcheck_detected(self):
         """检测到缺少 HEALTHCHECK。"""
-        import tempfile, os
+        import os
+        import tempfile
         with tempfile.TemporaryDirectory() as tmpdir:
             df_path = os.path.join(tmpdir, "Dockerfile")
             with open(df_path, "w") as f:
                 f.write("FROM node:18-alpine\nUSER appuser\nEXPOSE 8080\n")
-            
+
             comp = Component(name="my-image", version="1.0", paths=[df_path])
             rule = ContainerConfigRule()
             findings = rule.analyze(comp, {})
-            
+
             finding_ids = {f.rule_id for f in findings}
             assert "CONTAINER-NO-HEALTHCHECK" in finding_ids
 
     def test_dockerfile_healthcheck_present(self):
         """有 HEALTHCHECK 时不报告缺失。"""
-        import tempfile, os
+        import os
+        import tempfile
         with tempfile.TemporaryDirectory() as tmpdir:
             df_path = os.path.join(tmpdir, "Dockerfile")
             with open(df_path, "w") as f:
                 f.write("FROM node:18-alpine\nHEALTHCHECK --interval=30s CMD curl -f http://localhost || exit 1\nUSER appuser\n")
-            
+
             comp = Component(name="my-image", version="1.0", paths=[df_path])
             rule = ContainerConfigRule()
             findings = rule.analyze(comp, {})
-            
+
             finding_ids = {f.rule_id for f in findings}
             assert "CONTAINER-NO-HEALTHCHECK" not in finding_ids
 
     def test_latest_tag_detected(self):
         """检测到 latest 标签使用。"""
-        import tempfile, os
+        import os
+        import tempfile
         with tempfile.TemporaryDirectory() as tmpdir:
             df_path = os.path.join(tmpdir, "Dockerfile")
             with open(df_path, "w") as f:
                 f.write("FROM python:latest\nUSER appuser\n")
-            
+
             comp = Component(name="my-image", version="1.0", paths=[df_path])
             rule = ContainerConfigRule()
             findings = rule.analyze(comp, {})
-            
+
             finding_ids = {f.rule_id for f in findings}
             assert "CONTAINER-LATEST-TAG" in finding_ids
 
@@ -104,32 +107,34 @@ class TestContainerConfigRule:
 
     def test_findings_have_extra_data(self):
         """Findings 包含 cis_id 和 category。"""
-        import tempfile, os
+        import os
+        import tempfile
         with tempfile.TemporaryDirectory() as tmpdir:
             df_path = os.path.join(tmpdir, "Dockerfile")
             with open(df_path, "w") as f:
                 f.write("FROM ubuntu:22.04\n")
-            
+
             comp = Component(name="img", version="1.0", paths=[df_path])
             rule = ContainerConfigRule()
             findings = rule.analyze(comp, {})
-            
+
             for finding in findings:
                 assert "cis_id" in finding.extra_data
                 assert finding.extra_data["category"] == "container_security"
 
     def test_priileged_detected(self):
         """检测特权模式。"""
-        import tempfile, os
+        import os
+        import tempfile
         with tempfile.TemporaryDirectory() as tmpdir:
             cf_path = os.path.join(tmpdir, "docker-compose.yml")
             with open(cf_path, "w") as f:
                 f.write("version: '3'\nservices:\n  app:\n    privileged: true\n")
-            
+
             comp = Component(name="compose", version="1.0", paths=[cf_path])
             rule = ContainerConfigRule()
             findings = rule.analyze(comp, {})
-            
+
             finding_ids = {f.rule_id for f in findings}
             assert "CONTAINER-PRIVILEGED" in finding_ids
 
@@ -140,8 +145,9 @@ class TestContainerConfigIntegration:
     def test_enable_via_cli_flag(self):
         """验证 CLI --enable-container-check 标志可识别。"""
         from typer.testing import CliRunner
+
         from opensca_scanner.cli.entry import app
-        
+
         runner = CliRunner()
         result = runner.invoke(app, ["scan", "--help"])
         assert "enable-container" in result.stdout

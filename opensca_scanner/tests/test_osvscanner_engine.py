@@ -1,11 +1,8 @@
 """OSV-Scanner 引擎单元测试。"""
 
 import json
-import os
 import subprocess
 import tempfile
-
-import pytest
 
 from opensca_scanner.core.engines.osvscanner_engine import OSVScannerEngine
 
@@ -55,6 +52,19 @@ class TestOSVScannerEngine:
         cmd = engine._build_command("/test", "/tmp/out.json")
         assert "-r" not in cmd
         assert cmd[-1] == "/test"
+
+    def test_build_command_binary_mode(self):
+        """二进制扫描模式命令构建。"""
+        engine = OSVScannerEngine(osvscanner_path="osv-scanner")
+        cmd = engine._build_command("/test", "/tmp/out.json", binary_mode=True)
+        assert "--call-analysis=all" in cmd
+        assert cmd[-1] == "/test"
+
+    def test_build_command_normal_mode(self):
+        """正常模式不应包含 --call-analysis。"""
+        engine = OSVScannerEngine(osvscanner_path="osv-scanner")
+        cmd = engine._build_command("/test", "/tmp/out.json", binary_mode=False)
+        assert "--call-analysis=all" not in cmd
 
     def test_parse_output_empty(self):
         """空结果解析。"""
@@ -222,6 +232,17 @@ class TestOSVScannerEngine:
         for item in mock:
             assert "id" in item
             assert "severity" in item
+
+    def test_mock_binary_structure(self):
+        """二进制 mock 输出完整性。"""
+        engine = OSVScannerEngine()
+        mock = engine.scan_mock(binary_mode=True)
+        assert len(mock) == 2
+        for item in mock:
+            assert "id" in item
+            assert "ecosystem" in item
+            assert item["ecosystem"] == "binary"
+            assert item["is_called"] is True
             assert "package_name" in item
             assert "package_version" in item
             assert "source" in item

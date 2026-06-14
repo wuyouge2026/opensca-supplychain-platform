@@ -57,14 +57,13 @@ class RiskSummarizer:
 
         if finding.category == "vulnerability":
             return f"{comp} 存在{sev}漏洞：{desc}"
-        elif finding.category == "malicious":
+        if finding.category == "malicious":
             return f"检测到{sev}恶意包：{comp}"
-        elif finding.category == "license":
+        if finding.category == "license":
             return f"{comp} 许可证合规问题：{desc}"
-        elif finding.category == "code_quality":
+        if finding.category == "code_quality":
             return f"{comp} 代码质量问题：{desc}"
-        else:
-            return f"{comp}：{desc}"
+        return f"{comp}：{desc}"
 
     def _model_summarize(self, finding) -> str:
         """使用 BART 模型生成摘要。"""
@@ -80,8 +79,7 @@ class RiskSummarizer:
         )
         inputs = self._tokenizer(input_text, return_tensors="pt", truncation=True, max_length=256)
         outputs = self._model.generate(**inputs, max_length=50, num_beams=2)
-        summary = self._tokenizer.decode(outputs[0], skip_special_tokens=True)
-        return summary
+        return self._tokenizer.decode(outputs[0], skip_special_tokens=True)
 
     def is_model_ready(self) -> bool:
         """检查 BART 模型是否可用。"""
@@ -125,7 +123,7 @@ class RiskSummarizer:
         scored_findings = []
         for f in report.all_findings:
             base_score = f.extra_data.get("base_score", 0)
-            source = f.extra_data.get("source", "")
+            f.extra_data.get("source", "")
             is_reachable = self._check_reachability_from_extra(f)
 
             # 可达漏洞加权

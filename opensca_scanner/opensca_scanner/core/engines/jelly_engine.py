@@ -82,7 +82,7 @@ class JellyEngine:
 
             # 读取 matches 文件
             if os.path.exists(matches_path):
-                with open(matches_path, "r", encoding="utf-8") as f:
+                with open(matches_path, encoding="utf-8") as f:
                     matches_data = f.read()
                 findings = self._parse_matches(matches_data)
             else:

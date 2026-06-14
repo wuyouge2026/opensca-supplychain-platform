@@ -224,3 +224,315 @@ rules:
     metadata:
       cwe: "CWE-362"
       category: "security"
+
+  # ================================================================
+  # C++ 规则（CWE Top 25 覆盖）
+  # ================================================================
+
+  # CWE-119: Buffer Overflow (C++)
+  - id: "CWE-119-strcpy"
+    patterns:
+      - pattern-either:
+          - pattern: "strcpy($DST, $SRC)"
+          - pattern: "strcat($DST, $SRC)"
+          - pattern: "sprintf($DST, $FMT, $SRC)"
+          - pattern: "gets($BUF)"
+          - pattern: "scanf(\"%s\", $BUF)"
+          - pattern: "memcpy($DST, $SRC, $SIZE)"
+    languages: [cpp]
+    severity: "ERROR"
+    message: "检测到不安全的 C 字符串操作函数，可能导致缓冲区溢出"
+    metadata:
+      cwe: "CWE-119"
+      category: "security"
+      recommendation: "使用安全替代函数：strncpy/strncat/snprintf/fgets"
+
+  # CWE-79: XSS in C++ Web Frameworks
+  - id: "CWE-79-cpp-xss"
+    patterns:
+      - pattern-either:
+          - pattern: "res.send($UNTRUSTED)"
+          - pattern: "response << $UNTRUSTED"
+    languages: [cpp]
+    severity: "ERROR"
+    message: "检测到潜在的 XSS 风险：直接输出未转义的用户输入"
+    metadata:
+      cwe: "CWE-79"
+      category: "security"
+      recommendation: "对用户输入进行 HTML 转义后输出"
+
+  # CWE-89: SQL Injection (C++)
+  - id: "CWE-89-cpp-sql-execute"
+    patterns:
+      - pattern-either:
+          - pattern: "conn->exec(\"SELECT ...\" + $VAR)"
+          - pattern: "conn->execute(\"SELECT ...\" + $VAR)"
+          - pattern: "db.exec(\"SELECT ...\" + $VAR)"
+          - pattern: "sqlite3_exec($DB, $SQL, ...)"
+    languages: [cpp]
+    severity: "ERROR"
+    message: "检测到 SQL 注入风险：使用字符串拼接构建 SQL 查询"
+    metadata:
+      cwe: "CWE-89"
+      category: "security"
+      recommendation: "使用参数化查询（prepared statement）替代字符串拼接"
+
+  # CWE-78: OS Command Injection (C++)
+  - id: "CWE-78-cpp-system"
+    patterns:
+      - pattern-either:
+          - pattern: "system($CMD)"
+          - pattern: "popen($CMD, \"r\")"
+          - pattern: "execve($PATH, $ARGS, ...)"
+          - pattern: "ShellExecute(...)"
+    languages: [cpp]
+    severity: "ERROR"
+    message: "检测到 OS 命令注入风险：避免将用户输入传递给系统命令"
+    metadata:
+      cwe: "CWE-78"
+      category: "security"
+      recommendation: "使用库函数替代系统调用，避免 shell 解释"
+
+  # CWE-190: Integer Overflow (C++)
+  - id: "CWE-190-cpp-overflow"
+    patterns:
+      - pattern-either:
+          - pattern: "$A = $B + $C"
+          - pattern-note: "检查整数溢出风险"
+    languages: [cpp]
+    severity: "WARNING"
+    message: "检测到整数运算，建议添加溢出检查（尤其是涉及用户输入时）"
+    metadata:
+      cwe: "CWE-190"
+      category: "security"
+      recommendation: "使用 SafeInt 库或添加范围检查"
+
+  # CWE-787: Out-of-bounds Write (C++)
+  - id: "CWE-787-cpp-array-index"
+    patterns:
+      - pattern-either:
+          - pattern: "new $TYPE[$SIZE]"
+          - pattern-note: "检查数组访问边界"
+    languages: [cpp]
+    severity: "WARNING"
+    message: "检测到动态数组分配，请确保所有索引访问在边界内"
+    metadata:
+      cwe: "CWE-787"
+      category: "security"
+      recommendation: "使用 std::vector::at() 替代 [] 操作符以获取边界检查"
+
+  # CWE-415: Double Free (C++)
+  - id: "CWE-415-cpp-delete"
+    patterns:
+      - pattern-either:
+          - pattern: "delete $PTR"
+          - pattern: "free($PTR)"
+    languages: [cpp]
+    severity: "ERROR"
+    message: "检测到显式内存释放操作，请确保不重复释放"
+    metadata:
+      cwe: "CWE-415"
+      category: "security"
+      recommendation: "使用智能指针（unique_ptr/shared_ptr）替代裸指针"
+
+  # CWE-416: Use After Free (C++)
+  - id: "CWE-416-cpp-use-after-free"
+    patterns:
+      - pattern: "$PTR = NULL"
+    languages: [cpp]
+    severity: "ERROR"
+    message: "检测到指针置空操作，请检查使用后释放的正确性"
+    metadata:
+      cwe: "CWE-416"
+      category: "security"
+      recommendation: "使用智能指针避免手动内存管理"
+
+  # CWE-200: Hardcoded Credentials (C++)
+  - id: "CWE-200-cpp-hardcoded"
+    patterns:
+      - pattern-either:
+          - pattern: "const char* password = \"...\""
+          - pattern: "std::string api_key = \"...\""
+          - pattern: "const char* secret = \"...\""
+          - pattern: "#define PASSWORD \"...\""
+    languages: [cpp]
+    severity: "WARNING"
+    message: "检测到硬编码凭据：不要在代码中硬编码密码或密钥"
+    metadata:
+      cwe: "CWE-200"
+      category: "security"
+      recommendation: "使用环境变量或密钥管理服务"
+
+  # CWE-125: Out-of-bounds Read (C++)
+  - id: "CWE-125-cpp-read-bounds"
+    patterns:
+      - pattern-either:
+          - pattern: "memcpy($DST, $SRC, $SIZE)"
+          - pattern: "read($FD, $BUF, $SIZE)"
+    languages: [cpp]
+    severity: "WARNING"
+    message: "检测到内存读取操作，请确保读取长度不超过缓冲区大小"
+    metadata:
+      cwe: "CWE-125"
+      category: "security"
+      recommendation: "使用 bounds-checked 函数或 std::span"
+
+  # ================================================================
+  # PHP 规则（CWE Top 25 覆盖）
+  # ================================================================
+
+  # CWE-89: SQL Injection (PHP)
+  - id: "CWE-89-php-query"
+    patterns:
+      - pattern-either:
+          - pattern: "mysqli_query($DB, \"SELECT ...\".$$VAR)"
+          - pattern: "\$DB->query(\"SELECT ...\".$$VAR)"
+          - pattern: "\$PDO->query(\"SELECT ...\".$$VAR)"
+          - pattern: "mysql_query(\"SELECT ...\".$$VAR)"
+    languages: [php]
+    severity: "ERROR"
+    message: "检测到 SQL 注入风险：使用字符串拼接构建 SQL 查询"
+    metadata:
+      cwe: "CWE-89"
+      category: "security"
+      recommendation: "使用参数化查询（prepared statements / PDO bindParam）"
+
+  # CWE-79: XSS (PHP)
+  - id: "CWE-79-php-echo-unfiltered"
+    patterns:
+      - pattern-either:
+          - pattern: "echo $$VAR"
+          - pattern: "print $$VAR"
+          - pattern: "print_r($$VAR)"
+    languages: [php]
+    severity: "ERROR"
+    message: "检测到 XSS 风险：直接输出未过滤的变量到页面"
+    metadata:
+      cwe: "CWE-79"
+      category: "security"
+      recommendation: "使用 htmlspecialchars() 或 htmlentities() 转义输出"
+
+  # CWE-78: OS Command Injection (PHP)
+  - id: "CWE-78-php-shell-exec"
+    patterns:
+      - pattern-either:
+          - pattern: "shell_exec($CMD)"
+          - pattern: "exec($CMD, $OUT)"
+          - pattern: "system($CMD)"
+          - pattern: "passthru($CMD)"
+          - pattern: "\`$CMD\`"
+    languages: [php]
+    severity: "ERROR"
+    message: "检测到 OS 命令执行，确保不接受用户输入"
+    metadata:
+      cwe: "CWE-78"
+      category: "security"
+      recommendation: "避免将用户输入传递给 shell 执行函数"
+
+  # CWE-22: Path Traversal (PHP)
+  - id: "CWE-22-php-file-ops"
+    patterns:
+      - pattern-either:
+          - pattern: "file_get_contents($$VAR)"
+          - pattern: "file_put_contents($$PATH, $$DATA)"
+          - pattern: "include($$VAR)"
+          - pattern: "require($$VAR)"
+          - pattern: "unlink($$PATH)"
+          - pattern: "fopen($$PATH, $MODE)"
+    languages: [php]
+    severity: "WARNING"
+    message: "检测到文件操作中使用变量路径，防止路径遍历攻击"
+    metadata:
+      cwe: "CWE-22"
+      category: "security"
+      recommendation: "对用户输入的路径进行规范化检查（realpath）"
+
+  # CWE-94: Code Injection (PHP)  
+  - id: "CWE-94-php-eval"
+    patterns:
+      - pattern-either:
+          - pattern: "eval($$CODE)"
+          - pattern: "assert($$CODE)"
+          - pattern: "preg_replace($PATTERN, $$REPLACEMENT, $SUBJECT)"
+    languages: [php]
+    severity: "ERROR"
+    message: "检测到代码注入风险：避免对用户输入执行 eval/assert"
+    metadata:
+      cwe: "CWE-94"
+      category: "security"
+      recommendation: "永远不要将用户输入传递给 eval 或 assert"
+
+  # CWE-200: Hardcoded Credentials (PHP)
+  - id: "CWE-200-php-hardcoded"
+    patterns:
+      - pattern-either:
+          - pattern: "\$password = \"...\""
+          - pattern: "\$api_key = \"...\""
+          - pattern: "\$secret = \"...\""
+          - pattern: "define('DB_PASSWORD', \"...\")"
+    languages: [php]
+    severity: "WARNING"
+    message: "检测到硬编码凭据：不要在代码中硬编码密码或密钥"
+    metadata:
+      cwe: "CWE-200"
+      category: "security"
+      recommendation: "使用环境变量或 .env 配置文件存储凭据"
+
+  # CWE-502: Unsafe Deserialization (PHP)
+  - id: "CWE-502-php-unserialize"
+    patterns:
+      - pattern-either:
+          - pattern: "unserialize($$VAR)"
+          - pattern: "__PHP_Incomplete_Class"
+    languages: [php]
+    severity: "ERROR"
+    message: "检测到不安全的反序列化：不要对不可信数据执行 unserialize"
+    metadata:
+      cwe: "CWE-502"
+      category: "security"
+      recommendation: "使用 json_decode 替代 unserialize，或验证数据来源"
+
+  # CWE-326: Weak Encryption (PHP)
+  - id: "CWE-326-php-weak-crypto"
+    patterns:
+      - pattern-either:
+          - pattern: "md5($$VAR)"
+          - pattern: "sha1($$VAR)"
+          - pattern: "crypt($$VAR, $SALT)"
+    languages: [php]
+    severity: "WARNING"
+    message: "检测到弱加密算法：避免使用 MD5/SHA1"
+    metadata:
+      cwe: "CWE-326"
+      category: "security"
+      recommendation: "使用 password_hash()/password_verify() 和 hash('sha256', ...)"
+
+  # CWE-98: Include/Require File Inclusion (PHP)
+  - id: "CWE-98-php-include"
+    patterns:
+      - pattern-either:
+          - pattern: "include(\$\{$$VAR\})"
+          - pattern: "require(\$\{$$VAR\})"
+          - pattern: "include_once(\$\{$$VAR\})"
+    languages: [php]
+    severity: "ERROR"
+    message: "检测到动态文件包含，可能导致远程文件包含（RFI）漏洞"
+    metadata:
+      cwe: "CWE-98"
+      category: "security"
+      recommendation: "限制包含路径到白名单，不直接使用用户输入"
+
+  # CWE-862: Missing Authorization (PHP)
+  - id: "CWE-862-php-missing-auth"
+    patterns:
+      - pattern-either:
+          - pattern: "\$_GET"
+          - pattern: "\$_POST"
+          - pattern: "\$_REQUEST"
+    languages: [php]
+    severity: "INFO"
+    message: "检查用户输入处理处是否需要权限验证"
+    metadata:
+      cwe: "CWE-862"
+      category: "security"
+      recommendation: "在处理用户输入的端点添加身份验证和授权检查"

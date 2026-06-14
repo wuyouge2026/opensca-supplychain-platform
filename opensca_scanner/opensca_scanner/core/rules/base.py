@@ -84,7 +84,7 @@ class BaseRule(ABC):
             return []
 
         try:
-            with open(path, "r", encoding="utf-8") as f:
+            with open(path, encoding="utf-8") as f:
                 data = json.load(f)
             if not isinstance(data, list):
                 logger.warning(f"{label}格式异常，期望 JSON 数组: {file_path}")

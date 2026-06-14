@@ -1,6 +1,5 @@
 """测试 RiskSummarizer 模块。"""
 
-import json
 import os
 import tempfile
 from unittest.mock import MagicMock, patch

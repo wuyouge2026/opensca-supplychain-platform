@@ -1,11 +1,9 @@
 """Pipeline 管线编排器单元测试。"""
 
-import pytest
 
-from opensca_scanner.core.models import Component
+from opensca_scanner.cli.parser import OpenSCAResultParser as OpenSCAParser
 from opensca_scanner.core.pipeline import Pipeline
 from opensca_scanner.core.rules.base import BaseRule
-from opensca_scanner.cli.parser import OpenSCAResultParser as OpenSCAParser
 
 
 class TestPipelineInit:

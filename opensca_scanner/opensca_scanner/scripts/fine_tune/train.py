@@ -4,14 +4,13 @@ import json
 import logging
 import os
 
-import torch
 from datasets import Dataset
 from transformers import (
     AutoModelForSequenceClassification,
     AutoTokenizer,
+    EarlyStoppingCallback,
     Trainer,
     TrainingArguments,
-    EarlyStoppingCallback,
 )
 
 logger = logging.getLogger(__name__)
@@ -38,7 +37,7 @@ def fine_tune(
         use_early_stopping: 是否使用早停
     """
     # 加载数据集
-    with open(dataset_path, "r", encoding="utf-8") as f:
+    with open(dataset_path, encoding="utf-8") as f:
         data = json.load(f)
 
     samples = data.get("samples", [])

@@ -8,14 +8,12 @@ from unittest.mock import MagicMock, patch
 import pytest
 import yaml
 
-from opensca_scanner.core.models import Component, Finding
+from opensca_scanner.core.models import Component
+from opensca_scanner.core.pipeline import Pipeline
 from opensca_scanner.core.rules.custom_rule import (
     CustomRule,
     CustomRuleLoader,
-    CustomRuleConfig,
-    CustomRulesFile,
 )
-from opensca_scanner.core.pipeline import Pipeline
 
 
 class TestCustomRule:
@@ -701,8 +699,9 @@ class TestCustomRuleCLI:
 
     def test_cli_with_custom_rules(self, runner):
         """CLI 传递 --custom-rules 参数。"""
-        from opensca_scanner.cli.entry import app
         from tempfile import TemporaryDirectory
+
+        from opensca_scanner.cli.entry import app
 
         with TemporaryDirectory() as tmpdir:
             # 创建自定义规则文件
@@ -759,36 +758,36 @@ class TestCustomRuleCLI:
 
     def test_cli_default_no_custom_rules(self, runner):
         """不指定 --custom-rules 不应影响现有功能。"""
-        from opensca_scanner.cli.entry import app
         from tempfile import TemporaryDirectory
 
-        with TemporaryDirectory() as tmpdir:
-            with patch(
-                "opensca_scanner.cli.entry.ScanEngine"
-            ) as mock_engine_cls:
-                mock_engine = MagicMock()
-                mock_report = MagicMock()
-                mock_report.total_components = 3
-                mock_report.all_findings = []
-                mock_report.overall_score = 85.0
-                mock_report.overall_level = "low"
-                mock_engine.run.return_value = mock_report
-                mock_engine_cls.return_value = mock_engine
+        from opensca_scanner.cli.entry import app
 
-                result = runner.invoke(
-                    app,
-                    [
-                        "scan",
-                        "/test/path",
-                        "--format", "json",
-                        "-o", tmpdir,
-                    ],
-                )
-                assert result.exit_code == 0
+        with TemporaryDirectory() as tmpdir, patch(
+            "opensca_scanner.cli.entry.ScanEngine"
+        ) as mock_engine_cls:
+            mock_engine = MagicMock()
+            mock_report = MagicMock()
+            mock_report.total_components = 3
+            mock_report.all_findings = []
+            mock_report.overall_score = 85.0
+            mock_report.overall_level = "low"
+            mock_engine.run.return_value = mock_report
+            mock_engine_cls.return_value = mock_engine
 
-                # 验证 custom_rules_path 默认为空字符串
-                _, kwargs = mock_engine_cls.call_args
-                assert kwargs["custom_rules_path"] == ""
+            result = runner.invoke(
+                app,
+                [
+                    "scan",
+                    "/test/path",
+                    "--format", "json",
+                    "-o", tmpdir,
+                ],
+            )
+            assert result.exit_code == 0
+
+            # 验证 custom_rules_path 默认为空字符串
+            _, kwargs = mock_engine_cls.call_args
+            assert kwargs["custom_rules_path"] == ""
 
     def test_scan_engine_custom_rules(self):
         """ScanEngine 集成自定义规则。"""

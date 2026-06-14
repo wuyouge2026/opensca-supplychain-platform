@@ -5,8 +5,6 @@ import os
 import subprocess
 import tempfile
 
-import pytest
-
 from opensca_scanner.core.engines.jelly_engine import JellyEngine
 
 

@@ -66,7 +66,7 @@ class LicenseCheckRule(BaseRule):
             检测到的 Finding 列表
         """
         findings: list[Finding] = []
-        license_db = self._load_license_db()
+        self._load_license_db()
 
         spdx_id = component.license_spdx_id or ""
 
@@ -209,7 +209,7 @@ class LicenseCheckRule(BaseRule):
 
         if category == "forbidden":
             return f"{base}，该许可证禁止用于商业用途"
-        elif category == "restrictive":
+        if category == "restrictive":
             restrictions_str = "、".join(restrictions) if restrictions else "需开源衍生代码"
             return f"{base}，{restrictions_str}"
         return f"{base}，类别: {category}"

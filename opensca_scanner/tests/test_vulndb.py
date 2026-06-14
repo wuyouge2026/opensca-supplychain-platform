@@ -4,7 +4,6 @@
 """
 
 import json
-import os
 import sqlite3
 from pathlib import Path
 
@@ -15,7 +14,6 @@ from opensca_scanner.core.rules.cn_vuln import CNVulnRule
 from opensca_scanner.core.vulndb.builder import VulnDBBuilder
 from opensca_scanner.core.vulndb.reader import VulnDBReader
 from opensca_scanner.core.vulndb.updater import VulnDBUpdater
-
 
 # ============================================================
 # VulnDBBuilder 测试
@@ -191,7 +189,7 @@ class TestVulnDBReader:
                 "version_range": ">=1.0,<2.0",
             },
         ]
-        builder = VulnDBBuilder(str(db_path))
+        VulnDBBuilder(str(db_path))
         # 直接写入数据库
         conn = sqlite3.connect(str(db_path))
         from opensca_scanner.core.vulndb.models import get_create_table_sqls

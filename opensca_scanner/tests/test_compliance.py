@@ -1,6 +1,5 @@
 """等保 2.0 合规检查器单元测试。"""
 
-import pytest
 
 from opensca_scanner.core.compliance.checker import ComplianceChecker
 from opensca_scanner.core.models import Finding

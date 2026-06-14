@@ -6,8 +6,8 @@ typosquatting（域名仿冒）或 dependency-confusion（依赖混淆）风险�
 """
 
 import logging
-import re
 from typing import Any
+
 from opensca_scanner.core.models import Component, Finding
 from opensca_scanner.core.rules.base import BaseRule
 

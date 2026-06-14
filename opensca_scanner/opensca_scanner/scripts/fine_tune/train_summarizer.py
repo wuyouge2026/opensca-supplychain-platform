@@ -44,7 +44,7 @@ def fine_tune_summarizer(
         use_early_stopping: 是否使用早停
     """
     # 加载数据集
-    with open(dataset_path, "r", encoding="utf-8") as f:
+    with open(dataset_path, encoding="utf-8") as f:
         data = json.load(f)
 
     samples = data.get("samples", [])

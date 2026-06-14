@@ -1,13 +1,11 @@
 """告警推送系统测试。"""
 
-import pytest
 
 from opensca_scanner.core.alerting import (
     AlertEvent,
     AlertManager,
     EmailNotifier,
     WebhookNotifier,
-    WebSocketNotifier,
 )
 
 

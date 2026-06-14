@@ -4,13 +4,12 @@
 检测常见的安全配置违规项（CIS Docker Benchmark + 最佳实践）。
 """
 
-import json
 import logging
 import os
 import re
 
-from opensca_scanner.core.rules.base import BaseRule
 from opensca_scanner.core.models import Component, Finding
+from opensca_scanner.core.rules.base import BaseRule
 
 logger = logging.getLogger(__name__)
 
@@ -157,7 +156,7 @@ class ContainerConfigRule(BaseRule):
         for path in docker_paths:
             try:
                 if os.path.isfile(path):
-                    with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                    with open(path, encoding="utf-8", errors="ignore") as f:
                         combined_dockerfile += f.read() + "\n"
             except (PermissionError, OSError) as e:
                 logger.debug(f"无法读取 Dockerfile {path}: {e}")

@@ -1,11 +1,10 @@
 """AI 恶意包检测测试。"""
 
-import pytest
 
 from opensca_scanner.core.models import Component
-from opensca_scanner.core.rules.ai_malicious import AIMaliciousRule
 from opensca_scanner.core.nlp.detector import MaliciousDetector
 from opensca_scanner.core.nlp.version_extractor import VersionRangeExtractor
+from opensca_scanner.core.rules.ai_malicious import AIMaliciousRule
 
 
 class TestMaliciousDetector:

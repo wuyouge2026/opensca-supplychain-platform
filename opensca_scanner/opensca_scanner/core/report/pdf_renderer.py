@@ -9,7 +9,6 @@ import logging
 import os
 import tempfile
 from pathlib import Path
-from typing import Optional
 
 from opensca_scanner.core.models import Report
 from opensca_scanner.core.report.html_renderer import HTMLRenderer

@@ -1,25 +1,32 @@
+# ═══════════════════════════════════════════════════════════
 # OpenSCA Scanner — Docker Compose 部署（完整版）
+# ═══════════════════════════════════════════════════════════
 #
-# 包含：API 服务 + Celery Worker + Celery Beat + Web 前端
-#       + PostgreSQL + Redis + MinIO
+# 服务列表:
+#   api     — FastAPI 后端服务（REST API）
+#   worker  — Celery Worker（分布式扫描任务）
+#   beat    — Celery Beat（定时任务调度）
+#   web     — Nginx Web 前端
+#   postgres — PostgreSQL 数据库
+#   redis   — Redis 缓存 / 消息队列
+#   minio   — MinIO 制品存储
 #
-# ARM64（信创）环境下使用：
-#   在 docker-compose.yml 所在目录创建 .env 文件：
-#     PLATFORM=linux/arm64
-#   或直接设置环境变量：
-#     export PLATFORM=linux/arm64
-#   然后：
-#   docker compose build
-#   docker compose up -d
+# 快速开始:
+#   1. 首次构建:  docker compose build
+#   2. 启动所有:  docker compose up -d
+#   3. 查看日志:  docker compose logs -f api worker
+#   4. 停止:      docker compose down
 #
-# 使用：
-#   docker compose build
-#   docker compose up -d
-#
-# 访问：
+# 访问地址:
 #   http://localhost:80       — Web 前端
-#   http://localhost:8000     — API 服务
+#   http://localhost:8000     — API 服务（/docs 有 Swagger 文档）
 #   http://localhost:9001     — MinIO 控制台
+#
+# ARM64（信创）环境:
+#   创建 .env 文件: PLATFORM=linux/arm64
+#   或: export PLATFORM=linux/arm64
+#
+# ═══════════════════════════════════════════════════════════
 
 networks:
   opensca-net:
@@ -97,7 +104,7 @@ services:
   # MinIO（制品存储）
   # ──────────────────────────────────
   minio:
-    image: minio/minio:latest
+    image: minio/minio:RELEASE.2024-12-18T13-15-44Z
     platform: ${PLATFORM:-linux/amd64}
     container_name: opensca-minio
     restart: unless-stopped
@@ -165,6 +172,12 @@ services:
       MINIO_BUCKET: "opensca-artifacts"
     ports:
       - "8000:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
     deploy:
       resources:
         limits:
@@ -186,6 +199,8 @@ services:
     networks:
       - opensca-net
     depends_on:
+      api:
+        condition: service_healthy
       postgres:
         condition: service_healthy
       redis:
@@ -202,7 +217,6 @@ services:
       OPENSCA_REQUIRE_AUTH: ${OPENSCA_REQUIRE_AUTH:-true}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LOG_LEVEL: INFO
-      C_FORCE_ROOT: "true"
     command: celery -A opensca_scanner.service.celery_app worker --loglevel=info --concurrency=4
     deploy:
       resources:

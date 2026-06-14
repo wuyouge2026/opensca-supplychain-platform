@@ -1,14 +1,14 @@
 """评分计算单元测试（按文档规范重写）。"""
 
 import pytest
+
+from opensca_scanner.core.models import Component, EnhancedComponent, Finding
 from opensca_scanner.core.scoring.calculator import (
     ScoreCalculator,
     get_base_score,
     get_severity_label,
     get_severity_label_cn,
-    RISK_BASE_SCORES,
 )
-from opensca_scanner.core.models import Component, EnhancedComponent, Finding, Vulnerability
 
 
 class TestBaseScores:

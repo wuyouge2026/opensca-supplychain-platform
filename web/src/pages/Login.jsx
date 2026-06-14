@@ -1,0 +1,85 @@
+import React, { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import Box from '@mui/material/Box'
+import Typography from '@mui/material/Typography'
+import Card from '@mui/material/Card'
+import CardContent from '@mui/material/CardContent'
+import TextField from '@mui/material/TextField'
+import Button from '@mui/material/Button'
+import Alert from '@mui/material/Alert'
+import Avatar from '@mui/material/Avatar'
+import SecurityIcon from '@mui/icons-material/Security'
+import { login as loginApi } from '../api/client'
+
+export default function Login() {
+  const navigate = useNavigate()
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
+
+  const handleLogin = async () => {
+    if (!username || !password) {
+      setError('请输入用户名和密码')
+      return
+    }
+    setLoading(true)
+    setError('')
+
+    try {
+      const data = await loginApi(username, password)
+      localStorage.setItem('user', JSON.stringify({ username: data.username, role: data.role }))
+      navigate('/', { replace: true })
+    } catch (err) {
+      setError(err.message || '登录失败，请检查凭据')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <Box sx={{
+      minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center',
+      bgcolor: '#f5f7fa', backgroundImage: 'radial-gradient(circle at 20% 50%, rgba(22,119,255,0.03) 0%, transparent 50%)',
+    }}>
+      <Card sx={{ width: 400, borderRadius: 3, boxShadow: '0 8px 32px rgba(0,0,0,0.08)' }}>
+        <CardContent sx={{ p: 4 }}>
+          <Box sx={{ textAlign: 'center', mb: 3 }}>
+            <Avatar sx={{ mx: 'auto', mb: 1.5, width: 56, height: 56, bgcolor: '#1677FF' }}>
+              <SecurityIcon sx={{ fontSize: 28 }} />
+            </Avatar>
+            <Typography variant="h4" sx={{ fontWeight: 700, color: '#1677FF', letterSpacing: '-0.02em' }}>
+              OpenSCA
+            </Typography>
+            <Typography variant="body2" sx={{ color: 'text.secondary', mt: 0.3 }}>
+              供应链安全评估平台
+            </Typography>
+          </Box>
+
+          {error && <Alert severity="error" sx={{ mb: 2, borderRadius: 2 }}>{error}</Alert>}
+
+          <TextField
+            fullWidth size="small" label="用户名" value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && handleLogin()}
+            sx={{ mb: 2, '& .MuiOutlinedInput-root': { borderRadius: 2 } }}
+          />
+          <TextField
+            fullWidth size="small" label="密码" type="password" value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && handleLogin()}
+            sx={{ mb: 3, '& .MuiOutlinedInput-root': { borderRadius: 2 } }}
+          />
+          <Button
+            fullWidth variant="contained" size="large" disabled={loading}
+            onClick={handleLogin}
+            sx={{ borderRadius: 2, textTransform: 'none', py: 1.2, fontSize: 15, fontWeight: 600 }}
+          >
+            {loading ? '登录中...' : '登录'}
+          </Button>
+
+        </CardContent>
+      </Card>
+    </Box>
+  )
+}

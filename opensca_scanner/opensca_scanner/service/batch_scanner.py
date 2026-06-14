@@ -206,7 +206,7 @@ class BatchScanner:
         if not os.path.isfile(file_path):
             raise FileNotFoundError(f"项目列表文件不存在: {file_path}")
 
-        with open(file_path, "r", encoding="utf-8") as f:
+        with open(file_path, encoding="utf-8") as f:
             content = f.read().strip()
 
         if not content:

@@ -1,24 +1,24 @@
 """DepReach 引擎单元测试。"""
 
-import importlib
-import sys
 
 import pytest
 
-from opensca_scanner.core.engines.depreach_engine import DepReachEngine
+from opensca_scanner.core.engines.depreach_engine import (
+    DepReachEngine,
+    LANGUAGE_SUPPORT_MATRIX,
+)
 
 
 class TestDepReachEngine:
     """测试 DepReachEngine 核心逻辑。"""
 
     def test_init_default(self):
-        """默认初始化（depreach_path 为空）。"""
+        """默认初始化。"""
         engine = DepReachEngine()
         assert engine.depreach_path == ""
         assert engine.timeout == 600
-        assert engine.skip_update is False
-        assert engine.use_cache is False
-        assert engine.jobs == 0
+        assert engine.enable_llm is False
+        assert engine.enable_callgraph_preprocess is True
 
     def test_init_custom_path(self):
         """自定义路径初始化。"""
@@ -380,3 +380,77 @@ class TestDepReachInitError:
         engine = DepReachEngine(depreach_path="/tmp/nonexistent_depreach_xyz")
         with pytest.raises(FileNotFoundError, match="DepReach 目录不存在"):
             engine._import_depreach()
+
+    # ── 语言支持测试 ────────────────────────
+
+    def test_check_language_support_java(self):
+        results = DepReachEngine.check_language_support(["java"])
+        assert results[0]["reachability_analyzed"] is True
+
+    def test_check_language_support_go(self):
+        results = DepReachEngine.check_language_support(["go"])
+        assert results[0]["reachability_analyzed"] is False
+        assert "disclaimer" in results[0]
+
+    def test_check_language_support_multiple(self):
+        results = DepReachEngine.check_language_support(["java", "go", "python"])
+        assert len(results) == 3
+        assert results[0]["reachability_analyzed"] is True
+        assert results[1]["reachability_analyzed"] is False
+
+    # ── LLM 可达性测试 ──────────────────────
+
+    def test_llm_skipped_when_disabled(self):
+        engine = DepReachEngine()
+        r = engine._llm_reachability_analysis({"severity": "critical"})
+        assert r["llm_analyzed"] is False
+
+    def test_llm_skipped_for_low(self):
+        engine = DepReachEngine(enable_llm=True, llm_api_key="k")
+        r = engine._llm_reachability_analysis({"severity": "low"})
+        assert r["llm_analyzed"] is False
+
+    def test_llm_attempts_for_critical(self):
+        engine = DepReachEngine(enable_llm=True, llm_api_key="k")
+        r = engine._llm_reachability_analysis({
+            "severity": "critical", "id": "CVE-2024-test",
+            "package_name": "lib", "package_version": "1.0",
+            "description": "test",
+        })
+        assert r["llm_analyzed"] is False  # LLM 调用会失败
+
+    # ── Java 调用图预处理测试 ──────────────
+
+    def test_callgraph_empty_dir(self):
+        import tempfile, os
+        with tempfile.TemporaryDirectory() as d:
+            engine = DepReachEngine()
+            r = engine._preprocess_java_callgraph(d)
+            assert r["build_type"] == "none"
+
+    def test_callgraph_with_maven(self):
+        import tempfile, os
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "pom.xml"), "w") as f:
+                f.write("<project/>")
+            engine = DepReachEngine()
+            r = engine._preprocess_java_callgraph(d)
+            assert r["build_type"] == "maven"
+
+    def test_callgraph_with_gradle(self):
+        import tempfile, os
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "build.gradle"), "w") as f:
+                f.write("apply plugin: 'java'")
+            engine = DepReachEngine()
+            r = engine._preprocess_java_callgraph(d)
+            assert r["build_type"] == "gradle"
+
+    # ── scan_enhanced 测试 ─────────────────
+
+    def test_scan_enhanced_basic(self):
+        engine = DepReachEngine()
+        r = engine.scan_enhanced("/tmp/test", detected_languages=["java", "go"])
+        assert "language_support" in r
+        assert len(r["language_support"]) == 2
+        assert "error" in r  # depreach 不可用

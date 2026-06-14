@@ -6,6 +6,7 @@ nul
 # IDE
 .idea/
 .vscode/
+.workbuddy/
 *.swp
 *.swo
 
@@ -31,6 +32,9 @@ htmlcov/
 # Node
 node_modules/
 .npm-cache/
+web/node_modules/
+web/.npm-cache/
+web/dist/
 
 # Generated
 *.generated.*

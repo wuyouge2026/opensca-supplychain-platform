@@ -1,18 +1,16 @@
 """规则引擎单元测试。"""
 
-import json
 from pathlib import Path
 
 import pytest
 
-from opensca_scanner.core.models import Component, Finding
+from opensca_scanner.core.models import Component
 from opensca_scanner.core.rules.base import BaseRule
 from opensca_scanner.core.rules.cn_vuln import CNVulnRule
+from opensca_scanner.core.rules.license_check import LicenseCheckRule
 from opensca_scanner.core.rules.malicious import MaliciousRule
 from opensca_scanner.core.rules.source_risk import SourceRiskRule
 from opensca_scanner.core.rules.version_policy import VersionPolicyRule
-from opensca_scanner.core.rules.license_check import LicenseCheckRule
-from opensca_scanner.core.version_range import VersionRange
 
 
 class TestBaseRule:

@@ -87,9 +87,8 @@ class SemgrepEngine:
 
             if result.stdout:
                 return self._parse_output(result.stdout)
-            else:
-                logger.warning("Semgrep 无输出")
-                return []
+            logger.warning("Semgrep 无输出")
+            return []
 
         except FileNotFoundError:
             logger.error(
@@ -212,16 +211,15 @@ class SemgrepEngine:
         check_lower = check_id.lower()
         if ".security." in check_lower:
             return "security"
-        elif ".bugfix." in check_lower or ".bug-safety." in check_lower:
+        if ".bugfix." in check_lower or ".bug-safety." in check_lower:
             return "bug"
-        elif ".performance." in check_lower:
+        if ".performance." in check_lower:
             return "performance"
-        elif ".best-practice." in check_lower:
+        if ".best-practice." in check_lower:
             return "best_practice"
-        elif ".maintainability." in check_lower:
+        if ".maintainability." in check_lower:
             return "maintainability"
-        else:
-            return "code_quality"
+        return "code_quality"
 
     def _normalize_severity(self, severity: str) -> str:
         """标准化严重级别。

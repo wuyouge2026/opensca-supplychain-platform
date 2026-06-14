@@ -1,13 +1,12 @@
 """组件生命周期检测规则测试。"""
 
-import pytest
 
+from opensca_scanner.core.models import Component
 from opensca_scanner.core.rules.component_lifecycle import (
     ComponentLifecycleRule,
-    _version_less_than,
     _package_matches,
+    _version_less_than,
 )
-from opensca_scanner.core.models import Component, Finding
 
 
 class TestVersionComparison:
@@ -143,8 +142,9 @@ class TestLifecycleCLIIntegration:
 
     def test_cli_flag_exists(self):
         from typer.testing import CliRunner
+
         from opensca_scanner.cli.entry import app
-        
+
         runner = CliRunner()
         result = runner.invoke(app, ["scan", "--help"])
         assert "enable-lifecycle" in result.stdout

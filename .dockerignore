@@ -1,0 +1,79 @@
+# ═══════════════════════════════════════════════════════════
+# .dockerignore — 阻止不必要的文件进入镜像构建上下文
+# ═══════════════════════════════════════════════════════════
+
+# ── 版本控制 ──
+.git
+.gitignore
+.gitattributes
+.github
+.gitlab
+
+# ── IDE / 编辑器 ──
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# ── Python ──
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+dist/
+build/
+*.egg
+.venv/
+venv/
+env/
+.pytest_cache/
+.pytest_tmp/
+.mypy_cache/
+.ruff_cache/
+coverage/
+htmlcov/
+.coverage
+*.coverage
+
+# ── Node.js ──
+web/node_modules/
+web/.npm-cache/
+
+# ── 日志 ──
+*.log
+opensca.log
+
+# ── 输出 / 数据目录（运行时通过 volume 挂载） ──
+output/
+data/
+
+# ── 文档 / 文本（无需进镜像） ──
+doc_content.txt
+doc_integration.txt
+doc_tools.txt
+docx_content.txt
+sdk_content.txt
+architecture-design.md
+dev-plan-from-doc.md
+overview.md
+prd.md
+README.md
+nul
+
+# ── 测试文件 ──
+tests/
+*.pytest_final.txt
+*.pytest_full.txt
+find_out*.txt
+
+# ── Docker 自身 ──
+docker-compose.yml
+docker-compose*.yml
+Dockerfile
+.dockerignore
+
+# ── 工作缓存 ──
+.workbuddy/

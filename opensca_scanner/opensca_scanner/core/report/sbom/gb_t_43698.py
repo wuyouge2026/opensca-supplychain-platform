@@ -18,11 +18,11 @@ GB_SBOM_FIELDS = [
 
 def map_component_to_gb(component, findings=None) -> dict:
     """将组件映射为国标 SBOM 字段格式。
-    
+
     Args:
         component: Component 模型对象
         findings: 该组件的 Finding 列表（可选）
-        
+
     Returns:
         符合国标格式的 SBOM 条目字典
     """
@@ -30,7 +30,7 @@ def map_component_to_gb(component, findings=None) -> dict:
     for field_def in GB_SBOM_FIELDS:
         key = field_def["gb_key"]
         source = field_def["source"]
-        
+
         if source == "component.name":
             entry[key] = getattr(component, "name", "")
         elif source == "component.version":
@@ -48,16 +48,16 @@ def map_component_to_gb(component, findings=None) -> dict:
             entry[key] = "; ".join(vuln_ids)
         elif source == "auto":
             entry[key] = ""  # 依赖关系需从调用方获取
-    
+
     return entry
 
 
 def validate_gb_sbom(entries: list[dict]) -> list[str]:
     """校验 SBOM 是否满足国标必填字段要求。
-    
+
     Args:
         entries: SBOM 条目列表（GB 格式）
-        
+
     Returns:
         缺失字段说明列表（空列表=完全合规）
     """

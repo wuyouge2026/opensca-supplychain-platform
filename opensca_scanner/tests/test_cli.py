@@ -1,10 +1,8 @@
 """CLI、Parser 和 ScanEngine 单元测试。"""
 
-import json
-import os
 from datetime import datetime
 from pathlib import Path
-from tempfile import NamedTemporaryFile, TemporaryDirectory
+from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -99,7 +97,6 @@ class TestOpenSCAResultParser:
         self, parser: OpenSCAResultParser
     ):
         """解析不同时间格式。"""
-        from datetime import datetime
 
         # ISO 格式
         raw = {"info": {"tool": "test", "version": "1.0", "time": "2025-07-18T14:30:00Z"}, "depends": []}
@@ -181,7 +178,7 @@ class TestScanEngine:
         self, engine: ScanEngine, sample_opensca_json: dict
     ):
         """Mock 模式下的完整扫描流程。"""
-        from unittest.mock import MagicMock, PropertyMock
+        from unittest.mock import MagicMock
 
         # Mock pipeline.run() to return proper values
         mock_pipeline = MagicMock()
@@ -243,7 +240,6 @@ class TestScanEngine:
         self, engine: ScanEngine
     ):
         """验证 Report 结构完整性（使用 demo 数据）。"""
-        import json
 
         # 构建简化的原始数据
         raw_data = {
@@ -328,38 +324,36 @@ class TestCLI:
         """通过 Typer CLI 测试 mock 扫描。"""
         from tempfile import TemporaryDirectory
 
-        with TemporaryDirectory() as tmpdir:
-            with patch(
-                "opensca_scanner.cli.entry.ScanEngine"
-            ) as mock_engine_cls:
-                mock_engine = MagicMock()
-                from opensca_scanner.core.models import (
-                    DimensionScores,
-                    Report,
-                )
+        with TemporaryDirectory() as tmpdir, patch(
+            "opensca_scanner.cli.entry.ScanEngine"
+        ) as mock_engine_cls:
+            mock_engine = MagicMock()
+            from opensca_scanner.core.models import (
+                Report,
+            )
 
-                # 模拟 report
-                mock_report = MagicMock(spec=Report)
-                mock_report.total_components = 3
-                mock_report.all_findings = []
-                mock_report.overall_score = 85.0
-                mock_report.overall_level = "low"
-                mock_engine.run.return_value = mock_report
-                mock_engine_cls.return_value = mock_engine
+            # 模拟 report
+            mock_report = MagicMock(spec=Report)
+            mock_report.total_components = 3
+            mock_report.all_findings = []
+            mock_report.overall_score = 85.0
+            mock_report.overall_level = "low"
+            mock_engine.run.return_value = mock_report
+            mock_engine_cls.return_value = mock_engine
 
-                result = runner.invoke(
-                    app,
-                    [
-                        "scan",
-                        "/test/path",
-                        "--format",
-                        "json",
-                        "-o",
-                        str(tmpdir),
-                    ],
-                )
-                assert result.exit_code == 0
-                assert "扫描完成" in result.stdout
+            result = runner.invoke(
+                app,
+                [
+                    "scan",
+                    "/test/path",
+                    "--format",
+                    "json",
+                    "-o",
+                    str(tmpdir),
+                ],
+            )
+            assert result.exit_code == 0
+            assert "扫描完成" in result.stdout
 
 
 class TestCLIJsonStdout:
@@ -402,85 +396,82 @@ class TestCLIJsonStdout:
         """验证 --json-stdout 输出有效 JSON 到 stdout。"""
         from tempfile import TemporaryDirectory
 
-        with TemporaryDirectory() as tmpdir:
-            with patch(
-                "opensca_scanner.cli.entry.ScanEngine"
-            ) as mock_engine_cls:
-                mock_engine = MagicMock()
-                mock_report = self._make_mock_report("dummy-project")
-                mock_engine.run.return_value = mock_report
-                mock_engine_cls.return_value = mock_engine
+        with TemporaryDirectory() as tmpdir, patch(
+            "opensca_scanner.cli.entry.ScanEngine"
+        ) as mock_engine_cls:
+            mock_engine = MagicMock()
+            mock_report = self._make_mock_report("dummy-project")
+            mock_engine.run.return_value = mock_report
+            mock_engine_cls.return_value = mock_engine
 
-                result = runner.invoke(
-                    app,
-                    [
-                        "scan",
-                        "dummy-project",
-                        "--format", "json",
-                        "--json-stdout",
-                        "-o", str(tmpdir),
-                    ],
-                )
-                assert result.exit_code == 0
-                assert result.output.strip().startswith("{")
-                import json as _json
-                data = _json.loads(result.output)
-                assert "project_name" in data
+            result = runner.invoke(
+                app,
+                [
+                    "scan",
+                    "dummy-project",
+                    "--format", "json",
+                    "--json-stdout",
+                    "-o", str(tmpdir),
+                ],
+            )
+            assert result.exit_code == 0
+            assert result.output.strip().startswith("{")
+            import json as _json
+            data = _json.loads(result.output)
+            assert "project_name" in data
 
     def test_json_stdout_parsable(self, runner, sample_opensca_json):
         """验证 stdout 输出的 JSON 可被 jq 等工具解析。"""
         from tempfile import TemporaryDirectory
 
-        with TemporaryDirectory() as tmpdir:
-            with patch(
-                "opensca_scanner.cli.entry.ScanEngine"
-            ) as mock_engine_cls:
-                mock_engine = MagicMock()
-                mock_report = self._make_mock_report("test-project")
-                mock_engine.run.return_value = mock_report
-                mock_engine_cls.return_value = mock_engine
+        with TemporaryDirectory() as tmpdir, patch(
+            "opensca_scanner.cli.entry.ScanEngine"
+        ) as mock_engine_cls:
+            mock_engine = MagicMock()
+            mock_report = self._make_mock_report("test-project")
+            mock_engine.run.return_value = mock_report
+            mock_engine_cls.return_value = mock_engine
 
-                result = runner.invoke(
-                    app,
-                    [
-                        "scan",
-                        "test-project",
-                        "--format", "json",
-                        "--json-stdout",
-                        "-o", str(tmpdir),
-                    ],
-                )
-                import json as _json
-                try:
-                    data = _json.loads(result.output)
-                    assert "project_name" in data
-                except _json.JSONDecodeError:
-                    pytest.fail("stdout 输出不是有效 JSON")
+            result = runner.invoke(
+                app,
+                [
+                    "scan",
+                    "test-project",
+                    "--format", "json",
+                    "--json-stdout",
+                    "-o", str(tmpdir),
+                ],
+            )
+            import json as _json
+            try:
+                data = _json.loads(result.output)
+                assert "project_name" in data
+            except _json.JSONDecodeError:
+                pytest.fail("stdout 输出不是有效 JSON")
 
     def test_json_stdout_not_affects_html(self, runner, sample_opensca_json):
         """--json-stdout 不影响 HTML 格式的功能。"""
         from tempfile import TemporaryDirectory
 
-        with TemporaryDirectory() as tmpdir:
-            with patch(
-                "opensca_scanner.cli.entry.ScanEngine"
-            ) as mock_engine_cls:
-                mock_engine = MagicMock()
-                mock_report = self._make_mock_report("test-project")
-                mock_engine.run.return_value = mock_report
-                mock_engine_cls.return_value = mock_engine
+        with TemporaryDirectory() as tmpdir, patch(
+            "opensca_scanner.cli.entry.ScanEngine"
+        ) as mock_engine_cls:
+            mock_engine = MagicMock()
+            mock_report = self._make_mock_report("test-project")
+            mock_engine.run.return_value = mock_report
+            mock_engine_cls.return_value = mock_engine
 
-                result = runner.invoke(
-                    app,
-                    [
-                        "scan",
-                        "test-project",
-                        "--format", "html,json",
-                        "--json-stdout",
-                        "-o", str(tmpdir),
-                    ],
-                )
-                # 命令应正常完成
-                assert result.exit_code == 0
-                # stdout 应包含 JSON
-                assert result.output.strip().startswith("{")
+            result = runner.invoke(
+                app,
+                [
+                    "scan",
+                    "test-project",
+                    "--format", "html,json",
+                    "--json-stdout",
+                    "-o", str(tmpdir),
+                ],
+            )
+            # 命令应正常完成
+            assert result.exit_code == 0
+            # stdout 应包含 JSON
+            assert result.output.strip().startswith("{")
