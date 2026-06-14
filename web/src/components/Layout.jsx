@@ -1,10 +1,11 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import AppBar from '@mui/material/AppBar'
 import Toolbar from '@mui/material/Toolbar'
 import Avatar from '@mui/material/Avatar'
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
+import Container from '@mui/material/Container'
 import Drawer from '@mui/material/Drawer'
 import IconButton from '@mui/material/IconButton'
 import List from '@mui/material/List'
@@ -13,31 +14,97 @@ import ListItemButton from '@mui/material/ListItemButton'
 import ListItemIcon from '@mui/material/ListItemIcon'
 import ListItemText from '@mui/material/ListItemText'
 import Divider from '@mui/material/Divider'
+import Chip from '@mui/material/Chip'
+import Badge from '@mui/material/Badge'
+import Tooltip from '@mui/material/Tooltip'
+import TextField from '@mui/material/TextField'
+import InputAdornment from '@mui/material/InputAdornment'
+import Collapse from '@mui/material/Collapse'
+import Menu from '@mui/material/Menu'
+import MenuItem from '@mui/material/MenuItem'
+// Icons
 import MenuIcon from '@mui/icons-material/Menu'
 import DashboardIcon from '@mui/icons-material/Dashboard'
-import SecurityIcon from '@mui/icons-material/Security'
+import FolderOpenIcon from '@mui/icons-material/FolderOpen'
+import CloudUploadIcon from '@mui/icons-material/CloudUpload'
+import Inventory2Icon from '@mui/icons-material/Inventory2'
+import PeopleIcon from '@mui/icons-material/People'
+import DescriptionIcon from '@mui/icons-material/Description'
+import WarningAmberIcon from '@mui/icons-material/WarningAmber'
+import RateReviewIcon from '@mui/icons-material/RateReview'
+import AssessmentIcon from '@mui/icons-material/Assessment'
+import FolderZipIcon from '@mui/icons-material/FolderZip'
+import VerifiedIcon from '@mui/icons-material/Verified'
 import HistoryIcon from '@mui/icons-material/History'
+import SettingsIcon from '@mui/icons-material/Settings'
+import DarkModeIcon from '@mui/icons-material/DarkMode'
+import LightModeIcon from '@mui/icons-material/LightMode'
+import SettingsBrightnessIcon from '@mui/icons-material/SettingsBrightness'
+import NotificationsIcon from '@mui/icons-material/Notifications'
+import SearchIcon from '@mui/icons-material/Search'
+import ScienceIcon from '@mui/icons-material/Science'
 import RuleIcon from '@mui/icons-material/Rule'
 import SmartToyIcon from '@mui/icons-material/SmartToy'
-import SettingsIcon from '@mui/icons-material/Settings'
-import DnsIcon from '@mui/icons-material/Dns'
+import PrecisionManufacturingIcon from '@mui/icons-material/PrecisionManufacturing'
 
 const drawerWidth = 240
 
-const navItems = [
-  { label: '总览', path: '/', icon: <DashboardIcon /> },
-  { label: '扫描', path: '/scan', icon: <SecurityIcon /> },
-  { label: '扫描历史', path: '/history', icon: <HistoryIcon /> },
-  { label: '检测规则', path: '/rules', icon: <RuleIcon /> },
-  { label: '外部引擎', path: '/engines', icon: <DnsIcon /> },
-  { label: 'AI 检测', path: '/ai-detection', icon: <SmartToyIcon /> },
-  { label: '设置', path: '/settings', icon: <SettingsIcon /> },
+// ===== Figma 设计规范：14 个模块 =====
+const navGroups = [
+  {
+    label: '核心',
+    items: [
+      { label: '仪表板', path: '/', icon: <DashboardIcon /> },
+      { label: '企业仪表盘', path: '/enterprise', icon: <DashboardIcon /> },
+      { label: '项目中心', path: '/projects', icon: <FolderOpenIcon /> },
+      { label: '扫描中心', path: '/scans', icon: <CloudUploadIcon /> },
+      { label: '资产中心', path: '/assets', icon: <Inventory2Icon /> },
+    ],
+  },
+  {
+    label: '供应链',
+    items: [
+      { label: '供应商中心', path: '/suppliers', icon: <PeopleIcon /> },
+      { label: 'SBOM 中心', path: '/sbom', icon: <DescriptionIcon /> },
+      { label: '二进制制品', path: '/binary', icon: <Inventory2Icon /> },
+    ],
+  },
+  {
+    label: '安全',
+    items: [
+      { label: '风险中心', path: '/risks', icon: <WarningAmberIcon /> },
+      { label: '复核与复测', path: '/reviews', icon: <RateReviewIcon /> },
+      { label: '报告中心', path: '/reports', icon: <AssessmentIcon /> },
+      { label: '证据中心', path: '/evidence', icon: <FolderZipIcon /> },
+    ],
+  },
+  {
+    label: '合规与审计',
+    items: [
+      { label: '合规中心', path: '/compliance', icon: <VerifiedIcon /> },
+      { label: '审计中心', path: '/audit', icon: <HistoryIcon /> },
+    ],
+  },
 ]
 
-export default function Layout({ children }) {
+const secondaryItems = [
+  { label: '系统设置', path: '/settings', icon: <SettingsIcon /> },
+]
+
+function getSystemTheme() {
+  if (typeof window === 'undefined') return 'light'
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+}
+
+export default function Layout({ children, mode, onToggleTheme }) {
   const navigate = useNavigate()
   const location = useLocation()
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [themeMenuAnchor, setThemeMenuAnchor] = useState(null)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [themeMode, setThemeMode] = useState(mode)
+
+  useEffect(() => { setThemeMode(mode) }, [mode])
 
   const isActive = (itemPath) => {
     if (itemPath === '/') return location.pathname === '/'
@@ -49,12 +116,91 @@ export default function Layout({ children }) {
     setMobileOpen(false)
   }
 
+  const handleSearch = useCallback((e) => {
+    if (e.key === 'Enter' && searchQuery.trim()) {
+      navigate(`/risks?q=${encodeURIComponent(searchQuery.trim())}`)
+      setSearchQuery('')
+    }
+  }, [searchQuery, navigate])
+
+  const handleThemeChange = (newMode) => {
+    setThemeMode(newMode)
+    if (newMode === 'system') {
+      const sys = getSystemTheme()
+      if (onToggleTheme && sys !== mode) onToggleTheme()
+    } else if (onToggleTheme && newMode !== mode) {
+      onToggleTheme()
+    }
+    setThemeMenuAnchor(null)
+  }
+
+  const effectiveTheme = themeMode === 'system' ? getSystemTheme() : themeMode
+
+  const renderNavItem = (item, depth = 0) => {
+    const active = isActive(item.path)
+    return (
+      <ListItem key={item.path} disablePadding sx={{ mb: 0.2 }}>
+        <ListItemButton
+          onClick={() => handleNav(item.path)}
+          selected={active}
+          sx={{
+            pl: depth > 0 ? 4 : 2,
+            pr: 2,
+            py: 0.8,
+            borderRadius: 1.5,
+            mx: 0.5,
+            transition: 'all 0.15s ease',
+            minHeight: 36,
+            '&.Mui-selected': {
+              bgcolor: effectiveTheme === 'dark' ? 'rgba(22,119,255,0.15)' : '#e6f7ff',
+              color: '#1677FF',
+              '&:hover': { bgcolor: effectiveTheme === 'dark' ? 'rgba(22,119,255,0.2)' : '#bae7ff' },
+              '& .MuiListItemIcon-root': { color: '#1677FF' },
+              '&::before': {
+                content: '""',
+                position: 'absolute',
+                left: 0,
+                top: '50%',
+                transform: 'translateY(-50%)',
+                width: 3,
+                height: 18,
+                borderRadius: '0 3px 3px 0',
+                bgcolor: '#1677FF',
+              },
+            },
+            '&:hover:not(.Mui-selected)': {
+              bgcolor: effectiveTheme === 'dark' ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.03)',
+            },
+          }}
+        >
+          <ListItemIcon
+            sx={{
+              minWidth: depth > 0 ? 28 : 36,
+              color: active ? '#1677FF' : '#8c8c8c',
+              '& .MuiSvgIcon-root': { fontSize: depth > 0 ? 16 : 20 },
+            }}
+          >
+            {item.icon}
+          </ListItemIcon>
+          <ListItemText
+            primary={item.label}
+            primaryTypographyProps={{
+              fontSize: depth > 0 ? 13 : 14,
+              fontWeight: active ? 600 : 400,
+            }}
+          />
+        </ListItemButton>
+      </ListItem>
+    )
+  }
+
   const drawer = (
     <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+      {/* Brand */}
       <Box
         sx={{
           px: 2.5,
-          py: 2.5,
+          py: 2,
           display: 'flex',
           alignItems: 'center',
           gap: 1.5,
@@ -64,126 +210,176 @@ export default function Layout({ children }) {
         }}
         onClick={() => navigate('/')}
       >
-        <Avatar sx={{ bgcolor: '#2563eb', width: 36, height: 36, fontSize: 16 }}>
+        <Avatar sx={{ bgcolor: '#1677FF', width: 34, height: 34, fontSize: 15, fontWeight: 700 }}>
           S
         </Avatar>
         <Box>
-          <Typography sx={{ fontWeight: 700, color: '#2563eb', fontSize: 16, lineHeight: 1.2 }}>
+          <Typography sx={{ fontWeight: 700, color: '#1677FF', fontSize: 15, lineHeight: 1.2, letterSpacing: '-0.02em' }}>
             OpenSCA
           </Typography>
-          <Typography sx={{ fontSize: 11, color: 'text.secondary', lineHeight: 1.2 }}>
+          <Typography sx={{ fontSize: 10, color: 'text.secondary', lineHeight: 1.2 }}>
             供应链安全评估
           </Typography>
         </Box>
       </Box>
-      <List sx={{ flexGrow: 1, px: 1, pt: 1 }}>
-        {navItems.map((item) => {
-          const active = isActive(item.path)
-          return (
-            <ListItem key={item.path} disablePadding sx={{ mb: 0.5 }}>
-              <ListItemButton
-                onClick={() => handleNav(item.path)}
-                selected={active}
-                sx={{
-                  borderRadius: 2,
-                  '&.Mui-selected': {
-                    bgcolor: '#eff6ff',
-                    color: '#2563eb',
-                    '&:hover': { bgcolor: '#dbeafe' },
-                    '& .MuiListItemIcon-root': { color: '#2563eb' },
-                  },
-                }}
-              >
-                <ListItemIcon sx={{ minWidth: 40, color: active ? '#2563eb' : '#64748b' }}>
-                  {item.icon}
-                </ListItemIcon>
-                <ListItemText
-                  primary={item.label}
-                  primaryTypographyProps={{
-                    fontSize: 14,
-                    fontWeight: active ? 600 : 400,
-                  }}
-                />
-              </ListItemButton>
-            </ListItem>
-          )
-        })}
-      </List>
+
+      {/* Nav */}
+      <Box sx={{ flexGrow: 1, overflow: 'auto', py: 1 }}>
+        {navGroups.map((group, gi) => (
+          <Box key={gi} sx={{ mb: 0.5 }}>
+            <Typography
+              sx={{
+                px: 2.5,
+                py: 0.5,
+                fontSize: 10,
+                fontWeight: 600,
+                color: 'text.secondary',
+                textTransform: 'uppercase',
+                letterSpacing: '0.08em',
+              }}
+            >
+              {group.label}
+            </Typography>
+            <List dense disablePadding>
+              {group.items.map(item => renderNavItem(item))}
+            </List>
+          </Box>
+        ))}
+        <Divider sx={{ mx: 2, my: 0.5 }} />
+        <Box>
+          <Typography
+            sx={{
+              px: 2.5,
+              py: 0.5,
+              fontSize: 10,
+              fontWeight: 600,
+              color: 'text.secondary',
+              textTransform: 'uppercase',
+              letterSpacing: '0.08em',
+            }}
+          >
+            管理
+          </Typography>
+          <List dense disablePadding>
+            {secondaryItems.map(item => renderNavItem(item))}
+          </List>
+        </Box>
+      </Box>
+
       <Divider />
-      <Box sx={{ px: 2.5, py: 2 }}>
-        <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-          v3.0.0 | OpenSCA Scanner
-        </Typography>
+      {/* User */}
+      <Box sx={{ px: 2, py: 1.5, display: 'flex', alignItems: 'center', gap: 1 }}>
+        <Avatar sx={{ width: 32, height: 32, bgcolor: '#722ed1', fontSize: 13, cursor: 'pointer' }}>
+          A
+        </Avatar>
+        <Box sx={{ flexGrow: 1 }}>
+          <Typography variant="body2" sx={{ fontWeight: 600, fontSize: 13 }}>admin</Typography>
+          <Chip label="管理员" size="small" sx={{ height: 16, fontSize: 9, bgcolor: '#f0f5ff', color: '#1677FF' }} />
+        </Box>
+        <Tooltip title="主题">
+          <IconButton size="small" onClick={(e) => setThemeMenuAnchor(e.currentTarget)} sx={{ color: '#8c8c8c' }}>
+            {themeMode === 'system' ? <SettingsBrightnessIcon fontSize="small" /> :
+             themeMode === 'dark' ? <DarkModeIcon fontSize="small" /> : <LightModeIcon fontSize="small" />}
+          </IconButton>
+        </Tooltip>
+        <Menu
+          anchorEl={themeMenuAnchor}
+          open={Boolean(themeMenuAnchor)}
+          onClose={() => setThemeMenuAnchor(null)}
+          transformOrigin={{ horizontal: 'right', vertical: 'top' }}
+          anchorOrigin={{ horizontal: 'right', vertical: 'bottom' }}
+        >
+          <MenuItem onClick={() => handleThemeChange('light')} selected={themeMode === 'light'}>
+            <LightModeIcon fontSize="small" sx={{ mr: 1 }} /> 浅色
+          </MenuItem>
+          <MenuItem onClick={() => handleThemeChange('dark')} selected={themeMode === 'dark'}>
+            <DarkModeIcon fontSize="small" sx={{ mr: 1 }} /> 深色
+          </MenuItem>
+          <MenuItem onClick={() => handleThemeChange('system')} selected={themeMode === 'system'}>
+            <SettingsBrightnessIcon fontSize="small" sx={{ mr: 1 }} /> 跟随系统
+          </MenuItem>
+          <Divider />
+          <MenuItem onClick={() => { localStorage.removeItem('token'); localStorage.removeItem('user'); window.location.href = '/login'; }}>
+            <span style={{ color: '#F5222D' }}>退出登录</span>
+          </MenuItem>
+        </Menu>
       </Box>
     </Box>
   )
 
   return (
-    <Box sx={{ display: 'flex', minHeight: '100vh', bgcolor: '#f8fafc' }}>
-      {/* Mobile hamburger */}
-      <AppBar
-        position="fixed"
-        elevation={0}
-        sx={{
-          display: { md: 'none' },
-          bgcolor: '#fff',
-          borderBottom: '1px solid #e0e0e0',
-        }}
-      >
-        <Toolbar>
-          <IconButton edge="start" onClick={() => setMobileOpen(true)} sx={{ color: '#2563eb' }}>
+    <Box sx={{ display: 'flex', minHeight: '100vh', bgcolor: effectiveTheme === 'dark' ? '#0f172a' : '#f5f7fa' }}>
+      {/* Mobile header */}
+      <AppBar position="fixed" elevation={0} sx={{
+        display: { md: 'none' },
+        bgcolor: effectiveTheme === 'dark' ? '#1e293b' : '#fff',
+        borderBottom: '1px solid', borderColor: 'divider',
+      }}>
+        <Toolbar sx={{ gap: 1 }}>
+          <IconButton edge="start" onClick={() => setMobileOpen(true)} sx={{ color: '#1677FF' }}>
             <MenuIcon />
           </IconButton>
-          <Typography sx={{ color: '#2563eb', fontWeight: 600, ml: 1 }}>
+          <Typography sx={{ color: '#1677FF', fontWeight: 600, flexGrow: 1, fontSize: 15 }}>
             OpenSCA 安全扫描
           </Typography>
+          <TextField
+            size="small"
+            placeholder="搜索..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={handleSearch}
+            sx={{ width: 140, '& .MuiOutlinedInput-root': { bgcolor: '#f5f5f5', borderRadius: 2, fontSize: 13, '& fieldset': { border: 'none' } } }}
+            InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: 16, color: '#8c8c8c' }} /></InputAdornment> }}
+          />
+          <IconButton size="small" sx={{ color: '#8c8c8c' }}>
+            <Badge badgeContent={3} color="error" variant="dot"><NotificationsIcon fontSize="small" /></Badge>
+          </IconButton>
         </Toolbar>
       </AppBar>
 
-      {/* Mobile drawer */}
-      <Drawer
-        variant="temporary"
-        open={mobileOpen}
-        onClose={() => setMobileOpen(false)}
-        sx={{
-          display: { xs: 'block', md: 'none' },
-          '& .MuiDrawer-paper': { width: drawerWidth },
-        }}
-      >
+      <Drawer variant="temporary" open={mobileOpen} onClose={() => setMobileOpen(false)}
+        sx={{ display: { xs: 'block', md: 'none' }, '& .MuiDrawer-paper': { width: drawerWidth } }}>
         {drawer}
       </Drawer>
 
-      {/* Desktop sidebar */}
-      <Drawer
-        variant="permanent"
-        sx={{
-          display: { xs: 'none', md: 'block' },
-          width: drawerWidth,
-          flexShrink: 0,
-          '& .MuiDrawer-paper': {
-            width: drawerWidth,
-            bgcolor: '#fff',
-            borderRight: '1px solid #e0e0e0',
-          },
-        }}
-      >
+      <Drawer variant="permanent" sx={{
+        display: { xs: 'none', md: 'block' }, width: drawerWidth, flexShrink: 0,
+        '& .MuiDrawer-paper': { width: drawerWidth, bgcolor: effectiveTheme === 'dark' ? '#1e293b' : '#fff', borderRight: '1px solid', borderColor: 'divider' },
+      }}>
         {drawer}
       </Drawer>
 
-      {/* Main content */}
-      <Box
-        component="main"
-        sx={{
-          flexGrow: 1,
-          px: { xs: 2, md: 4 },
-          py: { xs: 8, md: 4 },
-          maxWidth: '100%',
-          overflow: 'auto',
-        }}
-      >
-        <Container maxWidth="xl" sx={{ px: { xs: 0, md: 2 } }}>
-          {children}
-        </Container>
+      {/* Main */}
+      <Box component="main" sx={{ flexGrow: 1, display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
+        {/* Top bar */}
+        <Box sx={{
+          display: { xs: 'none', md: 'flex' }, alignItems: 'center', justifyContent: 'space-between',
+          px: 3, py: 1, borderBottom: '1px solid', borderColor: 'divider',
+          bgcolor: effectiveTheme === 'dark' ? 'rgba(15,23,42,0.8)' : 'rgba(255,255,255,0.8)',
+          backdropFilter: 'blur(20px)', position: 'sticky', top: 0, zIndex: 10,
+        }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flex: 1, maxWidth: 420 }}>
+            <TextField
+              size="small" placeholder="搜索组件、CVE、项目..." fullWidth
+              value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={handleSearch}
+              sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#f5f5f5', borderRadius: 3, fontSize: 13, transition: 'all 0.2s', '&:hover': { bgcolor: '#ebebeb' }, '&.Mui-focused': { bgcolor: '#fff', boxShadow: '0 0 0 2px rgba(22,119,255,0.15)' }, '& fieldset': { border: 'none' } } }}
+              InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: 18, color: '#8c8c8c' }} /></InputAdornment> }}
+            />
+          </Box>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+            <Tooltip title="通知"><IconButton size="small" sx={{ color: '#8c8c8c' }}>
+              <Badge badgeContent={3} color="error"><NotificationsIcon fontSize="small" /></Badge>
+            </IconButton></Tooltip>
+            <Typography variant="caption" sx={{ color: 'text.secondary', mx: 0.5 }}>v3.0.0</Typography>
+          </Box>
+        </Box>
+
+        <Box sx={{ flexGrow: 1, px: { xs: 2, md: 3 }, py: { xs: 2, md: 2.5 }, maxWidth: '100%', overflow: 'auto' }}>
+          <Container maxWidth="xl" sx={{ px: { xs: 0, md: 1 } }}>
+            {children}
+          </Container>
+        </Box>
       </Box>
     </Box>
   )

@@ -40,6 +40,10 @@ class OSVScannerEngine:
 
     def scan(self, project_path: str) -> list[dict[str, Any]]:
         """执行 osv-scanner 扫描。
+        
+        支持两种模式：
+        - 源码扫描（默认）：osv-scanner scan source
+        - 二进制扫描：osv-scanner scan source --call-analysis
 
         Args:
             project_path: 待扫描的项目目录
@@ -47,6 +51,24 @@ class OSVScannerEngine:
         Returns:
             标准化发现列表
         """
+        return self._run_scan(project_path, binary_mode=False)
+
+    def scan_binary(self, project_path: str) -> list[dict[str, Any]]:
+        """执行 osv-scanner 二进制扫描模式。
+
+        使用 --call-analysis 标志对二进制文件进行调用分析，
+        可判断漏洞是否在实际代码路径中被调用。
+
+        Args:
+            project_path: 待扫描的二进制文件或目录
+
+        Returns:
+            标准化发现列表（含 is_called 分析）
+        """
+        return self._run_scan(project_path, binary_mode=True)
+
+    def _run_scan(self, project_path: str, binary_mode: bool = False) -> list[dict[str, Any]]:
+        """OSV-Scanner 扫描核心逻辑。"""
         # 创建临时输出文件
         fd, output_path = tempfile.mkstemp(suffix="_osvscanner.json")
         os.close(fd)
@@ -72,7 +94,7 @@ class OSVScannerEngine:
 
             # 读取输出文件
             if os.path.exists(output_path):
-                with open(output_path, "r", encoding="utf-8") as f:
+                with open(output_path, encoding="utf-8") as f:
                     output_data = f.read()
                 findings = self._parse_output(output_data)
             else:
@@ -98,12 +120,13 @@ class OSVScannerEngine:
             except OSError as e:
                 logger.warning(f"清理临时文件失败: {e}")
 
-    def _build_command(self, project_path: str, output_path: str) -> list[str]:
+    def _build_command(self, project_path: str, output_path: str, binary_mode: bool = False) -> list[str]:
         """构建 osv-scanner 命令。
 
         Args:
             project_path: 项目路径
             output_path: 输出文件路径
+            binary_mode: 是否启用二进制调用分析
 
         Returns:
             命令参数列表
@@ -113,6 +136,8 @@ class OSVScannerEngine:
         cmd.extend(["--output-file", output_path])
         if self.recursive:
             cmd.append("-r")
+        if binary_mode:
+            cmd.append("--call-analysis=all")
         cmd.append(project_path)
         return cmd
 
@@ -135,7 +160,7 @@ class OSVScannerEngine:
 
         # 遍历 results
         for result in data.get("results", []):
-            source_path = result.get("source", {}).get("path", "")
+            result.get("source", {}).get("path", "")
 
             for pkg_entry in result.get("packages", []):
                 pkg = pkg_entry.get("package", {})
@@ -286,8 +311,48 @@ class OSVScannerEngine:
         except (FileNotFoundError, subprocess.TimeoutExpired, PermissionError):
             return False
 
-    def scan_mock(self) -> list[dict[str, Any]]:
-        """返回模拟的 OSV-Scanner 扫描结果（用于测试/演示）。"""
+    def scan_mock(self, binary_mode: bool = False) -> list[dict[str, Any]]:
+        """返回模拟的 OSV-Scanner 扫描结果（用于测试/演示）。
+
+        Args:
+            binary_mode: 是否返回二进制扫描模式的模拟结果
+
+        Returns:
+            标准化发现列表
+        """
+        if binary_mode:
+            return [
+                {
+                    "id": "CVE-2024-3094",
+                    "title": "XZ Utils Backdoor (liblzma)",
+                    "description": "恶意代码注入到 liblzma 库中，影响 SSH 认证过程。",
+                    "severity": "critical",
+                    "cvss_score": 10.0,
+                    "package_name": "liblzma",
+                    "package_version": "5.6.0",
+                    "fixed_version": "5.6.1",
+                    "ecosystem": "binary",
+                    "source": "osv-scanner",
+                    "osv_id": "GHSA-wwww-wwww-wwww",
+                    "is_called": True,
+                    "references": ["https://nvd.nist.gov/vuln/detail/CVE-2024-3094"],
+                },
+                {
+                    "id": "CVE-2024-0003",
+                    "title": "Buffer Overflow in libcurl binary",
+                    "description": "通过调用分析发现 libcurl 二进制中存在可利用的缓冲区溢出漏洞。",
+                    "severity": "high",
+                    "cvss_score": 8.2,
+                    "package_name": "libcurl",
+                    "package_version": "7.88.0",
+                    "fixed_version": "8.0.0",
+                    "ecosystem": "binary",
+                    "source": "osv-scanner",
+                    "osv_id": "GHSA-zzzz-zzzz-zzzz",
+                    "is_called": True,
+                    "references": [],
+                },
+            ]
         return [
             {
                 "id": "CVE-2024-0001",

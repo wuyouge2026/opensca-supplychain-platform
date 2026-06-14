@@ -84,6 +84,8 @@ class ScanEngine:
         fuzzing_corpus_path: str = "",
         enable_secret_scan: bool = False,
         enable_provenance_check: bool = False,
+        enable_code_clone: bool = False,
+        fingerprint_db_path: str = "",
     ):
         """初始化扫描引擎。
 
@@ -151,6 +153,8 @@ class ScanEngine:
         self.fuzzing_corpus_path = fuzzing_corpus_path
         self.enable_secret_scan = enable_secret_scan
         self.enable_provenance_check = enable_provenance_check
+        self.enable_code_clone = enable_code_clone
+        self.fingerprint_db_path = fingerprint_db_path
 
     def run(
         self,
@@ -547,6 +551,34 @@ class ScanEngine:
                         logger.info(f"Fuzzing 接入完成: {len(fuzzing_results)} 个发现")
             except Exception as e:
                 logger.warning(f"Fuzzing 接入失败: {e}")
+
+        # 代码克隆检测（可选）
+        if self.enable_code_clone:
+            try:
+                from opensca_scanner.core.engines.scancode_engine import CodeCloneEngine
+
+                cc_engine = CodeCloneEngine(
+                    known_fingerprints_path=self.fingerprint_db_path,
+                )
+                if cc_engine.is_available():
+                    logger.info("正在执行代码克隆检测...")
+                    cc_result = cc_engine.analyze(project_path)
+
+                    if cc_result["clones"]:
+                        from opensca_scanner.core.aggregator.result_merger import ResultMerger
+                        merger = ResultMerger()
+                        cc_findings = merger.merge_to_findings_code_clone(
+                            cc_result["clones"], calculator
+                        )
+                        all_findings.extend(cc_findings)
+                        logger.info(
+                            f"代码克隆检测完成: {len(cc_result['clones'])} 个发现"
+                            f" (方法: {cc_result['method']})"
+                        )
+                else:
+                    logger.warning("代码克隆检测引擎不可用，已跳过")
+            except Exception as e:
+                logger.warning(f"代码克隆检测失败: {e}")
 
         # Secret 扫描（限定 P2 更多检测引擎 1）
         if self.enable_secret_scan:

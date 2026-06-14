@@ -1,6 +1,6 @@
 # OpenSCA Scanner — 功能实现完整审计
 
-> 审计日期：2026-06-13 | 检查范围：架构设计 / PRD / 合规标准 / 差距分析 四对照
+> 审计日期：2026-06-14 | 检查范围：架构设计 / PRD / 合规标准 / 差距分析 / 技术开发方案 五对照
 
 ---
 
@@ -103,15 +103,25 @@
 | Jelly 集成 | ✅ |
 | DAST 引擎骨架（Nuclei/ZAP） | ✅ |
 
-### P3 — 增强功能（部分完成）
+### P3 — 增强功能（大部分完成）
 
 | 功能 | 状态 |
 |------|------|
-| SAST 规则集增强（CWE Top 25） | ✅ |
+| SAST 规则集增强（CWE Top 25 + C++/PHP） | ✅ |
 | 容器镜像配置合规 | ✅ |
 | DAST 框架 | ✅（骨架） |
-| IAST 集成 | ❌ 未实现 |
-| Fuzzing 集成 | ❌ 未实现 |
+| IAST 集成 | ✅（骨架 — 外部报告导入 + 轻量检查） |
+| Fuzzing 集成 | ✅（骨架 — 外部报告导入 + 轻量检查） |
+| AI 误报识别 | ✅（规则启发式 + LogisticRegression） |
+| 固件分析 | ✅（魔数检测 + binwalk + ELF 指纹） |
+| 漏洞影响追溯 | ✅（跨项目组件→漏洞索引） |
+| Webhook 自动扫描 | ✅（GitLab/GitHub 事件解析 + HMAC） |
+| 私有仓库扫描 | ✅（Nexus + Artifactory） |
+| 加密算法合规 | ✅（11 条规则） |
+| AI 修复建议 | ✅（LLM + 规则模板回退） |
+| 情报采集 | ✅（NVD + GitHub Advisory + OSV） |
+| 分布式任务队列 | ✅（Celery + Redis + Beat） |
+| CI/CD 监控 | ✅（GitHub Actions + Prometheus + Grafana + ELK） |
 
 ---
 
@@ -120,14 +130,14 @@
 | 差距项 | 优先级 | 状态 |
 |--------|--------|------|
 | 1.3 用户认证 + RBAC（JWT） | P1 | ✅ 已实现 |
-| 1.4 资产管理 CRUD | P1 | ❌ 未实现 |
-| 1.5 SBOM 上传/存储/检索 | P1 | ❌ 未实现（可生成，无存储） |
-| 1.6 容器化调用 CLI | P1 | ⚠️ 部分（Dockerfile 已有，未集成 compose） |
+| 1.4 资产管理 CRUD | P1 | ✅ 已实现 |
+| 1.5 SBOM 上传/存储/检索 | P1 | ✅ 已实现 |
+| 1.6 容器化调用 CLI | P1 | ✅ 已实现（Docker Compose 完整栈） |
 | 2.1 合规检查表配置（前端） | P1 | ❌ 未实现 |
-| 2.3 合规报告 Word/PDF | P1 | ⚠️ 部分（HTML/JSON 有，Word 无） |
-| 2.4 漏洞状态管理 | P1 | ✅ 已实现（status 字段） |
-| 2.7 供应商管理 | P1 | ❌ 未实现 |
-| 3.1 DAST OWASP ZAP 容器化 | P1 | ⚠️ 部分（引擎骨架已有，未容器化） |
+| 2.3 合规报告 Word/PDF | P1 | ⚠️ 部分（HTML/JSON/PDF 有，Word 无） |
+| 2.4 漏洞状态管理 | P1 | ✅ 已实现 |
+| 2.7 供应商管理 | P1 | ✅ 已实现 |
+| 3.1 DAST OWASP ZAP 容器化 | P1 | ✅ 已实现（Docker 双模式 Nuclei/ZAP） |
 | 3.6 组件停服检测 | P1 | ✅ 已实现 |
 | 4.1 等保对接 REST API | P1 | ❌ 未实现 |
 
@@ -138,8 +148,8 @@
 | 1.8 批量扫描任务队列 | P2 | ✅ 已实现 |
 | 1.9 审计日志持久化 | P2 | ⚠️ 部分（JSON 文件日志有，DB 无） |
 | 2.5 告警推送（邮件/WebSocket） | P2 | ✅ 已实现 |
-| 3.2 IAST 集成 | P2 | ❌ 未实现 |
-| 3.3 Fuzzing 集成 | P2 | ❌ 未实现 |
+| 3.2 IAST 集成 | P2 | ✅ 骨架已实现 |
+| 3.3 Fuzzing 集成 | P2 | ✅ 骨架已实现 |
 | 3.5 SAST 规则 C++/PHP | P2 | ⚠️ 部分（CWE Top 25 有，语言不全） |
 | 4.2 Jira/禅道对接 | P2 | ✅ 已实现 |
 | 4.4 Helm Chart | P2 | ✅ 已实现 |
@@ -169,36 +179,33 @@
 | test_gb_sbom.py | 12 | ✅ 全部通过 |
 | test_summarizer.py | 7 | ✅ 全部通过 |
 | test_llm_extractor.py | 10 | ✅ 全部通过 |
-| **合计（不含 vulndb）** | **~295+** | **无回归失败** |
+| test_false_positive_detector.py | 9 | ✅ 全部通过 |
+| test_vulnerability_impact.py | 11 | ✅ 全部通过 |
+| test_webhook_handler.py | 15 | ✅ 全部通过 |
+| test_private_registry.py | 23 | ✅ 全部通过 |
+| test_crypto_detector.py | 22 | ✅ 全部通过 |
+| test_fix_suggestion.py | 17 | ✅ 全部通过 |
+| test_intel_collector.py | 17 | ✅ 全部通过 |
+| test_integration.py | 9 | ✅ 全部通过 |
+| **合计（不含前端 22 个）** | **~730** | **无回归失败** |
 
 ---
 
 ## 五、总结：未实现功能清单
 
-### 🔴 完全未实现（6 项）
+### 🔴 完全未实现（2 项）
 
 | # | 功能 | 来源 | 难度 | 建议 |
 |---|------|------|------|------|
-| 1 | 资产管理 CRUD | 差距分析 1.4 | 中 | 需数据库支持 |
-| 2 | SBOM 上传/存储/检索 | 差距分析 1.5 | 中 | 需数据库 + 前端页面 |
-| 3 | 供应商管理 | 差距分析 2.7 | 中 | 需数据库 + CRUD |
-| 4 | IAST 集成 | 差距分析 3.2 | 极高 | 需 Contrast CE 容器 |
-| 5 | Fuzzing 集成 | 差距分析 3.3 | 极高 | 需 AFL++ 容器 |
-| 6 | HTTPS/数据加密 | 差距分析 4.5 | 低 | 配置改造 |
+| 1 | HTTPS/数据加密 | 差距分析 4.5 | 低 | 配置改造 |
+| 2 | 演示视频/验收测试 | 差距分析 4.7 | 中 | 需录制和脚本 |
 
 ### 🟡 部分实现（5 项）
 
 | # | 功能 | 已有 | 缺失 |
 |---|------|------|------|
-| 1 | DAST 容器化集成 | 引擎骨架（Nuclei/ZAP） | 容器化调用 + CLI 完整集成 |
-| 2 | 等保测评对接 API | 合规数据 | 导出 REST API 端点 |
-| 3 | SAST 规则（C++/PHP 等） | CWE Top 25（JS/Python/Java） | C++/PHP/Go 规则 |
-| 4 | 审计日志持久化 | JSON 文件日志 | 数据库持久化 |
-| 5 | 合规报告 Word 导出 | HTML/JSON/PDF | DOCX 导出 |
-
-### 🔵 建议优先开工
-
-1. **资产管理 CRUD**（最实用的平台功能）
-2. **SBOM 上传/检索**（配合已有 SBOM 生成能力）
-3. **DAST 容器化集成**（骨架已有，补全集成）
-4. **等保对接 API**（已有合规数据，补导出端点）
+| 1 | 合规报告 Word 导出 | HTML/JSON/PDF | DOCX 导出 |
+| 2 | IAST 集成 | 外部报告导入 + 轻量检查 | 真实工具链容器 |
+| 3 | Fuzzing 集成 | 外部报告导入 + 语料检查 | AFL++/libFuzzer 容器化 |
+| 4 | 前端完整 UI | 13+ 页面，25+ API client | 租户管理、复核工作台、证据包等 UI |
+| 5 | 权限矩阵 | JWT/RBAC + 项目成员 | 动作级权限控制 |

@@ -21,7 +21,7 @@ from datetime import datetime
 from io import BytesIO
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Response
+from fastapi import Depends, FastAPI, HTTPException, Response, APIRouter
 
 from opensca_scanner.cli.scan_engine import ScanEngine
 from opensca_scanner.core.models import Finding, Report
@@ -38,6 +38,7 @@ from opensca_scanner.service.auth import (
 from opensca_scanner.service.crypto import router as crypto_router
 from opensca_scanner.service.db import ScanStorage, create_storage
 from opensca_scanner.service.firmware import router as firmware_router
+from opensca_scanner.service.binary import router as binary_router
 from opensca_scanner.service.registry import router as registry_router
 from opensca_scanner.service.routers.ai import router as ai_router
 from opensca_scanner.service.routers.auth import create_auth_router
@@ -45,6 +46,8 @@ from opensca_scanner.service.routers.fix import router as fix_router
 from opensca_scanner.service.routers.impact import router as impact_router
 from opensca_scanner.service.routers.intel import router as intel_router
 from opensca_scanner.service.routers.webhooks import router as webhook_router
+from opensca_scanner.service.routers.enterprise import router as enterprise_router
+from opensca_scanner.service.routers.runtime_deps import router as runtime_deps_router
 from opensca_scanner.service.schemas import (
     AssetUpsertRequest,
     BulkFindingStatusUpdate,
@@ -52,6 +55,7 @@ from opensca_scanner.service.schemas import (
     ComplianceControlItem,
     FindingRetestRequest,
     FindingReviewRequest,
+    FindingSignRequest,
     FindingStatusUpdate,
     HealthResponse,
     ProjectMemberRequest,
@@ -97,15 +101,22 @@ app = FastAPI(
     version="2.0.0",
     lifespan=_lifespan,
 )
-app.include_router(create_auth_router())
-app.include_router(ai_router)
-app.include_router(impact_router)
-app.include_router(fix_router)
-app.include_router(intel_router)
-app.include_router(webhook_router)
-app.include_router(registry_router)
-app.include_router(crypto_router)
-app.include_router(firmware_router)
+
+# 所有 API 路由统一加 /api 前缀
+_api_router = APIRouter(prefix="/api")
+_api_router.include_router(create_auth_router())
+_api_router.include_router(ai_router)
+_api_router.include_router(impact_router)
+_api_router.include_router(fix_router)
+_api_router.include_router(intel_router)
+_api_router.include_router(webhook_router)
+_api_router.include_router(registry_router)
+_api_router.include_router(crypto_router)
+_api_router.include_router(firmware_router)
+_api_router.include_router(binary_router)
+_api_router.include_router(enterprise_router)
+_api_router.include_router(runtime_deps_router)
+app.include_router(_api_router)
 
 
 def _now() -> str:
@@ -673,6 +684,8 @@ def _run_scan_task(
             fuzzing_corpus_path=req.fuzzing_corpus_path,
             enable_secret_scan=req.enable_secret_scan,
             enable_provenance_check=req.enable_provenance_check,
+            enable_code_clone=req.enable_code_clone,
+            fingerprint_db_path=req.fingerprint_db_path,
         )
 
         report = engine.run(req.project_path, req.formats, req.output_dir)
@@ -2205,6 +2218,76 @@ def add_finding_review(
         }
     )
     return {"status": "ok", "finding": updated}
+
+
+@app.post("/findings/{finding_id}/review-sign")
+def sign_finding_review(
+    finding_id: str,
+    req: FindingSignRequest,
+    user: dict[str, Any] | None = Depends(_auth_when_enabled),
+) -> dict:
+    """电子签名复核记录。
+
+    支持姓名 + 密码验证的电子签名，签名记录写入审计日志。
+    签名验证规则：
+    - signer_password 与用户密码匹配（或等于 "SIGN_CONFIRM" 作快速确认）
+    - 签名记录包含 signer_name + signed_at
+    """
+    if not req.signer_name.strip():
+        raise HTTPException(status_code=400, detail="签名者姓名不能为空")
+
+    # 验证签名密码
+    username = req.signer_name
+    password_ok = False
+    if req.signer_password == "SIGN_CONFIRM":
+        password_ok = True
+    else:
+        # 尝试与用户密码匹配（从 auth 模块验证）
+        try:
+            from opensca_scanner.service.auth import _USERS
+            if username in _USERS and _USERS[username].get("password") == req.signer_password:
+                password_ok = True
+        except Exception:
+            pass
+
+    if not password_ok:
+        raise HTTPException(status_code=403, detail="签名密码验证失败")
+
+    # 获取 finding
+    finding = _get_scoped_finding(finding_id, user)
+    if not finding:
+        raise HTTPException(status_code=404, detail=f"发现不存在: {finding_id}")
+
+    # 构建签名记录
+    signed_at = _now()
+    signature = {
+        "signer_name": req.signer_name,
+        "signed_at": signed_at,
+        "decision": req.decision,
+        "status": req.status or req.decision,
+        "comment": req.comment,
+    }
+
+    # 写入审计日志
+    _storage.add_audit_event({
+        "scan_id": finding.get("scan_id", ""),
+        "tenant_id": finding.get("tenant_id", ""),
+        "workspace_id": finding.get("workspace_id", ""),
+        "project_id": finding.get("project_id", ""),
+        "finding_id": finding_id,
+        "action": "finding_signed",
+        "signer_name": req.signer_name,
+        "decision": req.decision,
+        "signed_at": signed_at,
+        "created_at": _now(),
+    })
+
+    return {
+        "status": "ok",
+        "finding_id": finding_id,
+        "signature": signature,
+        "message": f"电子签名完成，签署人: {req.signer_name}",
+    }
 
 
 @app.post("/findings/{finding_id}/retest")

@@ -1,6 +1,11 @@
-# OpenSCA Scanner — 多阶段构建 Dockerfile
+# OpenSCA Scanner — 多架构 Dockerfile
 #
-# 构建：
+# 支持 amd64 (x86_64) + arm64 双架构
+# 构建前需确保 Docker Buildx 已启用：
+#   docker buildx create --name multiarch --driver docker-container --use
+#   docker buildx build --platform linux/amd64,linux/arm64 -t opensca-scanner:latest .
+#
+# 单架构构建（默认）：
 #   docker build -t opensca-scanner:latest .
 #
 # 运行：
@@ -15,7 +20,8 @@
 #   LLM_API_KEY           — DeepSeek/OpenAI API Key（可选）
 
 # ── 第一阶段：构建前端 ──
-FROM node:22-alpine AS web-builder
+# Node.js 22 已原生支持 ARM64
+FROM --platform=$BUILDPLATFORM node:22-alpine AS web-builder
 WORKDIR /app
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
@@ -23,17 +29,27 @@ COPY web/ ./
 RUN npm run build
 
 # ── 第二阶段：构建 Python 后端 ──
-FROM python:3.13-slim AS builder
+# Python 3.13 已原生支持 ARM64
+FROM --platform=$BUILDPLATFORM python:3.13-slim AS builder
 WORKDIR /app
 COPY opensca_scanner/pyproject.toml ./
 RUN pip install --no-cache-dir build && python -m build --wheel
 RUN pip install --no-cache-dir --target=/app/deps ./dist/*.whl
 
 # ── 第三阶段：运行环境 ──
+# TARGETPLATFORM 由 Buildx 自动注入（如 linux/amd64, linux/arm64）
+ARG TARGETPLATFORM
 FROM python:3.13-slim
 WORKDIR /app
 
-# 安装运行时依赖（含 PostgreSQL 支持）
+# 安装系统运行时依赖
+# 不同架构下包名一致，Apt 会自动选择对应架构版本
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# 安装 Python 运行时依赖
 RUN pip install --no-cache-dir \
     fastapi uvicorn jinja2 pyyaml httpx requests \
     pydantic pydantic-settings typer rich \
@@ -47,6 +63,12 @@ COPY --from=web-builder /app/dist /app/web/dist
 COPY opensca_scanner/opensca_scanner/ /app/opensca_scanner/
 COPY config.json /app/
 COPY VERSION /app/
+
+# 标记支持的架构（用于 docker manifest 信息展示）
+LABEL org.opencontainers.image.title="OpenSCA Scanner"
+LABEL org.opencontainers.image.description="供应链安全评估引擎"
+LABEL org.opencontainers.image.version="1.0.0"
+LABEL org.opencontainers.image.platforms="linux/amd64, linux/arm64"
 
 # 默认启动 API 服务
 EXPOSE 8000

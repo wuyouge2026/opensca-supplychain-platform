@@ -1,6 +1,6 @@
 # OpenSCA 供应链安全评估引擎 — 用户手册
 
-> 版本：3.0 | 最后更新：2026-06-13
+> 版本：4.0 | 最后更新：2026-06-14
 
 ---
 
@@ -28,7 +28,18 @@
 - [9. REST API](#9-rest-api)
 - [10. 批量扫描](#10-批量扫描)
 - [11. 配置文件](#11-配置文件)
-- [12. 常见问题](#12-常见问题)
+- [12. AI 误报识别](#12-ai-误报识别)
+- [13. 固件分析](#13-固件分析)
+- [14. 漏洞影响范围追溯](#14-漏洞影响范围追溯)
+- [15. Webhook 自动扫描](#15-webhook-自动扫描)
+- [16. 私有仓库扫描](#16-私有仓库扫描)
+- [17. 加密算法合规检测](#17-加密算法合规检测)
+- [18. AI 自动修复建议](#18-ai-自动修复建议)
+- [19. 多源情报采集](#19-多源情报采集)
+- [20. 分布式任务队列](#20-分布式任务队列)
+- [21. CI/CD 与监控](#21-cicd-与监控)
+- [22. 质量保障体系](#22-质量保障体系)
+- [23. 常见问题](#23-常见问题)
 
 ---
 
@@ -57,6 +68,16 @@
 | **LLM 辅助** | DeepSeek/OpenAI 驱动的版本抽取与执行摘要 |
 | **国标 SBOM** | CycloneDX 输出，含 GB/T 43698—2024 扩展字段 |
 | **数据脱敏** | 扫描结果路径脱敏，审计日志记录 |
+| **AI 误报识别** | 规则启发式 + LogisticRegression 混合模型自动识别误报 |
+| **固件分析** | 魔数检测 + binwalk 解包 + ELF 字符串指纹匹配 |
+| **漏洞影响追溯** | 跨项目组件→漏洞索引构建，追踪漏洞影响范围 |
+| **Webhook 自动扫描** | GitLab/GitHub Push/MR/PR 事件解析 + HMAC 签名验证 |
+| **私有仓库扫描** | Nexus REST API + Artifactory AQL 查询 |
+| **加密算法合规检测** | 11 条规则覆盖 MD5/DES/SHA1/RC4/ECB/弱 RSA 等 |
+| **AI 自动修复建议** | DeepSeek/OpenAI/Qwen 兼容 LLM 接口 + 规则模板回退 |
+| **多源情报采集** | NVD API 2.0 + GitHub Advisory + OSV |
+| **分布式任务队列** | Celery + Redis broker + Beat 定时调度 |
+| **CI/CD 与监控** | GitHub Actions 完整流水线 + Prometheus + Grafana |
 
 ---
 
@@ -909,7 +930,548 @@ scoring:
 
 ---
 
-## 12. 常见问题
+## 12. AI 误报识别
+
+### 概述
+
+基于**规则启发式 + LogisticRegression 机器学习**的混合模型，自动识别扫描结果中的误报，减少安全人员的人工复核工作量。
+
+### 架构
+
+```
+Finding → 规则启发式评分 → LogisticRegression 模型 → 误报概率 → 标记
+```
+
+### 使用方式
+
+通过 REST API 调用：
+
+```bash
+# 分析单个发现是否为误报
+curl -X POST http://localhost:8000/api/ai/false-positive \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"finding_id": "finding-001"}'
+
+# 批量分析项目下所有发现
+curl -X POST http://localhost:8000/api/ai/false-positive/batch \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"project_id": "project_a"}'
+```
+
+### 规则启发式特征
+
+| 特征 | 说明 |
+|------|------|
+| 低严重级别 | info/low 级别发现更可能是误报 |
+| 无 CVE 关联 | 无 CVE ID 的漏洞发现误报概率更高 |
+| 组件版本范围宽 | 版本范围覆盖多个大版本的匹配可能不精确 |
+| 修复版本已发布 | 已有修复版本的漏洞更容易确认有效 |
+| 来源可信度 | 来源风险检测的发现误报率较高 |
+
+### API 端点
+
+| 端点 | 方法 | 说明 |
+|------|------|------|
+| `/api/ai/false-positive` | POST | 分析单个发现的误报概率 |
+| `/api/ai/false-positive/batch` | POST | 批量分析项目下所有发现 |
+
+---
+
+## 13. 固件分析
+
+### 概述
+
+固件分析引擎支持对二进制固件文件进行安全检测，通过魔数识别、binwalk 解包和 ELF 字符串指纹匹配，发现固件中的已知漏洞组件。
+
+### 支持的固件格式
+
+| 格式 | 魔数 | 说明 |
+|------|------|------|
+| uImage | `27051956` | U-Boot 镜像 |
+| FIT | `d00dfeed` | Flattened Image Tree |
+| TRX | `30524448` | Broadcom TRX |
+| EFI | `4e565a` | EFI 应用 |
+
+### 使用方式
+
+```bash
+# 上传固件进行分析
+curl -X POST http://localhost:8000/api/firmware/upload \
+  -H "Authorization: Bearer <token>" \
+  -F "file=@firmware.bin" \
+  -F "project_id=project_a" \
+  -F "tenant_id=tenant_a"
+```
+
+### 分析流程
+
+```
+固件文件 → 魔数检测 → binwalk 解包 → ELF 字符串提取 → 组件指纹匹配 → 漏洞关联
+```
+
+### API 端点
+
+| 端点 | 方法 | 说明 |
+|------|------|------|
+| `/api/firmware/upload` | POST | 上传固件文件并启动分析 |
+| `/api/firmware/{task_id}` | GET | 查询固件分析状态和结果 |
+
+---
+
+## 14. 漏洞影响范围追溯
+
+### 概述
+
+漏洞影响范围追溯功能可以跨项目追踪一个漏洞影响的组件和项目，构建组件→漏洞索引，帮助安全团队快速评估漏洞影响面。
+
+### 使用方式
+
+```bash
+# 查询漏洞影响范围
+curl "http://localhost:8000/api/impact/vulnerability/CVE-2021-44228" \
+  -H "Authorization: Bearer <token>"
+
+# 查询组件关联的漏洞
+curl "http://localhost:8000/api/impact/component/log4j-core" \
+  -H "Authorization: Bearer <token>"
+
+# 查询项目影响摘要
+curl "http://localhost:8000/api/impact/project/project_a" \
+  -H "Authorization: Bearer <token>"
+```
+
+### 追溯维度
+
+| 维度 | 说明 |
+|------|------|
+| 漏洞→组件 | 某个 CVE 影响哪些组件 |
+| 组件→漏洞 | 某个组件存在哪些已知漏洞 |
+| 漏洞→项目 | 某个 CVE 跨项目的影响范围 |
+| 项目→风险 | 项目受影响的漏洞汇总 |
+
+### API 端点
+
+| 端点 | 方法 | 说明 |
+|------|------|------|
+| `/api/impact/vulnerability/{vuln_id}` | GET | 查询漏洞影响范围 |
+| `/api/impact/component/{component_name}` | GET | 查询组件关联漏洞 |
+| `/api/impact/project/{project_id}` | GET | 查询项目影响摘要 |
+
+---
+
+## 15. Webhook 自动扫描
+
+### 概述
+
+支持 GitLab 和 GitHub 的 Webhook 事件自动触发扫描。当代码仓库有新的 Push 或 Merge Request/Pull Request 时，自动发起供应链安全扫描。
+
+### 支持的事件
+
+| 平台 | 事件 | 说明 |
+|------|------|------|
+| GitLab | Push | 代码推送到分支 |
+| GitLab | Merge Request | 合并请求创建/更新 |
+| GitHub | Push | 代码推送到分支 |
+| GitHub | Pull Request | PR 创建/更新 |
+
+### 安全验证
+
+所有 Webhook 请求通过 **HMAC 签名验证**确保来源可信：
+
+- GitLab：`X-Gitlab-Token` Header 验证
+- GitHub：`X-Hub-Signature-256` HMAC-SHA256 验证
+
+### 配置方式
+
+```bash
+# 注册 Webhook
+curl -X POST http://localhost:8000/api/webhooks/register \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "platform": "gitlab",
+    "url": "https://gitlab.example.com",
+    "secret": "your-webhook-secret",
+    "project_id": "project_a",
+    "events": ["push", "merge_request"]
+  }'
+```
+
+### API 端点
+
+| 端点 | 方法 | 说明 |
+|------|------|------|
+| `/api/webhooks/register` | POST | 注册 Webhook |
+| `/api/webhooks/{hook_id}` | DELETE | 删除 Webhook |
+| `/api/webhooks/gitlab` | POST | GitLab 事件接收端点 |
+| `/api/webhooks/github` | POST | GitHub 事件接收端点 |
+
+---
+
+## 16. 私有仓库扫描
+
+### 概述
+
+支持对企业内部私有组件仓库的扫描，当前支持 Nexus Repository Manager 和 JFrog Artifactory 两种主流私有仓库平台。
+
+### 支持的仓库平台
+
+| 平台 | 查询方式 | 说明 |
+|------|----------|------|
+| Nexus Repository Manager | REST API | 支持 npm/maven/pypi/nuget 等格式 |
+| JFrog Artifactory | AQL 查询 | 支持所有 Artifactory 支持的包格式 |
+
+### 使用方式
+
+```bash
+# 扫描 Nexus 仓库
+curl -X POST http://localhost:8000/api/registry/scan \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "platform": "nexus",
+    "url": "https://nexus.example.com",
+    "repository": "npm-releases",
+    "username": "scanner",
+    "password": "secret",
+    "format": "npm"
+  }'
+
+# 扫描 Artifactory 仓库
+curl -X POST http://localhost:8000/api/registry/scan \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "platform": "artifactory",
+    "url": "https://artifactory.example.com",
+    "repository": "npm-local",
+    "username": "scanner",
+    "password": "secret",
+    "format": "npm"
+  }'
+```
+
+### API 端点
+
+| 端点 | 方法 | 说明 |
+|------|------|------|
+| `/api/registry/scan` | POST | 启动私有仓库扫描 |
+| `/api/registry/{task_id}` | GET | 查询扫描状态和结果 |
+
+---
+
+## 17. 加密算法合规检测
+
+### 概述
+
+检测代码中使用的弱加密算法和不合规加密模式，覆盖 11 条检测规则，帮助满足等保 2.0 和国密合规要求。
+
+### 检测规则
+
+| 规则 ID | 检测内容 | 严重级别 | 说明 |
+|---------|----------|----------|------|
+| CRYPTO-001 | MD5 使用 | high | MD5 已被证明存在碰撞攻击 |
+| CRYPTO-002 | SHA1 使用 | high | SHA1 已被证明存在碰撞攻击 |
+| CRYPTO-003 | DES 使用 | critical | DES 密钥长度仅 56 位 |
+| CRYPTO-004 | 3DES 使用 | high | 3DES 密钥长度不足 |
+| CRYPTO-005 | RC4 使用 | critical | RC4 存在严重偏差漏洞 |
+| CRYPTO-006 | ECB 模式 | high | ECB 模式无法隐藏数据模式 |
+| CRYPTO-007 | 弱 RSA 密钥 | high | RSA 密钥长度 < 2048 位 |
+| CRYPTO-008 | 硬编码密钥 | critical | 密钥不应硬编码在源代码中 |
+| CRYPTO-009 | 不安全随机数 | medium | 使用 random 而非 secrets |
+| CRYPTO-010 | 不安全 PRNG | medium | 弱伪随机数生成器 |
+| CRYPTO-011 | AES-128 使用 | low | 建议使用 AES-256 |
+
+### 使用方式
+
+```bash
+# 通过 REST API 检测
+curl -X POST http://localhost:8000/api/crypto/scan \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"project_path": "/path/to/project", "project_id": "project_a"}'
+```
+
+### Semgrep 规则
+
+项目内置 Semgrep 规则文件 `rules/sast/crypto_compliance.yaml`，可直接配合 Semgrep 使用：
+
+```bash
+opensca-scanner scan ./my-project \
+  --semgrep-path /usr/bin/semgrep \
+  --semgrep-config rules/sast/crypto_compliance.yaml
+```
+
+### API 端点
+
+| 端点 | 方法 | 说明 |
+|------|------|------|
+| `/api/crypto/scan` | POST | 启动加密合规扫描 |
+| `/api/crypto/result/{task_id}` | GET | 查询扫描结果 |
+
+---
+
+## 18. AI 自动修复建议
+
+### 概述
+
+基于大语言模型（LLM）为漏洞和风险发现自动生成修复建议。支持 DeepSeek、OpenAI 和 Qwen 等多种模型，当 LLM 不可用时自动回退到规则模板。
+
+### 支持的 LLM 提供商
+
+| 提供商 | 模型 | 说明 |
+|--------|------|------|
+| DeepSeek | deepseek-chat | 性价比最高，推荐使用 |
+| OpenAI | gpt-4o-mini / gpt-4o | 质量最高，成本较高 |
+| Qwen | qwen-plus | 国内访问友好 |
+
+### 使用方式
+
+```bash
+# 为单个发现生成修复建议
+curl -X POST http://localhost:8000/api/fix/suggest \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "finding_id": "finding-001",
+    "llm_provider": "deepseek",
+    "llm_api_key": "sk-xxxx"
+  }'
+
+# 为项目下所有发现批量生成
+curl -X POST http://localhost:8000/api/fix/suggest/batch \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "project_id": "project_a",
+    "llm_provider": "deepseek",
+    "llm_api_key": "sk-xxxx"
+  }'
+```
+
+### 回退机制
+
+当 LLM API 不可用时，系统自动回退到规则模板生成修复建议：
+
+| 规则类型 | 模板内容 |
+|----------|----------|
+| 漏洞发现 | "升级 {component} 至 {fixed_version} 或以上版本" |
+| 恶意包 | "立即移除 {component}，替换为可信替代组件" |
+| 许可证风险 | "替换为兼容许可证组件或获取商业授权" |
+| 来源风险 | "从可信源重新获取该组件" |
+| 版本策略 | "固定依赖版本，移除范围声明符" |
+
+### API 端点
+
+| 端点 | 方法 | 说明 |
+|------|------|------|
+| `/api/fix/suggest` | POST | 为单个发现生成修复建议 |
+| `/api/fix/suggest/batch` | POST | 批量生成修复建议 |
+
+---
+
+## 19. 多源情报采集
+
+### 概述
+
+支持从多个漏洞情报源自动采集和更新漏洞数据，当前支持 NVD、GitHub Advisory Database 和 OSV 三个数据源。
+
+### 数据源
+
+| 数据源 | 接口 | 覆盖范围 | 更新频率 |
+|--------|------|----------|----------|
+| NVD API 2.0 | REST API | 全球 CVE 漏洞库 | 实时 |
+| GitHub Advisory | GraphQL API | 开源生态漏洞公告 | 实时 |
+| OSV | REST API | 开源漏洞数据库 | 实时 |
+
+### 使用方式
+
+```bash
+# 采集漏洞情报
+curl -X POST http://localhost:8000/api/intel/collect \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "sources": ["nvd", "github", "osv"],
+    "cve_ids": ["CVE-2021-44228", "CVE-2023-44487"]
+  }'
+
+# 查询已采集的情报
+curl "http://localhost:8000/api/intel/query/CVE-2021-44228" \
+  -H "Authorization: Bearer <token>"
+```
+
+### API 端点
+
+| 端点 | 方法 | 说明 |
+|------|------|------|
+| `/api/intel/collect` | POST | 触发情报采集 |
+| `/api/intel/query/{cve_id}` | GET | 查询已采集的漏洞情报 |
+| `/api/intel/status` | GET | 查询情报源同步状态 |
+
+---
+
+## 20. 分布式任务队列
+
+### 概述
+
+基于 **Celery + Redis** 的分布式任务队列，支持扫描任务的异步执行、定时调度和水平扩展。
+
+### 架构
+
+```
+FastAPI → Celery Client → Redis Broker → Celery Worker → ScanEngine
+                                    ↗
+                        Celery Beat → 定时任务调度
+```
+
+### Docker Compose 启动
+
+```bash
+# 启动完整服务栈（API + Worker + Beat + Redis + MinIO）
+docker compose up -d
+```
+
+服务组件：
+
+| 服务 | 端口 | 说明 |
+|------|------|------|
+| API | 8000 | FastAPI 服务 |
+| Web | 80 | Nginx 前端 |
+| PostgreSQL | 5432 | 生产数据库 |
+| Redis | 6379 | Celery Broker + 缓存 |
+| Worker | — | Celery 扫描执行器 |
+| Beat | — | Celery 定时调度器 |
+| MinIO | 9000 | 对象存储（固件/报告） |
+
+### 环境变量
+
+| 变量 | 默认值 | 说明 |
+|------|--------|------|
+| `CELERY_BROKER_URL` | `redis://localhost:6379/0` | Redis Broker 地址 |
+| `CELERY_RESULT_BACKEND` | `redis://localhost:6379/1` | Celery 结果后端 |
+| `MINIO_ENDPOINT` | `localhost:9000` | MinIO 端点 |
+| `MINIO_ACCESS_KEY` | `minioadmin` | MinIO 访问密钥 |
+| `MINIO_SECRET_KEY` | `minioadmin` | MinIO 密钥 |
+
+### 手动启动 Worker
+
+```bash
+# 启动 Celery Worker
+celery -A opensca_scanner.service.celery_app worker --loglevel=info
+
+# 启动 Celery Beat（定时调度）
+celery -A opensca_scanner.service.celery_app beat --loglevel=info
+```
+
+---
+
+## 21. CI/CD 与监控
+
+### 概述
+
+完整的 CI/CD 流水线和监控体系，确保代码质量和运行时可观测性。
+
+### GitHub Actions CI 流水线
+
+`.github/workflows/ci.yml` 配置了完整的 CI 流水线：
+
+| 阶段 | 工具 | 说明 |
+|------|------|------|
+| Lint | Ruff | Python 代码检查（零错误标准） |
+| Type Check | MyPy | 静态类型检查 |
+| Backend Test | pytest | 708+ 后端测试 |
+| Frontend Test | Vitest | 22 前端测试 |
+| E2E Test | Playwright | 端到端测试 |
+| Frontend Build | Vite | 生产构建 |
+
+Python 版本矩阵：3.10 / 3.11 / 3.12 / 3.13
+
+### Prometheus 监控
+
+`deploy/monitoring/prometheus.yml` 配置了以下监控目标：
+
+| 目标 | 端口 | 采集间隔 |
+|------|------|----------|
+| FastAPI 应用 | 8000 | 15s |
+| PostgreSQL | 5432 | 30s |
+| Redis | 6379 | 15s |
+| Node Exporter | 9100 | 15s |
+
+### Grafana 面板
+
+`deploy/monitoring/grafana-dashboards/opensca-overview.json` 包含：
+
+- 扫描任务统计（成功率/耗时/队列长度）
+- 漏洞发现分布（严重级别/类型/趋势）
+- 系统资源监控（CPU/内存/磁盘）
+- API 请求延迟与错误率
+
+### ELK 日志
+
+`deploy/monitoring/logstash.conf` 配置了 Logstash 日志采集：
+
+- 收集 FastAPI 应用日志
+- 结构化解析并索引到 Elasticsearch
+- 支持按级别、模块、时间范围查询
+
+### 负载测试
+
+`scripts/load-test.sh` 提供负载测试脚本：
+
+```bash
+# 执行负载测试
+bash scripts/load-test.sh http://localhost:8000 10 60
+# 参数：目标地址 并发数 持续时间（秒）
+```
+
+---
+
+## 22. 质量保障体系
+
+### 概述
+
+完整的质量保障体系，覆盖代码静态分析、单元测试、集成测试和端到端测试。
+
+### 测试覆盖
+
+| 测试类型 | 工具 | 用例数 | 覆盖范围 |
+|----------|------|--------|----------|
+| 后端单元测试 | pytest | 708+ | 核心、规则、引擎、服务、API |
+| 前端单元测试 | Vitest | 22 | 工具函数、登录页 |
+| 端到端测试 | Playwright | — | 完整用户流程 |
+| 集成测试 | pytest | 9 | 多模块联动 |
+
+### 代码质量门禁
+
+| 检查项 | 工具 | 标准 |
+|--------|------|------|
+| 代码风格 | Ruff | 零错误 |
+| 类型检查 | MyPy | 核心模块通过 |
+| 测试通过率 | pytest | 100% |
+| 前端构建 | Vite | 零错误 |
+
+### 集成测试覆盖
+
+`tests/test_integration.py` 包含 9 个集成测试：
+
+| 测试 | 说明 |
+|------|------|
+| 完整扫描流程 | CLI → 解析 → 管线 → 评分 → 报告 |
+| REST API 扫描 | API 提交 → 查询 → 结果获取 |
+| 外部引擎集成 | Trivy/Semgrep 结果合并 |
+| SBOM 生成 | CycloneDX 完整输出 |
+| 多项目批量 | 批量扫描 + 汇总报告 |
+| 证据包导出 | ZIP 文件完整性 |
+| 风险状态流转 | 确认 → 整改 → 复测 → 关闭 |
+| 合规检查 | 等保控制项检查 |
+| AI 模块联动 | LLM 版本抽取回退 |
+
+---
+
+## 23. 常见问题
 
 ### Q: 是否需要安装 OpenSCA CLI？
 

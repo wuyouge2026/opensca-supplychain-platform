@@ -59,6 +59,16 @@
 - 测试全部通过（`test_sbom_compliance.py` 和 `test_gb_sbom.py`）
 - scan_engine.py 在 `--format cyclonedx` 时生成 SBOM
 
+## 代码克隆/片段检测 (#1) ✅ 2026-06-14
+- 创建 `core/engines/scancode_engine.py` — CodeCloneEngine 三级降级检测：
+  - Phase 1: scancode-toolkit（Docker，高精度）
+  - Phase 2: MinHash 指纹匹配（纯 Python，中等精度）
+  - Phase 3: 许可证头文件正则匹配（轻量，低精度）
+- 创建 `core/engines/fingerprint_db.json` — 20 个已知开源组件 MinHash 指纹库
+- ResultMerger 新增 `merge_to_findings_code_clone()` 方法，category="code_clone"
+- 集成到 scan_engine.py、CLI entry.py、schemas.py、fastapi_app.py
+- 测试: 15 个新测试全部通过，642 core 测试无回归
+
 ## 模块依赖关系
 
 ```

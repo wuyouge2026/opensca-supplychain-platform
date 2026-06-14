@@ -3,6 +3,15 @@
 # 包含：API 服务 + Celery Worker + Celery Beat + Web 前端
 #       + PostgreSQL + Redis + MinIO
 #
+# ARM64（信创）环境下使用：
+#   在 docker-compose.yml 所在目录创建 .env 文件：
+#     PLATFORM=linux/arm64
+#   或直接设置环境变量：
+#     export PLATFORM=linux/arm64
+#   然后：
+#   docker compose build
+#   docker compose up -d
+#
 # 使用：
 #   docker compose build
 #   docker compose up -d
@@ -34,6 +43,7 @@ services:
   # ──────────────────────────────────
   postgres:
     image: postgres:16-alpine
+    platform: ${PLATFORM:-linux/amd64}
     container_name: opensca-postgres
     restart: unless-stopped
     networks:
@@ -63,6 +73,7 @@ services:
   # ──────────────────────────────────
   redis:
     image: redis:7-alpine
+    platform: ${PLATFORM:-linux/amd64}
     container_name: opensca-redis
     restart: unless-stopped
     networks:
@@ -87,6 +98,7 @@ services:
   # ──────────────────────────────────
   minio:
     image: minio/minio:latest
+    platform: ${PLATFORM:-linux/amd64}
     container_name: opensca-minio
     restart: unless-stopped
     networks:
@@ -118,6 +130,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      platforms:
+        - ${PLATFORM:-linux/amd64}
+    platform: ${PLATFORM:-linux/amd64}
     container_name: opensca-api
     restart: unless-stopped
     networks:
@@ -163,6 +178,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      platforms:
+        - ${PLATFORM:-linux/amd64}
+    platform: ${PLATFORM:-linux/amd64}
     container_name: opensca-worker
     restart: unless-stopped
     networks:
@@ -199,6 +217,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      platforms:
+        - ${PLATFORM:-linux/amd64}
+    platform: ${PLATFORM:-linux/amd64}
     container_name: opensca-beat
     restart: unless-stopped
     networks:
@@ -222,6 +243,7 @@ services:
   # ──────────────────────────────────
   web:
     image: nginx:1.27-alpine
+    platform: ${PLATFORM:-linux/amd64}
     container_name: opensca-web
     restart: unless-stopped
     networks:

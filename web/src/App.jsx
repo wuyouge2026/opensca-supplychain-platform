@@ -57,6 +57,8 @@ const ComplianceCenter = lazyPage(() => import('./pages/ComplianceCenter'))
 const ComplianceDetail = lazyPage(() => import('./pages/ComplianceDetail'))
 const AuditCenter = lazyPage(() => import('./pages/AuditCenter'))
 const SystemSetting = lazyPage(() => import('./pages/SystemSetting'))
+const BinaryCenter = lazyPage(() => import('./pages/BinaryCenter'))
+const EnterpriseDashboard = lazyPage(() => import('./pages/EnterpriseDashboard'))
 
 export default function App() {
   const [mode, setMode] = useState('light')
@@ -195,6 +197,8 @@ export default function App() {
           <Route path="/compliance" element={<ProtectedRoute><ComplianceCenter /></ProtectedRoute>} />
           <Route path="/compliance/:controlId" element={<ProtectedRoute><ComplianceDetail /></ProtectedRoute>} />
           <Route path="/audit" element={<ProtectedRoute><AuditCenter /></ProtectedRoute>} />
+          <Route path="/binary" element={<ProtectedRoute><BinaryCenter /></ProtectedRoute>} />
+          <Route path="/enterprise" element={<ProtectedRoute><EnterpriseDashboard /></ProtectedRoute>} />
           <Route path="/settings" element={<ProtectedRoute><SystemSetting /></ProtectedRoute>} />
 
           {/* ===== Legacy redirects ===== */}

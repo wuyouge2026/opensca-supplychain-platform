@@ -1,7 +1,12 @@
-"""DepReach 扫描引擎封装。
+"""DepReach 扫描引擎封装（增强版）。
 
 DepReach 是 SCA+可达性分析工具，通过 Python 模块直接调用。
 程序化调用 depreach.run()，解析返回的漏洞列表。
+
+增强功能：
+1. Java 调用图预处理增强
+2. LLM 辅助高危漏洞可达性判断
+3. 不可分析语言 disclaimer 标注
 """
 
 import importlib
@@ -13,12 +18,76 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+# ── 语言支持矩阵 ─────────────────────────
+
+LANGUAGE_SUPPORT_MATRIX: dict[str, dict[str, Any]] = {
+    "java": {
+        "supported": True,
+        "depreach_support": "good",
+        "note": "DepReach 对 Maven/Gradle 项目有完整的调用图分析支持",
+        "preprocess": "compile + call graph generation",
+    },
+    "javascript": {
+        "supported": True,
+        "depreach_support": "partial",
+        "note": "DepReach 支持 npm/yarn 项目的可达性分析，但动态 import 场景受限",
+        "preprocess": "dependency tree analysis",
+    },
+    "python": {
+        "supported": True,
+        "depreach_support": "partial",
+        "note": "DepReach 对 Python 的可达性分析依赖类型注解和静态分析能力",
+        "preprocess": "import graph analysis",
+    },
+    "go": {
+        "supported": False,
+        "depreach_support": "none",
+        "note": "DepReach 未实现 Go 的可达性分析",
+    },
+    "rust": {
+        "supported": False,
+        "depreach_support": "none",
+        "note": "DepReach 未实现 Rust 的可达性分析",
+    },
+    "csharp": {
+        "supported": False,
+        "depreach_support": "none",
+        "note": "DepReach 未实现 C# 的可达性分析",
+    },
+    "ruby": {
+        "supported": False,
+        "depreach_support": "none",
+        "note": "DepReach 未实现 Ruby 的可达性分析",
+    },
+    "php": {
+        "supported": False,
+        "depreach_support": "none",
+        "note": "DepReach 未实现 PHP 的可达性分析",
+    },
+}
+
+# ── LLM 可达性分析 Prompt ─────────────────
+
+REACHABILITY_PROMPT = """你是一个软件安全分析师。请根据以下漏洞信息和代码上下文，判断该漏洞是否可被利用（可达）。
+
+漏洞信息：
+- CVE: {cve_id}
+- 组件: {package}@{version}
+- 严重级别: {severity}
+- 描述: {description}
+
+代码上下文（调用路径摘要）：
+{call_context}
+
+请返回 JSON 格式：
+{{"is_reachable": true/false, "confidence": 0.0-1.0, "reasoning": "简要分析原因"}}
+只返回 JSON，不要其他文字。"""
+
 
 class DepReachEngine:
-    """DepReach 扫描引擎封装。
+    """DepReach 扫描引擎封装（增强版）。
 
-    通过 importlib 动态导入 depreach 模块，调用其 run() 函数
-    对项目目录进行 SCA + 可达性分析。
+    支持 LLM 辅助的可达性分析和 Java 调用图预处理。
     """
 
     def __init__(
@@ -28,21 +97,36 @@ class DepReachEngine:
         skip_update: bool = False,
         use_cache: bool = False,
         jobs: int = 0,
+        enable_llm: bool = False,
+        llm_api_key: str = "",
+        llm_endpoint: str = "https://api.deepseek.com/v1/chat/completions",
+        llm_model: str = "deepseek-chat",
+        enable_callgraph_preprocess: bool = True,
     ):
         """初始化 DepReachEngine。
 
         Args:
-            depreach_path: DepReach 项目根目录路径（含 depreach.py + scripts/ 的目录）
+            depreach_path: DepReach 项目根目录路径
             timeout: 超时秒数
             skip_update: 是否跳过漏洞库更新
             use_cache: 是否使用可达性缓存
             jobs: 并行任务数（0=默认 6）
+            enable_llm: 是否启用 LLM 辅助分析（仅用于高危漏洞）
+            llm_api_key: LLM API 密钥
+            llm_endpoint: LLM API 端点
+            llm_model: LLM 模型名称
+            enable_callgraph_preprocess: 是否启用调用图预处理
         """
         self.depreach_path = depreach_path
         self.timeout = timeout
         self.skip_update = skip_update
         self.use_cache = use_cache
         self.jobs = jobs
+        self.enable_llm = enable_llm
+        self.llm_api_key = llm_api_key
+        self.llm_endpoint = llm_endpoint
+        self.llm_model = llm_model
+        self.enable_callgraph_preprocess = enable_callgraph_preprocess
         self._module = None  # 延迟加载
 
     def _import_depreach(self):
@@ -179,6 +263,249 @@ class DepReachEngine:
             return True
         except (ImportError, FileNotFoundError, ValueError):
             return False
+
+    # ── 新增：语言支持检查 ───────────────────
+
+    @staticmethod
+    def check_language_support(detected_languages: list[str]) -> list[dict[str, Any]]:
+        """检查检测到的语言的可达性分析支持情况。
+
+        Args:
+            detected_languages: 检测到的项目语言列表
+
+        Returns:
+            每门语言的支持状态列表，包含 disclaimer 信息
+        """
+        results = []
+        for lang in detected_languages:
+            lang = lang.lower()
+            info = LANGUAGE_SUPPORT_MATRIX.get(lang, {
+                "supported": False,
+                "depreach_support": "unknown",
+                "note": f"DepReach 未实现 {lang} 的可达性分析",
+            })
+
+            entry = {
+                "language": lang,
+                "reachability_analyzed": info["supported"],
+                "note": info["note"],
+            }
+
+            if not info["supported"]:
+                entry["disclaimer"] = (
+                    f"⚠️ {lang} 语言未进行可达性分析。"
+                    f"漏洞严重性基于 CVSS 评分，未验证是否在代码路径中被实际调用。"
+                )
+
+            results.append(entry)
+        return results
+
+    # ── 新增：Java 调用图预处理 ─────────────
+
+    def _preprocess_java_callgraph(self, project_path: str) -> dict[str, Any]:
+        """Java 项目调用图预处理。
+
+        检测项目构建工具（Maven/Gradle），尝试生成调用图，
+        帮助 DepReach 提高可达性分析精度。
+
+        Args:
+            project_path: 项目目录路径
+
+        Returns:
+            {"has_build_tool": bool, "build_type": "maven|gradle|none",
+             "callgraph_ready": bool, "class_files_found": int}
+        """
+        import glob as glob_mod
+        result = {
+            "has_build_tool": False,
+            "build_type": "none",
+            "callgraph_ready": False,
+            "class_files_found": 0,
+        }
+
+        pom_files = glob_mod.glob(os.path.join(project_path, "**", "pom.xml"), recursive=True)
+        gradle_files = glob_mod.glob(os.path.join(project_path, "**", "build.gradle"), recursive=True)
+        class_files = glob_mod.glob(os.path.join(project_path, "**", "*.class"), recursive=True)
+
+        result["class_files_found"] = len(class_files)
+
+        if pom_files:
+            result["build_type"] = "maven"
+            result["has_build_tool"] = True
+            result["callgraph_ready"] = len(class_files) > 0 or self._try_maven_compile(project_path, pom_files[0])
+        elif gradle_files:
+            result["build_type"] = "gradle"
+            result["has_build_tool"] = True
+            result["callgraph_ready"] = len(class_files) > 0
+
+        logger.info(
+            f"Java 调用图预处理: build={result['build_type']}, "
+            f"class_files={result['class_files_found']}, "
+            f"ready={result['callgraph_ready']}"
+        )
+        return result
+
+    @staticmethod
+    def _try_maven_compile(project_path: str, pom_path: str) -> bool:
+        """尝试执行 Maven 编译（仅检查可行性，不阻塞）。"""
+        try:
+            import subprocess
+            result = subprocess.run(
+                ["mvn", "-q", "-f", pom_path, "compile", "-DskipTests"],
+                capture_output=True, text=True, timeout=120,
+            )
+            return result.returncode == 0
+        except (FileNotFoundError, subprocess.TimeoutExpired, Exception):
+            logger.debug("Maven 编译不可用或超时，继续使用已编译的 class 文件")
+            return False
+
+    # ── 新增：LLM 辅助可达性分析 ───────────
+
+    def _llm_reachability_analysis(
+        self, finding: dict[str, Any], call_context: str = ""
+    ) -> dict[str, Any]:
+        """使用 LLM 分析高危漏洞的可达性。
+
+        仅对 severity 为 critical 或 high 的漏洞启用，
+        通过 LLM 分析调用路径和代码上下文判断漏洞是否可达。
+
+        Args:
+            finding: 漏洞发现字典
+            call_context: 调用路径上下文信息
+
+        Returns:
+            增强后的 reachability 信息
+        """
+        if not self.enable_llm or not self.llm_api_key:
+            return {
+                "llm_analyzed": False,
+                "reason": "LLM 未启用或 API Key 未配置",
+            }
+
+        severity = finding.get("severity", "").lower()
+        if severity not in ("critical", "high"):
+            return {
+                "llm_analyzed": False,
+                "reason": f"严重级别 {severity} 低于阈值 (critical/high)",
+            }
+
+        prompt = REACHABILITY_PROMPT.format(
+            cve_id=finding.get("id", "unknown"),
+            package=finding.get("package_name", "unknown"),
+            version=finding.get("package_version", "unknown"),
+            severity=severity,
+            description=finding.get("description", "")[:500],
+            call_context=call_context or "无可用的调用路径上下文",
+        )
+
+        payload = {
+            "model": self.llm_model,
+            "messages": [
+                {"role": "system", "content": "你是一个安全分析专家，输出严格的 JSON。"},
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": 0.3,
+            "max_tokens": 500,
+            "response_format": {"type": "json_object"},
+        }
+
+        try:
+            import requests
+            resp = requests.post(
+                self.llm_endpoint,
+                json=payload,
+                headers={
+                    "Authorization": f"Bearer {self.llm_api_key}",
+                    "Content-Type": "application/json",
+                },
+                timeout=15,
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                content = data["choices"][0]["message"]["content"]
+                import json
+                analysis = json.loads(content)
+                return {
+                    "llm_analyzed": True,
+                    "is_reachable": analysis.get("is_reachable", False),
+                    "confidence": analysis.get("confidence", 0.0),
+                    "reasoning": analysis.get("reasoning", ""),
+                    "llm_model": self.llm_model,
+                }
+            else:
+                logger.warning(f"LLM API 返回 {resp.status_code}: {resp.text[:200]}")
+        except Exception as e:
+            logger.debug(f"LLM 可达性分析失败: {e}")
+
+        return {"llm_analyzed": False, "reason": "LLM 调用失败"}
+
+    # ── 新增：增强的 scan 方法 ─────────────
+
+    def scan_enhanced(
+        self,
+        project_path: str,
+        detected_languages: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """增强扫描：基础扫描 + 语言支持检查 + 调用图预处理 + LLM 分析。
+
+        Args:
+            project_path: 待扫描的项目路径
+            detected_languages: 检测到的项目语言列表
+
+        Returns:
+            {
+                "findings": [...],          # 基础扫描结果
+                "language_support": [...],   # 各语言的支持状态和 disclaimer
+                "callgraph": {...},          # Java 调用图预处理结果
+                "llm_analysis": [...]        # LLM 辅助可达性分析结果
+            }
+        """
+        result: dict[str, Any] = {
+            "findings": [],
+            "language_support": [],
+            "callgraph": {},
+            "llm_analysis": [],
+        }
+
+        # 1. 语言支持检查
+        if detected_languages:
+            result["language_support"] = self.check_language_support(detected_languages)
+
+        # 2. 检测 Java 项目并预处理调用图
+        if detected_languages and "java" in [l.lower() for l in (detected_languages or [])]:
+            if self.enable_callgraph_preprocess:
+                result["callgraph"] = self._preprocess_java_callgraph(project_path)
+
+        # 3. 执行基础扫描
+        try:
+            base_findings = self.scan(project_path)
+            result["findings"] = base_findings
+        except Exception as e:
+            logger.error(f"DepReach 基础扫描失败: {e}")
+            result["error"] = str(e)
+            return result
+
+        # 4. LLM 辅助分析（仅对高危漏洞）
+        if self.enable_llm and self.llm_api_key:
+            for finding in base_findings:
+                if finding.get("severity", "").lower() in ("critical", "high"):
+                    llm_result = self._llm_reachability_analysis(finding)
+                    if llm_result.get("llm_analyzed"):
+                        finding["llm_reachability"] = llm_result
+                        result["llm_analysis"].append(llm_result)
+
+        # 5. 对未分析语言添加 disclaimer 到每个 finding
+        unsupported = [
+            ls for ls in result["language_support"]
+            if not ls.get("reachability_analyzed")
+        ]
+        if unsupported:
+            disclaimer_text = " | ".join([u["disclaimer"] for u in unsupported])
+            for finding in result["findings"]:
+                if "disclaimer" not in finding:
+                    finding["disclaimer"] = disclaimer_text
+
+        return result
 
     def scan_mock(self) -> list[dict[str, Any]]:
         """返回模拟的 DepReach 扫描结果（用于测试/演示）。

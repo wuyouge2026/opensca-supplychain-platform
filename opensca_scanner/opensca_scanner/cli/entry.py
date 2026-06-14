@@ -223,6 +223,16 @@ def scan(
         "--enable-lifecycle-check/--no-lifecycle-check",
         help="启用组件生命周期检测（EOL/停服/过旧组件检查）",
     ),
+    enable_code_clone: bool = typer.Option(
+        False,
+        "--enable-code-clone/--no-code-clone",
+        help="启用代码片段克隆检测（基于 scancode-toolkit / MinHash）",
+    ),
+    fingerprint_db_path: str = typer.Option(
+        "",
+        "--fingerprint-db",
+        help="已知开源组件 MinHash 指纹库路径（JSON 格式）",
+    ),
 ) -> None:
     """扫描项目依赖并生成供应链安全评估报告。"""
     # 解析输出格式
@@ -298,6 +308,8 @@ def scan(
         dast_url=dast_url,
         dast_path=dast_path,
         enable_lifecycle_check=enable_lifecycle_check,
+        enable_code_clone=enable_code_clone,
+        fingerprint_db_path=fingerprint_db_path,
     )
 
     # 运行扫描

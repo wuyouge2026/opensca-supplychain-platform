@@ -551,6 +551,250 @@ class ResultMerger:
 
         return findings
 
+    def merge_to_findings_dast(
+        self,
+        dast_findings: list[dict[str, Any]],
+        calculator,
+    ) -> list[Any]:
+        """将 DAST 发现转换为 Finding 对象。"""
+        return self.merge_external_findings(
+            dast_findings,
+            source="dast",
+            category="dynamic_security",
+            default_rule="DAST_UNKNOWN",
+            calculator=calculator,
+        )
+
+    def merge_to_findings_iast(
+        self,
+        iast_findings: list[dict[str, Any]],
+        calculator,
+    ) -> list[Any]:
+        """将 IAST 发现转换为 Finding 对象。"""
+        return self.merge_external_findings(
+            iast_findings,
+            source="iast",
+            category="runtime_security",
+            default_rule="IAST_UNKNOWN",
+            calculator=calculator,
+        )
+
+    def merge_to_findings_fuzzing(
+        self,
+        fuzzing_findings: list[dict[str, Any]],
+        calculator,
+    ) -> list[Any]:
+        """将 Fuzzing 发现转换为 Finding 对象。"""
+        return self.merge_external_findings(
+            fuzzing_findings,
+            source="fuzzing",
+            category="fuzzing",
+            default_rule="FUZZ_UNKNOWN",
+            calculator=calculator,
+        )
+
+    def merge_to_findings_secret(
+        self,
+        secret_findings: list[dict[str, Any]],
+        calculator,
+    ) -> list[Any]:
+        """将敏感信息发现转换为 Finding 对象。"""
+        return self.merge_external_findings(
+            secret_findings,
+            source="secret",
+            category="secret",
+            default_rule="SECRET_UNKNOWN",
+            calculator=calculator,
+        )
+
+    def merge_to_findings_provenance(
+        self,
+        provenance_findings: list[dict[str, Any]],
+        calculator,
+    ) -> list[Any]:
+        """将来源证明检查发现转换为 Finding 对象。"""
+        return self.merge_external_findings(
+            provenance_findings,
+            source="provenance",
+            category="provenance",
+            default_rule="PROVENANCE_UNKNOWN",
+            calculator=calculator,
+        )
+
+    def merge_external_findings(
+        self,
+        raw_findings: list[dict[str, Any]],
+        source: str,
+        category: str,
+        default_rule: str,
+        calculator,
+    ) -> list[Any]:
+        """通用外部发现转换器，供插件式检测引擎复用。"""
+        from opensca_scanner.core.models import Finding
+
+        findings = []
+        for item in raw_findings:
+            severity = item.get("severity", "medium")
+            rule_id = item.get("id") or item.get("rule_id") or default_rule
+            title = item.get("title") or item.get("name") or rule_id
+            file_path = item.get("file_path", item.get("target", item.get("url", "")))
+            description = item.get("description", "")
+            if file_path:
+                description = f"{description} ({file_path})" if description else file_path
+            extra = {
+                **item.get("extra_data", {}),
+                "source": item.get("source", source),
+                "file_path": item.get("file_path", ""),
+                "endpoint": item.get("endpoint", item.get("url", "")),
+                "evidence": item.get("evidence", {}),
+                "target": item.get("target", ""),
+                "base_score": calculator.risk_base_scores.get(
+                    "vulnerability.cvss_7_9",
+                    70,
+                ),
+            }
+            finding = Finding(
+                rule_id=rule_id,
+                rule_name=f"{source}: {title}"[:120],
+                category=item.get("category", category),
+                severity=severity,
+                description=description or title,
+                recommendation=self._external_recommendation(source, item),
+                extra_data=extra,
+                component_name=os.path.basename(file_path) if file_path else source,
+                component_version="",
+            )
+            findings.append(finding)
+        return findings
+
+    @staticmethod
+    def _external_recommendation(source: str, item: dict[str, Any]) -> str:
+        if item.get("recommendation"):
+            return item["recommendation"]
+        if source == "secret":
+            return "立即移除仓库中的敏感信息，轮换相关密钥，并补充提交前密钥扫描。"
+        if source == "provenance":
+            return "补充构建来源证明、签名和制品摘要绑定，纳入交付证据包。"
+        if source == "fuzzing":
+            return "补充 fuzz target、语料和崩溃复现用例，并纳入 CI 回归。"
+        if source == "iast":
+            return "结合运行时调用链复核风险路径，并在目标环境验证修复效果。"
+        if source == "dast":
+            return "按动态扫描证据复现漏洞，修复后重新执行 DAST 验证。"
+        return "请结合检测证据复核并制定修复措施。"
+
+    def merge_to_findings_code_clone(
+        self,
+        clone_findings: list[dict[str, Any]],
+        calculator,
+    ) -> list[Any]:
+        """将代码克隆检测发现转换为 Finding 对象。
+
+        代码克隆检测归类为 code_clone 类别，
+        记录克隆组件名称、匹配类型、文件路径和置信度。
+
+        Args:
+            clone_findings: 代码克隆检测发现的列表
+            calculator: ScoreCalculator 实例
+
+        Returns:
+            Finding 模型对象列表
+        """
+        from opensca_scanner.core.models import Finding
+
+        findings = []
+        for item in clone_findings:
+            component_name = item.get("component_name", "unknown")
+            component_version = item.get("component_version", "")
+            match_type = item.get("match_type", "unknown")
+            confidence = item.get("confidence", 0.5)
+            file_path = item.get("file_path", "")
+            evidence = item.get("evidence", "")
+
+            # 根据匹配类型和置信度确定严重级别
+            severity = self._code_clone_severity(match_type, confidence)
+
+            description = (
+                f"[CodeClone] {item.get('description', '')}"
+            )
+
+            finding = Finding(
+                rule_id=f"CODE_CLONE_{component_name.upper().replace('-', '_').replace('.', '_')}",
+                rule_name=f"CodeClone: {component_name}",
+                category="code_clone",
+                severity=severity,
+                description=description,
+                recommendation=self._code_clone_recommendation(
+                    component_name, component_version, match_type
+                ),
+                extra_data={
+                    "source": "code_clone",
+                    "match_type": match_type,
+                    "confidence": confidence,
+                    "file_path": file_path,
+                    "evidence": evidence,
+                    "clone_component": component_name,
+                    "clone_version": component_version,
+                    "base_score": calculator.risk_base_scores.get(
+                        "vulnerability.cvss_7_9", 70
+                    ),
+                },
+                component_name=os.path.basename(file_path) if file_path else component_name,
+                component_version=component_version,
+            )
+            findings.append(finding)
+
+        return findings
+
+    @staticmethod
+    def _code_clone_severity(match_type: str, confidence: float) -> str:
+        """根据克隆检测匹配类型和置信度确定严重级别。"""
+        # 许可证冲突 = medium
+        if match_type == "license" or match_type == "license_header":
+            return "medium"
+        # 外部指纹匹配 = 高置信度 medium, 低置信度 low
+        if match_type == "minhash_fingerprint":
+            return "medium" if confidence >= 0.7 else "low"
+        # 包引用 = high 如果明确匹配了版本
+        if match_type.startswith("package_ref"):
+            return "medium"
+        # 项目内克隆 = info
+        if match_type == "intra_project_clone":
+            return "info"
+        return "medium"
+
+    @staticmethod
+    def _code_clone_recommendation(
+        component_name: str, version: str, match_type: str
+    ) -> str:
+        """生成代码克隆修复建议。"""
+        if match_type == "license" or match_type == "license_header":
+            return (
+                f"代码中包含 {component_name} 许可证引用，"
+                f"请确认该组件是否已声明为依赖，并检查许可证合规性。"
+            )
+        if match_type == "minhash_fingerprint":
+            if version:
+                return (
+                    f"代码片段与 {component_name}@{version} 高度相似，"
+                    f"建议声明为正式依赖并移除重复代码。"
+                )
+            return (
+                f"代码片段与 {component_name} 高度相似，"
+                f"建议确认是否使用了该组件并正确声明依赖。"
+            )
+        if match_type.startswith("package_ref"):
+            if version:
+                return (
+                    f"检测到 {component_name}@{version} 包引用，"
+                    f"建议通过包管理器统一管理依赖版本。"
+                )
+            return (
+                f"检测到 {component_name} 包引用，"
+                f"建议通过包管理器声明依赖。"
+            )
+        return "请审查代码克隆情况，确认是否需要提取为公共模块。"
+
     def _is_depreach_reachable(self, reachability: dict) -> bool:
         """判断 DepReach 发现是否可达。
 
