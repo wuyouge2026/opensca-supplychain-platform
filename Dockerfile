@@ -5,6 +5,14 @@
 #
 # 运行：
 #   docker run -p 8000:8000 opensca-scanner:latest
+#
+# 完整部署（推荐）：
+#   docker compose up -d
+#
+# 环境变量：
+#   DATABASE_URL          — PostgreSQL 连接字符串（可选，留空使用 JSON 文件存储）
+#   OPESCA_JWT_SECRET     — JWT 签名密钥
+#   LLM_API_KEY           — DeepSeek/OpenAI API Key（可选）
 
 # ── 第一阶段：构建前端 ──
 FROM node:22-alpine AS web-builder
@@ -25,10 +33,11 @@ RUN pip install --no-cache-dir --target=/app/deps ./dist/*.whl
 FROM python:3.13-slim
 WORKDIR /app
 
-# 安装运行时依赖
+# 安装运行时依赖（含 PostgreSQL 支持）
 RUN pip install --no-cache-dir \
     fastapi uvicorn jinja2 pyyaml httpx requests \
-    pydantic pydantic-settings typer rich
+    pydantic pydantic-settings typer rich \
+    psycopg2-binary
 
 # 复制构建产物
 COPY --from=builder /app/deps /usr/local/lib/python3.13/site-packages/

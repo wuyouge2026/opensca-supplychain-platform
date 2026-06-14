@@ -1,0 +1,342 @@
+"""AI 误报识别与降噪模块。
+
+基于规则启发式 + 轻量 ML 模型（LogisticRegression），自动评估风险发现是否为误报。
+
+使用方式:
+    detector = FalsePositiveDetector()
+    suggestion = detector.predict(finding)        # 单条预测
+    suggestions = detector.predict_batch(findings) # 批量预测
+"""
+
+import logging
+import pickle
+import re
+from pathlib import Path
+from typing import Any
+
+from opensca_scanner.core.models import Finding
+
+try:
+    import numpy as np
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.pipeline import Pipeline
+
+    HAS_SKLEARN = True
+except ImportError:
+    HAS_SKLEARN = False
+
+logger = logging.getLogger(__name__)
+
+# ─────────────────────────────────────────────
+# 误报启发式规则
+# ─────────────────────────────────────────────
+
+# 关键词模式 → 加分（越像误报加分越高）
+FALSE_POSITIVE_KEYWORDS = [
+    # 测试/示例代码
+    (r"\btest\b", 0.3),
+    (r"\bexample\b", 0.25),
+    (r"\bdemo\b", 0.25),
+    (r"\bsample\b", 0.2),
+    (r"\btodo\b", 0.15),
+    # 开发依赖
+    (r"\bdev[-_]?tool", 0.2),
+    (r"\bbuild[-_]?tool", 0.15),
+    (r"\bmock\b", 0.2),
+    (r"\bstub\b", 0.15),
+    # 自动生成
+    (r"\bgenerated\b", 0.2),
+    (r"\bauto[-_]?generated\b", 0.25),
+    (r"\bprototype\b", 0.15),
+    # 文档/配置类
+    (r"\.md$", 0.15),
+    (r"\.yaml$", 0.1),
+    (r"\.json$", 0.05),
+    # 低严重性暗示
+    (r"\binformational\b", 0.3),
+    (r"\bcosmetic\b", 0.25),
+    (r"\bminor\b", 0.15),
+    # 误报/假阳性关键词
+    (r"\bfalse positive\b", 0.4),
+    (r"\bnot exploitable\b", 0.35),
+]
+
+TRUE_POSITIVE_KEYWORDS = [
+    (r"\bcritical\b", 0.25),
+    (r"\brce\b", 0.3),
+    (r"\bremote code\b", 0.3),
+    (r"\barbitrary code\b", 0.3),
+    (r"\bbuffer overflow\b", 0.25),
+    (r"\bsql injection\b", 0.3),
+    (r"\bauthentication bypass\b", 0.25),
+    (r"\bprivilege escalation\b", 0.25),
+    (r"\bdenial of service\b", 0.15),
+    (r"\bCVSS[- ]?[89]\.", 0.3),
+    (r"\bCVSS[- ]?10\b", 0.35),
+    (r"\bCVE-\d{4}-\d{4,}\b", 0.2),
+]
+
+# 已知的误报率较高的引擎/规则
+HIGH_FP_ENGINES = {"semgrep", "dast", "nuclei"}
+HIGH_FP_RULES = {
+    "SOURCE_RISK_001",  # 来源风险过于宽泛
+}
+
+# 低严重性直接加分
+LOW_SEVERITY_FP_MAP = {
+    "info": 0.4,
+    "low": 0.15,
+    "medium": 0.0,
+    "high": -0.2,
+    "critical": -0.4,
+}
+
+
+class FalsePositiveDetector:
+    """误报检测器：规则启发式 + 可选 ML 模型融合。"""
+
+    def __init__(self, model_path: str | None = None):
+        self._pipeline: Pipeline | None = None
+        self._vectorizer: TfidfVectorizer | None = None
+        self._classifier: LogisticRegression | None = None
+
+        if model_path and Path(model_path).exists():
+            self._load_model(model_path)
+            logger.info("已加载 ML 模型: %s", model_path)
+
+    # ── 公共 API ──────────────────────────────
+
+    def predict(self, finding: Finding | dict[str, Any]) -> dict[str, Any]:
+        """判断单条风险发现是否为误报。
+
+        Returns:
+            {
+                "is_fp": bool,          # 是否判定为疑似误报
+                "fp_probability": float, # 误报概率 (0.0 ~ 1.0)
+                "explanation": str,      # 判定理由
+                "source": str,           # "rule" | "ml"
+            }
+        """
+        if isinstance(finding, Finding):
+            finding = finding.model_dump()
+
+        # 1. 规则评分
+        rule_score = self._rule_score(finding)
+
+        # 2. ML 评分（如果模型已加载）
+        ml_score = None
+        if self._classifier is not None and HAS_SKLEARN:
+            try:
+                features = self._extract_ml_features([finding])
+                ml_score = self._classifier.predict_proba(features)[0, 1]
+            except Exception as e:
+                logger.debug("ML 预测失败: %s", e)
+
+        # 3. 融合
+        final_score = rule_score if ml_score is None else (rule_score * 0.4 + ml_score * 0.6)
+        is_fp = final_score >= 0.5
+
+        return {
+            "is_fp": is_fp,
+            "fp_probability": round(final_score, 4),
+            "explanation": self._generate_explanation(finding, rule_score, ml_score, is_fp),
+            "source": "ml" if ml_score is not None else "rule",
+        }
+
+    def predict_batch(self, findings: list[Finding | dict[str, Any]]) -> list[dict[str, Any]]:
+        """批量判断。"""
+        return [self.predict(f) for f in findings]
+
+    def train(self, findings: list[dict[str, Any]], labels: list[int]) -> float:
+        """训练 ML 模型。
+
+        Args:
+            findings: 特征数据列表
+            labels: 标签列表 (0=真实漏洞, 1=误报)
+
+        Returns:
+            训练后的准确率
+        """
+        if not HAS_SKLEARN:
+            raise RuntimeError("scikit-learn 未安装，无法训练 ML 模型")
+
+        self._extract_ml_features(findings)
+        self._classifier = LogisticRegression(
+            max_iter=1000,
+            class_weight="balanced",
+            random_state=42,
+        )
+        self._pipeline = Pipeline([
+            ("tfidf", TfidfVectorizer(max_features=500, ngram_range=(1, 2))),
+            ("clf", self._classifier),
+        ])
+
+        # 提取文本特征
+        texts = self._build_text_features(findings)
+        self._pipeline.fit(texts, labels)
+        accuracy = float(self._pipeline.score(texts, labels))
+        logger.info("ML 模型训练完成, 准确率: %.4f", accuracy)
+        return accuracy
+
+    def save_model(self, model_path: str) -> str:
+        """保存训练好的模型。"""
+        if self._pipeline is None:
+            raise RuntimeError("无已训练的模型可保存")
+        path = Path(model_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "wb") as f:
+            pickle.dump(self._pipeline, f)
+        logger.info("模型已保存: %s", model_path)
+        return model_path
+
+    def _load_model(self, model_path: str) -> None:
+        """加载已训练的模型。"""
+        with open(model_path, "rb") as f:
+            self._pipeline = pickle.load(f)  # noqa: S301
+        self._classifier = self._pipeline.named_steps.get("clf")
+        self._vectorizer = self._pipeline.named_steps.get("tfidf")
+
+    # ── 规则引擎 ──────────────────────────────
+
+    def _rule_score(self, finding: dict[str, Any]) -> float:
+        """基于启发式规则计算误报分数 (0.0 ~ 1.0)。"""
+        score = 0.5  # 中性基准
+
+        # 1. 严重性
+        severity = (finding.get("severity") or "").lower()
+        score += LOW_SEVERITY_FP_MAP.get(severity, 0.0)
+
+        # 2. 引擎来源
+        engine = (finding.get("extra_data") or {}).get("engine", "")
+        if engine.lower() in HIGH_FP_ENGINES:
+            score += 0.15
+
+        # 3. 规则 ID
+        rule_id = finding.get("rule_id", "")
+        if rule_id in HIGH_FP_RULES:
+            score += 0.3
+
+        # 4. 描述关键词
+        description = (finding.get("description") or "")
+        description += " " + (finding.get("recommendation") or "")
+        description_lower = description.lower()
+
+        for pattern, weight in FALSE_POSITIVE_KEYWORDS:
+            if re.search(pattern, description_lower):
+                score += weight
+
+        for pattern, weight in TRUE_POSITIVE_KEYWORDS:
+            if re.search(pattern, description_lower):
+                score -= weight
+
+        # 5. 组件名称暗示
+        comp_name = (finding.get("component_name") or "").lower()
+        if any(kw in comp_name for kw in ["test", "mock", "fake", "stub"]):
+            score += 0.2
+
+        # 6. 存在 CVSS 较高分 → 更可能是真实漏洞
+        extra = finding.get("extra_data") or {}
+        cvss = extra.get("cvss", 0)
+        if isinstance(cvss, (int, float)) and cvss >= 7.0:
+            score -= 0.2
+
+        return max(0.0, min(1.0, score))
+
+    def _generate_explanation(
+        self,
+        finding: dict[str, Any],
+        rule_score: float,
+        ml_score: float | None,
+        is_fp: bool,
+    ) -> str:
+        """生成判定理由。"""
+        parts = []
+        severity = (finding.get("severity") or "").lower()
+        engine = (finding.get("extra_data") or {}).get("engine", "")
+
+        if is_fp:
+            if severity in ("info", "low"):
+                parts.append(f"严重级别为 {severity}，误报可能性较高")
+            if engine.lower() in HIGH_FP_ENGINES:
+                parts.append(f"引擎 {engine} 历史误报率较高")
+            parts.append(f"规则评分: {rule_score:.2f}")
+            if ml_score is not None:
+                parts.append(f"模型评分: {ml_score:.2f}")
+        else:
+            if severity in ("critical", "high"):
+                parts.append(f"严重级别为 {severity}，需重视")
+            parts.append(f"规则评分: {rule_score:.2f}")
+            if ml_score is not None:
+                parts.append(f"模型评分: {ml_score:.2f}")
+
+        return "；".join(parts) if parts else "基于规则综合判定"
+
+    # ── ML 特征工程 ───────────────────────────
+
+    def _extract_ml_features(self, findings: list[dict[str, Any]]) -> np.ndarray:
+        """提取数值特征用于 ML 模型。"""
+        if not HAS_SKLEARN:
+            raise RuntimeError("scikit-learn 未安装")
+
+        features = []
+        for f in findings:
+            row = [
+                self._severity_to_num(f.get("severity", "")),
+                float((f.get("extra_data") or {}).get("cvss", 0)),
+                1.0 if (f.get("extra_data") or {}).get("engine", "") in HIGH_FP_ENGINES else 0.0,
+                1.0 if f.get("rule_id", "") in HIGH_FP_RULES else 0.0,
+                self._text_complexity(f.get("description", "")),
+            ]
+            features.append(row)
+        return np.array(features, dtype=np.float64)
+
+    def _build_text_features(self, findings: list[dict[str, Any]]) -> list[str]:
+        """构建文本特征。"""
+        texts = []
+        for f in findings:
+            desc = f.get("description", "")
+            rec = f.get("recommendation", "")
+            comp = f.get("component_name", "")
+            texts.append(f"{desc} {rec} {comp}")
+        return texts
+
+    @staticmethod
+    def _severity_to_num(severity: str) -> float:
+        return {"info": 0.0, "low": 0.25, "medium": 0.5, "high": 0.75, "critical": 1.0}.get(
+            severity.lower(), 0.5
+        )
+
+    @staticmethod
+    def _text_complexity(text: str) -> float:
+        """文本复杂度：越长越可能是真实漏洞描述。"""
+        length = len(text)
+        if length > 500:
+            return 1.0
+        if length > 200:
+            return 0.7
+        if length > 50:
+            return 0.4
+        return 0.1
+
+
+# ── 便捷工厂 ─────────────────────────────────
+
+DEFAULT_MODEL_PATH = str(Path(__file__).parent / "models" / "fp_detector.pkl")
+
+
+def create_detector(model_path: str | None = None) -> FalsePositiveDetector:
+    """创建误报检测器实例。"""
+    return FalsePositiveDetector(model_path or DEFAULT_MODEL_PATH)
+
+
+def train_and_save(
+    findings: list[dict[str, Any]],
+    labels: list[int],
+    model_path: str | None = None,
+) -> FalsePositiveDetector:
+    """训练模型并保存。"""
+    detector = FalsePositiveDetector()
+    detector.train(findings, labels)
+    detector.save_model(model_path or DEFAULT_MODEL_PATH)
+    return detector

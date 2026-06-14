@@ -59,9 +59,10 @@ persistence:
 # ── 认证配置 ──
 auth:
   jwtSecret: "change-this-in-production"
-  users:
-    admin: "admin123"
-    user: "user123"
+  requireAuth: true
+  allowDefaultUsers: false
+  usersJson: "{}"
+  enableMockData: false
 
 # ── 告警配置 ──
 alerting:

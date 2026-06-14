@@ -7,7 +7,6 @@
 import logging
 import os
 from pathlib import Path
-from typing import Any
 
 from jinja2 import Environment, FileSystemLoader
 
@@ -29,7 +28,6 @@ class HTMLRenderer(ReportRenderer):
 
     def render(self, report: Report, output_path: str) -> str:
         """渲染 HTML 报告。"""
-        from jinja2 import Environment, FileSystemLoader
 
         env = Environment(loader=FileSystemLoader(self.template_dir))
         template = env.get_template(self.template_name)

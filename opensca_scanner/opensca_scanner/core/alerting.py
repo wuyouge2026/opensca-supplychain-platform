@@ -12,12 +12,12 @@ import json
 import logging
 import smtplib
 import threading
-from email.mime.text import MIMEText
 from email.header import Header
+from email.mime.text import MIMEText
 from typing import Any
 
 try:
-    import websockets
+    import websockets  # noqa: F401
     HAS_WEBSOCKETS = True
 except ImportError:
     HAS_WEBSOCKETS = False

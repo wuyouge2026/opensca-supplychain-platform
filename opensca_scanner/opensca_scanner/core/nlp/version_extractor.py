@@ -121,10 +121,7 @@ def _parse_semver(version: str) -> tuple | None:
 
 def _tuple_to_str(t: tuple) -> str:
     """将版本元组转回字符串。"""
-    if t[3]:  # 有 pre-release
-        pre_str = "-" + ".".join(str(p[1]) for p in t[3])
-    else:
-        pre_str = ""
+    pre_str = "-" + ".".join(str(p[1]) for p in t[3]) if t[3] else ""
     return f"{t[0]}.{t[1]}.{t[2]}{pre_str}"
 
 

@@ -97,7 +97,7 @@ class OpenSCAWrapper:
             # 检查是否有输出文件
             output_path = Path("output.json")
             if output_path.exists():
-                with open(output_path, "r", encoding="utf-8") as f:
+                with open(output_path, encoding="utf-8") as f:
                     return json.loads(f.read())
 
             logger.warning(
@@ -124,8 +124,7 @@ class OpenSCAWrapper:
         logger.info(f"生成 SBOM: {project_path}")
         # 当前阶段暂未实现独立 SBOM 生成
         # 复用 scan 结果中的组件列表
-        result = self.scan(project_path)
-        return result
+        return self.scan(project_path)
 
     def _build_command(self, project_path: str) -> list[str]:
         """构建 CLI 调用命令。
@@ -161,7 +160,7 @@ class OpenSCAWrapper:
         if self.db_demo_path:
             demo_path = Path(self.db_demo_path)
             if demo_path.exists():
-                with open(demo_path, "r", encoding="utf-8") as f:
+                with open(demo_path, encoding="utf-8") as f:
                     demo_data = json.load(f)
                 return self._convert_demo_to_output(demo_data)
 

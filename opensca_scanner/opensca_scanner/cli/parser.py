@@ -70,6 +70,7 @@ class OpenSCAResultParser:
                     "%Y-%m-%dT%H:%M:%SZ",
                     "%Y-%m-%dT%H:%M:%S%z",
                     "%Y-%m-%d %H:%M:%S",
+                    "%Y-%m-%d",
                 ]:
                     try:
                         scan_time = datetime.strptime(time_str, fmt)
@@ -122,8 +123,12 @@ class OpenSCAResultParser:
                 if isinstance(first_license, dict):
                     license_name = first_license.get("name", "")
                     license_spdx_id = first_license.get("spdx_id", "")
+                    # 如果 spdx_id 为空但 name 是 SPDX ID，使用 name
+                    if not license_spdx_id and license_name and license_name.isascii() and license_name[0].isupper():
+                        license_spdx_id = license_name
                 elif isinstance(first_license, str):
                     license_name = first_license
+                    license_spdx_id = first_license
 
             # 路径
             paths = entry.get("path", [])
@@ -177,7 +182,7 @@ class OpenSCAResultParser:
 
         for entry in depends:
             component_name = entry.get("name", "")
-            affected_version = entry.get("version", "")
+            entry.get("version", "")
             vuln_list = entry.get("vulnerabilities", [])
 
             if not isinstance(vuln_list, list):
@@ -214,9 +219,7 @@ class OpenSCAResultParser:
                     ),
                     source=vuln_entry.get("source", "opensca"),
                     component_name=component_name,
-                    affected_version=vuln_entry.get(
-                        "version", affected_version
-                    ),
+                    affected_version=vuln_entry.get("version", ""),
                 )
                 vulnerabilities.append(vulnerability)
 

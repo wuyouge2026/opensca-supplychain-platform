@@ -5,19 +5,17 @@
 
 import json
 import sys
-from typing import Optional
 
 import typer
 from rich.console import Console
 from rich.table import Table
 
-from opensca_scanner import __version__
-from opensca_scanner.cli.scan_engine import ScanEngine
-
 # 集中化日志配置（模块加载时自动生效）
-from opensca_scanner import setup_logging
-setup_logging()
+from opensca_scanner import __version__, setup_logging
+from opensca_scanner.cli.scan_engine import ScanEngine
 from opensca_scanner.core.report.json_renderer import JSONRenderer
+
+setup_logging()
 
 app = typer.Typer(
     name="opensca-scanner",
@@ -310,7 +308,7 @@ def scan(
         except Exception as e:
             if not json_stdout:
                 console.print(f"[red]扫描失败: {e}[/red]")
-            raise typer.Exit(code=1)
+            raise typer.Exit(code=1) from e
 
     # json-stdout 输出纯 JSON 到 stdout
     if json_stdout and "json" in formats:
@@ -418,6 +416,7 @@ def vulndb_build(
 ) -> None:
     """从 JSON 漏洞库构建 SQLite 索引。"""
     from pathlib import Path
+
     from opensca_scanner.core.vulndb.builder import VulnDBBuilder
 
     builder = VulnDBBuilder(db_path)
@@ -544,7 +543,7 @@ def scan_multi(
         projects = BatchScanner.load_project_list(project_list)
     except (FileNotFoundError, ValueError) as e:
         console.print(f"[red]加载项目列表失败: {e}[/red]")
-        raise typer.Exit(code=1)
+        raise typer.Exit(code=1) from e
 
     if not projects:
         console.print("[yellow]项目列表为空[/yellow]")
@@ -580,7 +579,7 @@ def scan_multi(
         report_template=report_template,
     )
 
-    with console.status("[bold green]正在批量扫描...") as status:
+    with console.status("[bold green]正在批量扫描..."):
         summary = scanner.scan_all(projects, output_dir, formats)
 
     # 显示结果表格

@@ -82,7 +82,7 @@ class LLMExtractor:
             return {"affected_ranges": [], "fixed_versions": [], "source": "llm", "error": "API key 未配置"}
 
         # 检查缓存
-        query_hash = hashlib.md5(description.encode()).hexdigest()
+        query_hash = hashlib.md5(description.encode()).hexdigest()  # noqa: S324
         cached = self._cache_conn.execute(
             "SELECT response FROM llm_cache WHERE query_hash = ?", (query_hash,)
         ).fetchone()

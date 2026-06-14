@@ -4,14 +4,11 @@
 基于内置 EOL 数据库 + 可选 libraries.io API 查询。
 """
 
-import json
 import logging
-import os
 import re
-from typing import Any
 
-from opensca_scanner.core.rules.base import BaseRule
 from opensca_scanner.core.models import Component, Finding
+from opensca_scanner.core.rules.base import BaseRule
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +29,7 @@ BUILTIN_EOL_DB = [
     {"ecosystem": "pypi", "package": "requests", "max_safe_version": "2.31.0", "eol_date": "2024-06", "reason": "requests 2.31 以下需要安全更新"},
     {"ecosystem": "pypi", "package": "urllib3", "max_safe_version": "1.26.18", "eol_date": "2024-01", "reason": "urllib3 1.x 已结束支持"},
     {"ecosystem": "pypi", "package": "setuptools", "max_safe_version": "58.0.0", "eol_date": "2023-12", "reason": "setuptools 58.x 以下已弃用"},
-    
+
     # JavaScript/Node.js
     {"ecosystem": "npm", "package": "lodash", "max_safe_version": "4.17.21", "eol_date": "2024-06", "reason": "lodash 4.x 不再积极维护"},
     {"ecosystem": "npm", "package": "request", "max_safe_version": "0.0.0", "eol_date": "2023-02", "reason": "request 包已正式弃用，不再维护"},
@@ -40,16 +37,16 @@ BUILTIN_EOL_DB = [
     {"ecosystem": "npm", "package": "express", "max_safe_version": "4.18.0", "eol_date": "2024-12", "reason": "Express 4.x 即将停止安全更新"},
     {"ecosystem": "npm", "package": "node-fetch", "max_safe_version": "2.7.0", "eol_date": "2024-06", "reason": "node-fetch 2.x 已结束支持"},
     {"ecosystem": "npm", "package": "axios", "max_safe_version": "0.27.0", "eol_date": "2024-03", "reason": "axios 0.x 系列不再维护"},
-    
+
     # Java/Maven
     {"ecosystem": "maven", "package": "log4j-core", "max_safe_version": "2.17.0", "eol_date": "2023-08", "reason": "Log4j 2.17.0 以下版本存在 Log4Shell 漏洞"},
     {"ecosystem": "maven", "package": "log4j-api", "max_safe_version": "2.17.0", "eol_date": "2023-08", "reason": "Log4j 2.17.0 以下版本存在漏洞"},
     {"ecosystem": "maven", "package": "commons-logging", "max_safe_version": "1.2.0", "eol_date": "2023-01", "reason": "commons-logging 已不再活跃维护"},
     {"ecosystem": "maven", "package": "junit", "max_safe_version": "4.13.2", "eol_date": "2024-06", "reason": "JUnit 4 已结束支持，建议迁移至 JUnit 5"},
-    
+
     # Go
     {"ecosystem": "golang", "package": "golang.org/x/net", "max_safe_version": "0.17.0", "eol_date": "2024-06", "reason": "golang.org/x/net 旧版本有安全漏洞"},
-    
+
     # Rust
     {"ecosystem": "cargo", "package": "time", "max_safe_version": "0.3.0", "eol_date": "2023-12", "reason": "time 0.2.x 存在高危漏洞 CVE-2023-26444"},
     {"ecosystem": "cargo", "package": "openssl-sys", "max_safe_version": "0.9.80", "eol_date": "2024-03", "reason": "OpenSSL 1.1.1 已结束支持"},
@@ -61,24 +58,24 @@ _version_cache: dict[tuple[str, str], bool] = {}
 
 def _version_less_than(v1: str, v2: str) -> bool:
     """简单版本号比较（支持数字段 + 限定符）。
-    
+
     返回 True 如果 v1 < v2。
     """
     key = (v1, v2)
     if key in _version_cache:
         return _version_cache[key]
-    
+
     def _parse(v: str) -> list[int]:
         parts = re.findall(r"\d+", v)
         return [int(p) for p in parts]
-    
+
     p1 = _parse(v1)
     p2 = _parse(v2)
     # 填充到相同长度
     max_len = max(len(p1), len(p2))
     p1.extend([0] * (max_len - len(p1)))
     p2.extend([0] * (max_len - len(p2)))
-    
+
     result = p1 < p2
     _version_cache[key] = result
     return result
@@ -93,18 +90,18 @@ def _package_matches(pkg_name: str, pattern: str) -> bool:
 
 class ComponentLifecycleRule(BaseRule):
     """组件生命周期检测规则。
-    
+
     检测已知停服（EOL）、过旧（Outdated）、废弃（Deprecated）的组件。
     优先级设为 45（介于版本策略 40 和许可证 50 之间）。
     """
-    
+
     rule_id = "LIFECYCLE-001"
     rule_name = "组件生命周期检测"
     priority = 45
 
     def __init__(self, eol_db: list[dict] | None = None, enable_api: bool = False):
         """初始化组件生命周期规则。
-        
+
         Args:
             eol_db: 自定义 EOL 数据库（可选，覆盖内置）
             enable_api: 是否启用 libraries.io API 查询
@@ -114,23 +111,23 @@ class ComponentLifecycleRule(BaseRule):
 
     def analyze(self, component: Component, context: dict) -> list[Finding]:
         """分析组件生命周期状态。
-        
+
         Args:
             component: 组件对象
             context: 执行上下文
-            
+
         Returns:
             生命周期相关的 Finding 列表
         """
         findings: list[Finding] = []
         if not component.name or not component.version:
             return findings
-        
+
         name = component.name
         version = component.version
         language = component.language or ""
         purl = component.purl or ""
-        
+
         # 1. 内置 EOL 数据库匹配
         eol_entry = self._match_eol_db(name, version, language, purl)
         if eol_entry:
@@ -157,7 +154,7 @@ class ComponentLifecycleRule(BaseRule):
                     "category": "lifecycle",
                 },
             ))
-        
+
         # 2. 通用过旧检测：如果版本号远低于生态最新版本趋势
         # 检查版本号是否为 0.x（早期开发阶段）
         if version.startswith("0.") and len(version) > 3:
@@ -177,32 +174,32 @@ class ComponentLifecycleRule(BaseRule):
                     "category": "lifecycle",
                 },
             ))
-        
+
         # 3. Optional: libraries.io API 查询（需网络 + API key）
         if self.enable_api:
             api_finding = self._check_via_api(name, version, language)
             if api_finding:
                 findings.append(api_finding)
-        
+
         return findings
 
     def _match_eol_db(
         self, name: str, version: str, language: str, purl: str
     ) -> dict | None:
         """匹配内置 EOL 数据库。
-        
+
         Args:
             name: 组件名
             version: 版本
             language: 语言
             purl: PURL
-            
+
         Returns:
             匹配的 EOL 条目，或 None
         """
         # 确定生态
         ecosystem = self._detect_ecosystem(language, purl)
-        
+
         for entry in self.eol_db:
             if entry["ecosystem"] != ecosystem:
                 continue
@@ -220,9 +217,9 @@ class ComponentLifecycleRule(BaseRule):
             purl_type = purl.split("/")[0].split(":")[1] if ":" in purl else ""
             if purl_type:
                 return purl_type
-        
+
         # 从语言映射
-        ECO_MAP = {
+        eco_map = {
             "python": "pypi",
             "javascript": "npm",
             "typescript": "npm",
@@ -236,7 +233,7 @@ class ComponentLifecycleRule(BaseRule):
             "dotnet": "nuget",
             "csharp": "nuget",
         }
-        return ECO_MAP.get(language.lower(), "generic")
+        return eco_map.get(language.lower(), "generic")
 
     def _check_via_api(self, name: str, version: str, language: str) -> Finding | None:
         """通过 libraries.io API 查询组件状态（骨架实现）。"""

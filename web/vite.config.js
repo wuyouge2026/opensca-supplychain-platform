@@ -12,5 +12,31 @@ export default defineConfig({
         rewrite: (path) => path.replace(/^\/api/, '')
       }
     }
-  }
+  },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          // Core React framework
+          'vendor-react': ['react', 'react-dom', 'react-router-dom'],
+          // MUI ecosystem
+          'vendor-mui': [
+            '@mui/material',
+            '@mui/icons-material',
+            '@mui/lab',
+            '@emotion/react',
+            '@emotion/styled',
+          ],
+          // ECharts visualization (large, but loaded only on Dashboard page)
+          'vendor-echarts': ['echarts', 'echarts-for-react'],
+          // HTTP & data
+          'vendor-data': ['axios', '@tanstack/react-query'],
+        },
+      },
+    },
+    // Enable chunk size warnings (ECharts is large by nature)
+    chunkSizeWarningLimit: 700,
+    // Minify for production
+    minify: 'esbuild',
+  },
 })

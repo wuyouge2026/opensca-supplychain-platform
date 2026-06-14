@@ -14,7 +14,6 @@ from typing import Any
 from opensca_scanner.cli.opensca_wrapper import OpenSCAWrapper
 from opensca_scanner.cli.parser import OpenSCAResultParser
 from opensca_scanner.core.models import (
-    Component,
     DimensionScores,
     Report,
 )
@@ -74,8 +73,17 @@ class ScanEngine:
         enable_compliance: bool = False,
         enable_container_check: bool = False,
         enable_lifecycle_check: bool = False,
+        enable_activity_check: bool = False,
         dast_url: str = "",
         dast_path: str = "",
+        enable_iast: bool = False,
+        iast_path: str = "",
+        iast_report_path: str = "",
+        enable_fuzzing: bool = False,
+        fuzzing_path: str = "",
+        fuzzing_corpus_path: str = "",
+        enable_secret_scan: bool = False,
+        enable_provenance_check: bool = False,
     ):
         """初始化扫描引擎。
 
@@ -132,8 +140,17 @@ class ScanEngine:
         self.enable_compliance = enable_compliance
         self.enable_container_check = enable_container_check
         self.enable_lifecycle_check = enable_lifecycle_check
+        self.enable_activity_check = enable_activity_check
         self.dast_url = dast_url
         self.dast_path = dast_path
+        self.enable_iast = enable_iast
+        self.iast_path = iast_path
+        self.iast_report_path = iast_report_path
+        self.enable_fuzzing = enable_fuzzing
+        self.fuzzing_path = fuzzing_path
+        self.fuzzing_corpus_path = fuzzing_corpus_path
+        self.enable_secret_scan = enable_secret_scan
+        self.enable_provenance_check = enable_provenance_check
 
     def run(
         self,
@@ -182,8 +199,7 @@ class ScanEngine:
 
         # 增强：版本范围提取（从漏洞描述中提取影响版本区间）
         try:
-            from opensca_scanner.core.nlp.version_extractor import \
-                VersionRangeExtractor
+            from opensca_scanner.core.nlp.version_extractor import VersionRangeExtractor
             extractor = VersionRangeExtractor()
             for vuln in opensca_result.vulnerabilities:
                 if vuln.description and not vuln.affected_version:
@@ -198,8 +214,7 @@ class ScanEngine:
             # LLM 辅助版本范围抽取（对正则失败的回退）
             if self.enable_llm and self.llm_api_key:
                 try:
-                    from opensca_scanner.core.nlp.llm_extractor import \
-                        LLMExtractor
+                    from opensca_scanner.core.nlp.llm_extractor import LLMExtractor
                     llm_extractor = LLMExtractor(
                         api_key=self.llm_api_key,
                         api_endpoint=self.llm_endpoint,
@@ -229,8 +244,8 @@ class ScanEngine:
         # Trivy 扫描（可选）
         if self.trivy_path:
             try:
-                from opensca_scanner.core.engines.trivy_engine import TrivyEngine
                 from opensca_scanner.core.aggregator.result_merger import ResultMerger
+                from opensca_scanner.core.engines.trivy_engine import TrivyEngine
 
                 trivy = TrivyEngine(
                     trivy_path=self.trivy_path,
@@ -465,13 +480,13 @@ class ScanEngine:
                     if dast_results:
                         from opensca_scanner.core.aggregator.result_merger import ResultMerger
                         merger = ResultMerger()
-                        dast_findings = merger.merge_to_findings_trivy(
+                        dast_findings = merger.merge_to_findings_dast(
                             dast_results, calculator
                         )
                         all_findings.extend(dast_findings)
 
                         # DAST 发现按 URL 关联
-                        for ec in enhanced_components:
+                        for _ in enhanced_components:
                             # DAST 发现为全局性质，关联到所有组件
                             pass
 
@@ -485,11 +500,121 @@ class ScanEngine:
             except Exception as e:
                 logger.warning(f"DAST 扫描失败: {e}")
 
+        # IAST 结果接入（可选）
+        if self.enable_iast or self.iast_report_path:
+            try:
+                from opensca_scanner.core.aggregator.result_merger import ResultMerger
+                from opensca_scanner.core.engines.iast_engine import IASTEngine
+
+                iast = IASTEngine(
+                    tool_path=self.iast_path,
+                    report_path=self.iast_report_path,
+                )
+                if iast.is_available():
+                    logger.info("正在执行 IAST 结果接入...")
+                    iast_results = iast.scan(project_path)
+                    if iast_results:
+                        merger = ResultMerger()
+                        iast_findings = merger.merge_to_findings_iast(
+                            iast_results,
+                            calculator,
+                        )
+                        all_findings.extend(iast_findings)
+                        logger.info(f"IAST 接入完成: {len(iast_results)} 个发现")
+            except Exception as e:
+                logger.warning(f"IAST 接入失败: {e}")
+
+        # Fuzzing 结果接入（可选）
+        if self.enable_fuzzing or self.fuzzing_path:
+            try:
+                from opensca_scanner.core.aggregator.result_merger import ResultMerger
+                from opensca_scanner.core.engines.fuzzing_engine import FuzzingEngine
+
+                fuzzing = FuzzingEngine(
+                    tool_path=self.fuzzing_path,
+                    corpus_path=self.fuzzing_corpus_path,
+                )
+                if fuzzing.is_available():
+                    logger.info("正在执行 Fuzzing 结果接入...")
+                    fuzzing_results = fuzzing.scan(project_path)
+                    if fuzzing_results:
+                        merger = ResultMerger()
+                        fuzzing_findings = merger.merge_to_findings_fuzzing(
+                            fuzzing_results,
+                            calculator,
+                        )
+                        all_findings.extend(fuzzing_findings)
+                        logger.info(f"Fuzzing 接入完成: {len(fuzzing_results)} 个发现")
+            except Exception as e:
+                logger.warning(f"Fuzzing 接入失败: {e}")
+
+        # Secret 扫描（限定 P2 更多检测引擎 1）
+        if self.enable_secret_scan:
+            try:
+                from opensca_scanner.core.aggregator.result_merger import ResultMerger
+                from opensca_scanner.core.engines.secret_engine import SecretEngine
+
+                secret_engine = SecretEngine()
+                if secret_engine.is_available():
+                    logger.info("正在执行 Secret 扫描...")
+                    secret_results = secret_engine.scan(project_path)
+                    if secret_results:
+                        merger = ResultMerger()
+                        secret_findings = merger.merge_to_findings_secret(
+                            secret_results,
+                            calculator,
+                        )
+                        all_findings.extend(secret_findings)
+                        logger.info(f"Secret 扫描完成: {len(secret_results)} 个发现")
+            except Exception as e:
+                logger.warning(f"Secret 扫描失败: {e}")
+
+        # Provenance 检查（限定 P2 更多检测引擎 2）
+        if self.enable_provenance_check:
+            try:
+                from opensca_scanner.core.aggregator.result_merger import ResultMerger
+                from opensca_scanner.core.engines.provenance_engine import ProvenanceEngine
+
+                provenance_engine = ProvenanceEngine()
+                if provenance_engine.is_available():
+                    logger.info("正在执行来源证明检查...")
+                    provenance_results = provenance_engine.scan(project_path)
+                    if provenance_results:
+                        merger = ResultMerger()
+                        provenance_findings = merger.merge_to_findings_provenance(
+                            provenance_results,
+                            calculator,
+                        )
+                        all_findings.extend(provenance_findings)
+                        logger.info(
+                            f"来源证明检查完成: {len(provenance_results)} 个发现"
+                        )
+            except Exception as e:
+                logger.warning(f"来源证明检查失败: {e}")
+
         # 4a. Finding 级别去重（P1.1 / P1.3 — 受 dedup_strategy 控制）
         if self.dedup_strategy != "none":
             try:
                 from opensca_scanner.core.aggregator.result_merger import ResultMerger
                 merger = ResultMerger()
+                component_keys = set()
+                for ec in enhanced_components:
+                    for finding in ec.findings:
+                        component_keys.add(
+                            (
+                                finding.rule_id,
+                                finding.component_name,
+                                finding.component_version,
+                            )
+                        )
+                project_level_findings = [
+                    finding for finding in all_findings
+                    if (
+                        finding.rule_id,
+                        finding.component_name,
+                        finding.component_version,
+                    ) not in component_keys
+                ]
                 for ec in enhanced_components:
                     ec.findings = merger.deduplicate_findings(
                         ec.findings,
@@ -499,6 +624,12 @@ class ScanEngine:
                 all_findings = []
                 for ec in enhanced_components:
                     all_findings.extend(ec.findings)
+                all_findings.extend(
+                    merger.deduplicate_findings(
+                        project_level_findings,
+                        strategy=self.dedup_strategy,
+                    )
+                )
                 logger.info(
                     f"Finding 去重完成，策略={self.dedup_strategy}, "
                     f"组件={len(enhanced_components)}, "
@@ -580,8 +711,7 @@ class ScanEngine:
         # 7. SBOM 生成（如果格式包含 cyclonedx）
         if "cyclonedx" in output_formats:
             try:
-                from opensca_scanner.core.report.sbom.cyclonedx_ext import \
-                    generate_cyclonedx_sbom
+                from opensca_scanner.core.report.sbom.cyclonedx_ext import generate_cyclonedx_sbom
                 from opensca_scanner.core.report.sbom.gb_t_43698 import (
                     map_component_to_gb,
                     validate_gb_sbom,
@@ -606,8 +736,7 @@ class ScanEngine:
 
                 # 签名
                 if self.sbom_sign_key:
-                    from opensca_scanner.core.report.sbom.cyclonedx_ext import \
-                        sign_sbom
+                    from opensca_scanner.core.report.sbom.cyclonedx_ext import sign_sbom
                     sbom_data = sign_sbom(
                         sbom_data,
                         private_key_path=self.sbom_sign_key,
@@ -625,7 +754,7 @@ class ScanEngine:
             try:
                 audit_entry = {
                     "timestamp": datetime.now().isoformat(),
-                    "scan_id": hashlib.md5(f"{project_path}_{datetime.now().isoformat()}".encode()).hexdigest()[:12],
+                    "scan_id": hashlib.md5(f"{project_path}_{datetime.now().isoformat()}".encode()).hexdigest()[:12],  # noqa: S324
                     "project_path": project_path if not self.anonymize_paths else self._anonymize_path(project_path),
                     "total_components": report.total_components,
                     "total_findings": len(report.all_findings),
@@ -639,7 +768,7 @@ class ScanEngine:
 
                 # 追加模式
                 if audit_path.exists():
-                    with open(audit_path, "r", encoding="utf-8") as f:
+                    with open(audit_path, encoding="utf-8") as f:
                         try:
                             existing = json.load(f)
                         except json.JSONDecodeError:
@@ -685,10 +814,9 @@ class ScanEngine:
         Returns:
             配置后的 Pipeline 实例
         """
-        from opensca_scanner.core.pipeline import create_default_pipeline
         import os
 
-        rules_dir = os.path.join(
+        os.path.join(
             os.path.dirname(os.path.dirname(__file__)), "rules"
         )
 
@@ -710,17 +838,19 @@ class ScanEngine:
             cn_vuln_db=self.cn_vuln_db,
             enable_container_check=self.enable_container_check,
             enable_lifecycle_check=self.enable_lifecycle_check,
+            enable_activity_check=self.enable_activity_check,
+            enable_license_compat=True,
         )
 
         # 按配置禁用特定规则
-        _DISABLE_MAP = {
+        _disable_map = {
             "enable_cn_vuln": "CN_VULN_001",
             "enable_malicious": "MALICIOUS_001",
             "enable_source_risk": "SOURCE_RISK_001",
             "enable_version_policy": "VERSION_POLICY_001",
             "enable_license_check": "LICENSE_CHECK_001",
         }
-        for attr, rule_id in _DISABLE_MAP.items():
+        for attr, rule_id in _disable_map.items():
             if not getattr(self, attr, True):
                 pipeline.remove_rule(rule_id)
 
@@ -892,4 +1022,14 @@ class ScanEngine:
             engines.append("osv-scanner")
         if self.jelly_path:
             engines.append("jelly")
+        if self.dast_path or self.dast_url:
+            engines.append("dast")
+        if self.enable_iast or self.iast_report_path:
+            engines.append("iast")
+        if self.enable_fuzzing or self.fuzzing_path:
+            engines.append("fuzzing")
+        if self.enable_secret_scan:
+            engines.append("secret")
+        if self.enable_provenance_check:
+            engines.append("provenance")
         return engines

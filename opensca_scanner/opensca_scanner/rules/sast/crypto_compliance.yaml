@@ -1,0 +1,118 @@
+rules:
+  - id: crypto-md5-hash
+    pattern-either:
+      - pattern: hashlib.md5(...)
+      - pattern: MessageDigest.getInstance("MD5")
+      - pattern: crypto.createHash('md5')
+      - pattern: crypto.createHash("md5")
+    message: "使用 MD5 哈希算法。MD5 已被证实存在碰撞攻击，不应用于安全场景。"
+    severity: ERROR
+    languages:
+      - python
+      - java
+      - javascript
+      - typescript
+      - go
+    metadata:
+      cwe: "CWE-327"
+      category: "encryption_risk"
+      recommendation: "使用 SHA-256 或 SHA-3 替代 MD5"
+
+  - id: crypto-des-weak
+    pattern-either:
+      - pattern: Cipher.getInstance("DES/...")
+      - pattern: Cipher.getInstance("DESede/...")
+      - pattern: Crypto.Cipher.DES
+      - pattern: crypto/des
+    message: "使用 DES/3DES 加密算法。DES 密钥长度仅 56 位，易被暴力破解。"
+    severity: ERROR
+    languages:
+      - java
+      - python
+      - go
+    metadata:
+      cwe: "CWE-326"
+      category: "encryption_risk"
+      recommendation: "使用 AES-256 替代 DES/3DES"
+
+  - id: crypto-sha1-hash
+    pattern-either:
+      - pattern: hashlib.sha1(...)
+      - pattern: MessageDigest.getInstance("SHA1")
+      - pattern: crypto.createHash('sha1')
+      - pattern: x/crypto/sha1
+    message: "使用 SHA-1 哈希算法。SHA-1 已被 SHAttered 攻击证实存在碰撞。"
+    severity: WARNING
+    languages:
+      - python
+      - java
+      - javascript
+      - typescript
+      - go
+    metadata:
+      cwe: "CWE-328"
+      category: "encryption_risk"
+      recommendation: "使用 SHA-256 或 SHA-3 替代 SHA-1"
+
+  - id: crypto-ecb-mode
+    pattern-either:
+      - pattern: Cipher.getInstance(".../ECB/...")
+      - pattern: AES.new(key, AES.MODE_ECB)
+    message: "使用 ECB 加密模式。ECB 模式对相同明文块产生相同密文，泄露数据模式。"
+    severity: ERROR
+    languages:
+      - java
+      - python
+    metadata:
+      cwe: "CWE-327"
+      category: "encryption_risk"
+      recommendation: "使用 AES-GCM 或 AES-CBC + HMAC 替代 ECB"
+
+  - id: crypto-rc4-cipher
+    pattern-either:
+      - pattern: Cipher.getInstance("RC4")
+      - pattern: ARC4.new(...)
+    message: "使用 RC4 流密码。RC4 存在多种已知攻击（如偏置攻击），已被 TLS 禁用。"
+    severity: ERROR
+    languages:
+      - java
+      - python
+    metadata:
+      cwe: "CWE-327"
+      category: "encryption_risk"
+      recommendation: "使用 AES-GCM 或 ChaCha20 替代 RC4"
+
+  - id: crypto-math-random-key
+    pattern-either:
+      - pattern: |
+          Math.random() ...
+          ... key
+      - pattern: |
+          Math.random() ...
+          ... secret
+    message: "使用 Math.random() 生成密钥/密码。Math.random() 不提供加密安全保证。"
+    severity: ERROR
+    languages:
+      - javascript
+      - typescript
+    metadata:
+      cwe: "CWE-338"
+      category: "encryption_risk"
+      recommendation: "使用 crypto.randomBytes() 或 Web Crypto API 的 getRandomValues()"
+
+  - id: crypto-hardcoded-key
+    pattern-either:
+      - pattern: |
+          $KEY = "..."
+    message: "可能的硬编码加密密钥。硬编码密钥可被逆向工程提取。"
+    severity: ERROR
+    languages:
+      - python
+      - java
+      - javascript
+      - typescript
+      - go
+    metadata:
+      cwe: "CWE-321"
+      category: "encryption_risk"
+      recommendation: "使用密钥管理服务（如 AWS KMS / Vault）或环境变量注入"

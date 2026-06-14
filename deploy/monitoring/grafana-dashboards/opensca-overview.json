@@ -1,0 +1,27 @@
+{
+  "title": "OpenSCA 服务监控",
+  "uid": "opensca-overview",
+  "version": 1,
+  "panels": [
+    {
+      "title": "API 请求速率",
+      "type": "graph",
+      "targets": [{"expr": "rate(http_requests_total[5m])", "legendFormat": "{{method}} {{route}}"}]
+    },
+    {
+      "title": "任务队列长度",
+      "type": "stat",
+      "targets": [{"expr": "celery_queue_length"}]
+    },
+    {
+      "title": "扫描任务状态",
+      "type": "piechart",
+      "targets": [{"expr": "count(scan_tasks_status)"}]
+    },
+    {
+      "title": "Worker 并发数",
+      "type": "stat",
+      "targets": [{"expr": "celery_worker_concurrency"}]
+    }
+  ]
+}

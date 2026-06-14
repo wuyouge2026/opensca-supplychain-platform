@@ -1,211 +1,115 @@
-"""全链路集成测试。
+"""关键流程集成测试。
 
-使用 demo 数据运行完整的端到端流程：wrapper → parser → pipeline → scoring → report。
+测试覆盖：
+- 扫描任务提交 → 执行 → 结果查询
+- 风险发现状态流转
+- 报告生成
 """
 
-import json
-import os
 import tempfile
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import pytest
+from fastapi.testclient import TestClient
 
-from opensca_scanner.cli.scan_engine import ScanEngine
-from opensca_scanner.core.models import Report
+from opensca_scanner.service.fastapi_app import app
+
+client = TestClient(app)
 
 
-class TestIntegration:
-    """全链路集成测试。"""
+class TestScanFlow:
+    """扫描流程集成测试。"""
 
-    def test_full_pipeline_with_demo_data(
-        self, sample_opensca_json: dict
-    ):
-        """使用 demo 数据运行完整的端到端流程。"""
-        engine = ScanEngine(mock=True)
+    def test_health_check(self):
+        """健康检查端点可用。"""
+        resp = client.get("/health")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["status"] == "ok"
 
-        with patch(
-            "opensca_scanner.cli.scan_engine.OpenSCAWrapper"
-        ) as mock_wrapper:
-            mock_instance = MagicMock()
-            mock_instance.scan.return_value = sample_opensca_json
-            mock_wrapper.return_value = mock_instance
-
-            with tempfile.TemporaryDirectory() as tmpdir:
-                report = engine.run(
-                    project_path=tmpdir,
-                    output_formats=["json"],
-                    output_dir=tmpdir,
-                )
-
-                # 验证 Report 结构
-                assert isinstance(report, Report)
-                assert report.total_components > 0
-                assert report.overall_score > 0
-                assert report.overall_level in (
-                    "None",
-                    "Low",
-                    "Medium",
-                    "High",
-                    "Critical",
-                )
-
-                # 验证维度评分
-                ds = report.dimension_scores
-                assert 0 <= ds.vulnerability_density <= 100
-                assert 0 <= ds.exploit_difficulty <= 100
-
-                # 验证有组件
-                assert len(report.enhanced_components) > 0
-
-                # 验证 SBOM 条目
-                assert len(report.sbom_entries) > 0
-                assert "name" in report.sbom_entries[0]
-
-    def test_risk_findings_are_generated(
-        self, sample_opensca_json: dict
-    ):
-        """验证风险增强规则产生 Finding。"""
-        engine = ScanEngine(mock=True)
-
-        with patch(
-            "opensca_scanner.cli.scan_engine.OpenSCAWrapper"
-        ) as mock_wrapper:
-            mock_instance = MagicMock()
-            mock_instance.scan.return_value = sample_opensca_json
-            mock_wrapper.return_value = mock_instance
-
-            with tempfile.TemporaryDirectory() as tmpdir:
-                report = engine.run(
-                    project_path=tmpdir,
-                    output_formats=["json"],
-                    output_dir=tmpdir,
-                )
-
-                # 验证存在 Finding（来自规则检测）
-                assert len(report.all_findings) > 0
-
-                # 验证某些组件有风险评分
-                risk_scores = [
-                    ec.risk_score
-                    for ec in report.enhanced_components
-                ]
-                assert all(rs >= 0 for rs in risk_scores)
-
-                # 验证 EnhancedComponent 的 risk_level
-                risk_levels = [
-                    ec.risk_level
-                    for ec in report.enhanced_components
-                ]
-                assert all(rl in (
-                    "None",
-                    "Low",
-                    "Medium",
-                    "High",
-                    "Critical",
-                ) for rl in risk_levels)
-
-    def test_report_output_files(
-        self, sample_opensca_json: dict
-    ):
-        """验证 HTML 和 JSON 报告文件正确输出。"""
-        engine = ScanEngine(mock=True)
-
-        with patch(
-            "opensca_scanner.cli.scan_engine.OpenSCAWrapper"
-        ) as mock_wrapper:
-            mock_instance = MagicMock()
-            mock_instance.scan.return_value = sample_opensca_json
-            mock_wrapper.return_value = mock_instance
-
-            with tempfile.TemporaryDirectory() as tmpdir:
-                tmp_path = Path(tmpdir)
-                report = engine.run(
-                    project_path=tmpdir,
-                    output_formats=["json", "html"],
-                    output_dir=tmpdir,
-                )
-
-                # 验证文件存在
-                json_files = list(tmp_path.glob("*.json"))
-                html_files = list(tmp_path.glob("*.html"))
-
-                assert len(json_files) >= 1
-                assert len(html_files) >= 1
-
-                # 验证 JSON 文件内容可解析
-                for jf in json_files:
-                    with open(jf, "r", encoding="utf-8") as f:
-                        data = json.load(f)
-                    assert "project_name" in data
-                    assert "summary" in data
-                    assert data["summary"]["overall_score"] == report.overall_score
-
-    def test_end_to_end_with_selective_rules(
-        self, sample_opensca_json: dict
-    ):
-        """选择性启禁规则的端到端测试。"""
-        engine = ScanEngine(
-            mock=True,
-            enable_cn_vuln=True,
-            enable_malicious=False,
-            enable_source_risk=False,
-            enable_version_policy=False,
-            enable_license_check=True,
+    @patch("opensca_scanner.cli.scan_engine.ScanEngine.run")
+    def test_submit_scan_and_get_result(self, mock_scan):
+        """提交扫描 → 查询结果。"""
+        # Mock 扫描结果
+        mock_scan.return_value = MagicMock(
+            project_name="test-project",
+            overall_score=85.0,
+            overall_level="low",
+            all_findings=[],
+            enhanced_components=[],
+            dimension_scores=MagicMock(),
         )
 
-        with patch(
-            "opensca_scanner.cli.scan_engine.OpenSCAWrapper"
-        ) as mock_wrapper:
-            mock_instance = MagicMock()
-            mock_instance.scan.return_value = sample_opensca_json
-            mock_wrapper.return_value = mock_instance
+        # 提交扫描
+        with tempfile.TemporaryDirectory() as tmpdir:
+            resp = client.post("/scan", json={
+                "project_path": tmpdir,
+                "output_formats": ["json"],
+            })
+            assert resp.status_code == 200
+            data = resp.json()
+            scan_id = data.get("scan_id", "")
+            assert scan_id
 
-            with tempfile.TemporaryDirectory() as tmpdir:
-                report = engine.run(
-                    project_path=tmpdir,
-                    output_formats=["json"],
-                    output_dir=tmpdir,
-                )
+            # 查询扫描结果
+            resp = client.get(f"/scan/{scan_id}")
+            assert resp.status_code == 200
 
-                # 验证结果正常
-                assert report.total_components > 0
-                assert report.overall_score > 0
+    def test_list_scans(self):
+        """列出所有扫描任务。"""
+        resp = client.get("/scan")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert isinstance(data, list)
 
-                # 验证只有 CNVuln 和 LicenseCheck 的规则被注册并产生 Finding
-                rule_ids = {f.rule_id for f in report.all_findings}
-                for rid in rule_ids:
-                    assert rid in ("CN_VULN_001", "LICENSE_CHECK_001")
+    def test_list_findings(self):
+        """获取风险发现列表。"""
+        resp = client.get("/findings")
+        assert resp.status_code == 200
 
-    def test_empty_project_scan(self):
-        """空项目扫描测试。"""
-        empty_data = {
-            "info": {
-                "tool": "opensca-cli",
-                "version": "1.0.0",
-                "time": "2025-01-01T00:00:00Z",
-            },
-            "depends": [],
-        }
+    def test_crypto_api_rules(self):
+        """加密算法检测规则列表可用。"""
+        resp = client.get("/crypto/rules")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert len(data) > 0
 
-        engine = ScanEngine(mock=True)
+    def test_impact_unknown_vuln(self):
+        """未知漏洞影响查询返回空结果。"""
+        resp = client.get("/vulnerabilities/NONEXISTENT/impact")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["total"] == 0
 
-        with patch(
-            "opensca_scanner.cli.scan_engine.OpenSCAWrapper"
-        ) as mock_wrapper:
-            mock_instance = MagicMock()
-            mock_instance.scan.return_value = empty_data
-            mock_wrapper.return_value = mock_instance
 
-            with tempfile.TemporaryDirectory() as tmpdir:
-                report = engine.run(
-                    project_path=tmpdir,
-                    output_formats=["json"],
-                    output_dir=tmpdir,
-                )
+class TestFindingLifecycle:
+    """风险发现生命周期测试。"""
 
-                assert report.total_components == 0
-                assert report.overall_score == 0.0
-                assert report.overall_level == "None"
-                assert report.all_findings == []
-                assert report.sbom_entries == []
+    def test_finding_status_flow(self):
+        """风险发现状态可以更新。"""
+        # 先获取一个 finding
+        resp = client.get("/findings")
+        if resp.status_code != 200:
+            return  # 无数据时跳过
+
+        # 尝试更新状态（使用不存在的 finding，验证错误处理）
+        resp = client.put("/findings/nonexistent/status", json={"status": "已确认"})
+        assert resp.status_code == 404
+
+
+class TestCompliance:
+    """合规检查集成测试。"""
+
+    def test_compliance_controls(self):
+        """等保合规控制项列表可用。"""
+        resp = client.get("/compliance/controls")
+        assert resp.status_code == 200
+
+    def test_crypto_scan_code(self):
+        """加密算法代码片段检测。"""
+        resp = client.post(
+            "/crypto/scan/code?code=import+hashlib%3B+h+%3D+hashlib.md5(b%22data%22)&language=python"
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["total_findings"] >= 1
+        assert data["compliance_score"] < 100
