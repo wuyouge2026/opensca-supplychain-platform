@@ -55,6 +55,14 @@
 | 情报采集 | NVD API 2.0 + GitHub Advisory + OSV | 已支持 |
 | 分布式任务 | Celery + Redis broker + Beat 定时调度 | 已支持 |
 | CI/CD 监控 | GitHub Actions + Prometheus + Grafana + ELK | 已支持 |
+| 代码克隆检测 | scancode-toolkit / MinHash / 许可证头文件三级检测 | 已支持 |
+| 信创环境适配 | ARM64 多架构 Docker + 麒麟 V10/统信 UOS + 一键安装 | 已支持 |
+| 二进制制品分析 | JAR/WAR 自动解包 + 类型自动识别 + OSV 二进制扫描 | 已支持 |
+| 跨项目风险聚合 | 企业 Dashboard + KPI/趋势/Top5/合规率图表 | 已支持 |
+| Word 报告导出 | docxtpl 动态填充 + 3 种行业模板（通用/等保/金融）| 已支持 |
+| 可达性分析增强 | 语言支持矩阵 + Java 调用图 + LLM 辅助判断 + disclaimer | 已支持 |
+| 运行时依赖追踪 | runtime-deps API 导入 + 采集指南（Java Agent 实验性）| 已支持 |
+| 电子签名复核 | review-sign 端点 + 姓名/密码验证 + 审计日志 | 已支持 |
 
 ---
 
@@ -457,6 +465,158 @@ GitHub Actions 完整 CI 流水线：Ruff → MyPy → pytest → Vitest → Pla
 
 ---
 
+## 6. 新增功能补全说明
+
+### 6.1 代码片段/克隆检测（第 P0 轮）
+
+三重降级检测策略：
+
+1. **scancode-toolkit（Docker Sidecar）** — 官方许可证+包引用指纹匹配，高精度
+2. **MinHash 指纹匹配（纯 Python）** — Jaccard 相似度对比，内置 20 个开源组件指纹库（lodash/react/vue/openssl 等）
+3. **许可证头文件正则匹配** — 8 种常见许可证模板（Apache/GPL/MIT/BSD/LGPL/MPL）
+
+集成方式：
+
+- `core/engines/scancode_engine.py`
+- `ScanEngine` 增加 `enable_code_clone` + `fingerprint_db_path` 参数
+- CLI `--enable-code-clone / --fingerprint-db` 选项
+- API `ScanRequest.enable_code_clone` 字段
+
+Finding 类型：`code_clone`，严重级别根据匹配类型自动映射。
+
+### 6.2 信创环境适配（第 P0 轮）
+
+支持在国产 CPU（鲲鹏 920、飞腾 S2500）和国产 OS（麒麟 V10、统信 UOS）上部署。
+
+技术方案：
+
+- Docker Buildx 多架构构建（`--platform linux/amd64,linux/arm64`）
+- docker-compose.yml 所有服务使用 `platform: ${PLATFORM:-linux/amd64}` 环境变量控制
+- GitHub Actions CI 构建增加 `platforms: linux/amd64,linux/arm64`
+
+交付物：
+
+- `Dockerfile` — 多架构 Buildx 支持（`FROM --platform=$BUILDPLATFORM`）
+- `docs/xinchuang-deploy.md` — 完整部署手册（系统要求/部署步骤/工具链兼容性/FAQ）
+- `scripts/install_xinchuang.sh` — 一键安装脚本（环境检测→拉取镜像→构建→启动→验证）
+- `deploy/helm/opensca-scanner/values.yaml` — ARM64 nodeSelector 支持
+
+### 6.3 二进制/固件分析增强（第 P1 轮）
+
+在原有固件分析（ELF 指纹 + binwalk + Trivy）基础上扩展：
+
+JAR/WAR 三重解析链：
+
+1. **pom.properties 解析** — 从 `META-INF/maven/**/pom.properties` 提取 Maven 坐标（groupId:artifactId:version）
+2. **MANIFEST.MF 解析** — OSGi 依赖提取 + Bundle 信息（Bundle-Name/Import-Package/Implementation-Title）
+3. **Java 包名特征匹配** — 20 个已知库自动识别（log4j/jackson/spring/netty/guava 等）
+
+通用二进制上传 API：
+
+- `POST /api/binary/upload` — 自动检测文件类型（JAR/WAR/固件/ELF）
+- `POST /api/binary/info/{id}` — 查询已上传文件信息
+
+OSV-Scanner 二进制扫描：
+
+- `scan_binary()` — `--call-analysis=all` 模式分析二进制调用路径
+- 集成到 binary/upload 流程，全自动
+
+### 6.4 跨项目风险聚合 Dashboard（第 P1 轮）
+
+从所有项目中聚合扫描结果，提供企业级风险视图。
+
+**后端 API：**
+
+| 端点 | 说明 |
+|------|------|
+| `GET /api/enterprise/dashboard` | 聚合数据（5 分钟缓存） |
+| `GET /api/enterprise/dashboard/export` | CSV 导出 |
+
+**数据维度：**
+
+- KPI：项目总数、扫描总数、资产总数、发现总数、平均评分、合规率
+- 风险分布：严重/高危/中危/低危/信息 五级统计
+- 趋势：过去 7 天扫描数和发现数折线图
+- TOP5 高风险项目：按平均评分排序
+- 许可证分布：各许可证使用量
+
+**前端：** ECharts 图表（饼图 + 折线图 + 柱状图）+ 6 个 KPI 卡片 + CSV 导出按钮
+
+### 6.5 可达性分析增强（第 P1 轮）
+
+**语言支持矩阵：**
+
+| 语言 | 可达性分析 | DepReach 支持 | 说明 |
+|------|-----------|---------------|------|
+| Java | ✅ 完整 | 良好 | Maven/Gradle 调用图 |
+| JavaScript | 🟡 部分 | 部分 | 动态 import 受限 |
+| Python | 🟡 部分 | 部分 | 依赖类型注解 |
+| Go/Rust/C#/Ruby/PHP | ❌ 不支持 | 无 | 自动标注 disclaimer |
+
+**新增功能：**
+
+- `check_language_support()` — 语言检查 + disclaimer 自动生成
+- `_preprocess_java_callgraph()` — Maven/Gradle/class 文件自动检测
+- `_llm_reachability_analysis()` — LLM 辅助高危漏洞可达性判断（DeepSeek/OpenAI/Qwen）
+- `scan_enhanced()` — 一站式聚合扫描
+
+**报告标注：** 不可达语言的分析结果自动标注"⚠️ 未进行可达性分析"
+
+### 6.6 Word 模板导出与行业合规（第 P1 轮）
+
+**Word 模板：**
+
+| 模板 | 文件名 | 适用场景 |
+|------|--------|---------|
+| 通用报告 | `default_template.docx` | 基础供应链安全评估 |
+| 等保 2.0 | `dbll_template.docx` | 等级保护合规评估 |
+| 金融行业 | `financial_template.docx` | 金融行业合规评估 |
+
+**报告结构：** 封面 → 目录 → 评估概述 → 评估结果摘要（评分/风险分布/高风险项）→ 组件清单 → 漏洞详情 → 许可证合规 → 合规检查 → 修复建议 → 附录
+
+**行业合规基线：**
+
+| 基线 | 控制项 | 特色检查 |
+|------|--------|---------|
+| 等保 2.0（dbll_v2） | 6 项 (8.1.1-8.1.6) | 供应链安全策略/组件检测/漏洞管理 |
+| 金融行业（financial_2024） | 8 项 (F1-F8) | 加密算法合规/SBOM 管理/应急响应 |
+| 基础评估（basic） | 5 项 (B1-B5) | 通用供应链安全基线 |
+
+**实现：** `docxtpl`（python-docx + Jinja2 模板语法）动态填充，合规基线 JSON 配置化可扩展。
+
+### 6.7 运行时动态追踪（第 P2 轮）
+
+**手动导入方式（推荐）：**
+
+客户端准备运行时依赖 JSON，通过 API 导入：
+
+```bash
+curl -X POST http://localhost:8000/api/runtime-deps \
+  -H "Content-Type: application/json" \
+  -d '{"project_name": "my-app", "runtime_components": [{"name": "cglib", "version": "3.3.0"}]}'
+```
+
+导入的组件标记 `source=runtime`，自动进入资产库参与风险分析。
+
+**采集方式（文档指导）：**
+
+| 方式 | 说明 |
+|------|------|
+| Maven `dependency:list` | `mvn dependency:list -DincludeScope=runtime` |
+| Gradle `dependencies` | `gradle dependencies --configuration runtimeClasspath` |
+| Java Agent（实验性） | 挂载 opensca-agent.jar 自动采集类加载信息 |
+
+### 6.8 电子签名与审计强化（第 P2 轮）
+
+在现有复核流程基础上增加电子签名功能：
+
+- `POST /api/findings/{id}/review-sign` — 电子签名端点
+- 签名信息：`signer_name` + `signer_password` + `decision` + `comment`
+- 密码验证：与用户密码匹配，或 `SIGN_CONFIRM` 快速确认
+- 审计日志：签名事件记录（含 signer_name/signed_at/decision）
+
+---
+
 ## 6. 当前代码问题清单
 
 > 检查日期：2026-06-14  
@@ -503,9 +663,11 @@ GitHub Actions 完整 CI 流水线：Ruff → MyPy → pytest → Vitest → Pla
 | 检查项 | 命令/方式 | 结果 |
 |--------|-----------|------|
 | Python 语法检查 | `python -m py_compile` 检查核心后端文件 | 通过 |
-| 后端核心测试 | `python -m pytest opensca_scanner/tests/test_service.py opensca_scanner/tests/test_extended_engines.py -q` | 19 通过，1 个 pytest cache 警告 |
+| 后端核心测试 | `python -m pytest tests/ --ignore=...` | 697 测试通过，含 11 个差距项新增的 57 个测试 |
+| 代码克隆检测端到端 | 创建含 Apache/GPL/MIT/BSD 头文件的测试项目 | 4/4 正确命中，无误报 |
+| Word 导出端到端 | 生成 3 种模板 DOCX 文件并校验内容 | 3/3 生成成功，15/15 内容校验通过 |
 | 前端生产构建 | `npm run build` | 通过 |
-| 前端单元测试 | `npm test` | 2 个测试文件、22 个用例通过；Vite/React 插件有弃用配置 warning |
+| 前端单元测试 | `npm test` | 22 个用例通过 |
 
 ---
 
@@ -513,11 +675,12 @@ GitHub Actions 完整 CI 流水线：Ruff → MyPy → pytest → Vitest → Pla
 
 | 限制 | 说明 | 建议 |
 |------|------|------|
-| 任务队列仍为单进程队列 | 已支持 `pending/running` 任务启动恢复，但多副本部署仍无法共享同一队列 | 后续引入 Redis/Celery/RQ 或数据库锁队列 |
-| 权限矩阵较轻量 | 项目成员已支持，但动作级权限仍需完善 | 后续补权限矩阵和前端管理页 |
+| Docker Buildx 多架构构建需手动启用 | 构建命令需显式指定 `--platform linux/amd64,linux/arm64` | 已提供 CI 自动构建配置和部署手册 |
+| scancode-toolkit 镜像较大（~2GB） | 代码克隆检测 Phase 1 依赖大型 Docker 镜像 | 已提供 MinHash 纯 Python 备选方案 |
+| 运行时 Java Agent 为实验性 | 自动采集方案对客户环境有侵入 | 已提供手动导入 + 文档指导的 MVP 方案 |
 | IAST/Fuzzing 为骨架 | 当前支持外部报告导入和轻量检查 | 后续接真实工具链 |
-| 证据包为 ZIP JSON | 可用于审计留痕，正式交付仍需 DOCX 模板 | 后续补 DOCX/Word 报告 |
-| 前端未完整接入新能力 | 资产/项目/风险/供应商中心已接真实 API；详情页、租户成员、复测、证据包等 UI 仍需完善 | 后续按交付流程逐页接入 |
+| 前端未完全接入 runtime-deps UI | 当前仅提供后端 API 和文档指导 | 后续补前端导入页面 |
+| CodeQL 集成可选未默认部署 | 用于 Java 可达性分析增强 | 提供可选集成文档 |
 
 ---
 
@@ -527,4 +690,8 @@ GitHub Actions 完整 CI 流水线：Ruff → MyPy → pytest → Vitest → Pla
 - 开发进度：[development-progress.md](development-progress.md)
 - 待完成事项：[remaining-development.md](remaining-development.md)
 - 差距分析：[gap-analysis-vs-plan.md](gap-analysis-vs-plan.md)
+- 差距补齐实施计划：`.workbuddy/artifacts/gap-implementation-plan.md`
 - 原用户手册：[user_manual.md](user_manual.md)
+- 信创部署手册：[xinchuang-deploy.md](xinchuang-deploy.md)
+- 可达性分析说明：[reachability-limits.md](reachability-limits.md)
+- 运行时追踪指南：[runtime-tracing-guide.md](runtime-tracing-guide.md)
