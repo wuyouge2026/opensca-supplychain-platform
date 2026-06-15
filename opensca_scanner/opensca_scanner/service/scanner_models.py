@@ -1,0 +1,97 @@
+"""Internal scanner service schemas."""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, Field
+
+
+class ScannerCapabilitiesResponse(BaseModel):
+    name: str = "opensca-scanner"
+    version: str = ""
+    supports_minio: bool = True
+    supports_local_artifacts: bool = True
+    supported_formats: list[str] = Field(default_factory=lambda: ["json", "html", "pdf", "cyclonedx"])
+    supported_engines: list[str] = Field(
+        default_factory=lambda: [
+            "opensca",
+            "trivy",
+            "semgrep",
+            "depreach",
+            "osvscanner",
+            "jelly",
+            "ai_malicious",
+        ]
+    )
+
+
+class ScannerTaskCreateRequest(BaseModel):
+    business_task_id: str
+    project_id: str = ""
+    project_name: str = ""
+    input_object_key: str
+    output_prefix: str
+    report_template: str = "default"
+    formats: list[str] = Field(default_factory=lambda: ["json"])
+    project_path: str = ""
+    source_object_name: str = ""
+    callback_url: str = ""
+    ai_model_path: str = ""
+    ai_threshold: float = 0.8
+    enable_ai: bool = False
+    enable_cn_vuln: bool = True
+    enable_malicious: bool = True
+    enable_source_risk: bool = True
+    enable_version_policy: bool = True
+    enable_license_check: bool = True
+    trivy_path: str = ""
+    trivy_scan_type: str = "fs"
+    semgrep_path: str = ""
+    semgrep_config: str = "auto"
+    depreach_path: str = ""
+    osvscanner_path: str = ""
+    jelly_path: str = ""
+    jelly_vulns_path: str = ""
+    custom_rules_path: str = ""
+    cn_vuln_db: str = ""
+    enable_llm: bool = False
+    llm_api_key: str = ""
+    llm_endpoint: str = "https://api.deepseek.com/v1/chat/completions"
+    anonymize_paths: bool = False
+    audit_log: str = ""
+    dedup_strategy: str = "standard"
+    enable_summary: bool = False
+    enable_compliance: bool = False
+    enable_container_check: bool = False
+    enable_lifecycle_check: bool = False
+    enable_activity_check: bool = False
+    dast_url: str = ""
+    dast_path: str = ""
+    enable_iast: bool = False
+    iast_path: str = ""
+    iast_report_path: str = ""
+    enable_fuzzing: bool = False
+    fuzzing_path: str = ""
+    fuzzing_corpus_path: str = ""
+    enable_secret_scan: bool = False
+    enable_provenance_check: bool = False
+    enable_code_clone: bool = False
+    fingerprint_db_path: str = ""
+
+
+class ScannerTaskResponse(BaseModel):
+    business_task_id: str
+    scanner_task_id: str
+    status: str
+    message: str = ""
+    queue_position: int = 0
+
+
+class ScannerTaskStatusResponse(BaseModel):
+    business_task_id: str
+    scanner_task_id: str
+    status: str
+    progress: int = 0
+    error: str = ""
+    result_object_key: str = ""
+    report_object_keys: list[str] = Field(default_factory=list)
+    summary: dict = Field(default_factory=dict)

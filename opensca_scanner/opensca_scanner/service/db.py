@@ -168,6 +168,8 @@ class FileStorage(ScanStorage):
 
     def __init__(self, file_path: str = ""):
         if not file_path:
+            file_path = os.environ.get("OPENSCA_SCAN_RESULTS_PATH", "")
+        if not file_path:
             file_path = os.path.join(
                 os.path.dirname(os.path.abspath(__file__)),
                 "scan_results.json",

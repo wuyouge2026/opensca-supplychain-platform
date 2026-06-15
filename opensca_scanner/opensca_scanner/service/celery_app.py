@@ -74,8 +74,9 @@ def scan_task(self, scan_id: str, project_path: str, formats: list[str] | None =
     try:
         storage.update(scan_id, {"status": "running", "started_at": _now()})
 
+        output_dir = os.path.join(os.getenv("OUTPUT_DIR", "./output"), scan_id)
         engine = ScanEngine()
-        report = engine.run(project_path, formats)
+        report = engine.run(project_path, formats, output_dir)
 
         # 持久化结果
         from opensca_scanner.core.report.json_renderer import JSONRenderer
@@ -103,6 +104,19 @@ def scan_task(self, scan_id: str, project_path: str, formats: list[str] | None =
             "error": str(exc),
             "completed_at": _now(),
         })
+        raise self.retry(exc=exc)
+
+
+@celery_app.task(bind=True, max_retries=3, default_retry_delay=300)
+def scanner_object_task(self, request_data: dict):
+    """执行对象存储输入/输出的扫描任务。"""
+    try:
+        from opensca_scanner.service.scanner_models import ScannerTaskCreateRequest
+        from opensca_scanner.service.scanner_tasks import execute_scanner_task
+
+        req = ScannerTaskCreateRequest(**request_data)
+        return execute_scanner_task(req)
+    except Exception as exc:
         raise self.retry(exc=exc)
 
 

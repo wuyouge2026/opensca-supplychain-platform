@@ -1,30 +1,29 @@
 # ═══════════════════════════════════════════════════════════
-# OpenSCA Scanner — Docker Compose 部署（完整版）
+# OpenSCA Scanner — Docker Compose（第 1 周扫描服务闭环）
 # ═══════════════════════════════════════════════════════════
 #
-# 服务列表:
-#   api     — FastAPI 后端服务（REST API）
-#   worker  — Celery Worker（分布式扫描任务）
-#   beat    — Celery Beat（定时任务调度）
-#   web     — Nginx Web 前端
-#   postgres — PostgreSQL 数据库
-#   redis   — Redis 缓存 / 消息队列
-#   minio   — MinIO 制品存储
+# 目标:
+#   - 本机 Docker Desktop 可直接启动
+#   - Python 扫描服务容器化
+#   - MinIO 作为输入/输出对象存储
+#   - Redis 作为消息队列与缓存
+#   - Web 前端 + Scanner API 可联调
 #
-# 快速开始:
-#   1. 首次构建:  docker compose build
-#   2. 启动所有:  docker compose up -d
-#   3. 查看日志:  docker compose logs -f api worker
-#   4. 停止:      docker compose down
+# 服务:
+#   api     — FastAPI 扫描服务
+#   worker  — Celery Worker
+#   beat    — Celery Beat（可选）
+#   web     — Nginx 前端
+#   redis   — 队列 / 缓存
+#   minio   — 对象存储
 #
-# 访问地址:
-#   http://localhost:80       — Web 前端
-#   http://localhost:8000     — API 服务（/docs 有 Swagger 文档）
-#   http://localhost:9001     — MinIO 控制台
+# 启动:
+#   docker compose up -d --build
 #
-# ARM64（信创）环境:
-#   创建 .env 文件: PLATFORM=linux/arm64
-#   或: export PLATFORM=linux/arm64
+# 访问:
+#   http://localhost:80
+#   http://localhost:8000/docs
+#   http://localhost:9001
 #
 # ═══════════════════════════════════════════════════════════
 
@@ -33,11 +32,11 @@ networks:
     driver: bridge
 
 volumes:
-  opensca-pgdata:
-    driver: local
   opensca-redis:
     driver: local
   opensca-minio:
+    driver: local
+  opensca-data:
     driver: local
   opensca-output:
     driver: local
@@ -45,42 +44,8 @@ volumes:
     driver: local
 
 services:
-  # ──────────────────────────────────
-  # PostgreSQL 数据库
-  # ──────────────────────────────────
-  postgres:
-    image: postgres:16-alpine
-    platform: ${PLATFORM:-linux/amd64}
-    container_name: opensca-postgres
-    restart: unless-stopped
-    networks:
-      - opensca-net
-    volumes:
-      - opensca-pgdata:/var/lib/postgresql/data
-      - ./scripts/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
-    environment:
-      POSTGRES_USER: opensca
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-opensca_secret_2026}
-      POSTGRES_DB: opensca
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U opensca -d opensca"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    ports:
-      - "5432:5432"
-    deploy:
-      resources:
-        limits:
-          memory: 512M
-          cpus: "1.0"
-
-  # ──────────────────────────────────
-  # Redis（任务队列 + 缓存）
-  # ──────────────────────────────────
   redis:
     image: redis:7-alpine
-    platform: ${PLATFORM:-linux/amd64}
     container_name: opensca-redis
     restart: unless-stopped
     networks:
@@ -94,18 +59,9 @@ services:
       retries: 5
     ports:
       - "6379:6379"
-    deploy:
-      resources:
-        limits:
-          memory: 256M
-          cpus: "0.5"
 
-  # ──────────────────────────────────
-  # MinIO（制品存储）
-  # ──────────────────────────────────
   minio:
     image: minio/minio:RELEASE.2024-12-18T13-15-44Z
-    platform: ${PLATFORM:-linux/amd64}
     container_name: opensca-minio
     restart: unless-stopped
     networks:
@@ -124,76 +80,60 @@ services:
     ports:
       - "9000:9000"
       - "9001:9001"
-    deploy:
-      resources:
-        limits:
-          memory: 512M
-          cpus: "0.5"
 
-  # ──────────────────────────────────
-  # API 服务（FastAPI）
-  # ──────────────────────────────────
   api:
     build:
       context: .
       dockerfile: Dockerfile
-      platforms:
-        - ${PLATFORM:-linux/amd64}
-    platform: ${PLATFORM:-linux/amd64}
     container_name: opensca-api
     restart: unless-stopped
     networks:
       - opensca-net
     depends_on:
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
+      minio:
+        condition: service_healthy
     volumes:
+      - opensca-data:/app/data
       - opensca-output:/app/output
       - opensca-rules:/app/opensca_scanner/rules
       - ./config.json:/app/config.json:ro
       - ./VERSION:/app/VERSION:ro
       - ./opensca-cli:/app/opensca-cli:ro
+      - ${OPENSCA_MODEL_DIR:-D:/Thinkpad/Desktop/新的/供应链/chinese-roberta-wwm-ext}:/models/chinese-roberta-wwm-ext:ro
+      - ${OPENSCA_FINE_TUNED_DIR:-D:/Thinkpad/Desktop/新的/供应链/models/fine-tuned}:/models/fine-tuned:ro
     environment:
-      DATABASE_URL: "postgresql://opensca:${POSTGRES_PASSWORD:-opensca_secret_2026}@postgres:5432/opensca"
+      DATABASE_URL: ""
+      OPENSCA_SCAN_RESULTS_PATH: /app/data/scan_results.json
       REDIS_URL: "redis://redis:6379/0"
-      OPENSCA_REQUIRE_AUTH: ${OPENSCA_REQUIRE_AUTH:-true}
-      OPENSCA_ALLOW_DEFAULT_USERS: ${OPENSCA_ALLOW_DEFAULT_USERS:-false}
-      OPENSCA_JWT_SECRET: ${OPENSCA_JWT_SECRET:-change-me-with-strong-secret}
-      OPENSCA_JWT_EXPIRY: "24"
-      OPENSCA_USERS: '${OPENSCA_USERS:-{}}'
-      OPENSCA_ENABLE_MOCK_DATA: ${OPENSCA_ENABLE_MOCK_DATA:-false}
-      LLM_API_KEY: ${LLM_API_KEY:-}
-      LOG_LEVEL: INFO
       MINIO_ENDPOINT: "minio:9000"
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-opensca}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-opensca_minio_2026}
       MINIO_BUCKET: "opensca-artifacts"
+      OPENSCA_REQUIRE_AUTH: ${OPENSCA_REQUIRE_AUTH:-false}
+      OPENSCA_ALLOW_DEFAULT_USERS: ${OPENSCA_ALLOW_DEFAULT_USERS:-true}
+      OPENSCA_JWT_SECRET: ${OPENSCA_JWT_SECRET:-dev-secret-do-not-use-in-prod}
+      OPENSCA_JWT_EXPIRY: "24"
+      OPENSCA_ENABLE_MOCK_DATA: ${OPENSCA_ENABLE_MOCK_DATA:-true}
+      OPEN_SCA_CLI_PATH: /app/opensca-cli
+      OUTPUT_DIR: /app/output
+      DATA_DIR: /app/data
+      LOG_LEVEL: INFO
+    command: uvicorn opensca_scanner.service.fastapi_app:app --host 0.0.0.0 --port 8000
     ports:
       - "8000:8000"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
-      interval: 30s
+      interval: 20s
       timeout: 10s
       retries: 3
-      start_period: 15s
-    deploy:
-      resources:
-        limits:
-          memory: 1G
-          cpus: "1.0"
+      start_period: 20s
 
-  # ──────────────────────────────────
-  # Celery Worker（分布式扫描任务）
-  # ──────────────────────────────────
   worker:
     build:
       context: .
       dockerfile: Dockerfile
-      platforms:
-        - ${PLATFORM:-linux/amd64}
-    platform: ${PLATFORM:-linux/amd64}
     container_name: opensca-worker
     restart: unless-stopped
     networks:
@@ -201,39 +141,37 @@ services:
     depends_on:
       api:
         condition: service_healthy
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
+      minio:
+        condition: service_healthy
     volumes:
+      - opensca-data:/app/data
       - opensca-output:/app/output
       - opensca-rules:/app/opensca_scanner/rules
       - ./config.json:/app/config.json:ro
       - ./VERSION:/app/VERSION:ro
       - ./opensca-cli:/app/opensca-cli:ro
+      - ${OPENSCA_MODEL_DIR:-D:/Thinkpad/Desktop/新的/供应链/chinese-roberta-wwm-ext}:/models/chinese-roberta-wwm-ext:ro
+      - ${OPENSCA_FINE_TUNED_DIR:-D:/Thinkpad/Desktop/新的/供应链/models/fine-tuned}:/models/fine-tuned:ro
     environment:
-      DATABASE_URL: "postgresql://opensca:${POSTGRES_PASSWORD:-opensca_secret_2026}@postgres:5432/opensca"
+      DATABASE_URL: ""
+      OPENSCA_SCAN_RESULTS_PATH: /app/data/scan_results.json
       REDIS_URL: "redis://redis:6379/0"
-      OPENSCA_REQUIRE_AUTH: ${OPENSCA_REQUIRE_AUTH:-true}
-      LLM_API_KEY: ${LLM_API_KEY:-}
+      MINIO_ENDPOINT: "minio:9000"
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-opensca}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-opensca_minio_2026}
+      MINIO_BUCKET: "opensca-artifacts"
+      OPEN_SCA_CLI_PATH: /app/opensca-cli
+      OUTPUT_DIR: /app/output
+      DATA_DIR: /app/data
       LOG_LEVEL: INFO
-    command: celery -A opensca_scanner.service.celery_app worker --loglevel=info --concurrency=4
-    deploy:
-      resources:
-        limits:
-          memory: 2G
-          cpus: "2.0"
+    command: celery -A opensca_scanner.service.celery_app worker --loglevel=info --concurrency=2
 
-  # ──────────────────────────────────
-  # Celery Beat（定时任务调度器）
-  # ──────────────────────────────────
   beat:
     build:
       context: .
       dockerfile: Dockerfile
-      platforms:
-        - ${PLATFORM:-linux/amd64}
-    platform: ${PLATFORM:-linux/amd64}
     container_name: opensca-beat
     restart: unless-stopped
     networks:
@@ -241,36 +179,26 @@ services:
     depends_on:
       redis:
         condition: service_healthy
+    volumes:
+      - opensca-data:/app/data
+      - opensca-output:/app/output
     environment:
-      DATABASE_URL: "postgresql://opensca:${POSTGRES_PASSWORD:-opensca_secret_2026}@postgres:5432/opensca"
       REDIS_URL: "redis://redis:6379/0"
+      DATABASE_URL: ""
       LOG_LEVEL: INFO
     command: celery -A opensca_scanner.service.celery_app beat --loglevel=info
-    deploy:
-      resources:
-        limits:
-          memory: 128M
-          cpus: "0.2"
 
-  # ──────────────────────────────────
-  # Web 前端（Nginx）
-  # ──────────────────────────────────
   web:
     image: nginx:1.27-alpine
-    platform: ${PLATFORM:-linux/amd64}
     container_name: opensca-web
     restart: unless-stopped
     networks:
       - opensca-net
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     volumes:
       - ./web/dist:/usr/share/nginx/html:ro
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
     ports:
       - "80:80"
-    deploy:
-      resources:
-        limits:
-          memory: 64M
-          cpus: "0.2"

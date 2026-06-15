@@ -48,6 +48,7 @@ from opensca_scanner.service.routers.intel import router as intel_router
 from opensca_scanner.service.routers.webhooks import router as webhook_router
 from opensca_scanner.service.routers.enterprise import router as enterprise_router
 from opensca_scanner.service.routers.runtime_deps import router as runtime_deps_router
+from opensca_scanner.service.routers.scanner import router as scanner_router
 from opensca_scanner.service.schemas import (
     AssetUpsertRequest,
     BulkFindingStatusUpdate,
@@ -116,6 +117,7 @@ _api_router.include_router(firmware_router)
 _api_router.include_router(binary_router)
 _api_router.include_router(enterprise_router)
 _api_router.include_router(runtime_deps_router)
+_api_router.include_router(scanner_router)
 app.include_router(_api_router)
 
 

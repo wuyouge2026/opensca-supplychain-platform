@@ -28,7 +28,7 @@ WORKDIR /app
 
 # 先复制锁文件，利用缓存加速
 COPY web/package.json web/package-lock.json ./
-RUN npm ci --only=production
+RUN npm ci
 
 # 再复制源码并构建
 COPY web/ ./
@@ -50,7 +50,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 
 # 复制项目元数据并构建 wheel
 COPY opensca_scanner/pyproject.toml ./
-COPY opensca_scanner/README.md ./ 2>/dev/null || true
+COPY opensca_scanner/opensca_scanner/ ./opensca_scanner/
 RUN --mount=type=cache,target=/root/.cache/pip \
     python -m build --wheel
 
@@ -87,7 +87,7 @@ RUN pip install --no-cache-dir \
     fastapi uvicorn[standard] jinja2 pyyaml httpx requests \
     pydantic pydantic-settings typer rich \
     psycopg2-binary \
-    celery \
+    celery minio \
     && rm -rf /root/.cache/pip
 
 # ── 复制构建产物 ──
