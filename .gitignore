@@ -2,6 +2,8 @@
 Thumbs.db
 .DS_Store
 nul
+.env
+.env.local
 
 # IDE
 .idea/

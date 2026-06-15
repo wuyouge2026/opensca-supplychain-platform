@@ -450,6 +450,11 @@ docker compose logs -f api worker
 
 ```text
 OPENSCA_MODEL_DIR=D:/Thinkpad/Desktop/新的/供应链/chinese-roberta-wwm-ext
+
+# 首次启动时，如果微调模型目录还不存在，可以先指向 base model。
+OPENSCA_FINE_TUNED_DIR=D:/Thinkpad/Desktop/新的/供应链/chinese-roberta-wwm-ext
+
+# 微调完成后再切换为：
 OPENSCA_FINE_TUNED_DIR=D:/Thinkpad/Desktop/新的/供应链/models/fine-tuned
 ```
 
@@ -460,6 +465,50 @@ OPENSCA_FINE_TUNED_DIR=D:/Thinkpad/Desktop/新的/供应链/models/fine-tuned
 - 能执行一次扫描。
 - 能生成 JSON/HTML/SBOM 报告。
 - 能查看 worker 日志和任务状态。
+
+本机实际启动记录（2026-06-16）：
+
+```powershell
+docker info
+docker compose config
+docker compose up -d --build
+docker compose ps
+Invoke-RestMethod -Uri http://localhost:8000/health
+Invoke-RestMethod -Uri http://localhost:8000/api/internal/scanner/health
+Invoke-RestMethod -Uri http://localhost:8000/api/internal/scanner/capabilities
+(Invoke-WebRequest -Uri http://localhost -UseBasicParsing).StatusCode
+```
+
+最终状态：
+
+```text
+opensca-api      Up (healthy)  http://localhost:8000
+opensca-worker   Up (healthy)
+opensca-beat     Up (healthy)
+opensca-redis    Up (healthy)  localhost:6379
+opensca-minio    Up (healthy)  http://localhost:9001
+opensca-web      Up            http://localhost
+```
+
+接口验收结果：
+
+- `GET http://localhost:8000/health` 返回 `status=ok, version=0.1.0`。
+- `GET http://localhost:8000/api/internal/scanner/health` 返回 scanner 能力信息。
+- `GET http://localhost:8000/api/internal/scanner/capabilities` 返回支持 MinIO、本地 artifact、`json/html/pdf/cyclonedx` 等能力。
+- `GET http://localhost` 返回 HTTP 200。
+
+启动排障记录：
+
+| 问题 | 现象 | 处理 |
+| --- | --- | --- |
+| Docker Desktop 权限/引擎访问 | `permission denied while trying to connect to the docker API at npipe:////./pipe/docker_engine` | 确认 Docker Desktop 已启动，当前用户可访问 Docker 引擎；重新执行 `docker info`。 |
+| Docker Hub 镜像源不稳定 | 拉取 `minio/minio`、`redis`、`nginx` 时 Docker Hub 代理返回 `500 Internal Server Error` | MinIO 改用 `quay.io/minio/minio`；Redis、Nginx、Node、Python 改用 `public.ecr.aws/docker/library/*`。 |
+| 前端依赖 peer 冲突 | Dockerfile 中 `npm ci` 因 `@types/react@19` 和 `@mui/icons-material@5.15.0` 冲突失败 | Dockerfile 使用 `npm ci --legacy-peer-deps`，保持与当前 lockfile 兼容。 |
+| 前端构建导出缺失 | `BinaryCenter.jsx` 引用 `{ api }`、`formatBytes`，但模块未导出 | 补 `api` 命名导出、`formatBytes` 工具函数，并修正 `severityColor` 映射调用。 |
+| API 缺文件上传依赖 | FastAPI 启动时报 `Form data requires "python-multipart" to be installed` | 将 `python-multipart` 加入 Python 基础依赖和 Docker 运行时安装。 |
+| API 缺 NLP 基础依赖 | 启动时报 `ModuleNotFoundError: No module named 'numpy'` | 将 `numpy` 加入 Python 基础依赖和 Docker 运行时安装。 |
+| Celery 缺 Redis 客户端 | beat/worker 报 `AttributeError: 'NoneType' object has no attribute 'Redis'` | 将 Python 包 `redis` 加入基础依赖和 Docker 运行时安装。 |
+| worker/beat 被误判 unhealthy | 进程已启动，但继承镜像默认 HTTP `/health` 检查，非 API 容器没有监听 8000 | 为 worker 增加 Celery ping 健康检查；为 beat 增加进程级健康检查。 |
 
 ### 第 2 周：SpringBoot + MySQL 骨架
 

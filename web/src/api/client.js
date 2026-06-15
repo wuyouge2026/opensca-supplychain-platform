@@ -19,8 +19,9 @@ function shouldUseMockData() {
 async function request(url, options = {}) {
   try {
     const token = getAuthToken()
+    const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData
     const headers = {
-      'Content-Type': 'application/json',
+      ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(options.headers || {}),
     }
@@ -40,6 +41,11 @@ async function request(url, options = {}) {
     }
     throw err
   }
+}
+
+function toRequestBody(body) {
+  if (typeof FormData !== 'undefined' && body instanceof FormData) return body
+  return JSON.stringify(body)
 }
 
 // ============================================================
@@ -448,13 +454,15 @@ export function getStoredToken() {
   return getAuthToken()
 }
 
-/** 默认导出 — 兼容 import api from '../api/client' 的用法 */
-export default {
-  get: (url) => request(url),
-  post: (url, body) => request(url, { method: 'POST', body: JSON.stringify(body) }),
-  put: (url, body) => request(url, { method: 'PUT', body: JSON.stringify(body) }),
-  delete: (url) => request(url, { method: 'DELETE' }),
+/** API helper — 兼容 import api 与 import { api } 两种用法 */
+export const api = {
+  get: (url, options = {}) => request(url, { ...options, method: 'GET' }),
+  post: (url, body, options = {}) => request(url, { ...options, method: 'POST', body: toRequestBody(body) }),
+  put: (url, body, options = {}) => request(url, { ...options, method: 'PUT', body: toRequestBody(body) }),
+  delete: (url, options = {}) => request(url, { ...options, method: 'DELETE' }),
 }
+
+export default api
 
 // ============================================================
 // Mock Data — 供前端页面在后端不可用时回退使用

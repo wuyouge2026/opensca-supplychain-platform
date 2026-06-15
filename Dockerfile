@@ -23,12 +23,12 @@
 # ═══════════════════════════════════════════════════════════
 
 # ──── 第一阶段：构建前端 ──────────────────────────────────
-FROM --platform=$BUILDPLATFORM node:22-alpine AS web-builder
+FROM --platform=$BUILDPLATFORM public.ecr.aws/docker/library/node:22-alpine AS web-builder
 WORKDIR /app
 
 # 先复制锁文件，利用缓存加速
 COPY web/package.json web/package-lock.json ./
-RUN npm ci
+RUN npm ci --legacy-peer-deps
 
 # 再复制源码并构建
 COPY web/ ./
@@ -36,7 +36,7 @@ RUN npm run build
 
 
 # ──── 第二阶段：构建 Python 后端 ─────────────────────────
-FROM --platform=$BUILDPLATFORM python:3.13-slim AS python-builder
+FROM --platform=$BUILDPLATFORM public.ecr.aws/docker/library/python:3.13-slim AS python-builder
 WORKDIR /app
 
 # 安装构建工具
@@ -60,7 +60,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 
 
 # ──── 第三阶段：运行时镜像 ────────────────────────────────
-FROM python:3.13-slim AS runtime
+FROM public.ecr.aws/docker/library/python:3.13-slim AS runtime
 
 # ── 元数据 ──
 LABEL org.opencontainers.image.title="OpenSCA Scanner"
@@ -85,9 +85,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # ── 安装 Python 运行时依赖 ──
 RUN pip install --no-cache-dir \
     fastapi uvicorn[standard] jinja2 pyyaml httpx requests \
-    pydantic pydantic-settings typer rich \
+    pydantic pydantic-settings typer rich numpy redis \
     psycopg2-binary \
-    celery minio \
+    celery minio python-multipart \
     && rm -rf /root/.cache/pip
 
 # ── 复制构建产物 ──

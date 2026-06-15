@@ -45,7 +45,7 @@ volumes:
 
 services:
   redis:
-    image: redis:7-alpine
+    image: public.ecr.aws/docker/library/redis:7-alpine
     container_name: opensca-redis
     restart: unless-stopped
     networks:
@@ -61,7 +61,7 @@ services:
       - "6379:6379"
 
   minio:
-    image: minio/minio:RELEASE.2024-12-18T13-15-44Z
+    image: quay.io/minio/minio:RELEASE.2024-12-18T13-15-44Z
     container_name: opensca-minio
     restart: unless-stopped
     networks:
@@ -167,6 +167,12 @@ services:
       DATA_DIR: /app/data
       LOG_LEVEL: INFO
     command: celery -A opensca_scanner.service.celery_app worker --loglevel=info --concurrency=2
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A opensca_scanner.service.celery_app inspect ping -d celery@$$(hostname) | grep -q pong"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 30s
 
   beat:
     build:
@@ -187,9 +193,15 @@ services:
       DATABASE_URL: ""
       LOG_LEVEL: INFO
     command: celery -A opensca_scanner.service.celery_app beat --loglevel=info
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import pathlib, sys; cmd = pathlib.Path('/proc/1/cmdline').read_bytes().replace(b'\\0', b' '); sys.exit(0 if b'celery' in cmd and b'beat' in cmd else 1)\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
 
   web:
-    image: nginx:1.27-alpine
+    image: public.ecr.aws/docker/library/nginx:1.27-alpine
     container_name: opensca-web
     restart: unless-stopped
     networks:

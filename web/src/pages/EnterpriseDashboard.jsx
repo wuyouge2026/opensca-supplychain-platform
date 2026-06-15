@@ -201,10 +201,10 @@ export default function EnterpriseDashboard() {
                         <Typography variant="body2" sx={{ fontWeight: 500 }}>{p.name}</Typography>
                       </Box>
                       <Box sx={{ textAlign: 'right' }}>
-                        <Typography variant="body2" sx={{ fontWeight: 600, color: severityColor(p.level) }}>
+                        <Typography variant="body2" sx={{ fontWeight: 600, color: severityColor[p.level] || '#8C8C8C' }}>
                           {p.score}/100
                         </Typography>
-                        <Chip label={p.level} size="small" sx={{ bgcolor: severityColor(p.level), color: '#fff', fontSize: 11 }} />
+                        <Chip label={p.level} size="small" sx={{ bgcolor: severityColor[p.level] || '#8C8C8C', color: '#fff', fontSize: 11 }} />
                       </Box>
                     </Box>
                   ))}

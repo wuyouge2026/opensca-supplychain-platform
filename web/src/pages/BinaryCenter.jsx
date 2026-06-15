@@ -252,7 +252,7 @@ export default function BinaryCenter() {
                     <Chip
                       label={v.severity}
                       size="small"
-                      sx={{ bgcolor: severityColor(v.severity), color: '#fff', minWidth: 60 }}
+                      sx={{ bgcolor: severityColor[v.severity] || '#8C8C8C', color: '#fff', minWidth: 60 }}
                     />
                     <Box sx={{ flex: 1, minWidth: 0 }}>
                       <Typography variant="body2" noWrap>{v.id}</Typography>
