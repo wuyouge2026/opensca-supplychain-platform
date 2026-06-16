@@ -48,3 +48,19 @@ class TestOpenSCAWrapperMock:
         result = mock_opensca_wrapper.generate_sbom("/fake/project")
         assert isinstance(result, dict)
         assert "info" in result
+
+    def test_cli_exec_format_error_falls_back_to_mock(self, tmp_path, monkeypatch):
+        """测试 CLI 格式不兼容时回退 mock 模式。"""
+        cli_path = tmp_path / "opensca-cli"
+        cli_path.write_text("not a linux binary", encoding="utf-8")
+
+        def fake_run(*args, **kwargs):
+            raise OSError(8, "Exec format error")
+
+        monkeypatch.setattr("subprocess.run", fake_run)
+        wrapper = OpenSCAWrapper(cli_path=str(cli_path), mock=False)
+
+        result = wrapper.scan(str(tmp_path))
+
+        assert result["info"]["version"] == "mock"
+        assert result["depends"] == []

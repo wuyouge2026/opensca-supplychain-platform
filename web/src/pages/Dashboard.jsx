@@ -13,6 +13,7 @@ import {
 } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { checkBackendStatus } from '../api/client'
+import request from '../sdk/request'
 import Grid from '@mui/material/Grid'
 import Card from '@mui/material/Card'
 import CardContent from '@mui/material/CardContent'
@@ -270,12 +271,48 @@ const getTopVulnOption = () => ({
 export default function Dashboard() {
   const navigate = useNavigate()
   const [backendOnline, setBackendOnline] = useState(null)
+  const [kpiData, setKpiData] = useState([
+    { label: '项目总数', value: '-', change: '', changeUp: true, color: '#1677FF', icon: <FolderOpenIcon /> },
+    { label: '今日扫描', value: '-', change: '', changeUp: true, color: '#52C41A', icon: <CloudUploadIcon /> },
+    { label: '极危风险', value: '-', change: '', changeUp: true, color: '#F5222D', icon: <WarningAmberIcon /> },
+    { label: '平均评分', value: '-', change: '', changeUp: true, color: '#FA8C16', icon: <TrendingUpIcon /> },
+    { label: '合规率', value: '-', change: '', changeUp: true, color: '#13C2C2', icon: <GppGoodIcon /> },
+    { label: '资产总数', value: '-', change: '', changeUp: true, color: '#722ED1', icon: <InsightsIcon /> },
+  ])
 
   useEffect(() => {
     checkBackendStatus().then(status => {
       setBackendOnline(status.online)
     }).catch(() => {
       setBackendOnline(false)
+    })
+
+    // Fetch real data from SpringBoot APIs
+    Promise.all([
+      request.get('/projects').catch(() => ({ data: [] })),
+      request.get('/scans').catch(() => ({ data: [] })),
+      request.get('/findings').catch(() => ({ data: [] })),
+    ]).then(([projectsRes, scansRes, findingsRes]) => {
+      const projects = Array.isArray(projectsRes.data) ? projectsRes.data : []
+      const scans = Array.isArray(scansRes.data) ? scansRes.data : []
+      const findings = Array.isArray(findingsRes.data) ? findingsRes.data : []
+
+      const scores = scans
+        .map(s => s.summary?.overall_score ?? s.summary?.overallScore)
+        .filter(s => s !== undefined && s !== null)
+      const avgScore = scores.length > 0 ? (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1) : '-'
+
+      const critical = findings.filter(f => f.severity === 'critical' || f.severity === '极危').length
+      const totalAssets = projects.reduce((s, p) => s + (p.total_assets || p.components || 0), 0)
+
+      setKpiData([
+        { label: '项目总数', value: String(projects.length), change: '', changeUp: true, color: '#1677FF', icon: <FolderOpenIcon /> },
+        { label: '今日扫描', value: String(scans.length), change: '', changeUp: true, color: '#52C41A', icon: <CloudUploadIcon /> },
+        { label: '极危风险', value: String(critical), change: '', changeUp: true, color: '#F5222D', icon: <WarningAmberIcon /> },
+        { label: '平均评分', value: String(avgScore), change: '', changeUp: true, color: '#FA8C16', icon: <TrendingUpIcon /> },
+        { label: '合规率', value: '-', change: '', changeUp: true, color: '#13C2C2', icon: <GppGoodIcon /> },
+        { label: '资产总数', value: String(totalAssets), change: '', changeUp: true, color: '#722ED1', icon: <InsightsIcon /> },
+      ])
     })
   }, [])
 

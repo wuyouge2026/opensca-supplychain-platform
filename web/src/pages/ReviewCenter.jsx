@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
@@ -13,28 +13,47 @@ import Button from '@mui/material/Button'
 import Chip from '@mui/material/Chip'
 import Grid from '@mui/material/Grid'
 import CardContent from '@mui/material/CardContent'
-import { STATUS_COLORS, formatDateTime } from '../utils'
+import CircularProgress from '@mui/material/CircularProgress'
+import Alert from '@mui/material/Alert'
+import { RISK_COLORS, STATUS_COLORS, formatDateTime } from '../utils'
+import request from '../sdk/request'
 
-const mockReviews = [
-  { id: 'REV-001', project: 'spring-boot-app', riskId: 'CVE-2024-1234', title: 'Apache Log4j 远程代码执行漏洞', severity: '高危', status: 'pending', reviewer: '张工', createdAt: '2026-06-13T14:30:00' },
-  { id: 'REV-002', project: 'node-api-service', riskId: 'CVE-2024-5678', title: 'lodash 原型污染漏洞', severity: '极危', status: 'confirmed', reviewer: '李工', createdAt: '2026-06-13T11:45:00' },
-  { id: 'REV-003', project: 'react-frontend', riskId: 'CVE-2024-9012', title: 'axios SSRF 漏洞', severity: '中危', status: 'remediating', reviewer: '王工', createdAt: '2026-06-12T16:10:00' },
-  { id: 'REV-004', project: 'python-ml-pipeline', riskId: 'CVE-2024-3456', title: 'urllib3 请求伪造', severity: '低危', status: 'retested', reviewer: '赵工', createdAt: '2026-06-11T10:00:00' },
-  { id: 'REV-005', project: 'go-micro-service', riskId: 'CVE-2024-7890', title: 'Golang net/http 请求走私', severity: '高危', status: 'closed', reviewer: '张工', createdAt: '2026-06-10T09:30:00' },
-]
+const statusLabel = {
+  CONFIRMED: '已确认', FALSE_POSITIVE: '误报', FIXED: '已修复',
+  WONT_FIX: '不修复', RETESTING: '复测中', OPEN: '待处理',
+}
 
 export default function ReviewCenter() {
   const navigate = useNavigate()
+  const [findings, setFindings] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let mounted = true
+    setLoading(true)
+    request.get('/findings', { params: { status: '' } })
+      .then(res => {
+        if (mounted) setFindings(Array.isArray(res.data) ? res.data : [])
+      })
+      .catch(err => { if (mounted) setError(err.message || '加载失败') })
+      .finally(() => { if (mounted) setLoading(false) })
+    return () => { mounted = false }
+  }, [])
+
+  const reviewed = findings.filter(f => f.status !== 'OPEN' && f.status !== null)
+  const stats = [
+    { label: '待处理', value: findings.filter(f => f.status === 'OPEN').length, color: '#8C8C8C' },
+    { label: '已确认', value: findings.filter(f => f.status === 'CONFIRMED').length, color: '#1677FF' },
+    { label: '复测中', value: findings.filter(f => f.status === 'RETESTING').length, color: '#FA8C16' },
+    { label: '已关闭', value: findings.filter(f => ['FIXED', 'FALSE_POSITIVE', 'WONT_FIX'].includes(f.status)).length, color: '#52C41A' },
+  ]
+
   return (
     <Box>
       <Typography variant="h4" sx={{ fontWeight: 600, mb: 2.5 }}>复核与复测</Typography>
       <Grid container spacing={2} sx={{ mb: 2.5 }}>
-        {[
-          { label: '待处理', value: 1, color: '#8C8C8C' },
-          { label: '复核中', value: 1, color: '#1677FF' },
-          { label: '整改中', value: 1, color: '#FA8C16' },
-          { label: '已完成', value: 2, color: '#52C41A' },
-        ].map((s, i) => (
+        {stats.map((s, i) => (
           <Grid item xs={6} sm={3} key={i}>
             <Card sx={{ borderRadius: 2 }}>
               <CardContent sx={{ textAlign: 'center', py: 2 }}>
@@ -46,36 +65,54 @@ export default function ReviewCenter() {
         ))}
       </Grid>
       <Card sx={{ borderRadius: 2 }}>
+        {loading ? (
+          <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}><CircularProgress /></Box>
+        ) : error ? (
+          <Box sx={{ p: 3 }}><Alert severity="error">{error}</Alert></Box>
+        ) : (
         <TableContainer>
           <Table size="small">
             <TableHead>
               <TableRow>
-                <TableCell>复核编号</TableCell>
-                <TableCell>项目</TableCell>
+                <TableCell>#</TableCell>
                 <TableCell>风险标题</TableCell>
                 <TableCell>严重程度</TableCell>
                 <TableCell>状态</TableCell>
-                <TableCell>复核人</TableCell>
+                <TableCell>组件</TableCell>
                 <TableCell>创建时间</TableCell>
                 <TableCell align="center">操作</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
-              {mockReviews.map((r) => {
-                const sc = STATUS_COLORS[r.status] || {}
+              {findings.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={7}>
+                    <Typography sx={{ textAlign: 'center', py: 4, color: 'text.secondary' }}>暂无风险记录</Typography>
+                  </TableCell>
+                </TableRow>
+              ) : findings.map((f) => {
+                const rc = RISK_COLORS[f.severity] || {}
                 return (
-                  <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => navigate(`/reviews/${r.id}`)}>
-                    <TableCell><Typography variant="body2" sx={{ fontWeight: 500, color: '#1677FF' }}>{r.id}</Typography></TableCell>
-                    <TableCell>{r.project}</TableCell>
-                    <TableCell><Typography variant="body2" sx={{ maxWidth: 280, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.title}</Typography></TableCell>
-                    <TableCell><Chip label={r.severity} size="small" sx={{ bgcolor: '#fff1f0', color: '#CF1322', fontSize: 11 }} /></TableCell>
-                    <TableCell><Chip label={sc.label || r.status} size="small" sx={{ bgcolor: sc.bg, color: sc.text, fontSize: 11 }} /></TableCell>
-                    <TableCell>{r.reviewer}</TableCell>
-                    <TableCell><Typography variant="caption">{formatDateTime(r.createdAt)}</Typography></TableCell>
+                  <TableRow key={f.id} hover sx={{ cursor: 'pointer' }} onClick={() => navigate('/risks/' + f.id)}>
+                    <TableCell><Typography variant="caption" sx={{ fontFamily: 'monospace', fontSize: 11 }}>#{f.id}</Typography></TableCell>
+                    <TableCell>
+                      <Typography variant="body2" sx={{ fontWeight: 500, maxWidth: 250, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {f.title}
+                      </Typography>
+                    </TableCell>
+                    <TableCell>
+                      <Chip label={f.severity || '--'} size="small" sx={{ bgcolor: rc.bg || '#f5f5f5', color: rc.text || '#8c8c8c', fontSize: 11, fontWeight: 500 }} />
+                    </TableCell>
+                    <TableCell>
+                      <Chip label={statusLabel[f.status] || f.status || '--'} size="small"
+                        sx={{ bgcolor: STATUS_COLORS?.[f.status]?.bg || '#f5f5f5', color: STATUS_COLORS?.[f.status]?.text || '#8c8c8c', fontSize: 11 }} />
+                    </TableCell>
+                    <TableCell><Typography variant="caption">{f.componentName || '--'}@{f.componentVersion || '--'}</Typography></TableCell>
+                    <TableCell><Typography variant="caption">{f.createdAt ? formatDateTime(f.createdAt) : '--'}</Typography></TableCell>
                     <TableCell align="center">
-                      <Button size="small" variant="outlined" sx={{ textTransform: 'none', fontSize: 12, borderRadius: 6 }}
-                        onClick={(e) => { e.stopPropagation(); navigate(`/reviews/${r.id}`) }}>
-                        复核
+                      <Button size="small" variant="outlined" onClick={(e) => { e.stopPropagation(); navigate('/risks/' + f.id) }}
+                        sx={{ textTransform: 'none', fontSize: 12 }}>
+                        查看
                       </Button>
                     </TableCell>
                   </TableRow>
@@ -84,6 +121,7 @@ export default function ReviewCenter() {
             </TableBody>
           </Table>
         </TableContainer>
+        )}
       </Card>
     </Box>
   )

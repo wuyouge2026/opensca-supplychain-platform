@@ -98,14 +98,15 @@ COPY --from=web-builder  /app/dist          /app/web/dist
 COPY opensca_scanner/opensca_scanner/  /app/opensca_scanner/
 COPY config.json                       /app/
 COPY VERSION                           /app/
-COPY opensca-cli                       /app/opensca-cli
+COPY docker/cli/opensca-cli            /opt/opensca/bin/opensca-cli
 
 # ── 复制入口脚本 ──
 COPY --chmod=755 scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 # ── 设置工作目录和权限 ──
 WORKDIR /app
-RUN chown -R opensca:opensca /app
+RUN chmod +x /opt/opensca/bin/opensca-cli 2>/dev/null || true \
+    && chown -R opensca:opensca /app /opt/opensca
 
 # ── 暴露端口 ──
 EXPOSE 8000

@@ -29,18 +29,22 @@ import CircularProgress from '@mui/material/CircularProgress'
 import FileDownloadIcon from '@mui/icons-material/FileDownload'
 import AddIcon from '@mui/icons-material/Add'
 import VisibilityIcon from '@mui/icons-material/Visibility'
-import { fetchReports } from '../api/client'
+import { useNavigate } from 'react-router-dom'
+import { fetchReports, getReportDownloadUrl } from '../api/client'
+import { formatDateTime } from '../utils'
 
 const steps = ['选择项目', '选择格式', '配置选项']
 
 export default function ReportCenter() {
+  const navigate = useNavigate()
   const [reports, setReports] = useState([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
 
   useEffect(() => {
     fetchReports().then(data => {
       if (data) setReports(data)
-    }).finally(() => setLoading(false))
+    }).catch(err => setError(err.message || '加载报告失败')).finally(() => setLoading(false))
   }, [])
   const [dialogOpen, setDialogOpen] = useState(false)
   const [activeStep, setActiveStep] = useState(0)
@@ -74,10 +78,18 @@ export default function ReportCenter() {
   }
 
   const statusColor = (status) => {
-    if (status === '已完成') return { bg: '#f0fdf4', color: '#16a34a' }
+    if (status === '已完成' || status === 'ready') return { bg: '#f0fdf4', color: '#16a34a' }
     if (status === '生成中') return { bg: '#eff6ff', color: '#2563eb' }
     return { bg: '#f1f5f9', color: '#64748b' }
   }
+
+  const normalizeReport = (report) => ({
+    ...report,
+    displayName: report.name || `${report.businessTaskId || report.scanTaskId || 'scan'} 报告`,
+    generatedAt: report.createdAt || report.generated,
+    status: report.status || '已完成',
+    formatText: (report.format || 'file').toUpperCase(),
+  })
 
   return (
     <Box>
@@ -101,26 +113,40 @@ export default function ReportCenter() {
               </TableRow>
             </TableHead>
             <TableBody>
-              {reports.map((r, i) => {
+              {loading && (
+                <TableRow>
+                  <TableCell colSpan={5} align="center" sx={{ py: 5 }}>
+                    <CircularProgress size={28} />
+                  </TableCell>
+                </TableRow>
+              )}
+              {!loading && reports.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={5} align="center" sx={{ py: 5, color: error ? 'error.main' : 'text.secondary' }}>{error || '暂无报告'}</TableCell>
+                </TableRow>
+              )}
+              {!loading && reports.map((raw, i) => {
+                const r = normalizeReport(raw)
                 const sc = statusColor(r.status)
                 return (
-                  <TableRow key={i}>
+                  <TableRow key={r.id || i}>
                     <TableCell>
-                      <Typography variant="body2" sx={{ fontWeight: 500 }}>{r.name}</Typography>
+                      <Typography variant="body2" sx={{ fontWeight: 500 }}>{r.displayName}</Typography>
+                      <Typography variant="caption" sx={{ color: 'text.secondary' }}>{r.businessTaskId || `任务 #${r.scanTaskId || '--'}`}</Typography>
                     </TableCell>
                     <TableCell>
-                      <Typography variant="body2" sx={{ fontSize: 13 }}>{r.generated}</Typography>
+                      <Typography variant="body2" sx={{ fontSize: 13 }}>{formatDateTime(r.generatedAt)}</Typography>
                     </TableCell>
                     <TableCell>
-                      <Chip label={r.format} size="small" variant="outlined" sx={{ fontSize: 11 }} />
+                      <Chip label={r.formatText} size="small" variant="outlined" sx={{ fontSize: 11 }} />
                     </TableCell>
                     <TableCell>
                       <Chip label={r.status} size="small" sx={{ bgcolor: sc.bg, color: sc.color, fontSize: 11, fontWeight: 500 }} />
                     </TableCell>
                     <TableCell>
                       <Box sx={{ display: 'flex', gap: 0.5 }}>
-                        <Button size="small" variant="outlined" startIcon={<VisibilityIcon />} sx={{ textTransform: 'none', fontSize: 12 }}>查看</Button>
-                        <Button size="small" variant="text" startIcon={<FileDownloadIcon />} sx={{ textTransform: 'none', fontSize: 12 }}>下载</Button>
+                        <Button size="small" variant="outlined" disabled={!r.id} startIcon={<VisibilityIcon />} onClick={() => navigate(`/reports/${r.id}/preview`)} sx={{ textTransform: 'none', fontSize: 12 }}>查看</Button>
+                        <Button size="small" variant="text" disabled={!r.id} startIcon={<FileDownloadIcon />} href={r.id ? getReportDownloadUrl(r.id) : undefined} sx={{ textTransform: 'none', fontSize: 12 }}>下载</Button>
                       </Box>
                     </TableCell>
                   </TableRow>

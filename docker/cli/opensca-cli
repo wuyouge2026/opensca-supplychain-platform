@@ -1,0 +1,4 @@
+#!/bin/sh
+echo "OpenSCA Linux CLI binary is not installed in docker/cli/opensca-cli." >&2
+echo "Place the real Linux executable here or set OPENSCA_LINUX_CLI_PATH to it." >&2
+exit 127

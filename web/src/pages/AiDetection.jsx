@@ -39,7 +39,6 @@ export default function AiDetection() {
   const handleSave = () => {
     setSaved(true)
     setTimeout(() => setSaved(false), 2000)
-    console.log('保存 AI 配置:', { aiEnabled, modelPath, threshold, llmEnabled, llmApiKey, llmEndpoint, anonymizePaths, auditLogPath })
   }
 
   return (

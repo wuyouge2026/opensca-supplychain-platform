@@ -70,13 +70,11 @@ export default function Engines() {
   const handleSave = () => {
     setSaved(true)
     setTimeout(() => setSaved(false), 2000)
-    console.log('保存引擎配置:', engineStates)
   }
 
   const handleTestConnection = (key) => {
     const engine = engineStates.find(e => e.key === key)
     if (!engine) return
-    console.log(`测试 ${engine.name} 连接:`, engine.path)
   }
 
   return (

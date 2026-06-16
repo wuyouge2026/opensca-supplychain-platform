@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { submitScan, buildScanRequest, checkBackendStatus } from '../api/client'
 import Grid from '@mui/material/Grid'
@@ -48,7 +48,9 @@ export default function Scan() {
   const [reportTemplate, setReportTemplate] = useState('default')
   const [enableLlm, setEnableLlm] = useState(false)
   const [llmApiKey, setLlmApiKey] = useState('')
+  const [selectedFile, setSelectedFile] = useState(null)
   const [scanning, setScanning] = useState(false)
+  const fileInputRef = useRef(null)
 
   const handleFormatToggle = (fmt) => {
     setFormats(prev => ({ ...prev, [fmt]: !prev[fmt] }))
@@ -75,16 +77,31 @@ export default function Scan() {
       llmApiKey,
     }
 
-    // Try to submit to backend
+    if (selectedFile) {
+      try {
+        const upload = new FormData()
+        upload.append('file', selectedFile)
+        upload.append('projectName', projectName || selectedFile.name)
+        upload.append('formats', Object.keys(formats).filter(f => formats[f]).map(f => f.toLowerCase()).join(','))
+        upload.append('reportTemplate', reportTemplate)
+        upload.append('enableAi', String(Boolean(rules.aiMalwareCheck)))
+        const task = await submitScan(upload)
+        setScanning(false)
+        navigate(`/scans/${task.id}`)
+        return
+      } catch (err) {
+        // SpringBoot 扫描提交失败，回退到旧接口
+      }
+    }
+
+    // Try to submit to legacy backend
     const payload = buildScanRequest(formData)
-    console.log('提交扫描配置:', payload)
 
     const backendStatus = await checkBackendStatus()
     if (backendStatus.online) {
       try {
         const result = await submitScan(payload)
         if (result && result.scan_id) {
-          console.log('扫描已提交, scan_id:', result.scan_id)
           setTimeout(() => {
             setScanning(false)
             navigate(`/history/${result.scan_id}`)
@@ -92,7 +109,7 @@ export default function Scan() {
           return
         }
       } catch (err) {
-        console.warn('API 提交失败，使用模拟模式:', err.message)
+        // 旧接口失败，进入模拟模式
       }
     }
 
@@ -145,6 +162,7 @@ export default function Scan() {
                 placeholder="/path/to/my-project"
               />
               <Box
+                onClick={() => fileInputRef.current?.click()}
                 sx={{
                   border: '2px dashed #ccc',
                   borderRadius: 2,
@@ -156,8 +174,14 @@ export default function Scan() {
               >
                 <CloudUploadIcon sx={{ fontSize: 40, color: '#bbb', mb: 1 }} />
                 <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-                  拖拽文件到此处上传，或点击选择文件
+                  {selectedFile ? selectedFile.name : '点击选择源代码压缩包或待评估文件'}
                 </Typography>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  hidden
+                  onChange={(event) => setSelectedFile(event.target.files?.[0] || null)}
+                />
               </Box>
             </CardContent>
           </Card>
@@ -338,6 +362,7 @@ export default function Scan() {
               onClick={() => {
                 setProjectName(''); setProjectPath('')
                 setFormats({ HTML: true, JSON: true, PDF: false })
+                setSelectedFile(null)
               }}
               sx={{ textTransform: 'none' }}
             >
@@ -347,7 +372,7 @@ export default function Scan() {
               variant="contained"
               startIcon={scanning ? null : <PlayArrowIcon />}
               onClick={handleStartScan}
-              disabled={scanning || !projectPath}
+              disabled={scanning || (!selectedFile && !projectPath)}
               sx={{ bgcolor: '#2563eb', px: 4 }}
             >
               {scanning ? '扫描中...' : '开始扫描'}

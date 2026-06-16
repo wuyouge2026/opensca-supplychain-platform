@@ -1,0 +1,70 @@
+package com.opensca.api.audit;
+
+import com.opensca.api.config.JsonSupport;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class AuditService {
+  private final JdbcTemplate jdbcTemplate;
+  private final JsonSupport json;
+
+  public AuditService(JdbcTemplate jdbcTemplate, JsonSupport json) {
+    this.jdbcTemplate = jdbcTemplate;
+    this.json = json;
+  }
+
+  public List<AuditDto> listAudits(String action, String targetType, int limit) {
+    var sql = new StringBuilder("""
+        SELECT id, actor, action, target_type, target_id, detail_json, created_at
+        FROM audit_log
+        WHERE 1=1
+        """);
+    var params = new ArrayList<>();
+    if (action != null && !action.isBlank()) {
+      sql.append(" AND action = ?");
+      params.add(action);
+    }
+    if (targetType != null && !targetType.isBlank()) {
+      sql.append(" AND target_type = ?");
+      params.add(targetType);
+    }
+    sql.append(" ORDER BY created_at DESC LIMIT ?");
+    params.add(Math.min(limit, 500));
+
+    return jdbcTemplate.query(sql.toString(), mapper(), params.toArray());
+  }
+
+  @Transactional
+  public void record(String actor, String action, String targetType, String targetId, Map<String, Object> detail) {
+    jdbcTemplate.update(
+        """
+        INSERT INTO audit_log (actor, action, target_type, target_id, detail_json)
+        VALUES (?, ?, ?, ?, CAST(? AS JSON))
+        """,
+        actor, action, targetType, targetId, json.write(detail == null ? Map.of() : detail));
+  }
+
+  private RowMapper<AuditDto> mapper() {
+    return (rs, rowNum) -> new AuditDto(
+        rs.getLong("id"),
+        rs.getString("actor"),
+        rs.getString("action"),
+        rs.getString("target_type"),
+        rs.getString("target_id"),
+        json.readMap(rs.getString("detail_json")),
+        instant(rs, "created_at"));
+  }
+
+  private Instant instant(ResultSet rs, String column) throws java.sql.SQLException {
+    Timestamp value = rs.getTimestamp(column);
+    return value == null ? null : value.toInstant();
+  }
+}

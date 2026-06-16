@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useEffect, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
@@ -8,21 +8,78 @@ import Button from '@mui/material/Button'
 import Chip from '@mui/material/Chip'
 import Grid from '@mui/material/Grid'
 import TextField from '@mui/material/TextField'
+import CircularProgress from '@mui/material/CircularProgress'
+import Alert from '@mui/material/Alert'
+import Divider from '@mui/material/Divider'
+import MenuItem from '@mui/material/MenuItem'
+import Select from '@mui/material/Select'
+import FormControl from '@mui/material/FormControl'
+import InputLabel from '@mui/material/InputLabel'
+import List from '@mui/material/List'
+import ListItem from '@mui/material/ListItem'
+import ListItemText from '@mui/material/ListItemText'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
-import { STATUS_COLORS, formatDateTime } from '../utils'
-
-const mockReview = {
-  id: 'REV-001', project: 'spring-boot-app', riskId: 'CVE-2024-1234',
-  title: 'Apache Log4j 远程代码执行漏洞', severity: '高危', status: 'pending',
-  reviewer: '张工', createdAt: '2026-06-13T14:30:00',
-  comment: '',
-}
+import { RISK_COLORS, formatDateTime } from '../utils'
+import request from '../sdk/request'
 
 export default function ReviewDetail() {
   const { reviewId } = useParams()
   const navigate = useNavigate()
-  const r = mockReview
-  const sc = STATUS_COLORS[r.status] || {}
+  const [finding, setFinding] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [reviewStatus, setReviewStatus] = useState('CONFIRMED')
+  const [reviewComment, setReviewComment] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+
+  useEffect(() => {
+    let mounted = true
+    setLoading(true)
+    request.get('/findings/' + reviewId)
+      .then(res => { if (mounted) setFinding(res.data) })
+      .catch(err => { if (mounted) setError(err.message || '加载失败') })
+      .finally(() => { if (mounted) setLoading(false) })
+    return () => { mounted = false }
+  }, [reviewId])
+
+  const handleSubmit = async (status) => {
+    setSubmitting(true)
+    try {
+      const res = await request.post('/findings/' + reviewId + '/review', {
+        reviewer: '',
+        status: status || reviewStatus,
+        comment: reviewComment,
+      })
+      setFinding(res.data)
+      alert('复核已提交')
+    } catch (err) {
+      alert('提交失败: ' + (err.message || ''))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleRetest = async () => {
+    if (!window.confirm('发起复测？')) return
+    try {
+      const res = await request.post('/findings/' + reviewId + '/retest', {
+        scanTaskId: null,
+        comment: reviewComment || '发起复测',
+      })
+      setFinding(res.data)
+      alert('复测已发起')
+    } catch (err) {
+      alert('失败: ' + (err.message || ''))
+    }
+  }
+
+  if (loading) return <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}><CircularProgress /></Box>
+  if (error) return <Box sx={{ p: 3 }}><Alert severity="error">{error}</Alert></Box>
+  if (!finding) return null
+
+  const rc = RISK_COLORS[finding.severity] || {}
+  const reviews = finding.reviews || []
+  const lastReview = reviews.length > 0 ? reviews[0] : null
 
   return (
     <Box>
@@ -31,27 +88,60 @@ export default function ReviewDetail() {
         <CardContent>
           <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 2 }}>
             <Box>
-              <Typography variant="h5" sx={{ fontWeight: 600 }}>{r.title}</Typography>
+              <Typography variant="h5" sx={{ fontWeight: 600 }}>{finding.title}</Typography>
               <Box sx={{ display: 'flex', gap: 1, mt: 0.5 }}>
-                <Chip label={r.riskId} size="small" sx={{ bgcolor: '#E6F7FF', color: '#1677FF', fontSize: 11 }} />
-                <Chip label={r.severity} size="small" sx={{ bgcolor: '#fff1f0', color: '#CF1322', fontSize: 11 }} />
-                <Chip label={sc.label || r.status} size="small" sx={{ bgcolor: sc.bg, color: sc.text, fontSize: 11 }} />
+                <Chip label={`#${finding.id}`} size="small" sx={{ bgcolor: '#E6F7FF', color: '#1677FF', fontSize: 11 }} />
+                <Chip label={finding.severity || '--'} size="small" sx={{ bgcolor: rc.bg || '#f5f5f5', color: rc.text || '#8c8c8c', fontSize: 11 }} />
+                <Chip label={finding.status || '--'} size="small" sx={{ bgcolor: '#fff7e6', color: '#FA8C16', fontSize: 11 }} />
               </Box>
-            </Box>
-            <Box sx={{ display: 'flex', gap: 1 }}>
-              <Button variant="contained" size="small" sx={{ textTransform: 'none', borderRadius: 6, bgcolor: '#52C41A', '&:hover': { bgcolor: '#73D13D' } }}>确认漏洞</Button>
-              <Button variant="outlined" size="small" color="error" sx={{ textTransform: 'none', borderRadius: 6 }}>标记误报</Button>
             </Box>
           </Box>
           <Grid container spacing={2}>
-            <Grid item xs={4}><Typography variant="caption" sx={{ color: 'text.secondary' }}>项目</Typography><Typography variant="body2" sx={{ fontWeight: 500 }}>{r.project}</Typography></Grid>
-            <Grid item xs={4}><Typography variant="caption" sx={{ color: 'text.secondary' }}>复核人</Typography><Typography variant="body2" sx={{ fontWeight: 500 }}>{r.reviewer}</Typography></Grid>
-            <Grid item xs={4}><Typography variant="caption" sx={{ color: 'text.secondary' }}>创建时间</Typography><Typography variant="body2" sx={{ fontWeight: 500 }}>{formatDateTime(r.createdAt)}</Typography></Grid>
+            <Grid item xs={4}><Typography variant="caption" sx={{ color: 'text.secondary' }}>组件</Typography><Typography variant="body2" sx={{ fontWeight: 500 }}>{finding.componentName || '--'}@{finding.componentVersion || '--'}</Typography></Grid>
+            <Grid item xs={4}><Typography variant="caption" sx={{ color: 'text.secondary' }}>创建时间</Typography><Typography variant="body2" sx={{ fontWeight: 500 }}>{finding.createdAt ? formatDateTime(finding.createdAt) : '--'}</Typography></Grid>
           </Grid>
-          <TextField fullWidth multiline rows={4} label="复核意见" placeholder="请输入复核意见..." sx={{ mt: 2 }} />
+
+          {reviews.length > 0 && (
+            <>
+              <Divider sx={{ my: 2 }} />
+              <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>复核记录</Typography>
+              <List dense>
+                {reviews.map((rv, i) => (
+                  <ListItem key={rv.id || i} sx={{ bgcolor: '#FAFAFA', borderRadius: 1, mb: 0.5 }}>
+                    <ListItemText
+                      primary={<Typography variant="body2" sx={{ fontWeight: 500 }}>{rv.status} {rv.reviewer ? `(${rv.reviewer})` : ''}</Typography>}
+                      secondary={<Typography variant="caption">{rv.comment}{rv.createdAt ? ` | ${formatDateTime(rv.createdAt)}` : ''}</Typography>}
+                    />
+                  </ListItem>
+                ))}
+              </List>
+            </>
+          )}
+
+          <Divider sx={{ my: 2 }} />
+          <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>执行复核</Typography>
+          <Grid container spacing={2} sx={{ mb: 2 }}>
+            <Grid item xs={4}>
+              <FormControl fullWidth size="small">
+                <InputLabel>复核结果</InputLabel>
+                <Select value={reviewStatus} label="复核结果" onChange={e => setReviewStatus(e.target.value)}>
+                  <MenuItem value="CONFIRMED">确认漏洞</MenuItem>
+                  <MenuItem value="FALSE_POSITIVE">标记误报</MenuItem>
+                  <MenuItem value="FIXED">已修复</MenuItem>
+                  <MenuItem value="WONT_FIX">不修复</MenuItem>
+                </Select>
+              </FormControl>
+            </Grid>
+          </Grid>
+          <TextField fullWidth multiline rows={3} label="复核意见" placeholder="请输入复核意见..." value={reviewComment}
+            onChange={e => setReviewComment(e.target.value)} sx={{ mt: 1 }} />
           <Box sx={{ display: 'flex', gap: 1, mt: 2 }}>
-            <Button variant="contained" sx={{ textTransform: 'none', borderRadius: 6 }}>提交复核</Button>
-            <Button variant="outlined" sx={{ textTransform: 'none', borderRadius: 6 }}>提交复测</Button>
+            <Button variant="contained" disabled={submitting} onClick={() => handleSubmit()} sx={{ textTransform: 'none', borderRadius: 6 }}>
+              {submitting ? '提交中...' : '提交复核'}
+            </Button>
+            <Button variant="outlined" onClick={handleRetest} sx={{ textTransform: 'none', borderRadius: 6 }}>
+              发起复测
+            </Button>
           </Box>
         </CardContent>
       </Card>

@@ -14,6 +14,8 @@
 #   worker  — Celery Worker
 #   beat    — Celery Beat（可选）
 #   web     — Nginx 前端
+#   spring-api — SpringBoot 业务中台（第 2 周骨架）
+#   mysql   — 业务数据库
 #   redis   — 队列 / 缓存
 #   minio   — 对象存储
 #
@@ -42,8 +44,37 @@ volumes:
     driver: local
   opensca-rules:
     driver: local
+  opensca-mysql:
+    driver: local
 
 services:
+  mysql:
+    image: public.ecr.aws/docker/library/mysql:8.4
+    container_name: opensca-mysql
+    restart: unless-stopped
+    networks:
+      - opensca-net
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-opensca_root_2026}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-opensca}
+      MYSQL_USER: ${MYSQL_USER:-opensca}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-opensca_mysql_2026}
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-time-zone=+08:00
+    volumes:
+      - opensca-mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u$${MYSQL_USER} -p$${MYSQL_PASSWORD} --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    ports:
+      - "3307:3306"
+
   redis:
     image: public.ecr.aws/docker/library/redis:7-alpine
     container_name: opensca-redis
@@ -100,7 +131,8 @@ services:
       - opensca-rules:/app/opensca_scanner/rules
       - ./config.json:/app/config.json:ro
       - ./VERSION:/app/VERSION:ro
-      - ./opensca-cli:/app/opensca-cli:ro
+      - ${OPENSCA_LINUX_CLI_PATH:-./docker/cli/opensca-cli}:/opt/opensca/bin/opensca-cli:ro
+      - ./opensca-cli:/opt/opensca/windows/opensca-cli:ro
       - ${OPENSCA_MODEL_DIR:-D:/Thinkpad/Desktop/新的/供应链/chinese-roberta-wwm-ext}:/models/chinese-roberta-wwm-ext:ro
       - ${OPENSCA_FINE_TUNED_DIR:-D:/Thinkpad/Desktop/新的/供应链/models/fine-tuned}:/models/fine-tuned:ro
     environment:
@@ -116,7 +148,7 @@ services:
       OPENSCA_JWT_SECRET: ${OPENSCA_JWT_SECRET:-dev-secret-do-not-use-in-prod}
       OPENSCA_JWT_EXPIRY: "24"
       OPENSCA_ENABLE_MOCK_DATA: ${OPENSCA_ENABLE_MOCK_DATA:-true}
-      OPEN_SCA_CLI_PATH: /app/opensca-cli
+      OPEN_SCA_CLI_PATH: ${OPEN_SCA_CLI_PATH:-}
       OUTPUT_DIR: /app/output
       DATA_DIR: /app/data
       LOG_LEVEL: INFO
@@ -129,6 +161,47 @@ services:
       timeout: 10s
       retries: 3
       start_period: 20s
+
+  spring-api:
+    build:
+      context: ./spring-api
+      dockerfile: Dockerfile
+    container_name: opensca-spring-api
+    restart: unless-stopped
+    networks:
+      - opensca-net
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: 8080
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-opensca}?useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
+      SPRING_DATASOURCE_USERNAME: ${MYSQL_USER:-opensca}
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:-opensca_mysql_2026}
+      SPRING_REDIS_HOST: redis
+      SPRING_REDIS_PORT: 6379
+      SCANNER_BASE_URL: http://api:8000/api/internal/scanner
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-opensca}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-opensca_minio_2026}
+      MINIO_BUCKET: opensca-artifacts
+      OPENSCA_ADMIN_USERNAME: ${OPENSCA_ADMIN_USERNAME:-admin}
+      OPENSCA_ADMIN_PASSWORD: ${OPENSCA_ADMIN_PASSWORD:-admin123}
+      OPENSCA_ADMIN_DISPLAY_NAME: ${OPENSCA_ADMIN_DISPLAY_NAME:-Administrator}
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/api/health"]
+      interval: 20s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
 
   worker:
     build:
@@ -151,7 +224,8 @@ services:
       - opensca-rules:/app/opensca_scanner/rules
       - ./config.json:/app/config.json:ro
       - ./VERSION:/app/VERSION:ro
-      - ./opensca-cli:/app/opensca-cli:ro
+      - ${OPENSCA_LINUX_CLI_PATH:-./docker/cli/opensca-cli}:/opt/opensca/bin/opensca-cli:ro
+      - ./opensca-cli:/opt/opensca/windows/opensca-cli:ro
       - ${OPENSCA_MODEL_DIR:-D:/Thinkpad/Desktop/新的/供应链/chinese-roberta-wwm-ext}:/models/chinese-roberta-wwm-ext:ro
       - ${OPENSCA_FINE_TUNED_DIR:-D:/Thinkpad/Desktop/新的/供应链/models/fine-tuned}:/models/fine-tuned:ro
     environment:
@@ -162,7 +236,7 @@ services:
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-opensca}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-opensca_minio_2026}
       MINIO_BUCKET: "opensca-artifacts"
-      OPEN_SCA_CLI_PATH: /app/opensca-cli
+      OPEN_SCA_CLI_PATH: ${OPEN_SCA_CLI_PATH:-}
       OUTPUT_DIR: /app/output
       DATA_DIR: /app/data
       LOG_LEVEL: INFO
@@ -208,6 +282,8 @@ services:
       - opensca-net
     depends_on:
       api:
+        condition: service_healthy
+      spring-api:
         condition: service_healthy
     volumes:
       - ./web/dist:/usr/share/nginx/html:ro

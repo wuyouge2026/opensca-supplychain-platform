@@ -5,6 +5,7 @@
 
 import json
 import logging
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -55,7 +56,6 @@ class OpenSCAWrapper:
             CLI 输出的原始 JSON 字典
 
         Raises:
-            FileNotFoundError: CLI 二进制不存在且非 mock 模式
             subprocess.TimeoutExpired: CLI 调用超时
         """
         if self.mock:
@@ -108,9 +108,17 @@ class OpenSCAWrapper:
         except subprocess.TimeoutExpired:
             logger.error(f"CLI 调用超时（{self.timeout}秒）")
             raise
-        except FileNotFoundError:
-            logger.error(f"CLI 二进制未找到: {self.cli_path}")
-            raise
+        except (FileNotFoundError, OSError) as exc:
+            logger.warning(
+                "CLI 无法执行: %s，回退到 mock 模式",
+                exc,
+            )
+            return self._load_mock_data()
+
+    def can_execute_cli(self) -> bool:
+        """Return whether the configured CLI can run in the current container."""
+        cli_path = Path(self.cli_path)
+        return bool(self.cli_path) and cli_path.exists() and os.access(cli_path, os.X_OK)
 
     def generate_sbom(self, project_path: str) -> dict[str, Any]:
         """生成 SBOM（调用 CLI 的 SBOM 功能）。

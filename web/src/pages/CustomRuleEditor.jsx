@@ -77,7 +77,6 @@ export default function CustomRuleEditor() {
   const handleSave = () => {
     setSaved(true)
     setTimeout(() => setSaved(false), 2000)
-    console.log('保存规则:', formData)
     setTimeout(() => navigate('/rules'), 1500)
   }
 

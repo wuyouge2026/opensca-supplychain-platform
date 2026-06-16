@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
@@ -11,29 +11,101 @@ import LinearProgress from '@mui/material/LinearProgress'
 import List from '@mui/material/List'
 import ListItem from '@mui/material/ListItem'
 import ListItemText from '@mui/material/ListItemText'
+import CircularProgress from '@mui/material/CircularProgress'
+import Alert from '@mui/material/Alert'
+import Divider from '@mui/material/Divider'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import RefreshIcon from '@mui/icons-material/Refresh'
+import FileDownloadIcon from '@mui/icons-material/FileDownload'
+import VisibilityIcon from '@mui/icons-material/Visibility'
+import CancelIcon from '@mui/icons-material/Cancel'
+import { fetchReports, fetchScanTask, cancelScan, getReportDownloadUrl } from '../api/client'
+import { formatDateTime } from '../utils'
 
-const mockScan = {
-  id: 'SCAN-001', project: 'spring-boot-app', status: 'completed', progress: 100,
-  engine: 'Trivy + Semgrep + DepReach', score: 72, level: 'medium',
-  components: 156, findings: 23, createdAt: '2026-06-13T14:30:00', completedAt: '2026-06-13T14:35:00',
-  logs: [
-    { time: '14:30:00', level: 'info', msg: '扫描任务初始化' },
-    { time: '14:30:02', level: 'info', msg: 'Trivy 扫描开始' },
-    { time: '14:31:15', level: 'info', msg: 'Trivy 扫描完成，发现 15 个漏洞' },
-    { time: '14:31:20', level: 'info', msg: 'Semgrep 扫描开始' },
-    { time: '14:32:30', level: 'info', msg: 'Semgrep 扫描完成，发现 8 个问题' },
-    { time: '14:32:35', level: 'info', msg: '规则引擎执行...' },
-    { time: '14:33:00', level: 'info', msg: '评分计算完成' },
-    { time: '14:35:00', level: 'info', msg: '扫描完成，报告已生成' },
-  ],
+const statusMeta = {
+  CREATED: { label: '已创建', bg: '#f5f5f5', color: '#8c8c8c' },
+  QUEUED: { label: '排队中', bg: '#e6f7ff', color: '#1677FF' },
+  RUNNING: { label: '扫描中', bg: '#fff7e6', color: '#FA8C16' },
+  COMPLETED: { label: '已完成', bg: '#f6ffed', color: '#52C41A' },
+  FAILED: { label: '失败', bg: '#fff1f0', color: '#F5222D' },
+  CANCELLED: { label: '已取消', bg: '#f5f5f5', color: '#8c8c8c' },
+}
+
+function Field({ label, value }) {
+  return (
+    <Grid item xs={12} sm={6} md={4}>
+      <Typography variant="caption" sx={{ color: 'text.secondary' }}>{label}</Typography>
+      <Typography variant="body2" sx={{ fontWeight: 500, mt: 0.3, wordBreak: 'break-all' }}>{value || '--'}</Typography>
+    </Grid>
+  )
 }
 
 export default function ScanDetail() {
   const { scanId } = useParams()
   const navigate = useNavigate()
-  const s = mockScan
+  const [scan, setScan] = useState(null)
+  const [reports, setReports] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  const load = useCallback(async () => {
+    setError('')
+    try {
+      const task = await fetchScanTask(scanId)
+      setScan(task)
+      const reportData = await fetchReports({ scanTaskId: task.id })
+      setReports(reportData || [])
+    } catch (err) {
+      setError(err.message || '加载扫描任务失败')
+    } finally {
+      setLoading(false)
+    }
+  }, [scanId])
+
+  useEffect(() => {
+    setLoading(true)
+    load()
+  }, [load])
+
+  useEffect(() => {
+    if (!scan || !['CREATED', 'QUEUED', 'RUNNING'].includes(scan.status)) return undefined
+    const timer = window.setInterval(load, 5000)
+    return () => window.clearInterval(timer)
+  }, [load, scan])
+
+  const summary = scan?.summary || {}
+  const meta = statusMeta[scan?.status] || { label: scan?.status || '--', bg: '#f5f5f5', color: '#8c8c8c' }
+  const reportFormats = useMemo(() => (scan?.formats || []).join(', '), [scan])
+  const logs = useMemo(() => {
+    if (!scan) return []
+    const items = [
+      { time: scan.createdAt, msg: `任务创建，业务编号 ${scan.businessTaskId}` },
+      scan.scannerTaskId ? { time: scan.updatedAt, msg: `扫描引擎任务 ${scan.scannerTaskId}` } : null,
+      scan.status ? { time: scan.updatedAt, msg: `状态更新为 ${meta.label}，进度 ${scan.progress || 0}%` } : null,
+      scan.resultObjectKey ? { time: scan.updatedAt, msg: `结果对象已生成：${scan.resultObjectKey}` } : null,
+      reports.length ? { time: scan.updatedAt, msg: `已生成 ${reports.length} 个报告文件` } : null,
+      scan.errorMessage ? { time: scan.updatedAt, msg: `错误：${scan.errorMessage}` } : null,
+    ]
+    return items.filter(Boolean)
+  }, [meta.label, reports.length, scan])
+
+  if (loading) {
+    return <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}><CircularProgress /></Box>
+  }
+
+  if (error) {
+    return (
+      <Box>
+        <Button startIcon={<ArrowBackIcon />} onClick={() => navigate('/scans')} sx={{ textTransform: 'none', mb: 2, color: 'text.secondary' }}>
+          返回扫描列表
+        </Button>
+        <Alert severity="error">{error}</Alert>
+      </Box>
+    )
+  }
+
+  if (!scan) return null
+
   return (
     <Box>
       <Button startIcon={<ArrowBackIcon />} onClick={() => navigate('/scans')} sx={{ textTransform: 'none', mb: 2, color: 'text.secondary' }}>
@@ -42,47 +114,112 @@ export default function ScanDetail() {
       <Card sx={{ borderRadius: 2, mb: 2.5 }}>
         <CardContent>
           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
-            <Typography variant="h5" sx={{ fontWeight: 600 }}>{s.id}: {s.project}</Typography>
+            <Box>
+              <Typography variant="h5" sx={{ fontWeight: 600 }}>{scan.projectName || scan.sourceObjectName || '扫描任务'} #{scan.id}</Typography>
+              <Typography variant="caption" sx={{ color: 'text.secondary' }}>{scan.businessTaskId}</Typography>
+            </Box>
             <Box sx={{ display: 'flex', gap: 1 }}>
-              <Button variant="outlined" startIcon={<RefreshIcon />} size="small" sx={{ textTransform: 'none', borderRadius: 6 }}>重新扫描</Button>
+              <Button variant="outlined" startIcon={<RefreshIcon />} size="small" onClick={load} sx={{ textTransform: 'none', borderRadius: 6 }}>刷新</Button>
+              {['CREATED', 'QUEUED', 'RUNNING'].includes(scan?.status) && (
+                <Button
+                  variant="outlined"
+                  color="error"
+                  startIcon={<CancelIcon />}
+                  size="small"
+                  onClick={async () => {
+                    try {
+                      await cancelScan(scanId);
+                      await load();
+                    } catch (err) {
+                      setError(err.message || '取消失败');
+                    }
+                  }}
+                  sx={{ textTransform: 'none', borderRadius: 6 }}
+                >
+                  取消扫描
+                </Button>
+              )}
               <Button variant="contained" size="small" sx={{ textTransform: 'none', borderRadius: 6 }} onClick={() => navigate('/scans/' + scanId + '/result')}>查看结果</Button>
             </Box>
           </Box>
           <Grid container spacing={2}>
             <Grid item xs={4} sm={2}>
               <Typography variant="caption" sx={{ color: 'text.secondary' }}>状态</Typography>
-              <Chip label={s.status === 'completed' ? '已完成' : s.status} size="small" sx={{ bgcolor: '#f6ffed', color: '#52C41A', fontSize: 11, mt: 0.3, display: 'block', width: 'fit-content' }} />
+              <Chip label={meta.label} size="small" sx={{ bgcolor: meta.bg, color: meta.color, fontSize: 11, mt: 0.3, display: 'block', width: 'fit-content' }} />
             </Grid>
             <Grid item xs={4} sm={2}>
               <Typography variant="caption" sx={{ color: 'text.secondary' }}>进度</Typography>
-              <LinearProgress variant="determinate" value={s.progress} sx={{ mt: 0.5, height: 6, borderRadius: 3 }} />
+              <LinearProgress variant="determinate" value={scan.progress || 0} sx={{ mt: 0.5, height: 6, borderRadius: 3 }} />
             </Grid>
             <Grid item xs={4} sm={2}>
-              <Typography variant="caption" sx={{ color: 'text.secondary' }}>引擎</Typography>
-              <Typography variant="body2" sx={{ fontWeight: 500, fontSize: 13 }}>{s.engine}</Typography>
+              <Typography variant="caption" sx={{ color: 'text.secondary' }}>报告格式</Typography>
+              <Typography variant="body2" sx={{ fontWeight: 500, fontSize: 13 }}>{reportFormats || '--'}</Typography>
             </Grid>
             <Grid item xs={3} sm={2}>
               <Typography variant="caption" sx={{ color: 'text.secondary' }}>组件</Typography>
-              <Typography variant="body2" sx={{ fontWeight: 500 }}>{s.components}</Typography>
+              <Typography variant="body2" sx={{ fontWeight: 500 }}>{summary.total_components ?? summary.totalComponents ?? '--'}</Typography>
             </Grid>
             <Grid item xs={3} sm={2}>
               <Typography variant="caption" sx={{ color: 'text.secondary' }}>发现</Typography>
-              <Typography variant="body2" sx={{ fontWeight: 500, color: s.findings > 10 ? '#F5222D' : 'inherit' }}>{s.findings}</Typography>
+              <Typography variant="body2" sx={{ fontWeight: 500, color: (summary.total_findings ?? summary.totalFindings ?? 0) > 10 ? '#F5222D' : 'inherit' }}>{summary.total_findings ?? summary.totalFindings ?? '--'}</Typography>
             </Grid>
             <Grid item xs={3} sm={2}>
               <Typography variant="caption" sx={{ color: 'text.secondary' }}>综合评分</Typography>
-              <Typography variant="body2" sx={{ fontWeight: 700, color: s.score < 60 ? '#F5222D' : '#52C41A' }}>{s.score}</Typography>
+              <Typography variant="body2" sx={{ fontWeight: 700, color: (summary.overall_score ?? summary.overallScore ?? 100) < 60 ? '#F5222D' : '#52C41A' }}>{summary.overall_score ?? summary.overallScore ?? '--'}</Typography>
             </Grid>
           </Grid>
+        </CardContent>
+      </Card>
+      <Card sx={{ borderRadius: 2, mb: 2.5 }}>
+        <CardContent>
+          <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1.5 }}>任务信息</Typography>
+          <Grid container spacing={2}>
+            <Field label="源文件" value={scan.sourceObjectName} />
+            <Field label="输入对象" value={scan.inputObjectKey} />
+            <Field label="输出前缀" value={scan.outputPrefix} />
+            <Field label="扫描任务编号" value={scan.scannerTaskId} />
+            <Field label="创建时间" value={formatDateTime(scan.createdAt)} />
+            <Field label="更新时间" value={formatDateTime(scan.updatedAt)} />
+            {scan.errorMessage && <Field label="错误信息" value={scan.errorMessage} />}
+          </Grid>
+        </CardContent>
+      </Card>
+      <Card sx={{ borderRadius: 2, mb: 2.5 }}>
+        <CardContent>
+          <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1.5 }}>报告文件</Typography>
+          {reports.length === 0 ? (
+            <Typography variant="body2" sx={{ color: 'text.secondary' }}>暂无报告文件</Typography>
+          ) : (
+            <List dense sx={{ bgcolor: '#FAFAFA', borderRadius: 1 }}>
+              {reports.map((report, index) => (
+                <React.Fragment key={report.id}>
+                  {index > 0 && <Divider component="li" />}
+                  <ListItem
+                    secondaryAction={
+                      <Box sx={{ display: 'flex', gap: 0.5 }}>
+                        <Button size="small" variant="outlined" startIcon={<VisibilityIcon />} onClick={() => navigate(`/reports/${report.id}/preview`)}>查看</Button>
+                        <Button size="small" startIcon={<FileDownloadIcon />} href={getReportDownloadUrl(report.id)}>下载</Button>
+                      </Box>
+                    }
+                  >
+                    <ListItemText
+                      primary={<Typography variant="body2" sx={{ fontWeight: 500 }}>{report.name}</Typography>}
+                      secondary={`${(report.format || '').toUpperCase()} | ${formatDateTime(report.createdAt)}`}
+                    />
+                  </ListItem>
+                </React.Fragment>
+              ))}
+            </List>
+          )}
         </CardContent>
       </Card>
       <Card sx={{ borderRadius: 2 }}>
         <CardContent>
           <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1.5 }}>扫描日志</Typography>
           <List dense sx={{ bgcolor: '#FAFAFA', borderRadius: 1, maxHeight: 300, overflow: 'auto' }}>
-            {s.logs.map((log, i) => (
+            {logs.map((log, i) => (
               <ListItem key={i} sx={{ py: 0.3, borderBottom: '1px solid #f0f0f0' }}>
-                <ListItemText primary={<Typography variant="caption" sx={{ fontFamily: 'monospace', fontSize: 12 }}>[{log.time}] {log.msg}</Typography>} />
+                <ListItemText primary={<Typography variant="caption" sx={{ fontFamily: 'monospace', fontSize: 12 }}>[{formatDateTime(log.time)}] {log.msg}</Typography>} />
               </ListItem>
             ))}
           </List>

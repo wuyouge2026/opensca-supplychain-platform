@@ -1,3 +1,5 @@
+import sdkRequest from '../sdk/request'
+
 const API_BASE = '/api'
 export const TOKEN_KEY = 'token'
 
@@ -12,40 +14,31 @@ export function setAuthToken(token) {
   else window.localStorage.removeItem(TOKEN_KEY)
 }
 
-function shouldUseMockData() {
-  return Boolean(import.meta.env.DEV && import.meta.env.VITE_ENABLE_MOCK_DATA === 'true')
-}
-
 async function request(url, options = {}) {
+  const method = (options.method || 'GET').toLowerCase()
+  const body = options.body !== undefined ? toRequestBody(options.body) : undefined
   try {
-    const token = getAuthToken()
-    const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData
-    const headers = {
-      ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(options.headers || {}),
-    }
-    const res = await fetch(`${API_BASE}${url}`, {
-      ...options,
-      headers,
+    const res = await sdkRequest({
+      method,
+      url,
+      data: body,
+      headers: { ...(options.headers || {}) },
+      responseType: options.responseType || 'json',
     })
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({}))
-      throw new Error(errData.detail || `请求失败: ${res.status}`)
-    }
-    return await res.json()
+    if (options.responseType === 'blob') return res
+    return res.data
   } catch (err) {
-    if (shouldUseMockData() && (err.message.includes('fetch') || err.message.includes('Failed to fetch') || err.message.includes('NetworkError'))) {
-      console.warn('后端服务未启动，使用 Mock 数据')
-      return null
-    }
-    throw err
+    throw new Error(err.response?.data?.message || err.response?.data?.detail || err.message || '请求失败')
   }
 }
 
 function toRequestBody(body) {
   if (typeof FormData !== 'undefined' && body instanceof FormData) return body
   return JSON.stringify(body)
+}
+
+function shouldUseMockData() {
+  return Boolean(import.meta.env.DEV && import.meta.env.VITE_ENABLE_MOCK_DATA === 'true')
 }
 
 // ============================================================
@@ -72,20 +65,35 @@ export async function checkBackendStatus() {
 
 /** POST /scan — 提交扫描任务 */
 export async function submitScan(config) {
-  return request('/scan', {
-    method: 'POST',
-    body: JSON.stringify(config),
-  })
+  if (config instanceof FormData) {
+    return request('/scans', { method: 'POST', body: config })
+  }
+  return request('/scans', { method: 'POST', body: JSON.stringify(config) })
 }
 
 /** GET /scan/:scanId — 查询单个扫描结果 */
 export async function getScanResult(scanId) {
-  return request(`/scan/${scanId}`)
+  return request(`/scans/${scanId}`)
+}
+
+/** GET /scans/:scanId — 查询 Spring 业务扫描任务 */
+export async function fetchScanTask(scanId) {
+  return request(`/scans/${encodeURIComponent(scanId)}`)
+}
+
+/** GET /scans — 列出 Spring 业务扫描任务 */
+export async function fetchScanTasks() {
+  return request('/scans')
 }
 
 /** GET /scan — 列出所有扫描任务 */
 export async function listScans() {
-  return request('/scan')
+  return request('/scans')
+}
+
+/** POST /scans/:id/cancel — 取消扫描任务 */
+export async function cancelScan(id) {
+  return request(`/scans/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
 }
 
 /** 构建扫描请求体（从表单数据映射到后端 Schema） */
@@ -322,18 +330,18 @@ export async function fetchFindingDetail(id) {
 
 /** PUT /findings/:id/status — 更新风险状态 */
 export async function updateFindingStatus(id, status, comment = '') {
-  return request(`/findings/${encodeURIComponent(id)}/status`, {
-    method: 'PUT',
-    body: JSON.stringify({ status, comment }),
+  return request(`/findings/${encodeURIComponent(id)}/review`, {
+    method: 'POST',
+    body: JSON.stringify({ status, reviewer: '', comment }),
   })
 }
 
 /** PUT /findings/status — 批量更新风险状态 */
 export async function bulkUpdateFindingStatus(findingIds, status, comment = '') {
-  return request('/findings/status', {
-    method: 'PUT',
-    body: JSON.stringify({ finding_ids: findingIds, status, comment }),
-  })
+  // SpringBoot 暂不支持批量更新, 逐条提交 review
+  for (const id of findingIds) {
+    await updateFindingStatus(id, status, comment);
+  }
 }
 
 /** POST /findings/:id/review — 添加人工复核记录 */
@@ -397,18 +405,26 @@ export async function updatePolicyGates(gates) {
 // ============================================================
 
 /** GET /reports — 获取报告列表 */
-export async function fetchReports() {
-  const data = await request('/reports')
+export async function fetchReports(filters = {}) {
+  const params = new URLSearchParams()
+  if (filters.scanTaskId) params.set('scanTaskId', filters.scanTaskId)
+  const data = await request(`/reports${params.toString() ? '?' + params.toString() : ''}`)
   if (data) return data
   return shouldUseMockData() ? MOCK_DATA.reports : []
 }
 
+/** GET /reports/:id — 获取报告元数据 */
+export async function fetchReport(reportId) {
+  return request(`/reports/${encodeURIComponent(reportId)}`)
+}
+
 /** GET /reports/:id/download — 下载报告 */
-export function getReportDownloadUrl(scanId, format = 'html') {
-  const params = new URLSearchParams({ format })
+export function getReportDownloadUrl(reportId) {
+  const params = new URLSearchParams()
   const token = getAuthToken()
   if (token) params.set("access_token", token)
-  return `${API_BASE}/reports/${scanId}/download?${params.toString()}`
+  const qs = params.toString()
+  return `${API_BASE}/reports/${encodeURIComponent(reportId)}/download${qs ? '?' + qs : ''}`
 }
 
 // ============================================================

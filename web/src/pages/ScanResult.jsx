@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useEffect, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
@@ -8,46 +8,95 @@ import Button from '@mui/material/Button'
 import Chip from '@mui/material/Chip'
 import Grid from '@mui/material/Grid'
 import LinearProgress from '@mui/material/LinearProgress'
+import CircularProgress from '@mui/material/CircularProgress'
+import Alert from '@mui/material/Alert'
 import ReactEChartsCore from 'echarts-for-react/lib/core'
 import * as echarts from 'echarts/core'
 import { PieChart, BarChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, LegendComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
+import { fetchReports, fetchScanTask, getReportDownloadUrl } from '../api/client'
 
 echarts.use([PieChart, BarChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer])
-
-const mockResult = {
-  scanId: 'SCAN-001', project: 'spring-boot-app', score: 72, level: 'medium',
-  components: 156, findings: 23, trivy: 15, semgrep: 8,
-}
-
-const severityPieOption = {
-  tooltip: { trigger: 'item' },
-  series: [{ type: 'pie', radius: ['50%', '70%'], data: [
-    { value: 3, name: '极危', itemStyle: { color: '#A8071A' } },
-    { value: 8, name: '高危', itemStyle: { color: '#CF1322' } },
-    { value: 7, name: '中危', itemStyle: { color: '#FA8C16' } },
-    { value: 5, name: '低危', itemStyle: { color: '#52C41A' } },
-  ]}],
-}
-
-const engineBarOption = {
-  tooltip: { trigger: 'axis' }, grid: { top: 10, right: 20, bottom: 20, left: 40 },
-  xAxis: { type: 'category', data: ['Trivy', 'Semgrep', 'DepReach', 'OSV'], axisLabel: { fontSize: 11 } },
-  yAxis: { type: 'value', axisLabel: { fontSize: 11 } },
-  series: [{ type: 'bar', barWidth: 20, data: [
-    { value: 15, itemStyle: { color: '#1677FF' } },
-    { value: 8, itemStyle: { color: '#722ED1' } },
-    { value: 3, itemStyle: { color: '#13C2C2' } },
-    { value: 2, itemStyle: { color: '#52C41A' } },
-  ]}],
-}
 
 export default function ScanResult() {
   const { scanId } = useParams()
   const navigate = useNavigate()
-  const r = mockResult
+  const [scan, setScan] = useState(null)
+  const [reports, setReports] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    async function load() {
+      try {
+        const task = await fetchScanTask(scanId)
+        setScan(task)
+        setReports(await fetchReports({ scanTaskId: task.id }))
+      } catch (err) {
+        setError(err.message || '加载扫描结果失败')
+      } finally {
+        setLoading(false)
+      }
+    }
+    load()
+  }, [scanId])
+
+  if (loading) {
+    return <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}><CircularProgress /></Box>
+  }
+
+  if (error) {
+    return (
+      <Box>
+        <Button startIcon={<ArrowBackIcon />} onClick={() => navigate('/scans/' + scanId)} sx={{ textTransform: 'none', mb: 2, color: 'text.secondary' }}>返回扫描详情</Button>
+        <Alert severity="error">{error}</Alert>
+      </Box>
+    )
+  }
+
+  const summary = scan?.summary || {}
+  const r = {
+    project: scan?.projectName || scan?.sourceObjectName || `扫描任务 #${scan?.id || scanId}`,
+    score: summary.overall_score ?? summary.overallScore ?? 0,
+    level: summary.overall_level ?? summary.overallLevel ?? scan?.status ?? '--',
+    components: summary.total_components ?? summary.totalComponents ?? 0,
+    findings: summary.total_findings ?? summary.totalFindings ?? 0,
+  }
+  const firstReport = reports?.[0]
+
+  const sevCritical = summary.critical ?? summary.critical_count ?? 0
+  const sevHigh = summary.high ?? summary.high_count ?? 0
+  const sevMedium = summary.medium ?? summary.medium_count ?? 0
+  const sevLow = summary.low ?? summary.low_count ?? 0
+  const hasActualData = sevCritical > 0 || sevHigh > 0 || sevMedium > 0 || sevLow > 0
+
+  const severityPieOption = {
+    tooltip: { trigger: 'item' },
+    series: [{
+      type: 'pie', radius: ['50%', '70%'],
+      data: hasActualData ? [
+        { value: sevCritical, name: '极危', itemStyle: { color: '#A8071A' } },
+        { value: sevHigh, name: '高危', itemStyle: { color: '#CF1322' } },
+        { value: sevMedium, name: '中危', itemStyle: { color: '#FA8C16' } },
+        { value: sevLow, name: '低危', itemStyle: { color: '#52C41A' } },
+      ].filter(d => d.value > 0) : [
+        { value: r.findings || 1, name: '总发现', itemStyle: { color: '#1677FF' } },
+      ]
+    }],
+  }
+
+  const engineBarOption = {
+    tooltip: { trigger: 'axis' }, grid: { top: 10, right: 20, bottom: 20, left: 40 },
+    xAxis: { type: 'category', data: ['Pipeline', 'External'], axisLabel: { fontSize: 11 } },
+    yAxis: { type: 'value', axisLabel: { fontSize: 11 } },
+    series: [{ type: 'bar', barWidth: 30, data: [
+      { value: r.findings || 0, itemStyle: { color: '#1677FF' } },
+      { value: 0, itemStyle: { color: '#52C41A' } },
+    ]}],
+  }
+
   return (
     <Box>
       <Button startIcon={<ArrowBackIcon />} onClick={() => navigate('/scans/' + scanId)} sx={{ textTransform: 'none', mb: 2, color: 'text.secondary' }}>返回扫描详情</Button>
@@ -56,7 +105,7 @@ export default function ScanResult() {
           <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 2 }}>
             <Typography variant="h5" sx={{ fontWeight: 600 }}>{r.project} 扫描结果</Typography>
             <Box sx={{ display: 'flex', gap: 1 }}>
-              <Button variant="contained" size="small" sx={{ textTransform: 'none', borderRadius: 6 }}>下载报告</Button>
+              <Button variant="contained" size="small" disabled={!firstReport} href={firstReport ? getReportDownloadUrl(firstReport.id) : undefined} sx={{ textTransform: 'none', borderRadius: 6 }}>下载报告</Button>
               <Button variant="outlined" size="small" sx={{ textTransform: 'none', borderRadius: 6 }}>查看 SBOM</Button>
             </Box>
           </Box>

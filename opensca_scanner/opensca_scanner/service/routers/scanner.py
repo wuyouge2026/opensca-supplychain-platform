@@ -83,6 +83,7 @@ def _execute_task(scanner_task_id: str) -> None:
             report_object_keys=result.report_object_keys,
             error=result.error,
         )
+        _notify_callback(req, scanner_task_id, _REGISTRY.tasks[scanner_task_id])
     except Exception as exc:
         logger.exception("Scanner task failed: %s", scanner_task_id)
         _REGISTRY.update_task(
@@ -91,6 +92,33 @@ def _execute_task(scanner_task_id: str) -> None:
             progress=100,
             error=str(exc),
         )
+        _notify_callback(req, scanner_task_id, _REGISTRY.tasks[scanner_task_id])
+
+
+def _notify_callback(
+    req: ScannerTaskCreateRequest,
+    scanner_task_id: str,
+    task: dict[str, Any],
+) -> None:
+    if not req.callback_url:
+        return
+    payload = {
+        "businessTaskId": req.business_task_id,
+        "scannerTaskId": scanner_task_id,
+        "status": task.get("status", ""),
+        "summary": task.get("summary", {}),
+        "resultObjectKey": task.get("result_object_key", ""),
+        "reportObjectKeys": task.get("report_object_keys", []),
+        "error": task.get("error", ""),
+    }
+    try:
+        import httpx
+
+        with httpx.Client(timeout=10.0) as client:
+            response = client.post(req.callback_url, json=payload)
+            response.raise_for_status()
+    except Exception:
+        logger.exception("Scanner callback failed: %s url=%s", scanner_task_id, req.callback_url)
 
 
 @router.get("/health", response_model=ScannerCapabilitiesResponse)

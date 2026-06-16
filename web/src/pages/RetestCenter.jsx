@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
@@ -13,26 +13,43 @@ import TableRow from '@mui/material/TableRow'
 import Button from '@mui/material/Button'
 import Chip from '@mui/material/Chip'
 import Grid from '@mui/material/Grid'
-import { STATUS_COLORS, formatDateTime } from '../utils'
-
-const mockRetests = [
-  { id: 'RT-001', project: 'spring-boot-app', riskId: 'CVE-2024-1234', title: 'Log4j RCE', severity: '高危', status: 'pending', tester: '王工', createdAt: '2026-06-14T09:00:00' },
-  { id: 'RT-002', project: 'node-api-service', riskId: 'CVE-2024-5678', title: 'lodash 原型污染', severity: '极危', status: 'retested', tester: '李工', createdAt: '2026-06-13T15:30:00' },
-  { id: 'RT-003', project: 'react-frontend', riskId: 'CVE-2024-9012', title: 'axios SSRF', severity: '中危', status: 'closed', tester: '赵工', createdAt: '2026-06-12T11:00:00' },
-]
+import CircularProgress from '@mui/material/CircularProgress'
+import Alert from '@mui/material/Alert'
+import { RISK_COLORS, formatDateTime } from '../utils'
+import request from '../sdk/request'
 
 export default function RetestCenter() {
   const navigate = useNavigate()
+  const [findings, setFindings] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let mounted = true
+    setLoading(true)
+    Promise.all([
+      request.get('/findings', { params: { status: 'RETESTING' } }),
+    ])
+      .then(([res1]) => {
+        if (!mounted) return
+        const retesting = Array.isArray(res1.data) ? res1.data : []
+        setFindings(retesting)
+      })
+      .catch(err => { if (mounted) setError(err.message || '加载复测数据失败') })
+      .finally(() => { if (mounted) setLoading(false) })
+    return () => { mounted = false }
+  }, [])
+
+  const stats = [
+    { label: '复测中', value: findings.filter(f => f.status === 'RETESTING').length, color: '#FA8C16' },
+    { label: '总计', value: findings.length, color: '#1677FF' },
+  ]
+
   return (
     <Box>
       <Typography variant="h4" sx={{ fontWeight: 600, mb: 2.5 }}>复测中心</Typography>
       <Grid container spacing={2} sx={{ mb: 2.5 }}>
-        {[
-          { label: '待复测', value: 1, color: '#FA8C16' },
-          { label: '已复测', value: 1, color: '#1677FF' },
-          { label: '已关闭', value: 1, color: '#52C41A' },
-          { label: '总计', value: 3, color: '#1677FF' },
-        ].map((s, i) => (
+        {stats.map((s, i) => (
           <Grid item xs={6} sm={3} key={i}>
             <Card sx={{ borderRadius: 2 }}>
               <CardContent sx={{ textAlign: 'center', py: 2 }}>
@@ -44,36 +61,53 @@ export default function RetestCenter() {
         ))}
       </Grid>
       <Card sx={{ borderRadius: 2 }}>
+        {loading ? (
+          <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}><CircularProgress /></Box>
+        ) : error ? (
+          <Box sx={{ p: 3 }}><Alert severity="error">{error}</Alert></Box>
+        ) : (
         <TableContainer>
           <Table size="small">
             <TableHead>
               <TableRow>
-                <TableCell>复测编号</TableCell>
-                <TableCell>项目</TableCell>
+                <TableCell>#</TableCell>
                 <TableCell>风险标题</TableCell>
                 <TableCell>严重程度</TableCell>
                 <TableCell>状态</TableCell>
-                <TableCell>测试人</TableCell>
+                <TableCell>组件</TableCell>
                 <TableCell>创建时间</TableCell>
                 <TableCell align="center">操作</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
-              {mockRetests.map((r) => {
-                const sc = STATUS_COLORS[r.status] || {}
+              {findings.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={7}>
+                    <Typography sx={{ textAlign: 'center', py: 4, color: 'text.secondary' }}>暂无复测记录</Typography>
+                  </TableCell>
+                </TableRow>
+              ) : findings.map((f) => {
+                const rc = RISK_COLORS[f.severity] || {}
                 return (
-                  <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => navigate(`/retests/${r.id}`)}>
-                    <TableCell><Typography variant="body2" sx={{ fontWeight: 500, color: '#1677FF' }}>{r.id}</Typography></TableCell>
-                    <TableCell>{r.project}</TableCell>
-                    <TableCell><Typography variant="body2" sx={{ maxWidth: 250, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.title}</Typography></TableCell>
-                    <TableCell><Chip label={r.severity} size="small" sx={{ bgcolor: '#fff1f0', color: '#CF1322', fontSize: 11 }} /></TableCell>
-                    <TableCell><Chip label={sc.label || r.status} size="small" sx={{ bgcolor: sc.bg, color: sc.text, fontSize: 11 }} /></TableCell>
-                    <TableCell>{r.tester}</TableCell>
-                    <TableCell><Typography variant="caption">{formatDateTime(r.createdAt)}</Typography></TableCell>
+                  <TableRow key={f.id} hover sx={{ cursor: 'pointer' }} onClick={() => navigate('/retests/' + f.id)}>
+                    <TableCell><Typography variant="caption" sx={{ fontFamily: 'monospace', fontSize: 11 }}>#{f.id}</Typography></TableCell>
+                    <TableCell>
+                      <Typography variant="body2" sx={{ fontWeight: 500, maxWidth: 280, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {f.title}
+                      </Typography>
+                    </TableCell>
+                    <TableCell>
+                      <Chip label={f.severity || '--'} size="small" sx={{ bgcolor: rc.bg || '#f5f5f5', color: rc.text || '#8c8c8c', fontSize: 11, fontWeight: 500 }} />
+                    </TableCell>
+                    <TableCell>
+                      <Chip label={f.status || '--'} size="small" sx={{ bgcolor: f.status === 'RETESTING' ? '#fff7e6' : '#f5f5f5', color: f.status === 'RETESTING' ? '#FA8C16' : '#8c8c8c', fontSize: 11 }} />
+                    </TableCell>
+                    <TableCell><Typography variant="caption">{f.componentName || '--'}@{f.componentVersion || '--'}</Typography></TableCell>
+                    <TableCell><Typography variant="caption">{f.createdAt ? formatDateTime(f.createdAt) : '--'}</Typography></TableCell>
                     <TableCell align="center">
                       <Button size="small" variant="outlined" sx={{ textTransform: 'none', fontSize: 12, borderRadius: 6 }}
-                        onClick={(e) => { e.stopPropagation(); navigate(`/retests/${r.id}`) }}>
-                        复测
+                        onClick={(e) => { e.stopPropagation(); navigate('/risks/' + f.id) }}>
+                        查看
                       </Button>
                     </TableCell>
                   </TableRow>
@@ -82,6 +116,7 @@ export default function RetestCenter() {
             </TableBody>
           </Table>
         </TableContainer>
+        )}
       </Card>
     </Box>
   )

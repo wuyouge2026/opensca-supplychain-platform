@@ -1,0 +1,253 @@
+package com.opensca.api.finding;
+
+import com.opensca.api.common.NotFoundException;
+import com.opensca.api.audit.AuditService;
+import com.opensca.api.config.JsonSupport;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class FindingService {
+  private final JdbcTemplate jdbcTemplate;
+  private final JsonSupport json;
+  private final AuditService auditService;
+
+  public FindingService(JdbcTemplate jdbcTemplate, JsonSupport json, AuditService auditService) {
+    this.jdbcTemplate = jdbcTemplate;
+    this.json = json;
+    this.auditService = auditService;
+  }
+
+  public List<FindingDto> listFindings(Long projectId, String severity, String status) {
+    var sql = new StringBuilder("""
+        SELECT f.id, f.scan_task_id, f.project_id, f.title, f.severity, f.component_name,
+               f.component_version, f.status, f.raw_json, f.created_at, f.updated_at
+        FROM finding f
+        WHERE 1=1
+        """);
+    var params = new ArrayList<>();
+    if (projectId != null) {
+      sql.append(" AND f.project_id = ?");
+      params.add(projectId);
+    }
+    if (severity != null && !severity.isBlank()) {
+      sql.append(" AND f.severity = ?");
+      params.add(severity);
+    }
+    if (status != null && !status.isBlank()) {
+      sql.append(" AND f.status = ?");
+      params.add(status);
+    }
+    sql.append(" ORDER BY f.created_at DESC");
+
+    List<FindingDto> findings = jdbcTemplate.query(sql.toString(), findingMapper(), params.toArray());
+    for (FindingDto finding : findings) {
+      finding = attachReviewsAndRetests(finding);
+    }
+    return findings;
+  }
+
+  public FindingDto getFinding(long id) {
+    try {
+      FindingDto finding = jdbcTemplate.queryForObject(
+          """
+          SELECT f.id, f.scan_task_id, f.project_id, f.title, f.severity, f.component_name,
+                 f.component_version, f.status, f.raw_json, f.created_at, f.updated_at
+          FROM finding f
+          WHERE f.id = ?
+          """,
+          findingMapper(),
+          id);
+      return attachReviewsAndRetests(finding);
+    } catch (EmptyResultDataAccessException ex) {
+      throw new NotFoundException("风险发现不存在: " + id);
+    }
+  }
+
+  private FindingDto attachReviewsAndRetests(FindingDto finding) {
+    List<FindingDto.ReviewDto> reviews = jdbcTemplate.query(
+        """
+        SELECT id, finding_id, reviewer, status, comment, created_at
+        FROM finding_review
+        WHERE finding_id = ?
+        ORDER BY created_at DESC
+        """,
+        reviewMapper(),
+        finding.id());
+    List<FindingDto.RetestDto> retests = jdbcTemplate.query(
+        """
+        SELECT id, finding_id, scan_task_id, status, comment, created_at
+        FROM finding_retest
+        WHERE finding_id = ?
+        ORDER BY created_at DESC
+        """,
+        retestMapper(),
+        finding.id());
+    return new FindingDto(
+        finding.id(), finding.scanTaskId(), finding.projectId(), finding.title(),
+        finding.severity(), finding.componentName(), finding.componentVersion(),
+        finding.status(), finding.rawJson(), reviews, retests,
+        finding.createdAt(), finding.updatedAt());
+  }
+
+  @Transactional
+  public FindingDto submitReview(long findingId, String reviewer, String reviewStatus, String comment) {
+    FindingDto finding = getFinding(findingId);
+
+    KeyHolder keyHolder = new GeneratedKeyHolder();
+    jdbcTemplate.update(con -> {
+      var ps = con.prepareStatement(
+          """
+          INSERT INTO finding_review (finding_id, reviewer, status, comment)
+          VALUES (?, ?, ?, ?)
+          """,
+          new String[] {"id"});
+      ps.setLong(1, findingId);
+      ps.setString(2, reviewer != null ? reviewer : "");
+      ps.setString(3, reviewStatus);
+      ps.setString(4, comment);
+      return ps;
+    }, keyHolder);
+
+    // Update finding status based on review
+    String newStatus = switch (reviewStatus.toUpperCase()) {
+      case "CONFIRMED" -> "CONFIRMED";
+      case "FALSE_POSITIVE" -> "FALSE_POSITIVE";
+      case "FIXED" -> "FIXED";
+      case "WONT_FIX" -> "WONT_FIX";
+      default -> finding.status();
+    };
+    jdbcTemplate.update("UPDATE finding SET status = ? WHERE id = ?", newStatus, findingId);
+
+    auditService.record(reviewer != null && !reviewer.isBlank() ? reviewer : "system",
+        "REVIEW_FINDING", "finding", String.valueOf(findingId),
+        Map.of("reviewStatus", reviewStatus, "newStatus", newStatus, "comment", comment != null ? comment : ""));
+
+    return getFinding(findingId);
+  }
+
+  @Transactional
+  public FindingDto submitRetest(long findingId, Long scanTaskId, String comment) {
+    getFinding(findingId); // ensure exists
+
+    KeyHolder keyHolder = new GeneratedKeyHolder();
+    jdbcTemplate.update(con -> {
+      var ps = con.prepareStatement(
+          """
+          INSERT INTO finding_retest (finding_id, scan_task_id, status, comment)
+          VALUES (?, ?, 'CREATED', ?)
+          """,
+          new String[] {"id"});
+      ps.setLong(1, findingId);
+      if (scanTaskId != null) {
+        ps.setLong(2, scanTaskId);
+      } else {
+        ps.setNull(2, java.sql.Types.BIGINT);
+      }
+      ps.setString(3, comment);
+      return ps;
+    }, keyHolder);
+
+    jdbcTemplate.update("UPDATE finding SET status = 'RETESTING' WHERE id = ?", findingId);
+
+    auditService.record("system", "RETEST_FINDING", "finding", String.valueOf(findingId),
+        Map.of("scanTaskId", scanTaskId, "comment", comment != null ? comment : ""));
+
+    return getFinding(findingId);
+  }
+
+  // --- Scanner callback: batch insert findings from scanner result ---
+
+  @Transactional
+  public void ingestFindings(long scanTaskId, Long projectId, Map<String, Object> resultJson) {
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> findings = (List<Map<String, Object>>) resultJson.get("findings");
+    if (findings == null) {
+      return;
+    }
+    for (Map<String, Object> f : findings) {
+      String title = stringOr(f.get("description"), f.get("title"), "");
+      String severity = stringOr(f.get("severity"), f.get("severity"), "medium");
+      String compName = stringOr(f.get("component_name"), f.get("componentName"), "");
+      String compVersion = stringOr(f.get("component_version"), f.get("componentVersion"), "");
+      String raw = json.write(f);
+
+      jdbcTemplate.update(
+          """
+          INSERT INTO finding (scan_task_id, project_id, title, severity, component_name, component_version, status, raw_json)
+          VALUES (?, ?, ?, ?, ?, ?, 'OPEN', CAST(? AS JSON))
+          """,
+          scanTaskId, projectId, title, severity, compName, compVersion, raw);
+    }
+  }
+
+  // --- helpers ---
+
+  private String stringOr(Object first, Object second, String fallback) {
+    if (first != null && !String.valueOf(first).isBlank()) return String.valueOf(first);
+    if (second != null && !String.valueOf(second).isBlank()) return String.valueOf(second);
+    return fallback;
+  }
+
+  private RowMapper<FindingDto> findingMapper() {
+    return (rs, rowNum) -> {
+      long id = rs.getLong("id");
+      return new FindingDto(
+          id,
+          nullableLong(rs, "scan_task_id"),
+          nullableLong(rs, "project_id"),
+          rs.getString("title"),
+          rs.getString("severity"),
+          rs.getString("component_name"),
+          rs.getString("component_version"),
+          rs.getString("status"),
+          json.readMap(rs.getString("raw_json")),
+          List.of(),
+          List.of(),
+          instant(rs, "created_at"),
+          instant(rs, "updated_at"));
+    };
+  }
+
+  private RowMapper<FindingDto.ReviewDto> reviewMapper() {
+    return (rs, rowNum) -> new FindingDto.ReviewDto(
+        rs.getLong("id"),
+        rs.getLong("finding_id"),
+        rs.getString("reviewer"),
+        rs.getString("status"),
+        rs.getString("comment"),
+        instant(rs, "created_at"));
+  }
+
+  private RowMapper<FindingDto.RetestDto> retestMapper() {
+    return (rs, rowNum) -> new FindingDto.RetestDto(
+        rs.getLong("id"),
+        rs.getLong("finding_id"),
+        nullableLong(rs, "scan_task_id"),
+        rs.getString("status"),
+        rs.getString("comment"),
+        instant(rs, "created_at"));
+  }
+
+  private Long nullableLong(ResultSet rs, String column) throws SQLException {
+    long value = rs.getLong(column);
+    return rs.wasNull() ? null : value;
+  }
+
+  private Instant instant(ResultSet rs, String column) throws SQLException {
+    Timestamp value = rs.getTimestamp(column);
+    return value == null ? null : value.toInstant();
+  }
+}
