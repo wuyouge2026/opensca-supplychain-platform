@@ -7,6 +7,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.FieldError;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -32,6 +33,11 @@ public class ApiExceptionHandler {
         .map(FieldError::getDefaultMessage)
         .orElse("请求参数不合法");
     return error(HttpStatus.BAD_REQUEST, message);
+  }
+
+  @ExceptionHandler(NoResourceFoundException.class)
+  public ResponseEntity<Map<String, Object>> noResource(NoResourceFoundException ex) {
+    return error(HttpStatus.NOT_FOUND, "接口不存在");
   }
 
   @ExceptionHandler(Exception.class)

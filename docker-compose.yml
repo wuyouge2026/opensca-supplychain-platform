@@ -113,9 +113,12 @@ services:
       - "9001:9001"
 
   api:
+    image: opensca-scanner:latest
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        INSTALL_SCANNER_TOOLS: ${INSTALL_SCANNER_TOOLS:-false}
     container_name: opensca-api
     restart: unless-stopped
     networks:
@@ -129,6 +132,7 @@ services:
       - opensca-data:/app/data
       - opensca-output:/app/output
       - opensca-rules:/app/opensca_scanner/rules
+      - ./opensca_scanner/opensca_scanner:/app/opensca_scanner:ro
       - ./config.json:/app/config.json:ro
       - ./VERSION:/app/VERSION:ro
       - ${OPENSCA_LINUX_CLI_PATH:-./docker/cli/opensca-cli}:/opt/opensca/bin/opensca-cli:ro
@@ -187,6 +191,9 @@ services:
       SPRING_REDIS_HOST: redis
       SPRING_REDIS_PORT: 6379
       SCANNER_BASE_URL: http://api:8000/api/internal/scanner
+      SCANNER_TRIVY_PATH: ${SCANNER_TRIVY_PATH:-}
+      SCANNER_SEMGREP_PATH: ${SCANNER_SEMGREP_PATH:-}
+      SCANNER_OSVSCANNER_PATH: ${SCANNER_OSVSCANNER_PATH:-}
       MINIO_ENDPOINT: http://minio:9000
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-opensca}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-opensca_minio_2026}
@@ -204,9 +211,7 @@ services:
       start_period: 40s
 
   worker:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: opensca-scanner:latest
     container_name: opensca-worker
     restart: unless-stopped
     networks:
@@ -222,6 +227,7 @@ services:
       - opensca-data:/app/data
       - opensca-output:/app/output
       - opensca-rules:/app/opensca_scanner/rules
+      - ./opensca_scanner/opensca_scanner:/app/opensca_scanner:ro
       - ./config.json:/app/config.json:ro
       - ./VERSION:/app/VERSION:ro
       - ${OPENSCA_LINUX_CLI_PATH:-./docker/cli/opensca-cli}:/opt/opensca/bin/opensca-cli:ro
@@ -249,9 +255,7 @@ services:
       start_period: 30s
 
   beat:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: opensca-scanner:latest
     container_name: opensca-beat
     restart: unless-stopped
     networks:
@@ -262,6 +266,7 @@ services:
     volumes:
       - opensca-data:/app/data
       - opensca-output:/app/output
+      - ./opensca_scanner/opensca_scanner:/app/opensca_scanner:ro
     environment:
       REDIS_URL: "redis://redis:6379/0"
       DATABASE_URL: ""

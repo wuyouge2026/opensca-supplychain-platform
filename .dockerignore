@@ -72,7 +72,6 @@ find_out*.txt
 # ── Docker 自身 ──
 docker-compose.yml
 docker-compose*.yml
-Dockerfile
 .dockerignore
 
 # ── 工作缓存 ──

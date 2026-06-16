@@ -1,47 +1,58 @@
 import React, { useEffect, useState } from 'react'
-import { useParams } from 'react-router-dom'
-import Grid from '@mui/material/Grid'
-import Card from '@mui/material/Card'
-import CardContent from '@mui/material/CardContent'
-import Typography from '@mui/material/Typography'
+import { useNavigate, useParams } from 'react-router-dom'
+import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
+import Card from '@mui/material/Card'
+import CardContent from '@mui/material/CardContent'
 import Chip from '@mui/material/Chip'
 import CircularProgress from '@mui/material/CircularProgress'
-import Alert from '@mui/material/Alert'
 import Table from '@mui/material/Table'
 import TableBody from '@mui/material/TableBody'
 import TableCell from '@mui/material/TableCell'
 import TableContainer from '@mui/material/TableContainer'
 import TableHead from '@mui/material/TableHead'
 import TableRow from '@mui/material/TableRow'
-import FileDownloadIcon from '@mui/icons-material/FileDownload'
+import Typography from '@mui/material/Typography'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
+import FileDownloadIcon from '@mui/icons-material/FileDownload'
 import { formatDateTime } from '../utils'
 import request from '../sdk/request'
 
 export default function SBOMDetail() {
-  const { projectName } = useParams()
-  const [sbomList, setSbomList] = useState([])
+  const { projectName: sbomId } = useParams()
+  const navigate = useNavigate()
+  const [sbom, setSbom] = useState(null)
+  const [components, setComponents] = useState([])
+  const [statistics, setStatistics] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
   useEffect(() => {
     let mounted = true
     setLoading(true)
-    request.get('/sbom', { params: { projectId: isNaN(projectName) ? undefined : projectName } })
-      .then(res => {
-        if (mounted) {
-          const data = Array.isArray(res.data) ? res.data : []
-          setSbomList(data)
-        }
+    Promise.all([
+      request.get(`/sbom/${sbomId}`),
+      request.get(`/sbom/${sbomId}/components`).catch(() => ({ data: [] })),
+      request.get(`/sbom/${sbomId}/statistics`).catch(() => ({ data: null })),
+    ])
+      .then(([sbomRes, componentsRes, statisticsRes]) => {
+        if (!mounted) return
+        setSbom(sbomRes.data)
+        setComponents(Array.isArray(componentsRes.data) ? componentsRes.data : [])
+        setStatistics(statisticsRes.data)
       })
-      .catch(err => { if (mounted) setError(err.message || '加载 SBOM 失败') })
-      .finally(() => { if (mounted) setLoading(false) })
+      .catch(err => {
+        if (mounted) setError(err.message || '加载 SBOM 失败')
+      })
+      .finally(() => {
+        if (mounted) setLoading(false)
+      })
     return () => { mounted = false }
-  }, [projectName])
+  }, [sbomId])
 
-  const handleDownload = (sbom) => {
+  const handleDownload = () => {
+    if (!sbom) return
     const token = localStorage.getItem('token')
     const url = `/api/sbom/${sbom.id}/download`
     const a = document.createElement('a')
@@ -50,77 +61,107 @@ export default function SBOMDetail() {
     a.click()
   }
 
-  if (loading) return <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}><CircularProgress /></Box>
-  if (error) return <Box sx={{ p: 3 }}><Alert severity="error">{error}</Alert></Box>
+  if (loading) {
+    return <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}><CircularProgress /></Box>
+  }
+  if (error) {
+    return <Box sx={{ p: 3 }}><Alert severity="error">{error}</Alert></Box>
+  }
+  if (!sbom) {
+    return <Box sx={{ p: 3 }}><Alert severity="warning">SBOM 记录不存在</Alert></Box>
+  }
 
   return (
     <Box>
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3 }}>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3, gap: 2 }}>
         <Box>
           <Typography variant="h5" sx={{ fontWeight: 600 }}>SBOM 详情</Typography>
           <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-            项目: {projectName || '全部'} | 共 {sbomList.length} 条记录
+            {sbom.project || '未关联项目'} | #{sbom.id} | {sbom.createdAt ? formatDateTime(sbom.createdAt) : '--'}
           </Typography>
+        </Box>
+        <Box sx={{ display: 'flex', gap: 1 }}>
+          <Button startIcon={<ArrowBackIcon />} onClick={() => navigate('/sbom')} sx={{ textTransform: 'none' }}>
+            返回
+          </Button>
+          <Button variant="contained" startIcon={<FileDownloadIcon />} onClick={handleDownload} sx={{ textTransform: 'none' }}>
+            下载
+          </Button>
         </Box>
       </Box>
 
-      {sbomList.length === 0 ? (
-        <Card sx={{ borderRadius: 2 }}>
-          <CardContent>
-            <Typography sx={{ textAlign: 'center', py: 4, color: 'text.secondary' }}>
-              暂无 SBOM 记录
+      <Card sx={{ borderRadius: 2, mb: 2 }}>
+        <CardContent sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(4, 1fr)' }, gap: 2 }}>
+          <SummaryItem label="格式" value={sbom.format || 'cyclonedx'} />
+          <SummaryItem label="组件数量" value={statistics?.components ?? sbom.components ?? 0} />
+          <SummaryItem label="漏洞数量" value={statistics?.vulnerabilities ?? 0} />
+          <Box>
+            <Typography variant="caption" color="text.secondary">对象路径</Typography>
+            <Typography variant="body2" sx={{ fontFamily: 'monospace', fontSize: 12, wordBreak: 'break-all' }}>
+              {sbom.objectKey || '--'}
             </Typography>
-          </CardContent>
-        </Card>
-      ) : (
-        <Card sx={{ borderRadius: 2 }}>
-          <TableContainer>
-            <Table size="small">
-              <TableHead>
+          </Box>
+        </CardContent>
+      </Card>
+
+      <Card sx={{ borderRadius: 2 }}>
+        <TableContainer>
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell sx={{ fontWeight: 600 }}>组件名称</TableCell>
+                <TableCell sx={{ fontWeight: 600 }}>版本</TableCell>
+                <TableCell sx={{ fontWeight: 600 }}>类型</TableCell>
+                <TableCell sx={{ fontWeight: 600 }}>许可证</TableCell>
+                <TableCell sx={{ fontWeight: 600 }}>PURL</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {components.length === 0 ? (
                 <TableRow>
-                  <TableCell sx={{ fontWeight: 600 }}>#</TableCell>
-                  <TableCell sx={{ fontWeight: 600 }}>格式</TableCell>
-                  <TableCell sx={{ fontWeight: 600 }}>对象路径</TableCell>
-                  <TableCell sx={{ fontWeight: 600 }}>创建时间</TableCell>
-                  <TableCell sx={{ fontWeight: 600 }} align="center">操作</TableCell>
+                  <TableCell colSpan={5} align="center" sx={{ py: 4, color: 'text.secondary' }}>
+                    暂无组件明细
+                  </TableCell>
                 </TableRow>
-              </TableHead>
-              <TableBody>
-                {sbomList.map((sbom) => (
-                  <TableRow key={sbom.id} hover>
-                    <TableCell>
-                      <Typography variant="caption" sx={{ fontFamily: 'monospace', fontSize: 11 }}>
-                        #{sbom.id}
-                      </Typography>
-                    </TableCell>
-                    <TableCell>
-                      <Chip label={sbom.format || 'cyclonedx'} size="small"
-                        sx={{ bgcolor: '#e6f7ff', color: '#1677FF', fontSize: 11 }} />
-                    </TableCell>
-                    <TableCell>
-                      <Typography variant="caption" sx={{ fontFamily: 'monospace', fontSize: 11, wordBreak: 'break-all' }}>
-                        {sbom.objectKey || '--'}
-                      </Typography>
-                    </TableCell>
-                    <TableCell>
-                      <Typography variant="caption">
-                        {sbom.createdAt ? formatDateTime(sbom.createdAt) : '--'}
-                      </Typography>
-                    </TableCell>
-                    <TableCell align="center">
-                      <Button size="small" startIcon={<FileDownloadIcon />}
-                        onClick={() => handleDownload(sbom)}
-                        sx={{ textTransform: 'none', fontSize: 12 }}>
-                        下载
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </TableContainer>
-        </Card>
-      )}
+              ) : components.map((component, index) => (
+                <TableRow key={component.purl || `${component.name || 'component'}-${index}`} hover>
+                  <TableCell>
+                    <Typography variant="body2" sx={{ fontWeight: 500 }}>{component.name || '--'}</Typography>
+                  </TableCell>
+                  <TableCell>{component.version || '--'}</TableCell>
+                  <TableCell>
+                    <Chip label={component.type || component.ecosystem || 'library'} size="small" variant="outlined" />
+                  </TableCell>
+                  <TableCell>{licenseLabel(component)}</TableCell>
+                  <TableCell>
+                    <Typography variant="caption" sx={{ fontFamily: 'monospace', wordBreak: 'break-all' }}>
+                      {component.purl || '--'}
+                    </Typography>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      </Card>
     </Box>
   )
+}
+
+function SummaryItem({ label, value }) {
+  return (
+    <Box>
+      <Typography variant="caption" color="text.secondary">{label}</Typography>
+      <Typography variant="body2" sx={{ fontWeight: 600 }}>{value}</Typography>
+    </Box>
+  )
+}
+
+function licenseLabel(component) {
+  if (component.license) return component.license
+  if (!Array.isArray(component.licenses)) return '--'
+  return component.licenses
+    .map(item => item?.license?.id || item?.license?.name || item?.expression || item)
+    .filter(Boolean)
+    .join(', ') || '--'
 }

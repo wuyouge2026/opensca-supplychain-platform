@@ -46,11 +46,14 @@ public class AuthInterceptor implements HandlerInterceptor {
 
     // Extract auth token
     String authHeader = request.getHeader("Authorization");
-    if (authHeader == null || authHeader.isBlank()) {
+    String queryToken = firstNonBlank(request.getParameter("access_token"), request.getParameter("token"));
+    if ((authHeader == null || authHeader.isBlank()) && queryToken.isBlank()) {
       writeError(response, 401, "未登录，请先登录");
       return false;
     }
-    String token = authHeader.startsWith("Bearer ") ? authHeader.substring("Bearer ".length()).trim() : authHeader.trim();
+    String token = queryToken.isBlank()
+        ? authHeader.startsWith("Bearer ") ? authHeader.substring("Bearer ".length()).trim() : authHeader.trim()
+        : queryToken;
     if (token.isBlank()) {
       writeError(response, 401, "未登录，请先登录");
       return false;
@@ -83,5 +86,15 @@ public class AuthInterceptor implements HandlerInterceptor {
     response.setStatus(status);
     response.setContentType("application/json;charset=UTF-8");
     response.getWriter().write("{\"error\":\"" + message + "\",\"code\":" + status + "}");
+  }
+
+  private String firstNonBlank(String first, String second) {
+    if (first != null && !first.isBlank()) {
+      return first.trim();
+    }
+    if (second != null && !second.isBlank()) {
+      return second.trim();
+    }
+    return "";
   }
 }

@@ -40,6 +40,9 @@ echo "[docker-entrypoint] Python: $(python --version 2>&1)"
 echo "[docker-entrypoint] DATABASE_URL: ${DATABASE_URL:+configured}${DATABASE_URL:-not set (using JSON file storage)}"
 echo "[docker-entrypoint] REDIS_URL: ${REDIS_URL:+configured}${REDIS_URL:-not set}"
 echo "[docker-entrypoint] OPEN_SCA_CLI_PATH: ${OPEN_SCA_CLI_PATH:-not set (mock fallback enabled)}"
+echo "[docker-entrypoint] trivy: $(command -v trivy || true)"
+echo "[docker-entrypoint] semgrep: $(command -v semgrep || true)"
+echo "[docker-entrypoint] osv-scanner: $(command -v osv-scanner || true)"
 
 # ── 通过 tini 启动主进程 ────────────────────────────────
 # tini 确保信号能正确转发到子进程（SIGTERM → 优雅关闭）

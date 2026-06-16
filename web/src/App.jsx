@@ -62,15 +62,20 @@ const EnterpriseDashboard = lazyPage(() => import('./pages/EnterpriseDashboard')
 
 export default function App() {
   const [mode, setMode] = useState('light')
-
-  // Auth guard: check if user is logged in
-  const isAuthenticated = !!localStorage.getItem('token')
+  const [isAuthenticated, setIsAuthenticated] = useState(() => !!localStorage.getItem('token'))
 
   function ProtectedRoute({ children }) {
     if (!isAuthenticated) {
       return <Navigate to="/login" replace />
     }
     return <>{children}</>
+  }
+
+  function LoginRoute() {
+    if (isAuthenticated) {
+      return <Navigate to="/" replace />
+    }
+    return <Login onLoginSuccess={() => setIsAuthenticated(true)} />
   }
 
   // ===== Figma Design System Colors =====
@@ -165,12 +170,16 @@ export default function App() {
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
-      <Layout mode={mode} onToggleTheme={toggleTheme}>
-        <Routes>
-          {/* ===== Login (no auth) ===== */}
-          <Route path="/login" element={<Login />} />
+      <Routes>
+        {/* ===== Login (no auth) ===== */}
+        <Route path="/login" element={<LoginRoute />} />
 
-          {/* ===== Protected Routes ===== */}
+        <Route
+          path="/*"
+          element={(
+            <Layout mode={mode} onToggleTheme={toggleTheme}>
+              <Routes>
+                {/* ===== Protected Routes ===== */}
           <Route path="/" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
           <Route path="/projects" element={<ProtectedRoute><ProjectCenter /></ProtectedRoute>} />
           <Route path="/projects/:projectId" element={<ProtectedRoute><ProjectDetail /></ProtectedRoute>} />
@@ -213,8 +222,11 @@ export default function App() {
           <Route path="/engines" element={<Navigate to="/settings" replace />} />
           <Route path="/ai-detection" element={<Navigate to="/settings" replace />} />
           <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </Layout>
+              </Routes>
+            </Layout>
+          )}
+        />
+      </Routes>
     </ThemeProvider>
   )
 }

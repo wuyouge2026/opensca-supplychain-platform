@@ -25,22 +25,45 @@ public class DataInitializer implements CommandLineRunner {
   }
 
   private void seedAdmin() {
+    seedRoles();
     AppProperties.DefaultAdmin admin = properties.getAuth().getDefaultAdmin();
     Integer count = jdbcTemplate.queryForObject(
         "SELECT COUNT(*) FROM sys_user WHERE username = ?",
         Integer.class,
         admin.getUsername());
-    if (count != null && count > 0) {
-      return;
+    if (count == null || count == 0) {
+      jdbcTemplate.update(
+          """
+          INSERT INTO sys_user (username, password_hash, display_name, role, enabled)
+          VALUES (?, ?, ?, 'ADMIN', 1)
+          """,
+          admin.getUsername(),
+          passwordEncoder.encode(admin.getPassword()),
+          admin.getDisplayName());
     }
+    seedUserRole(admin.getUsername(), "ADMIN");
+  }
+
+  private void seedRoles() {
     jdbcTemplate.update(
         """
-        INSERT INTO sys_user (username, password_hash, display_name, role, enabled)
-        VALUES (?, ?, ?, 'ADMIN', 1)
+        INSERT IGNORE INTO sys_role (code, name, description)
+        VALUES
+          ('ADMIN', '管理员', '系统管理、审计、配置和全部业务操作权限'),
+          ('USER', '业务用户', '项目、扫描、风险、报告和 SBOM 等业务操作权限')
+        """);
+  }
+
+  private void seedUserRole(String username, String roleCode) {
+    Long userId = jdbcTemplate.queryForObject("SELECT id FROM sys_user WHERE username = ?", Long.class, username);
+    Long roleId = jdbcTemplate.queryForObject("SELECT id FROM sys_role WHERE code = ?", Long.class, roleCode);
+    jdbcTemplate.update(
+        """
+        INSERT IGNORE INTO sys_user_role (user_id, role_id)
+        VALUES (?, ?)
         """,
-        admin.getUsername(),
-        passwordEncoder.encode(admin.getPassword()),
-        admin.getDisplayName());
+        userId,
+        roleId);
   }
 
   private void seedDefaultTenantAndWorkspace() {

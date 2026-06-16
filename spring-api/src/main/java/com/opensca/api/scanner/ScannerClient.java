@@ -72,7 +72,12 @@ public class ScannerClient {
       boolean enable_malicious,
       boolean enable_source_risk,
       boolean enable_version_policy,
-      boolean enable_license_check) {}
+      boolean enable_license_check,
+      String trivy_path,
+      String trivy_scan_type,
+      String semgrep_path,
+      String semgrep_config,
+      String osvscanner_path) {}
 
   public record ScannerTaskResponse(
       String business_task_id,

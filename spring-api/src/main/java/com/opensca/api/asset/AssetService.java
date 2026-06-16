@@ -1,19 +1,29 @@
 package com.opensca.api.asset;
 
+import com.opensca.api.audit.AuditService;
+import com.opensca.api.common.NotFoundException;
 import java.sql.ResultSet;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class AssetService {
   private final JdbcTemplate jdbcTemplate;
+  private final AuditService auditService;
 
-  public AssetService(JdbcTemplate jdbcTemplate) {
+  public AssetService(JdbcTemplate jdbcTemplate, AuditService auditService) {
     this.jdbcTemplate = jdbcTemplate;
+    this.auditService = auditService;
   }
 
   public List<AssetDto> listAssets() {
@@ -28,14 +38,74 @@ public class AssetService {
   }
 
   public AssetDto getAsset(long id) {
-    return jdbcTemplate.queryForObject("""
-        SELECT a.id, a.project_id, a.name, a.version, a.ecosystem, a.purl, a.license,
-               (SELECT COUNT(*) FROM finding f WHERE f.component_name = a.name) AS vulns,
-               (SELECT COUNT(*) FROM finding f WHERE f.component_name = a.name AND f.severity IN ('critical','CRITICAL')) AS critical,
-               a.created_at, a.updated_at
-        FROM asset a
-        WHERE a.id = ?
-        """, assetMapper(), id);
+    try {
+      return jdbcTemplate.queryForObject("""
+          SELECT a.id, a.project_id, a.name, a.version, a.ecosystem, a.purl, a.license,
+                 (SELECT COUNT(*) FROM finding f WHERE f.component_name = a.name) AS vulns,
+                 (SELECT COUNT(*) FROM finding f WHERE f.component_name = a.name AND f.severity IN ('critical','CRITICAL')) AS critical,
+                 a.created_at, a.updated_at
+          FROM asset a
+          WHERE a.id = ?
+          """, assetMapper(), id);
+    } catch (EmptyResultDataAccessException ex) {
+      throw new NotFoundException("资产不存在: " + id);
+    }
+  }
+
+  @Transactional
+  public AssetDto createAsset(AssetController.UpsertAssetRequest request) {
+    KeyHolder keyHolder = new GeneratedKeyHolder();
+    jdbcTemplate.update(con -> {
+      var ps = con.prepareStatement(
+          """
+          INSERT INTO asset (project_id, name, version, ecosystem, purl, license)
+          VALUES (?, ?, ?, ?, ?, ?)
+          """,
+          new String[] {"id"});
+      if (request.projectId() != null) {
+        ps.setLong(1, request.projectId());
+      } else {
+        ps.setNull(1, java.sql.Types.BIGINT);
+      }
+      ps.setString(2, request.name());
+      ps.setString(3, blankToEmpty(request.version()));
+      ps.setString(4, blankToEmpty(request.ecosystem()));
+      ps.setString(5, blankToEmpty(request.purl()));
+      ps.setString(6, blankToEmpty(request.license()));
+      return ps;
+    }, keyHolder);
+    long id = keyHolder.getKey().longValue();
+    auditService.record("system", "CREATE_ASSET", "asset", String.valueOf(id),
+        auditDetail(request.name(), request.projectId()));
+    return getAsset(id);
+  }
+
+  @Transactional
+  public AssetDto updateAsset(long id, AssetController.UpsertAssetRequest request) {
+    getAsset(id);
+    jdbcTemplate.update("""
+        UPDATE asset
+        SET project_id = ?, name = ?, version = ?, ecosystem = ?, purl = ?, license = ?
+        WHERE id = ?
+        """,
+        request.projectId(),
+        request.name(),
+        blankToEmpty(request.version()),
+        blankToEmpty(request.ecosystem()),
+        blankToEmpty(request.purl()),
+        blankToEmpty(request.license()),
+        id);
+    auditService.record("system", "UPDATE_ASSET", "asset", String.valueOf(id),
+        auditDetail(request.name(), request.projectId()));
+    return getAsset(id);
+  }
+
+  @Transactional
+  public void deleteAsset(long id) {
+    AssetDto asset = getAsset(id);
+    jdbcTemplate.update("DELETE FROM asset WHERE id = ?", id);
+    auditService.record("system", "DELETE_ASSET", "asset", String.valueOf(id),
+        auditDetail(asset.name(), asset.projectId()));
   }
 
   private RowMapper<AssetDto> assetMapper() {
@@ -62,6 +132,17 @@ public class AssetService {
   private int computeScore(int vulns, int critical) {
     if (vulns == 0) return 0;
     return Math.min(100, (int) Math.round((critical * 35.0 + vulns * 10.0) / Math.max(1, vulns)));
+  }
+
+  private String blankToEmpty(String value) {
+    return value == null ? "" : value;
+  }
+
+  private Map<String, Object> auditDetail(String name, Long projectId) {
+    Map<String, Object> detail = new HashMap<>();
+    detail.put("name", name);
+    detail.put("projectId", projectId);
+    return detail;
   }
 
   private Long nullableLong(ResultSet rs, String column) throws java.sql.SQLException {

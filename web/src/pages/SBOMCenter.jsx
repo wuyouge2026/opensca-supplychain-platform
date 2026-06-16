@@ -58,7 +58,7 @@ export default function SBOMCenter() {
             </TableHead>
             <TableBody>
               {sboms.map((sbom, i) => (
-                <TableRow key={i} sx={{ '&:hover': { bgcolor: '#f8fafc' } }}>
+                <TableRow key={sbom.id || i} sx={{ '&:hover': { bgcolor: '#f8fafc' } }}>
                   <TableCell>
                     <Typography variant="body2" sx={{ fontWeight: 500 }}>{sbom.project}</Typography>
                   </TableCell>
@@ -85,11 +85,24 @@ export default function SBOMCenter() {
                         variant="outlined"
                         startIcon={<VisibilityIcon />}
                         sx={{ textTransform: 'none', fontSize: 12 }}
-                        onClick={() => navigate(`/sbom/${sbom.project}`)}
+                        onClick={() => navigate(`/sbom/${sbom.id}`)}
                       >
                         查看
                       </Button>
-                      <Button size="small" variant="text" startIcon={<FileDownloadIcon />} sx={{ textTransform: 'none', fontSize: 12 }}>
+                      <Button
+                        size="small"
+                        variant="text"
+                        startIcon={<FileDownloadIcon />}
+                        sx={{ textTransform: 'none', fontSize: 12 }}
+                        onClick={() => {
+                          const token = localStorage.getItem('token')
+                          const url = `/api/sbom/${sbom.id}/download`
+                          const a = document.createElement('a')
+                          a.href = token ? `${url}?token=${encodeURIComponent(token)}` : url
+                          a.download = `sbom-${sbom.id}.${sbom.format || 'json'}`
+                          a.click()
+                        }}
+                      >
                         下载
                       </Button>
                     </Box>

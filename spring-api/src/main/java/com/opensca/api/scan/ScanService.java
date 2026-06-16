@@ -295,7 +295,12 @@ public class ScanService {
               true,
               true,
               true,
-              true));
+              true,
+              blankToEmpty(properties.getScanner().getTrivyPath()),
+              "fs",
+              blankToEmpty(properties.getScanner().getSemgrepPath()),
+              "auto",
+              blankToEmpty(properties.getScanner().getOsvscannerPath())));
       jdbcTemplate.update(
           "UPDATE scan_task SET scanner_task_id = ?, status = 'QUEUED', progress = 5 WHERE id = ?",
           scannerResponse == null ? "" : scannerResponse.scanner_task_id(),

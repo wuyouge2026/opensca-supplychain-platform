@@ -79,6 +79,8 @@ RUN groupadd -r opensca && useradd -r -g opensca -d /app -s /sbin/nologin opensc
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     ca-certificates \
+    tar \
+    gzip \
     tini \
     && rm -rf /var/lib/apt/lists/*
 
@@ -89,6 +91,31 @@ RUN pip install --no-cache-dir \
     psycopg2-binary \
     celery minio python-multipart \
     && rm -rf /root/.cache/pip
+
+# ── 安装常用外部扫描 CLI（可通过 Compose 环境变量覆盖路径） ──
+ARG TARGETARCH
+ARG TRIVY_VERSION=0.63.0
+ARG OSV_SCANNER_VERSION=2.0.1
+ARG INSTALL_SCANNER_TOOLS=false
+RUN set -eux; \
+    if [ "${INSTALL_SCANNER_TOOLS}" != "true" ]; then \
+      echo "Skipping bundled scanner tools; set INSTALL_SCANNER_TOOLS=true for production scanner image builds."; \
+      exit 0; \
+    fi; \
+    case "${TARGETARCH:-amd64}" in \
+      amd64) osv_arch="amd64" ;; \
+      arm64) osv_arch="arm64" ;; \
+      *) echo "Unsupported TARGETARCH=${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    pip install --no-cache-dir semgrep; \
+    curl -fsSL -o /tmp/install-trivy.sh https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh; \
+    sh /tmp/install-trivy.sh -b /usr/local/bin "v${TRIVY_VERSION}"; \
+    curl -fsSL -o /usr/local/bin/osv-scanner \
+      "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_${osv_arch}"; \
+    chmod +x /usr/local/bin/trivy /usr/local/bin/osv-scanner; \
+    trivy --version; \
+    semgrep --version; \
+    osv-scanner --version
 
 # ── 复制构建产物 ──
 COPY --from=python-builder /app/deps /usr/local/lib/python3.13/site-packages/

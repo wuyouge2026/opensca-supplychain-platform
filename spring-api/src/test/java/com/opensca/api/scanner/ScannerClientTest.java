@@ -38,7 +38,12 @@ class ScannerClientTest {
         true,
         true,
         true,
-        true));
+        true,
+        "/usr/local/bin/trivy",
+        "fs",
+        "/usr/local/bin/semgrep",
+        "auto",
+        "/usr/local/bin/osv-scanner"));
 
     verify(restClient.post()).uri("http://scanner:8000/api/internal/scanner/tasks");
   }

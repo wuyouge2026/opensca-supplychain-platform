@@ -3,11 +3,13 @@ package com.opensca.api.auth;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import java.util.Map;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -19,9 +21,18 @@ public class AuthController {
     this.authService = authService;
   }
 
-  @PostMapping("/login")
+  @PostMapping(value = "/login", consumes = MediaType.APPLICATION_JSON_VALUE)
   public LoginResponse login(@Valid @RequestBody LoginRequest request) {
     return authService.login(request.username(), request.password());
+  }
+
+  @PostMapping(
+      value = "/login",
+      consumes = MediaType.APPLICATION_FORM_URLENCODED_VALUE)
+  public LoginResponse loginForm(
+      @RequestParam String username,
+      @RequestParam String password) {
+    return authService.login(username, password);
   }
 
   @GetMapping("/me")

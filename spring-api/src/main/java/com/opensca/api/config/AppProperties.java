@@ -80,6 +80,9 @@ public class AppProperties {
     private String baseUrl = "http://localhost:8000/api/internal/scanner";
     private int maxRetries = 3;
     private int taskTimeoutMs = 180_000;
+    private String trivyPath = "";
+    private String semgrepPath = "";
+    private String osvscannerPath = "";
 
     public String getBaseUrl() {
       return baseUrl;
@@ -103,6 +106,30 @@ public class AppProperties {
 
     public void setTaskTimeoutMs(int taskTimeoutMs) {
       this.taskTimeoutMs = taskTimeoutMs;
+    }
+
+    public String getTrivyPath() {
+      return trivyPath;
+    }
+
+    public void setTrivyPath(String trivyPath) {
+      this.trivyPath = trivyPath;
+    }
+
+    public String getSemgrepPath() {
+      return semgrepPath;
+    }
+
+    public void setSemgrepPath(String semgrepPath) {
+      this.semgrepPath = semgrepPath;
+    }
+
+    public String getOsvscannerPath() {
+      return osvscannerPath;
+    }
+
+    public void setOsvscannerPath(String osvscannerPath) {
+      this.osvscannerPath = osvscannerPath;
     }
   }
 

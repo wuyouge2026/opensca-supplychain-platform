@@ -11,7 +11,7 @@ import Avatar from '@mui/material/Avatar'
 import SecurityIcon from '@mui/icons-material/Security'
 import { login as loginApi } from '../api/client'
 
-export default function Login() {
+export default function Login({ onLoginSuccess }) {
   const navigate = useNavigate()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -28,7 +28,13 @@ export default function Login() {
 
     try {
       const data = await loginApi(username, password)
-      localStorage.setItem('user', JSON.stringify({ username: data.username, role: data.role }))
+      const user = data.user || data
+      localStorage.setItem('user', JSON.stringify({
+        username: user.username || username,
+        role: user.role || '',
+        displayName: user.displayName || user.username || username,
+      }))
+      onLoginSuccess?.(data.token || '')
       navigate('/', { replace: true })
     } catch (err) {
       setError(err.message || '登录失败，请检查凭据')

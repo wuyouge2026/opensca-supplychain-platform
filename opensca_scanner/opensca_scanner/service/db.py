@@ -44,6 +44,28 @@ class ScanStorage:
     def list_all(self) -> dict[str, dict[str, Any]]:
         raise NotImplementedError
 
+    def list_scan_results(self) -> list[dict[str, Any]]:
+        results: list[dict[str, Any]] = []
+        for scan_id, item in self.list_all().items():
+            if str(scan_id).startswith("_") or not isinstance(item, dict):
+                continue
+
+            record = dict(item)
+            record.setdefault("scan_id", scan_id)
+            result_data = record.get("result_data")
+            if not isinstance(result_data, dict):
+                try:
+                    result_data = self.get_result(str(scan_id)) or {}
+                except Exception as exc:
+                    logger.debug("加载扫描结果失败 scan_id=%s: %s", scan_id, exc)
+                    result_data = {}
+
+            if isinstance(result_data, dict):
+                for key, value in result_data.items():
+                    record.setdefault(key, value)
+            results.append(record)
+        return results
+
     def delete(self, scan_id: str) -> bool:
         raise NotImplementedError
 
