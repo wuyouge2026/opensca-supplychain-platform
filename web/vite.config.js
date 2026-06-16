@@ -6,10 +6,15 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
+      // SpringBoot 业务中台 (auth, findings, scans, reports, projects, etc.)
       '/api': {
+        target: 'http://localhost:8080',
+        changeOrigin: true,
+      },
+      // Python 扫描器内部接口
+      '/api/internal': {
         target: 'http://localhost:8000',
         changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/api/, '')
       }
     }
   },

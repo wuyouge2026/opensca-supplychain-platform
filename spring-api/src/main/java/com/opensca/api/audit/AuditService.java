@@ -1,6 +1,7 @@
 package com.opensca.api.audit;
 
 import com.opensca.api.config.JsonSupport;
+import java.sql.ResultSet;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;

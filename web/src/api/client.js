@@ -34,7 +34,8 @@ async function request(url, options = {}) {
 
 function toRequestBody(body) {
   if (typeof FormData !== 'undefined' && body instanceof FormData) return body
-  return JSON.stringify(body)
+  // 原样传递给 axios，由 axios 的 transformRequest 自动序列化
+  return body
 }
 
 function shouldUseMockData() {
@@ -68,7 +69,7 @@ export async function submitScan(config) {
   if (config instanceof FormData) {
     return request('/scans', { method: 'POST', body: config })
   }
-  return request('/scans', { method: 'POST', body: JSON.stringify(config) })
+  return request('/scans', { method: 'POST', body: config })
 }
 
 /** GET /scan/:scanId — 查询单个扫描结果 */
@@ -161,7 +162,7 @@ export async function fetchAssets() {
 export async function upsertAsset(asset) {
   return request('/assets', {
     method: 'POST',
-    body: JSON.stringify(asset),
+    body: asset,
   })
 }
 
@@ -189,7 +190,7 @@ export async function fetchTenants() {
 export async function upsertTenant(tenant) {
   return request('/tenants', {
     method: 'POST',
-    body: JSON.stringify(tenant),
+    body: tenant,
   })
 }
 
@@ -206,7 +207,7 @@ export async function fetchWorkspaces(filters = {}) {
 export async function upsertWorkspace(workspace) {
   return request('/workspaces', {
     method: 'POST',
-    body: JSON.stringify(workspace),
+    body: workspace,
   })
 }
 
@@ -224,7 +225,7 @@ export async function fetchProjects(filters = {}) {
 export async function upsertProject(project) {
   return request('/projects', {
     method: 'POST',
-    body: JSON.stringify(project),
+    body: project,
   })
 }
 
@@ -242,7 +243,7 @@ export async function fetchProjectMembers(id) {
 export async function upsertProjectMember(id, member) {
   return request(`/projects/${encodeURIComponent(id)}/members`, {
     method: 'POST',
-    body: JSON.stringify(member),
+    body: member,
   })
 }
 
@@ -265,7 +266,7 @@ export async function fetchSuppliers() {
 export async function upsertSupplier(supplier) {
   return request('/suppliers', {
     method: 'POST',
-    body: JSON.stringify(supplier),
+    body: supplier,
   })
 }
 
@@ -294,7 +295,7 @@ export async function fetchSbomDetail(project) {
 export async function uploadSbom(sbomRecord) {
   return request('/sbom', {
     method: 'POST',
-    body: JSON.stringify(sbomRecord),
+    body: sbomRecord,
   })
 }
 
@@ -332,7 +333,7 @@ export async function fetchFindingDetail(id) {
 export async function updateFindingStatus(id, status, comment = '') {
   return request(`/findings/${encodeURIComponent(id)}/review`, {
     method: 'POST',
-    body: JSON.stringify({ status, reviewer: '', comment }),
+    body: { status, reviewer: '', comment },
   })
 }
 
@@ -348,7 +349,7 @@ export async function bulkUpdateFindingStatus(findingIds, status, comment = '') 
 export async function addFindingReview(id, review) {
   return request(`/findings/${encodeURIComponent(id)}/review`, {
     method: 'POST',
-    body: JSON.stringify(review),
+    body: review,
   })
 }
 
@@ -356,7 +357,7 @@ export async function addFindingReview(id, review) {
 export async function addFindingRetest(id, retest) {
   return request(`/findings/${encodeURIComponent(id)}/retest`, {
     method: 'POST',
-    body: JSON.stringify(retest),
+    body: retest,
   })
 }
 
@@ -380,7 +381,7 @@ export async function fetchPolicy() {
 export async function updatePolicyWeights(weights) {
   return request('/policy/weights', {
     method: 'PUT',
-    body: JSON.stringify(weights),
+    body: weights,
   })
 }
 
@@ -388,7 +389,7 @@ export async function updatePolicyWeights(weights) {
 export async function updatePolicyThresholds(thresholds) {
   return request('/policy/thresholds', {
     method: 'PUT',
-    body: JSON.stringify(thresholds),
+    body: thresholds,
   })
 }
 
@@ -396,7 +397,7 @@ export async function updatePolicyThresholds(thresholds) {
 export async function updatePolicyGates(gates) {
   return request('/policy/gates', {
     method: 'PUT',
-    body: JSON.stringify(gates),
+    body: gates,
   })
 }
 
@@ -449,7 +450,7 @@ export async function checkCompliance(scanId) {
 export async function login(username, password) {
   const data = await request('/auth/login', {
     method: 'POST',
-    body: JSON.stringify({ username, password }),
+    body: { username, password },
   })
   if (data?.token) setAuthToken(data.token)
   return data
