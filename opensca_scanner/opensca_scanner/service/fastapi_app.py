@@ -118,7 +118,7 @@ _api_router.include_router(binary_router)
 _api_router.include_router(enterprise_router)
 _api_router.include_router(runtime_deps_router)
 _api_router.include_router(scanner_router)
-app.include_router(_api_router)
+
 
 
 def _now() -> str:
@@ -748,7 +748,7 @@ def _run_scan_task(
 # ─────────────────────────────────────────────
 
 
-@app.get("/health", response_model=HealthResponse)
+@_api_router.get("/health", response_model=HealthResponse)
 def health_check() -> HealthResponse:
     """健康检查端点（无需认证）。"""
     from opensca_scanner import __version__
@@ -763,7 +763,7 @@ def health_check() -> HealthResponse:
 # ─────────────────────────────────────────────
 
 
-@app.post("/scan", response_model=ScanResponse)
+@_api_router.post("/scan", response_model=ScanResponse)
 def submit_scan(
     req: ScanRequest,
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
@@ -819,7 +819,7 @@ def submit_scan(
     )
 
 
-@app.get("/scan/{scan_id}", response_model=ScanResultResponse)
+@_api_router.get("/scan/{scan_id}", response_model=ScanResultResponse)
 def get_scan_result(
     scan_id: str,
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
@@ -863,7 +863,7 @@ def get_scan_result(
     )
 
 
-@app.get("/scan", response_model=list[ScanResultResponse])
+@_api_router.get("/scan", response_model=list[ScanResultResponse])
 def list_scans(
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
 ) -> list[ScanResultResponse]:
@@ -899,7 +899,7 @@ def list_scans(
     ]
 
 
-@app.get("/tenants")
+@_api_router.get("/tenants")
 def list_tenants(
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
 ) -> list[dict]:
@@ -911,7 +911,7 @@ def list_tenants(
     return [tenant for tenant in tenants if tenant.get("tenant_id") == tenant_id]
 
 
-@app.post("/tenants")
+@_api_router.post("/tenants")
 def upsert_tenant(
     req: TenantUpsertRequest,
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
@@ -930,7 +930,7 @@ def upsert_tenant(
     return {"status": "ok", "tenant": tenant}
 
 
-@app.get("/workspaces")
+@_api_router.get("/workspaces")
 def list_workspaces(
     tenant_id: str = "",
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
@@ -942,7 +942,7 @@ def list_workspaces(
     return _filter_scope(workspaces, user)
 
 
-@app.post("/workspaces")
+@_api_router.post("/workspaces")
 def upsert_workspace(
     req: WorkspaceUpsertRequest,
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
@@ -963,7 +963,7 @@ def upsert_workspace(
     return {"status": "ok", "workspace": workspace}
 
 
-@app.post("/scan/{scan_id}/cancel")
+@_api_router.post("/scan/{scan_id}/cancel")
 def cancel_scan(
     scan_id: str,
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
@@ -990,7 +990,7 @@ def cancel_scan(
     return {"status": "cancelled", "scan_id": scan_id}
 
 
-@app.post("/scan/{scan_id}/retry", response_model=ScanResponse)
+@_api_router.post("/scan/{scan_id}/retry", response_model=ScanResponse)
 def retry_scan(
     scan_id: str,
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
@@ -1048,7 +1048,7 @@ def retry_scan(
     )
 
 
-@app.get("/projects", response_model=list[ProjectResponse])
+@_api_router.get("/projects", response_model=list[ProjectResponse])
 def list_projects(
     tenant_id: str = "",
     workspace_id: str = "",
@@ -1173,7 +1173,7 @@ def list_projects(
     ]
 
 
-@app.post("/projects", response_model=ProjectResponse)
+@_api_router.post("/projects", response_model=ProjectResponse)
 def upsert_project(
     req: ProjectUpsertRequest,
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
@@ -1211,7 +1211,7 @@ def upsert_project(
     })
 
 
-@app.get("/projects/{project_id}", response_model=ProjectResponse)
+@_api_router.get("/projects/{project_id}", response_model=ProjectResponse)
 def get_project(
     project_id: str,
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
@@ -1223,7 +1223,7 @@ def get_project(
     raise HTTPException(status_code=404, detail=f"项目不存在: {project_id}")
 
 
-@app.delete("/projects/{project_id}")
+@_api_router.delete("/projects/{project_id}")
 def delete_project(
     project_id: str,
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
@@ -1247,7 +1247,7 @@ def delete_project(
     return {"status": "ok", "project_id": project_id}
 
 
-@app.get("/projects/{project_id}/members")
+@_api_router.get("/projects/{project_id}/members")
 def list_project_members(
     project_id: str,
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
@@ -1260,7 +1260,7 @@ def list_project_members(
     return _storage.list_project_members(project.get("project_id", project_id))
 
 
-@app.post("/projects/{project_id}/members")
+@_api_router.post("/projects/{project_id}/members")
 def set_project_member(
     project_id: str,
     req: ProjectMemberRequest,
@@ -1294,7 +1294,7 @@ def _write_zip_json(zf: zipfile.ZipFile, name: str, data: Any) -> None:
     )
 
 
-@app.get("/projects/{project_id}/evidence/export")
+@_api_router.get("/projects/{project_id}/evidence/export")
 def export_project_evidence(
     project_id: str,
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
@@ -1385,7 +1385,7 @@ def export_project_evidence(
 # ─────────────────────────────────────────────
 
 
-@app.get("/compliance/controls", response_model=list[ComplianceControlItem])
+@_api_router.get("/compliance/controls", response_model=list[ComplianceControlItem])
 def list_compliance_controls(
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
 ) -> list[ComplianceControlItem]:
@@ -1407,7 +1407,7 @@ def list_compliance_controls(
     ]
 
 
-@app.get("/compliance/check/{scan_id}", response_model=ComplianceCheckResponse)
+@_api_router.get("/compliance/check/{scan_id}", response_model=ComplianceCheckResponse)
 def check_compliance(
     scan_id: str,
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
@@ -1481,7 +1481,7 @@ def check_compliance(
 # ─────────────────────────────────────────────
 
 
-@app.get("/assets")
+@_api_router.get("/assets")
 def list_assets(
     project: str = "",
     supplier_id: str = "",
@@ -1501,7 +1501,7 @@ def list_assets(
     return assets
 
 
-@app.get("/assets/{component_id}")
+@_api_router.get("/assets/{component_id}")
 def get_asset_detail(
     component_id: str,
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
@@ -1518,7 +1518,7 @@ def get_asset_detail(
     raise HTTPException(status_code=404, detail=f"组件不存在: {component_id}")
 
 
-@app.post("/assets")
+@_api_router.post("/assets")
 def upsert_asset(
     req: AssetUpsertRequest,
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
@@ -1546,7 +1546,7 @@ def upsert_asset(
     return {"status": "ok", "asset": asset}
 
 
-@app.delete("/assets/{component_id}")
+@_api_router.delete("/assets/{component_id}")
 def delete_asset(
     component_id: str,
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
@@ -1569,7 +1569,7 @@ def delete_asset(
     return {"status": "ok", "asset_id": component_id}
 
 
-@app.get("/suppliers")
+@_api_router.get("/suppliers")
 def list_suppliers(
     tenant_id: str = "",
     workspace_id: str = "",
@@ -1584,7 +1584,7 @@ def list_suppliers(
     return suppliers
 
 
-@app.post("/suppliers")
+@_api_router.post("/suppliers")
 def upsert_supplier(
     req: SupplierUpsertRequest,
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
@@ -1607,7 +1607,7 @@ def upsert_supplier(
     return {"status": "ok", "supplier": supplier}
 
 
-@app.delete("/suppliers/{supplier_id}")
+@_api_router.delete("/suppliers/{supplier_id}")
 def delete_supplier(
     supplier_id: str,
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
@@ -1653,7 +1653,7 @@ def _get_mock_assets() -> list[dict]:
 # ─────────────────────────────────────────────
 
 
-@app.get("/sbom")
+@_api_router.get("/sbom")
 def list_sbom_projects(
     project: str = "",
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
@@ -1723,7 +1723,7 @@ def list_sbom_projects(
     ]
 
 
-@app.post("/sbom")
+@_api_router.post("/sbom")
 def upload_sbom(
     req: SBOMUploadRequest,
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
@@ -1815,7 +1815,7 @@ def _find_sbom_record(ref: str, user: dict[str, Any] | None) -> dict[str, Any]:
     raise HTTPException(status_code=404, detail=f"SBOM 不存在: {ref}")
 
 
-@app.get("/sbom/compare")
+@_api_router.get("/sbom/compare")
 def compare_sbom(
     base: str,
     target: str,
@@ -1891,7 +1891,7 @@ def compare_sbom(
     }
 
 
-@app.get("/sbom/{project_name}")
+@_api_router.get("/sbom/{project_name}")
 def get_sbom_detail(
     project_name: str,
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
@@ -2046,7 +2046,7 @@ def _get_mock_findings() -> list[dict]:
     ]
 
 
-@app.get("/findings")
+@_api_router.get("/findings")
 def list_findings(
     severity: str = "",
     status: str = "",
@@ -2071,7 +2071,7 @@ def list_findings(
     return findings
 
 
-@app.get("/findings/{finding_id}")
+@_api_router.get("/findings/{finding_id}")
 def get_finding_detail(
     finding_id: str,
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
@@ -2096,7 +2096,7 @@ def _get_scoped_finding(finding_id: str, user: dict[str, Any] | None) -> dict[st
     raise HTTPException(status_code=404, detail=f"发现不存在: {finding_id}")
 
 
-@app.put("/findings/{finding_id}/status")
+@_api_router.put("/findings/{finding_id}/status")
 def update_finding_status(
     finding_id: str,
     req: FindingStatusUpdate,
@@ -2143,7 +2143,7 @@ def update_finding_status(
     return {"status": "ok", "finding": updated}
 
 
-@app.put("/findings/status")
+@_api_router.put("/findings/status")
 def bulk_update_finding_status(
     req: BulkFindingStatusUpdate,
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
@@ -2174,7 +2174,7 @@ def bulk_update_finding_status(
     return {"status": "ok", "updated": updated, "missing": missing}
 
 
-@app.post("/findings/{finding_id}/review")
+@_api_router.post("/findings/{finding_id}/review")
 def add_finding_review(
     finding_id: str,
     req: FindingReviewRequest,
@@ -2222,7 +2222,7 @@ def add_finding_review(
     return {"status": "ok", "finding": updated}
 
 
-@app.post("/findings/{finding_id}/review-sign")
+@_api_router.post("/findings/{finding_id}/review-sign")
 def sign_finding_review(
     finding_id: str,
     req: FindingSignRequest,
@@ -2292,7 +2292,7 @@ def sign_finding_review(
     }
 
 
-@app.post("/findings/{finding_id}/retest")
+@_api_router.post("/findings/{finding_id}/retest")
 def add_finding_retest(
     finding_id: str,
     req: FindingRetestRequest,
@@ -2363,7 +2363,7 @@ _scoring_policy = {
 }
 
 
-@app.get("/policy")
+@_api_router.get("/policy")
 def get_policy(
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
 ) -> dict:
@@ -2371,7 +2371,7 @@ def get_policy(
     return _load_named_config("scoring_policy", _scoring_policy)
 
 
-@app.put("/policy/weights")
+@_api_router.put("/policy/weights")
 def update_policy_weights(
     weights: dict,
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
@@ -2388,7 +2388,7 @@ def update_policy_weights(
     return {"status": "ok", "weights": policy["weights"]}
 
 
-@app.put("/policy/thresholds")
+@_api_router.put("/policy/thresholds")
 def update_policy_thresholds(
     thresholds: dict,
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
@@ -2400,7 +2400,7 @@ def update_policy_thresholds(
     return {"status": "ok", "thresholds": policy["thresholds"]}
 
 
-@app.put("/policy/gates")
+@_api_router.put("/policy/gates")
 def update_policy_gates(
     gates: dict,
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
@@ -2417,7 +2417,7 @@ def update_policy_gates(
 # ─────────────────────────────────────────────
 
 
-@app.get("/reports")
+@_api_router.get("/reports")
 def list_reports(
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
 ) -> list[dict]:
@@ -2452,7 +2452,7 @@ def list_reports(
     return sorted(reports, key=lambda r: r.get("generated", ""), reverse=True)
 
 
-@app.get("/reports/{scan_id}/download")
+@_api_router.get("/reports/{scan_id}/download")
 def download_report(
     scan_id: str,
     format: str = "html",
@@ -2479,7 +2479,7 @@ def download_report(
 # ─────────────────────────────────────────────
 
 
-@app.get("/scan/{scan_id}/log")
+@_api_router.get("/scan/{scan_id}/log")
 def scan_log(
     scan_id: str,
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
@@ -2506,13 +2506,13 @@ def scan_log(
 # ─────────────────────────────────────────────
 
 
-@app.get("/users")
+@_api_router.get("/users")
 def list_users(user: dict[str, Any] = Depends(_admin_user)):
     """获取用户列表。"""
     return [{"username": k, "role": v.get("role", "user"), "name": v.get("name", k)} for k, v in _USERS.items()]
 
 
-@app.get("/users/{username}")
+@_api_router.get("/users/{username}")
 def get_user(username: str, user: dict[str, Any] = Depends(_admin_user)):
     """获取用户详情。"""
     user = _USERS.get(username)
@@ -2521,7 +2521,7 @@ def get_user(username: str, user: dict[str, Any] = Depends(_admin_user)):
     return {"username": username, "role": user.get("role", "user"), "name": user.get("name", username)}
 
 
-@app.post("/users")
+@_api_router.post("/users")
 def create_user(data: dict, user: dict[str, Any] = Depends(_admin_user)):
     """创建用户。"""
     username = data.get("username", "")
@@ -2544,7 +2544,7 @@ def create_user(data: dict, user: dict[str, Any] = Depends(_admin_user)):
     return {"username": username, "status": "created"}
 
 
-@app.put("/users/{username}")
+@_api_router.put("/users/{username}")
 def update_user(
     username: str,
     data: dict,
@@ -2561,7 +2561,7 @@ def update_user(
     return {"username": username, "status": "updated"}
 
 
-@app.delete("/users/{username}")
+@_api_router.delete("/users/{username}")
 def delete_user(username: str, user: dict[str, Any] = Depends(_admin_user)):
     """删除用户。"""
     if username not in _USERS:
@@ -2572,7 +2572,7 @@ def delete_user(username: str, user: dict[str, Any] = Depends(_admin_user)):
     return {"status": "deleted"}
 
 
-@app.put("/users/{username}/role")
+@_api_router.put("/users/{username}/role")
 def update_user_role(
     username: str,
     data: dict,
@@ -2590,7 +2590,7 @@ def update_user_role(
 # ─────────────────────────────────────────────
 
 
-@app.post("/findings/{finding_id}/accept")
+@_api_router.post("/findings/{finding_id}/accept")
 def accept_risk(
     finding_id: str,
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
@@ -2614,7 +2614,7 @@ def accept_risk(
     return {"status": "ok", "finding": updated}
 
 
-@app.post("/findings/{finding_id}/false-positive")
+@_api_router.post("/findings/{finding_id}/false-positive")
 def mark_false_positive(
     finding_id: str,
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
@@ -2679,12 +2679,12 @@ def _save_named_config(
     return saved
 
 
-@app.get("/system/config")
+@_api_router.get("/system/config")
 def get_system_config(user: dict[str, Any] = Depends(_admin_user)):
     return _load_named_config("system_config", _SYSTEM_CONFIG)
 
 
-@app.put("/system/config")
+@_api_router.put("/system/config")
 def update_system_config(data: dict, user: dict[str, Any] = Depends(_admin_user)):
     current = _load_named_config("system_config", _SYSTEM_CONFIG)
     current.update(data)
@@ -2692,7 +2692,10 @@ def update_system_config(data: dict, user: dict[str, Any] = Depends(_admin_user)
     return {"status": "ok", "config": saved["value"], "updated_at": saved.get("updated_at", "")}
 
 
-@app.get("/system/health")
+@_api_router.get("/system/health")
 def get_system_health(user: dict[str, Any] | None = Depends(_auth_when_enabled)):
     import platform
     return {"status": "healthy", "pythonVersion": platform.python_version(), "uptime": "N/A"}
+
+
+app.include_router(_api_router)
