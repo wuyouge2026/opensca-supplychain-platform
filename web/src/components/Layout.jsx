@@ -37,6 +37,9 @@ import FolderZipIcon from '@mui/icons-material/FolderZip'
 import VerifiedIcon from '@mui/icons-material/Verified'
 import HistoryIcon from '@mui/icons-material/History'
 import SettingsIcon from '@mui/icons-material/Settings'
+
+// AI Copilot：全局右侧浮层对话窗（任意页面可用，上下文由服务端按资源 id 取数）
+import CopilotDrawer from './CopilotDrawer'
 import DarkModeIcon from '@mui/icons-material/DarkMode'
 import LightModeIcon from '@mui/icons-material/LightMode'
 import SettingsBrightnessIcon from '@mui/icons-material/SettingsBrightness'
@@ -76,6 +79,13 @@ const navGroups = [
       { label: '复核与复测', path: '/reviews', icon: <RateReviewIcon /> },
       { label: '报告中心', path: '/reports', icon: <AssessmentIcon /> },
       { label: '证据中心', path: '/evidence', icon: <FolderZipIcon /> },
+    ],
+  },
+  {
+    label: 'AI 能力',
+    items: [
+      { label: 'AI 大模型配置', path: '/ai-config', icon: <SmartToyIcon /> },
+      { label: '修复建议草稿', path: '/remediation-drafts', icon: <RateReviewIcon /> },
     ],
   },
   {
@@ -380,6 +390,9 @@ export default function Layout({ children, mode, onToggleTheme }) {
             {children}
           </Container>
         </Box>
+
+        {/* AI Copilot：全局右侧浮层对话窗 */}
+        <CopilotDrawer />
       </Box>
     </Box>
   )

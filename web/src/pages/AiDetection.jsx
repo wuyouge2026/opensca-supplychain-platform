@@ -1,306 +1,348 @@
-import React, { useState } from 'react'
-import Grid from '@mui/material/Grid'
+import React, { useCallback, useEffect, useState } from 'react'
+import Alert from '@mui/material/Alert'
+import AlertTitle from '@mui/material/AlertTitle'
+import Box from '@mui/material/Box'
+import Button from '@mui/material/Button'
 import Card from '@mui/material/Card'
 import CardContent from '@mui/material/CardContent'
 import CardHeader from '@mui/material/CardHeader'
-import Typography from '@mui/material/Typography'
-import TextField from '@mui/material/TextField'
-import Button from '@mui/material/Button'
-import Box from '@mui/material/Box'
+import Chip from '@mui/material/Chip'
+import CircularProgress from '@mui/material/CircularProgress'
+import Divider from '@mui/material/Divider'
+import FormControlLabel from '@mui/material/FormControlLabel'
+import Grid from '@mui/material/Grid'
 import Slider from '@mui/material/Slider'
 import Switch from '@mui/material/Switch'
-import FormControlLabel from '@mui/material/FormControlLabel'
-import Chip from '@mui/material/Chip'
-import Alert from '@mui/material/Alert'
-import AlertTitle from '@mui/material/AlertTitle'
-import Divider from '@mui/material/Divider'
-import Table from '@mui/material/Table'
-import TableBody from '@mui/material/TableBody'
-import TableCell from '@mui/material/TableCell'
-import TableContainer from '@mui/material/TableContainer'
-import TableHead from '@mui/material/TableHead'
-import TableRow from '@mui/material/TableRow'
-import SmartToyIcon from '@mui/icons-material/SmartToy'
+import TextField from '@mui/material/TextField'
+import Typography from '@mui/material/Typography'
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline'
 import PsychologyIcon from '@mui/icons-material/Psychology'
-import ScienceIcon from '@mui/icons-material/Science'
-import TuneIcon from '@mui/icons-material/Tune'
+import RefreshIcon from '@mui/icons-material/Refresh'
+import SaveIcon from '@mui/icons-material/Save'
+import SmartToyIcon from '@mui/icons-material/SmartToy'
+import Tab from '@mui/material/Tab'
+import Tabs from '@mui/material/Tabs'
+import { getAiConfig, updateAiConfig } from '../api/client'
+import ModelManagement from '../components/ModelManagement'
 
-export default function AiDetection() {
-  const [aiEnabled, setAiEnabled] = useState(false)
-  const [modelPath, setModelPath] = useState('./models/chinese-roberta-wwm-ext')
-  const [threshold, setThreshold] = useState(0.8)
-  const [llmEnabled, setLlmEnabled] = useState(false)
-  const [llmApiKey, setLlmApiKey] = useState('')
-  const [llmEndpoint, setLlmEndpoint] = useState('https://api.deepseek.com/v1/chat/completions')
-  const [anonymizePaths, setAnonymizePaths] = useState(false)
-  const [auditLogPath, setAuditLogPath] = useState('')
-  const [saved, setSaved] = useState(false)
+/** 表单默认值（与服务端 present() 的默认值保持一致）。 */
+const EMPTY_FORM = {
+  ai_enabled: false,
+  ai_model_path: '/models/chinese-roberta-wwm-ext',
+  ai_threshold: 0.8,
+  llm_enabled: false,
+  llm_endpoint: 'https://api.deepseek.com/v1/chat/completions',
+  llm_model: '',
+  llm_temperature: 0.2,
+  llm_timeout_seconds: 60,
+  llm_anonymize_paths: false,
+  llm_audit_log_path: '',
+}
 
-  const handleSave = () => {
-    setSaved(true)
-    setTimeout(() => setSaved(false), 2000)
+/**
+ * AI 大模型配置（独立功能入口）。
+ *
+ * 配置由后端持久化（管理员专用接口），并作为**扫描任务的默认值**生效：
+ * 扫描未显式指定时使用这里的本地模型 / LLM 参数。
+ *
+ * 密钥处理：`llm_api_key` 只写不回显 —— 页面只显示"已配置/未配置"，
+ * 输入框仅用于设置新密钥，密钥不会被写进 localStorage。
+ */
+function AiConfigPanel() {
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [forbidden, setForbidden] = useState(false)
+  const [hasApiKey, setHasApiKey] = useState(false)
+  const [form, setForm] = useState(EMPTY_FORM)
+  // 仅在本次输入时存在；保存成功后立即清空，不回填、不落 localStorage
+  const [apiKeyInput, setApiKeyInput] = useState('')
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const data = await getAiConfig()
+      setForm({ ...EMPTY_FORM, ...pickConfigFields(data) })
+      setHasApiKey(Boolean(data?.hasLlmApiKey))
+      setForbidden(false)
+    } catch (err) {
+      const status = err?.status || err?.response?.status
+      if (status === 403) {
+        setForbidden(true)
+      } else {
+        setError(err.message || '读取 AI 配置失败')
+      }
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    load()
+  }, [load])
+
+  const setField = (key, value) => setForm((prev) => ({ ...prev, [key]: value }))
+
+  const handleSave = async () => {
+    setSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      const payload = { ...form }
+      // 仅在用户输入了新密钥时下发；不输入即保持原密钥不变
+      if (apiKeyInput.trim()) payload.llm_api_key = apiKeyInput.trim()
+      const data = await updateAiConfig(payload)
+      setHasApiKey(Boolean(data?.hasLlmApiKey))
+      setForm({ ...EMPTY_FORM, ...pickConfigFields(data) })
+      setApiKeyInput('')
+      setNotice('已保存：后续新建的扫描任务将使用上述全局配置')
+    } catch (err) {
+      setError(err.message || '保存失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleClearApiKey = async () => {
+    setSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      const data = await updateAiConfig({ llm_api_key: '' })
+      setHasApiKey(Boolean(data?.hasLlmApiKey))
+      setApiKeyInput('')
+      setNotice('已清除已保存的 LLM API Key')
+    } catch (err) {
+      setError(err.message || '清除密钥失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (loading) {
+    return (
+      <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}>
+        <CircularProgress />
+      </Box>
+    )
+  }
+
+  if (forbidden) {
+    return (
+      <Box>
+        <Typography variant="h5" sx={{ fontWeight: 600, mb: 3 }}>AI 大模型配置</Typography>
+        <Alert severity="warning">
+          <AlertTitle>需要管理员权限</AlertTitle>
+          AI 大模型配置涉及模型路径与访问密钥，仅管理员可查看和修改。请使用管理员账号登录后再试。
+        </Alert>
+      </Box>
+    )
   }
 
   return (
     <Box>
-      <Typography variant="h5" sx={{ fontWeight: 600, mb: 3 }}>
-        AI 检测管理
-      </Typography>
+      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
+        <Typography variant="h5" sx={{ fontWeight: 600 }}>AI 大模型配置</Typography>
+        <Box sx={{ display: 'flex', gap: 1 }}>
+          <Button size="small" startIcon={<RefreshIcon />} onClick={load} disabled={saving}>重新加载</Button>
+          <Button size="small" variant="contained" startIcon={<SaveIcon />} onClick={handleSave} disabled={saving}>
+            {saving ? '保存中…' : '保存'}
+          </Button>
+        </Box>
+      </Box>
+
+      <Alert severity="info" sx={{ mb: 2 }}>
+        <AlertTitle>这些配置是扫描任务的默认值</AlertTitle>
+        新建扫描时若未显式指定 AI 参数，将使用此处的本地模型与 LLM 配置。
+        密钥（API Key）<b>只写不回显</b>：保存后页面只显示是否已配置，不会显示明文，也不会保存在浏览器本地。
+      </Alert>
+
+      {notice && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNotice('')}>{notice}</Alert>}
+      {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
 
       <Grid container spacing={2}>
-        {/* Left Column */}
         <Grid item xs={12} md={6}>
-          {/* AI Model Config */}
-          <Card sx={{ borderRadius: 2, mb: 2 }}>
+          <Card sx={{ borderRadius: 2 }}>
             <CardHeader
-              title="AI 恶意包检测"
+              title="本地模型（AI 恶意包检测）"
               titleTypographyProps={{ variant: 'subtitle1', fontWeight: 600 }}
               avatar={<PsychologyIcon sx={{ color: '#7c3aed' }} />}
               action={
                 <FormControlLabel
-                  control={<Switch checked={aiEnabled} onChange={() => setAiEnabled(!aiEnabled)} />}
+                  control={<Switch checked={form.ai_enabled} onChange={(e) => setField('ai_enabled', e.target.checked)} />}
                   label=""
                 />
               }
             />
             <CardContent sx={{ pt: 0 }}>
               <Typography variant="body2" sx={{ color: 'text.secondary', mb: 2, fontSize: 13 }}>
-                基于 Chinese RoBERTa 预训练模型的恶意包智能检测系统，作为黑名单匹配的补充，可以发现尚未收录黑名单的新型恶意包。
+                基于 Chinese RoBERTa 预训练模型的恶意包智能检测，作为黑名单匹配的补充。
               </Typography>
-
               <TextField
                 fullWidth
                 size="small"
-                label="模型路径"
-                value={modelPath}
-                onChange={e => setModelPath(e.target.value)}
-                disabled={!aiEnabled}
+                label="模型路径（容器内绝对路径）"
+                value={form.ai_model_path}
+                onChange={(e) => setField('ai_model_path', e.target.value)}
+                helperText="默认 /models/chinese-roberta-wwm-ext（由部署时的模型目录挂载提供）"
                 sx={{ mb: 2 }}
-                helperText="支持 Chinese RoBERTa 等预训练模型"
               />
-
-              <Typography variant="body2" sx={{ mb: 1, fontWeight: 500 }}>
-                检测阈值: <Chip label={threshold} size="small" sx={{ bgcolor: '#eff6ff', color: '#2563eb', fontWeight: 600 }} />
+              <Typography variant="body2" sx={{ fontSize: 13, color: 'text.secondary' }}>
+                误报判定阈值：{Number(form.ai_threshold).toFixed(2)}
               </Typography>
               <Slider
-                value={threshold}
-                onChange={(_, v) => setThreshold(v)}
-                min={0.5}
-                max={1.0}
+                value={Number(form.ai_threshold)}
+                min={0}
+                max={1}
                 step={0.05}
+                onChange={(_, value) => setField('ai_threshold', value)}
                 valueLabelDisplay="auto"
-                disabled={!aiEnabled}
-                sx={{ color: '#7c3aed' }}
               />
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 2 }}>
-                <Typography variant="caption" sx={{ color: 'text.secondary' }}>0.5 (高召回)</Typography>
-                <Typography variant="caption" sx={{ color: 'text.secondary' }}>0.8 (平衡)</Typography>
-                <Typography variant="caption" sx={{ color: 'text.secondary' }}>1.0 (高精度)</Typography>
-              </Box>
-
-              {/* Threshold Reference */}
-              <Alert severity="info" sx={{ fontSize: 12 }}>
-                <AlertTitle sx={{ fontSize: 13, fontWeight: 600 }}>阈值说明</AlertTitle>
-                <Table size="small" sx={{ '& .MuiTableCell-root': { border: 'none', py: 0.5, fontSize: 12 } }}>
-                  <TableBody>
-                    <TableRow>
-                      <TableCell sx={{ fontWeight: 500 }}>0.9</TableCell>
-                      <TableCell>高精度、低召回</TableCell>
-                      <TableCell>生产环境，宁漏勿误</TableCell>
-                    </TableRow>
-                    <TableRow>
-                      <TableCell sx={{ fontWeight: 500 }}>0.8</TableCell>
-                      <TableCell>平衡模式</TableCell>
-                      <TableCell>默认推荐</TableCell>
-                    </TableRow>
-                    <TableRow>
-                      <TableCell sx={{ fontWeight: 500 }}>0.7</TableCell>
-                      <TableCell>高召回、低精度</TableCell>
-                      <TableCell>安全审计，勿漏过任何可疑包</TableCell>
-                    </TableRow>
-                  </TableBody>
-                </Table>
-              </Alert>
-            </CardContent>
-          </Card>
-
-          {/* Model Fine-tuning Guide */}
-          <Card sx={{ borderRadius: 2 }}>
-            <CardHeader
-              title="模型微调引导"
-              titleTypographyProps={{ variant: 'subtitle1', fontWeight: 600 }}
-              avatar={<ScienceIcon sx={{ color: '#0891b2' }} />}
-            />
-            <CardContent sx={{ pt: 0 }}>
-              <Alert severity="warning" sx={{ mb: 2, fontSize: 13 }}>
-                <AlertTitle sx={{ fontSize: 13, fontWeight: 600 }}>注意</AlertTitle>
-                默认加载的预训练模型分类头未经过微调，不会产生检测结果。如需启用实际的 AI 检测能力，需用收集的数据微调分类头。
-              </Alert>
-
-              <Typography variant="body2" sx={{ fontWeight: 500, mb: 1 }}>微调步骤</Typography>
-              <Box
-                sx={{
-                  p: 2,
-                  bgcolor: '#1e293b',
-                  color: '#e2e8f0',
-                  borderRadius: 1,
-                  fontFamily: 'monospace',
-                  fontSize: 12,
-                  lineHeight: 1.8,
-                  mb: 2,
-                }}
-              >
-                <Typography variant="caption" sx={{ color: '#94a3b8', display: 'block' }}>
-                  # 微调示例代码
-                </Typography>
-                from transformers import AutoModelForSequenceClassification, Trainer<br />
-                {'\n'}
-                model = AutoModelForSequenceClassification.from_pretrained(<br />
-                &nbsp;&nbsp;&nbsp;&nbsp;"./models/chinese-roberta-wwm-ext", num_labels=2<br />
-                )<br />
-                {'\n'}
-                # ... 使用您的训练数据进行微调 ...<br />
-                trainer.train()<br />
-                model.save_pretrained("./models/fine-tuned-model")
-              </Box>
-
-              <Typography variant="body2" sx={{ fontSize: 13, color: 'text.secondary' }}>
-                微调后，在扫描时指定微调后的模型路径即可启用 AI 检测：
-                <Box component="code" sx={{ display: 'block', mt: 0.5, p: 1, bgcolor: '#f1f5f9', borderRadius: 1, fontSize: 12 }}>
-                  opensca-scanner scan ./project --ai --ai-model-path ./models/fine-tuned-model
-                </Box>
+              <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                阈值越高越保守（越少判为误报）
               </Typography>
             </CardContent>
           </Card>
         </Grid>
 
-        {/* Right Column */}
         <Grid item xs={12} md={6}>
-          {/* LLM Config */}
-          <Card sx={{ borderRadius: 2, mb: 2 }}>
+          <Card sx={{ borderRadius: 2 }}>
             <CardHeader
-              title="LLM 辅助配置"
+              title="LLM 大模型（AI 修复建议 / 智能分析）"
               titleTypographyProps={{ variant: 'subtitle1', fontWeight: 600 }}
-              avatar={<SmartToyIcon sx={{ color: '#2563eb' }} />}
+              avatar={<SmartToyIcon sx={{ color: '#1677FF' }} />}
               action={
                 <FormControlLabel
-                  control={<Switch checked={llmEnabled} onChange={() => setLlmEnabled(!llmEnabled)} />}
+                  control={<Switch checked={form.llm_enabled} onChange={(e) => setField('llm_enabled', e.target.checked)} />}
                   label=""
                 />
               }
             />
             <CardContent sx={{ pt: 0 }}>
-              <Typography variant="body2" sx={{ color: 'text.secondary', mb: 2, fontSize: 13 }}>
-                LLM 辅助版本范围抽取与执行摘要生成，支持 DeepSeek / OpenAI 兼容 API。
-              </Typography>
-
               <TextField
                 fullWidth
                 size="small"
-                label="API Key"
-                type="password"
-                value={llmApiKey}
-                onChange={e => setLlmApiKey(e.target.value)}
-                disabled={!llmEnabled}
+                label="接口地址（Endpoint）"
+                value={form.llm_endpoint}
+                onChange={(e) => setField('llm_endpoint', e.target.value)}
+                helperText="仅支持 http(s) 地址，需为 OpenAI 兼容的 chat completions 接口"
                 sx={{ mb: 2 }}
               />
-              <TextField
-                fullWidth
-                size="small"
-                label="API 端点"
-                value={llmEndpoint}
-                onChange={e => setLlmEndpoint(e.target.value)}
-                disabled={!llmEnabled}
-                sx={{ mb: 2 }}
-                helperText="支持 DeepSeek / OpenAI 兼容 API"
-              />
-              <Alert severity="info" sx={{ fontSize: 12 }}>
-                <AlertTitle sx={{ fontSize: 13, fontWeight: 600 }}>版本范围抽取</AlertTitle>
-                引擎会自动对每个漏洞的 CVE 描述进行版本范围提取。支持的模式：
-                <Box sx={{ mt: 0.5 }}>
-                  • 英文：before X, X through Y, prior to X, fixed in version X<br />
-                  • 中文：影响版本 X 至 Y, 在 X 之前, 修复于版本 X
-                </Box>
-              </Alert>
-            </CardContent>
-          </Card>
-
-          {/* Data Privacy */}
-          <Card sx={{ borderRadius: 2, mb: 2 }}>
-            <CardHeader
-              title="数据隐私与审计"
-              titleTypographyProps={{ variant: 'subtitle1', fontWeight: 600 }}
-              avatar={<TuneIcon sx={{ color: '#059669' }} />}
-            />
-            <CardContent sx={{ pt: 0 }}>
+              <Grid container spacing={2} sx={{ mb: 1 }}>
+                <Grid item xs={12} sm={6}>
+                  <TextField
+                    fullWidth size="small" label="模型名称"
+                    value={form.llm_model}
+                    onChange={(e) => setField('llm_model', e.target.value)}
+                    placeholder="如 deepseek-chat"
+                  />
+                </Grid>
+                <Grid item xs={6} sm={3}>
+                  <TextField
+                    fullWidth size="small" type="number" label="温度"
+                    value={form.llm_temperature}
+                    onChange={(e) => setField('llm_temperature', Number(e.target.value))}
+                    inputProps={{ min: 0, max: 2, step: 0.1 }}
+                  />
+                </Grid>
+                <Grid item xs={6} sm={3}>
+                  <TextField
+                    fullWidth size="small" type="number" label="超时(秒)"
+                    value={form.llm_timeout_seconds}
+                    onChange={(e) => setField('llm_timeout_seconds', Number(e.target.value))}
+                    inputProps={{ min: 1, max: 600 }}
+                  />
+                </Grid>
+              </Grid>
               <FormControlLabel
                 control={
                   <Switch
-                    checked={anonymizePaths}
-                    onChange={() => setAnonymizePaths(!anonymizePaths)}
+                    size="small"
+                    checked={form.llm_anonymize_paths}
+                    onChange={(e) => setField('llm_anonymize_paths', e.target.checked)}
                   />
                 }
-                label={
-                  <Box>
-                    <Typography variant="body2" sx={{ fontWeight: 500 }}>路径脱敏</Typography>
-                    <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-                      将扫描结果中的绝对路径替换为相对路径
-                    </Typography>
-                  </Box>
-                }
-                sx={{ mb: 2, alignItems: 'flex-start', '& .MuiFormControlLabel-label': { ml: 1 } }}
+                label={<Typography variant="body2">发送前匿名化本地路径（避免泄露目录结构）</Typography>}
               />
               <TextField
                 fullWidth
                 size="small"
-                label="审计日志输出路径"
-                value={auditLogPath}
-                onChange={e => setAuditLogPath(e.target.value)}
-                helperText="留空则不记录审计日志"
+                label="LLM 调用审计日志路径（可选）"
+                value={form.llm_audit_log_path}
+                onChange={(e) => setField('llm_audit_log_path', e.target.value)}
+                placeholder="留空则不额外落盘"
+                sx={{ mt: 2, mb: 2 }}
               />
-            </CardContent>
-          </Card>
-
-          {/* Model Architecture */}
-          <Card sx={{ borderRadius: 2 }}>
-            <CardHeader
-              title="检测架构"
-              titleTypographyProps={{ variant: 'subtitle1', fontWeight: 600 }}
-            />
-            <CardContent sx={{ pt: 0 }}>
-              <Box
-                sx={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 1,
-                  flexWrap: 'wrap',
-                  p: 2,
-                  bgcolor: '#f8fafc',
-                  borderRadius: 2,
-                  justifyContent: 'center',
-                }}
-              >
-                <Chip label="组件信息" variant="outlined" color="primary" />
-                <Chip label="→" sx={{ bgcolor: 'transparent', fontWeight: 700, minWidth: 0 }} />
-                <Chip label="MaliciousDetector" color="secondary" />
-                <Chip label="→" sx={{ bgcolor: 'transparent', fontWeight: 700, minWidth: 0 }} />
-                <Chip label="BERT 模型推理" sx={{ bgcolor: '#7c3aed', color: '#fff' }} />
-                <Chip label="→" sx={{ bgcolor: 'transparent', fontWeight: 700, minWidth: 0 }} />
-                <Chip label="恶意概率" variant="outlined" color="warning" />
-                <Chip label="→" sx={{ bgcolor: 'transparent', fontWeight: 700, minWidth: 0 }} />
-                <Chip label="Finding" variant="outlined" color="error" />
+              <Divider sx={{ mb: 2 }} />
+              <Typography variant="body2" sx={{ fontSize: 13, color: 'text.secondary', mb: 1 }}>
+                API Key（只写不回显）
+              </Typography>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                <TextField
+                  fullWidth
+                  size="small"
+                  type="password"
+                  label="输入新密钥"
+                  value={apiKeyInput}
+                  onChange={(e) => setApiKeyInput(e.target.value)}
+                  placeholder={hasApiKey ? '已配置（留空即保持不变）' : '尚未配置'}
+                  autoComplete="new-password"
+                />
+                <Button
+                  size="small"
+                  color="warning"
+                  startIcon={<DeleteOutlineIcon />}
+                  onClick={handleClearApiKey}
+                  disabled={saving || !hasApiKey}
+                >
+                  清除
+                </Button>
+              </Box>
+              <Box sx={{ mt: 1 }}>
+                {hasApiKey
+                  ? <Chip size="small" color="success" label="已配置密钥" />
+                  : <Chip size="small" label="未配置密钥" />}
               </Box>
             </CardContent>
           </Card>
         </Grid>
       </Grid>
+    </Box>
+  )
+}
 
-      {/* Save Button */}
-      <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 3 }}>
-        <Button variant="contained" onClick={handleSave} sx={{ bgcolor: '#7c3aed' }}>
-          {saved ? '✓ 已保存' : '保存 AI 配置'}
-        </Button>
-      </Box>
+/** 从服务端脱敏配置中挑选表单字段（忽略未知键，避免脏数据进入表单）。 */
+function pickConfigFields(data) {
+  if (!data || typeof data !== 'object') return {}
+  const picked = {}
+  Object.keys(EMPTY_FORM).forEach((key) => {
+    if (data[key] !== undefined && data[key] !== null) picked[key] = data[key]
+  })
+  return picked
+}
+/**
+ * 「AI 大模型配置」功能页（功能栏「AI 能力」→「AI 大模型配置」）。
+ *
+ * 两个标签页：
+ * - 模型配置：本地模型与 LLM 参数（作为扫描任务的默认值）；
+ * - 模型管理：数据集 → 训练作业 → 模型产物（启用 / 回滚）。
+ */
+export default function AiDetection() {
+  // 支持 ?tab=1 直开「模型管理」标签页（可分享链接，也便于自动化渲染验收）
+  const [tab, setTab] = useState(() => {
+    if (typeof window === 'undefined') return 0
+    const value = new URLSearchParams(window.location.search).get('tab')
+    return value === '1' ? 1 : 0
+  })
+  return (
+    <Box>
+      <Tabs value={tab} onChange={(_, value) => setTab(value)} sx={{ mb: 2 }}>
+        <Tab label="模型配置" />
+        <Tab label="模型管理" />
+      </Tabs>
+      {tab === 0 ? <AiConfigPanel /> : <ModelManagement />}
     </Box>
   )
 }

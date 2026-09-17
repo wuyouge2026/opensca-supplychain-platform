@@ -1,8 +1,10 @@
 package com.opensca.api.sbom;
 
 import com.opensca.api.common.NotFoundException;
+import com.opensca.api.common.ForbiddenException;
 import com.opensca.api.config.AppProperties;
 import com.opensca.api.config.JsonSupport;
+import com.opensca.api.security.TenantScope;
 import io.minio.BucketExistsArgs;
 import io.minio.GetObjectArgs;
 import io.minio.MakeBucketArgs;
@@ -39,16 +41,19 @@ public class SbomService {
   private final MinioClient minioClient;
   private final AppProperties properties;
   private final JsonSupport json;
+  private final TenantScope tenantScope;
 
   public SbomService(
       JdbcTemplate jdbcTemplate,
       MinioClient minioClient,
       AppProperties properties,
-      JsonSupport json) {
+      JsonSupport json,
+      TenantScope tenantScope) {
     this.jdbcTemplate = jdbcTemplate;
     this.minioClient = minioClient;
     this.properties = properties;
     this.json = json;
+    this.tenantScope = tenantScope;
   }
 
   public List<SbomDto> listSboms(Long projectId, Long scanTaskId) {
@@ -59,7 +64,7 @@ public class SbomService {
         FROM sbom_record s
         LEFT JOIN project p ON p.id = s.project_id
         LEFT JOIN scan_task st ON st.id = s.scan_task_id
-        WHERE 1=1
+        WHERE s.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
         """);
     if (projectId != null) {
       sql.append(" AND s.project_id = ?");
@@ -69,19 +74,19 @@ public class SbomService {
     }
     sql.append(" ORDER BY s.created_at DESC");
 
-    if (projectId != null && scanTaskId != null) {
-      return jdbcTemplate.query(sql.toString(), mapper(), projectId, scanTaskId);
-    }
+    List<Object> params = new java.util.ArrayList<>();
+    params.add(tenantScope.requireTenantId());
     if (projectId != null) {
-      return jdbcTemplate.query(sql.toString(), mapper(), projectId);
+      params.add(projectId);
     }
     if (scanTaskId != null) {
-      return jdbcTemplate.query(sql.toString(), mapper(), scanTaskId);
+      params.add(scanTaskId);
     }
-    return jdbcTemplate.query(sql.toString(), mapper());
+    return jdbcTemplate.query(sql.toString(), mapper(), params.toArray());
   }
 
   public SbomDto getSbom(long id) {
+    Long tenantId = tenantScope.requireTenantId();
     try {
       return jdbcTemplate.queryForObject(
           """
@@ -91,10 +96,11 @@ public class SbomService {
           FROM sbom_record s
           LEFT JOIN project p ON p.id = s.project_id
           LEFT JOIN scan_task st ON st.id = s.scan_task_id
-          WHERE s.id = ?
+          WHERE s.id = ? AND s.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
           """,
           mapper(),
-          id);
+          id,
+          tenantId);
     } catch (EmptyResultDataAccessException ex) {
       throw new NotFoundException("SBOM 记录不存在: " + id);
     }
@@ -104,6 +110,17 @@ public class SbomService {
   public SbomDto uploadSbom(Map<String, Object> request) {
     Map<String, Object> document = sbomDocument(request);
     long projectId = longValue(request.get("projectId"), request.get("project_id"), 0);
+    // 归属校验：不允许把 SBOM 记录挂到其他租户的项目下
+    if (projectId > 0) {
+      Integer owned = jdbcTemplate.queryForObject(
+          "SELECT COUNT(*) FROM project WHERE id = ? AND tenant_id = ?",
+          Integer.class,
+          projectId,
+          tenantScope.requireTenantId());
+      if (owned == null || owned == 0) {
+        throw new ForbiddenException("项目不属于当前租户，拒绝上传 SBOM: " + projectId);
+      }
+    }
     long scanTaskId = longValue(request.get("scanTaskId"), request.get("scan_task_id"), 0);
     String format = stringOr(request.get("format"), document.get("bomFormat"), "cyclonedx").toLowerCase(Locale.ROOT);
     String objectKey = stringOr(request.get("objectKey"), request.get("object_key"), "");

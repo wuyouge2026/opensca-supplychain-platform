@@ -39,24 +39,55 @@ RUN npm run build
 FROM --platform=$BUILDPLATFORM public.ecr.aws/docker/library/python:3.13-slim AS python-builder
 WORKDIR /app
 
-# 安装构建工具
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc \
+# 可选：慢网络/内网环境指定软件源（默认空 = 保持官方源，不改变默认行为）
+# 用法：docker compose build --build-arg APT_MIRROR=mirrors.aliyun.com \
+#                            --build-arg PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
+ARG APT_MIRROR=""
+ARG PIP_INDEX_URL=""
+# 安装构建工具（APT_MIRROR 非空时先切换 Debian 源）
+RUN set -eux; \
+    if [ -n "${APT_MIRROR}" ]; then \
+      sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR}|g" \
+        /etc/apt/sources.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true; \
+    fi; \
+    apt-get update && apt-get install -y --no-install-recommends gcc \
     && rm -rf /var/lib/apt/lists/*
 
 # 利用 BuildKit 缓存加速 pip 安装
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install --upgrade pip setuptools wheel build
+    pip install ${PIP_INDEX_URL:+-i "${PIP_INDEX_URL}"} --upgrade pip setuptools wheel build
 
 # 复制项目元数据并构建 wheel
 COPY opensca_scanner/pyproject.toml ./
+# 依赖锁定文件（由镜像内 pip freeze 生成，见文件头注释），用于可复现构建
+COPY constraints.txt /app/constraints.txt
 COPY opensca_scanner/opensca_scanner/ ./opensca_scanner/
 RUN --mount=type=cache,target=/root/.cache/pip \
     python -m build --wheel
 
 # 将 wheel 安装到独立目录
+# 依赖版本锁定：默认使用仓库内 constraints.txt（由镜像内 pip freeze 生成）；
+# 需要临时不锁定时传 --build-arg PIP_CONSTRAINTS= 即可
+ARG PIP_CONSTRAINTS="/app/constraints.txt"
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install --no-cache-dir --target=/app/deps dist/*.whl
+    pip install --no-cache-dir --target=/app/deps \
+      ${PIP_CONSTRAINTS:+--constraint "${PIP_CONSTRAINTS}"} \
+      ${PIP_INDEX_URL:+-i "${PIP_INDEX_URL}"} \
+      "$(ls dist/*.whl)[postgres]"
+# 可选：本地微调（模型管理）所需的训练依赖（CPU 版 torch + transformers/datasets 等）。
+# 默认关闭以保持生产镜像精简（开启约 +1GB；训练很吃 CPU/内存，建议在 GPU 环境跑）。
+ARG INSTALL_TRAINING_DEPS=false
+RUN --mount=type=cache,target=/root/.cache/pip \
+    set -eux; \
+    if [ "${INSTALL_TRAINING_DEPS}" != "true" ]; then \
+      echo "Skipping training deps; set INSTALL_TRAINING_DEPS=true to enable local fine-tuning."; \
+      exit 0; \
+    fi; \
+    pip install --no-cache-dir --target=/app/deps \
+      ${PIP_INDEX_URL:+-i "${PIP_INDEX_URL}"} \
+      # onnxscript：torch ≥2.6 的 torch.onnx.export 强依赖（否则报 No module named 'onnxscript'）
+      --extra-index-url https://download.pytorch.org/whl/cpu \
+      torch transformers datasets accelerate scikit-learn onnx onnxruntime onnxscript
 
 
 # ──── 第三阶段：运行时镜像 ────────────────────────────────
@@ -76,7 +107,15 @@ RUN groupadd -r opensca && useradd -r -g opensca -d /app -s /sbin/nologin opensc
     && chown -R opensca:opensca /app
 
 # ── 安装系统运行时依赖（最小集） ──
-RUN apt-get update && apt-get install -y --no-install-recommends \
+ARG APT_MIRROR=""
+ARG PIP_INDEX_URL=""
+
+RUN set -eux; \
+    if [ -n "${APT_MIRROR}" ]; then \
+      sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR}|g" \
+        /etc/apt/sources.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true; \
+    fi; \
+    apt-get update && apt-get install -y --no-install-recommends \
     curl \
     ca-certificates \
     tar \
@@ -84,13 +123,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     tini \
     && rm -rf /var/lib/apt/lists/*
 
-# ── 安装 Python 运行时依赖 ──
-RUN pip install --no-cache-dir \
-    fastapi uvicorn[standard] jinja2 pyyaml httpx requests \
-    pydantic pydantic-settings typer rich numpy redis \
-    psycopg2-binary \
-    celery minio python-multipart \
-    && rm -rf /root/.cache/pip
+# ── 运行时依赖 ──
+# 依赖集合以 pyproject.toml 为唯一来源：构建期阶段已把 wheel（含 postgres extra）
+# 及其依赖装入 /app/deps，并在下方 COPY 进 site-packages。
+# 此处不再单独 pip install，避免出现"未锁版本的第二份依赖清单"（审计 P2-9）。
 
 # ── 安装常用外部扫描 CLI（可通过 Compose 环境变量覆盖路径） ──
 ARG TARGETARCH
@@ -107,7 +143,7 @@ RUN set -eux; \
       arm64) osv_arch="arm64" ;; \
       *) echo "Unsupported TARGETARCH=${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
-    pip install --no-cache-dir semgrep; \
+    pip install --no-cache-dir ${PIP_INDEX_URL:+-i "${PIP_INDEX_URL}"} semgrep; \
     curl -fsSL -o /tmp/install-trivy.sh https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh; \
     sh /tmp/install-trivy.sh -b /usr/local/bin "v${TRIVY_VERSION}"; \
     curl -fsSL -o /usr/local/bin/osv-scanner \
@@ -119,6 +155,9 @@ RUN set -eux; \
 
 # ── 复制构建产物 ──
 COPY --from=python-builder /app/deps /usr/local/lib/python3.13/site-packages/
+# pip --target 会把控制台脚本（uvicorn/celery/opensca-scanner）放在 <target>/bin，
+# 不在默认 PATH 上；显式加入 PATH，否则容器 CMD/worker 会 "exec uvicorn failed"
+ENV PATH="/usr/local/lib/python3.13/site-packages/bin:${PATH}"
 COPY --from=web-builder  /app/dist          /app/web/dist
 
 # ── 复制应用代码 ──
@@ -126,8 +165,7 @@ COPY opensca_scanner/opensca_scanner/  /app/opensca_scanner/
 COPY config.json                       /app/
 COPY VERSION                           /app/
 COPY docker/cli/opensca-cli            /opt/opensca/bin/opensca-cli
-
-# ── 复制入口脚本 ──
+# 确保入口脚本可执行
 COPY --chmod=755 scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 # ── 设置工作目录和权限 ──
@@ -140,11 +178,11 @@ EXPOSE 8000
 
 # ── 健康检查 ──
 HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
-    CMD curl -f http://localhost:8000/health || exit 1
+    CMD curl -f http://localhost:8000/api/health || exit 1
 
 # ── 切换到非 root 用户 ──
 USER opensca
 
 # ── 默认启动 ──
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
-CMD ["uvicorn", "opensca_scanner.service.fastapi_app:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["python", "-m", "uvicorn", "opensca_scanner.service.fastapi_app:app", "--host", "0.0.0.0", "--port", "8000"]

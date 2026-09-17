@@ -166,7 +166,8 @@ class TestJSONRenderer:
 
         try:
             result = json_renderer.render(sample_report, output_path)
-            assert result == output_path
+            # 渲染器返回 realpath（长路径），f.name 可能是 8.3 短路径：按 realpath 归一
+            assert os.path.realpath(result) == os.path.realpath(output_path)
             assert Path(output_path).exists()
 
             with open(output_path, encoding="utf-8") as f:
@@ -264,7 +265,8 @@ class TestHTMLRenderer:
 
         try:
             result = html_renderer.render(sample_report, output_path)
-            assert result == output_path
+            # 渲染器返回 realpath（长路径），f.name 可能是 8.3 短路径：按 realpath 归一
+            assert os.path.realpath(result) == os.path.realpath(output_path)
             assert Path(output_path).exists()
             assert Path(output_path).stat().st_size > 0
         finally:
@@ -292,7 +294,9 @@ class TestHTMLRenderer:
             # 包含 ECharts
             assert "echarts" in content
             # 包含 TailwindCSS
-            assert "tailwindcss" in content or "Tailwind CSS" in content
+            # 报告已离线化（审计 P2-8）：应引用本地 tailwind 产物，且不得再外联 CDN
+            assert "tailwind.min.css" in content or "tailwindcss" in content
+            assert "cdn.tailwindcss.com" not in content
             # 包含综合评估结论标题
             assert "综合评估结论" in content
             # 包含六维风险雷达图标题
@@ -320,8 +324,8 @@ class TestHTMLRenderer:
 
         try:
             result = html_renderer.render(empty_report, output_path)
-            assert result == output_path
-
+            # 渲染器返回 realpath（长路径），f.name 可能是 8.3 短路径：按 realpath 归一
+            assert os.path.realpath(result) == os.path.realpath(output_path)
             with open(output_path, encoding="utf-8") as f:
                 content = f.read()
 
@@ -387,7 +391,8 @@ class TestPDFRenderer:
 
         output_path = os.path.join(temp_output_dir, "test.pdf")
         result = pdf_renderer.render(sample_report, output_path)
-        assert result == output_path
+        # 渲染器返回 realpath（长路径），f.name 可能是 8.3 短路径：按 realpath 归一
+        assert os.path.realpath(result) == os.path.realpath(output_path)
         assert Path(output_path).exists()
         assert Path(output_path).read_text(encoding="utf-8") == "dummy pdf content"
 

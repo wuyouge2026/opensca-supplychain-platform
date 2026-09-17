@@ -18,7 +18,12 @@ from opensca_scanner.core.analysis.webhook_handler import (
     extract_repo_path,
     parse_payload,
 )
-from opensca_scanner.service.auth import get_current_user, is_auth_required
+from opensca_scanner.core.scan_guard import (
+    UnsafeInputError,
+    assert_safe_outbound_url,
+    select_verified_webhook_config,
+)
+from opensca_scanner.service.auth import is_auth_required, require_auth
 
 logger = logging.getLogger(__name__)
 
@@ -57,42 +62,37 @@ def _get_storage():
 async def handle_gitlab_webhook(
     request: Request,
 ) -> dict[str, Any]:
-    """接收 GitLab Webhook 事件。"""
+    """接收 GitLab Webhook 事件（必须通过密钥验签）。"""
     body = await request.body()
-    headers = dict(request.headers)
-
-    # 查找匹配的配置
-    config = _find_matching_config("gitlab", headers.get("x-gitlab-token", ""))
-    if config and not config.get("enabled", True):
-        return {"status": "ignored", "reason": "webhook_disabled"}
-
-    payload = parse_payload("gitlab", body, headers, config.get("secret", "") if config else None)
-    if not payload:
-        raise HTTPException(status_code=400, detail="Webhook payload 解析或验证失败")
-
-    return await _process_webhook_payload(payload, config)
+    return await _handle_webhook("gitlab", body, dict(request.headers))
 
 
 @router.post("/github")
 async def handle_github_webhook(
     request: Request,
 ) -> dict[str, Any]:
-    """接收 GitHub Webhook 事件。"""
+    """接收 GitHub Webhook 事件（必须通过签名验签）。"""
     body = await request.body()
-    headers = dict(request.headers)
+    return await _handle_webhook("github", body, dict(request.headers))
 
-    signature = headers.get("x-hub-signature-256", "")
-    config = _find_matching_config("github", signature)
-    if config and not config.get("enabled", True):
-        return {"status": "ignored", "reason": "webhook_disabled"}
 
-    payload = parse_payload(
-        "github", body, headers,
-        config.get("secret", "") if config else None,
+async def _handle_webhook(
+    provider: str,
+    body: bytes,
+    headers: dict[str, str],
+) -> dict[str, Any]:
+    """Webhook 统一入口：先验签（fail-closed），再触发扫描。
+
+    Raises:
+        HTTPException: 401 —— 未登记含密钥的配置或签名不匹配；403 —— 配置已禁用。
+    """
+    config, payload = select_verified_webhook_config(
+        list(_webhook_configs.values()), provider, body, headers, parse_payload
     )
-    if not payload:
-        raise HTTPException(status_code=400, detail="Webhook payload 解析或验证失败")
-
+    if config is None or payload is None:
+        raise HTTPException(status_code=401, detail="Webhook 签名校验失败或未配置密钥")
+    if not config.get("enabled", True):
+        raise HTTPException(status_code=403, detail="Webhook 已禁用")
     return await _process_webhook_payload(payload, config)
 
 
@@ -107,6 +107,12 @@ async def _process_webhook_payload(
 
     if not repo_url:
         return {"status": "skipped", "reason": "no_repo_url"}
+
+    # 仓库地址来自 Webhook 载荷，必须先做 SSRF 护栏（只允许公网 http(s)）
+    try:
+        assert_safe_outbound_url(repo_url, purpose="Webhook 仓库地址")
+    except UnsafeInputError as exc:
+        return {"status": "rejected", "reason": str(exc)}
 
     # 分支过滤
     if config:
@@ -176,7 +182,7 @@ async def _process_webhook_payload(
         # 提交扫描到队列
         from opensca_scanner.service.fastapi_app import _enqueue_scan
         from opensca_scanner.service.schemas import ScanRequest
-        req = ScanRequest(project_path=clone_dir, output_formats=formats)
+        req = ScanRequest(project_path=clone_dir, formats=formats)
         _enqueue_scan(scan_id, req)
 
         return {
@@ -190,23 +196,12 @@ async def _process_webhook_payload(
         _active_webhook_scans -= 1
 
 
-def _find_matching_config(
-    provider: str,
-    token: str,
-) -> dict[str, Any] | None:
-    """查找匹配的 Webhook 配置。"""
-    # 优先按 token/secret 匹配
-    for cfg in _webhook_configs.values():
-        if cfg.get("provider", "").lower() == provider.lower():
-            if token and cfg.get("secret") and token == cfg["secret"]:
-                return cfg
-
-    # 返回第一个匹配 provider 的配置
-    for cfg in _webhook_configs.values():
-        if cfg.get("provider", "").lower() == provider.lower():
-            return cfg
-
-    return None
+def _masked(config: dict[str, Any]) -> dict[str, Any]:
+    """对外返回配置时屏蔽密钥，避免接口回显 Webhook secret。"""
+    masked = dict(config)
+    if masked.get("secret"):
+        masked["secret"] = "***"
+    return masked
 
 
 # ── Webhook 配置管理端点 ──────────────────────
@@ -214,16 +209,16 @@ def _find_matching_config(
 
 @router.get("/configs")
 def list_webhook_configs(
-    user: dict[str, Any] | None = Depends(get_current_user if is_auth_required() else lambda: None),
+    user: dict[str, Any] | None = Depends(require_auth if is_auth_required() else lambda: None),
 ) -> list[dict[str, Any]]:
-    """获取 Webhook 配置列表。"""
-    return list(_webhook_configs.values())
+    """获取 Webhook 配置列表（密钥已屏蔽）。"""
+    return [_masked(cfg) for cfg in _webhook_configs.values()]
 
 
 @router.post("/configs")
 def upsert_webhook_config(
     config: WebhookConfig,
-    user: dict[str, Any] | None = Depends(get_current_user if is_auth_required() else lambda: None),
+    user: dict[str, Any] | None = Depends(require_auth if is_auth_required() else lambda: None),
 ) -> dict[str, Any]:
     """创建或更新 Webhook 配置。"""
     cfg_id = config.name.lower().replace(" ", "-")
@@ -238,13 +233,13 @@ def upsert_webhook_config(
         "branch_filter": config.branch_filter,
         "scan_formats": config.scan_formats,
     }
-    return {"status": "ok", "config": _webhook_configs[cfg_id]}
+    return {"status": "ok", "config": _masked(_webhook_configs[cfg_id])}
 
 
 @router.delete("/configs/{config_id}")
 def delete_webhook_config(
     config_id: str,
-    user: dict[str, Any] | None = Depends(get_current_user if is_auth_required() else lambda: None),
+    user: dict[str, Any] | None = Depends(require_auth if is_auth_required() else lambda: None),
 ) -> dict[str, str]:
     """删除 Webhook 配置。"""
     if config_id in _webhook_configs:

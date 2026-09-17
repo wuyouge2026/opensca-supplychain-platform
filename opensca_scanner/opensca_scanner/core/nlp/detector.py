@@ -9,10 +9,30 @@ import logging
 import os
 from typing import Any
 
-import torch
-from transformers import AutoModelForSequenceClassification, AutoTokenizer
+import numpy as np
 
 logger = logging.getLogger(__name__)
+
+
+def _load_transformers() -> tuple[Any, Any]:
+    """延迟导入 transformers 的分类模型与分词器类。
+
+    顶层导入会让本模块在未安装 transformers/torch 时直接 ImportError；
+    延迟导入后，仅启用 AI 能力的环境需要安装这些重型依赖。
+
+    Returns:
+        (AutoModelForSequenceClassification, AutoTokenizer)。
+
+    Raises:
+        RuntimeError: transformers 未安装。
+    """
+    try:
+        from transformers import AutoModelForSequenceClassification, AutoTokenizer
+    except ImportError as exc:
+        raise RuntimeError(
+            "AI 恶意包检测需要 transformers：pip install 'opensca-scanner[ai]'"
+        ) from exc
+    return AutoModelForSequenceClassification, AutoTokenizer
 
 
 class MaliciousDetector:
@@ -63,21 +83,21 @@ class MaliciousDetector:
         如果使用 ONNX，优先从 onnx 子目录加载 tokenizer。
         """
         if self._tokenizer is None:
+            _, auto_tokenizer = _load_transformers()
             if self.use_onnx:
                 onnx_dir = os.path.join(self.model_path, "onnx")
-                self._tokenizer = AutoTokenizer.from_pretrained(onnx_dir)
+                self._tokenizer = auto_tokenizer.from_pretrained(onnx_dir)
             else:
-                self._tokenizer = AutoTokenizer.from_pretrained(self.model_path)
+                self._tokenizer = auto_tokenizer.from_pretrained(self.model_path)
         return self._tokenizer
 
     @property
     def model(self):
         """懒加载 model（仅 PyTorch 模式）。"""
         if self._model is None:
+            auto_model, _ = _load_transformers()
             logger.info(f"正在加载 AI 模型: {self.model_path}")
-            self._model = AutoModelForSequenceClassification.from_pretrained(
-                self.model_path, num_labels=2
-            )
+            self._model = auto_model.from_pretrained(self.model_path, num_labels=2)
             self._model.eval()
             self._model.to(self.device)
             logger.info("AI 模型加载完成")
@@ -145,6 +165,8 @@ class MaliciousDetector:
     ) -> dict[str, Any]:
         """使用 PyTorch 引擎推理。"""
         try:
+            import torch  # 延迟导入：仅 PyTorch 推理路径需要
+
             text = self._build_input_text(package_name, description, vendor, ecosystem)
 
             inputs = self.tokenizer(
@@ -213,10 +235,13 @@ class MaliciousDetector:
                     "attention_mask": inputs["attention_mask"],
                 },
             )
-            logits = outputs[0]
-            probs_tensor = torch.softmax(torch.tensor(logits), dim=-1)
-            malicious_prob = float(probs_tensor[0, 1].numpy())
-            benign_prob = float(probs_tensor[0, 0].numpy())
+            logits = np.asarray(outputs[0])
+            # 用 numpy 实现 softmax，避免 ONNX 推理路径反向依赖 torch
+            shifted = logits - logits.max(axis=-1, keepdims=True)
+            exp = np.exp(shifted)
+            probs = exp / exp.sum(axis=-1, keepdims=True)
+            malicious_prob = float(probs[0, 1])
+            benign_prob = float(probs[0, 0])
 
             logit_magnitude = float(abs(logits).max())
             is_fine_tuned = logit_magnitude > 1.0

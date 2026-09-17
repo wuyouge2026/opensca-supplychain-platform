@@ -16,7 +16,7 @@ import secrets
 import time
 from typing import Any
 
-from fastapi import Depends, HTTPException, Query, status
+from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 logger = logging.getLogger(__name__)
@@ -25,63 +25,59 @@ logger = logging.getLogger(__name__)
 # 配置（可从环境变量覆盖）
 # ─────────────────────────────────────────────
 
-# JWT 密钥（生产环境应通过环境变量设置）
-_JWT_SECRET = (
-    os.environ.get("OPENSCA_JWT_SECRET")
-    or os.environ.get("OPESCA_JWT_SECRET")
-    or "opensca-dev-secret-change-in-production"
-)
+# JWT 密钥（必须由环境变量提供；缺失时不使用任何可预测的默认值）
+_JWT_SECRET = os.environ.get("OPENSCA_JWT_SECRET") or os.environ.get("OPESCA_JWT_SECRET") or ""
 _JWT_ALGORITHM = "HS256"
 _JWT_EXPIRY_HOURS = int(
     os.environ.get("OPENSCA_JWT_EXPIRY")
     or os.environ.get("OPESCA_JWT_EXPIRY", "24")
 )
+# 认证默认强制开启（fail-closed）：只有显式设为 false/0 才关闭
 _REQUIRE_AUTH = (
     os.environ.get("OPENSCA_REQUIRE_AUTH")
-    or os.environ.get("OPESCA_REQUIRE_AUTH", "false")
-).lower() in {"1", "true", "yes", "on"}
-_ALLOW_DEFAULT_USERS = (
-    os.environ.get("OPENSCA_ALLOW_DEFAULT_USERS")
-    or os.environ.get("OPESCA_ALLOW_DEFAULT_USERS", "true")
+    or os.environ.get("OPESCA_REQUIRE_AUTH", "true")
 ).lower() in {"1", "true", "yes", "on"}
 
-# 默认用户（生产环境应通过配置文件或环境变量设置）
-_DEFAULT_USERS = {
-    "admin": {
-        "password": "admin123",
-        "role": "admin",
-        "name": "管理员",
-        "tenant_id": "",
-        "workspace_ids": [],
-        "project_ids": [],
-        "permissions": ["*"],
-    },
-    "user": {
-        "password": "user123",
-        "role": "user",
-        "name": "普通用户",
-        "tenant_id": "",
-        "workspace_ids": [],
-        "project_ids": [],
-        "permissions": [],
-    },
-}
-
-# 从环境变量读取用户配置（JSON 格式）
+# 用户只来自环境变量 OPENSCA_USERS（JSON）。
+# 代码中不再内置任何账号与口令：内置默认账号等同于公开凭据，
+# 属 AGENTS.md 明令禁止的硬编码密码。
 _USER_CONFIG = os.environ.get("OPENSCA_USERS") or os.environ.get("OPESCA_USERS", "")
+_USERS: dict[str, dict[str, Any]] = {}
 if _USER_CONFIG:
     try:
-        _USERS = json.loads(_USER_CONFIG)
+        _parsed_users = json.loads(_USER_CONFIG)
     except json.JSONDecodeError:
-        logger.warning("OPENSCA_USERS/OPESCA_USERS 不是合法 JSON，回退到默认用户配置")
-        _USERS = _DEFAULT_USERS if _ALLOW_DEFAULT_USERS else {}
-else:
-    _USERS = _DEFAULT_USERS if _ALLOW_DEFAULT_USERS else {}
+        logger.error("OPENSCA_USERS/OPESCA_USERS 不是合法 JSON，未加载任何用户")
+    else:
+        if isinstance(_parsed_users, dict):
+            _USERS = _parsed_users
+        else:
+            logger.error("OPENSCA_USERS/OPESCA_USERS 必须是 JSON 对象，未加载任何用户")
 
-if _REQUIRE_AUTH and _JWT_SECRET == "opensca-dev-secret-change-in-production":
-    logger.warning("已启用认证强制模式，但仍在使用开发 JWT 密钥，请设置 OPENSCA_JWT_SECRET")
-if _REQUIRE_AUTH and _ALLOW_DEFAULT_USERS:
-    logger.warning("已启用认证强制模式，但默认用户仍可用，请设置 OPENSCA_USERS 并关闭默认用户")
+if not _JWT_SECRET:
+    if _REQUIRE_AUTH:
+        # 与 Java / compose / Helm 保持一致：缺失必需密钥时不启动（fail-fast），
+        # 避免以临时随机会话密钥跑起来（多进程或重启后登录态全部失效）。
+        raise RuntimeError(
+            "OPENSCA_REQUIRE_AUTH=true 但未配置 OPENSCA_JWT_SECRET：拒绝启动。"
+            "请在环境变量或 .env 中提供至少 32 字节的随机密钥。"
+        )
+    # 认证已显式关闭（仅限联调）：仍生成进程级随机密钥，不引入可预测的固定密钥
+    _JWT_SECRET = secrets.token_urlsafe(48)
+    logger.warning("认证已关闭且未配置 OPENSCA_JWT_SECRET，已生成进程级随机密钥")
+if os.environ.get("OPENSCA_ALLOW_DEFAULT_USERS", "").lower() in {"1", "true", "yes", "on"}:
+    logger.warning(
+        "OPENSCA_ALLOW_DEFAULT_USERS 已废弃：内置默认账号已移除，"
+        "请改用 OPENSCA_USERS 注入用户配置"
+    )
+if not _USERS:
+    logger.error(
+        "未配置任何用户（OPENSCA_USERS 为空），/auth/login 将始终失败；"
+        "请通过 OPENSCA_USERS 环境变量注入账号"
+    )
+
+# 内部服务间调用凭据（Java 后端 → 扫描服务）。fail-closed：未配置时内部接口整体拒绝。
+# 注：凭据在**调用时**读取（见 _internal_token），便于测试覆盖与运行期调整。
 
 # HTTP Bearer 安全方案
 _security = HTTPBearer(auto_error=False)
@@ -270,25 +266,81 @@ def get_user_info(username: str) -> dict[str, Any]:
     }
 
 
+# 服务间调用（Java 后端 → 本服务）的身份声明头。
+# 仅在请求同时持有内部共享凭据（OPENSCA_INTERNAL_TOKEN）时才被信任；
+# 未配置内部凭据时这些头一律不生效（fail-closed）。
+SERVICE_ACTOR_HEADER = "X-OpenSCA-Actor"
+SERVICE_ROLE_HEADER = "X-OpenSCA-Actor-Role"
+SERVICE_TENANT_HEADER = "X-OpenSCA-Actor-Tenant"
+
+
+def _service_actor_info(actor: str, role: str, tenant: str) -> dict[str, Any]:
+    """构造服务间调用的操作者上下文。
+
+    调用方（Java 后端）已持有内部共享凭据，视为受信任的判定方；其声明的角色与
+    租户用于本服务的授权与范围判定。角色统一转小写，避免 "ADMIN"/"admin" 这类
+    大小写差异导致授权判定失真（本地用户表不存在该用户时退化为最小权限）。
+
+    Args:
+        actor: 操作者用户名（由调用方声明）
+        role: 操作者角色（为空则沿用本地用户表）
+        tenant: 操作者租户（为空则沿用本地用户表）
+
+    Returns:
+        用户信息字典
+    """
+    user_info = get_user_info(actor)
+    if role and role.strip():
+        user_info["role"] = role.strip().lower()
+    if tenant and tenant.strip():
+        user_info["tenant_id"] = tenant.strip()
+    return user_info
+
+
 def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(_security),
-    access_token: str = Query("", alias="access_token"),
+    x_internal_token: str = Header("", alias="X-Internal-Token"),
+    x_actor: str = Header("", alias=SERVICE_ACTOR_HEADER),
+    x_actor_role: str = Header("", alias=SERVICE_ROLE_HEADER),
+    x_actor_tenant: str = Header("", alias=SERVICE_TENANT_HEADER),
 ) -> dict[str, Any] | None:
     """FastAPI 依赖注入：获取当前用户信息。
 
-    如果提供了有效的 Bearer token，返回用户信息。
-    如果未提供 token，返回 None（允许未认证访问）。
+    支持两种凭据来源：
+    1. 浏览器用户：``Authorization: Bearer <用户 JWT>``（原有行为）。
+    2. 服务间调用：``X-Internal-Token`` + 操作者声明。单一前门架构下，Java 后端
+       在完成用户鉴权与租户判定后调用本服务，不再需要跨服务用户令牌互认。
+
+    未提供任何凭据时返回 None（由 require_auth 决定是否拒绝）。
 
     Args:
         credentials: HTTP Bearer 凭据
+        x_internal_token: 服务间共享凭据
+        x_actor: 操作者用户名（服务间调用时必填）
+        x_actor_role: 操作者角色（可选）
+        x_actor_tenant: 操作者租户（可选）
 
     Returns:
         用户信息字典，或 None
     """
-    if credentials is None and not access_token:
+    # 服务间调用：调用方已持内部共享凭据，按调用方声明的操作者建立上下文。
+    expected = _internal_token()
+    if expected and x_internal_token and hmac.compare_digest(x_internal_token, expected):
+        actor = (x_actor or "").strip()
+        if not actor:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="服务间调用缺少操作者身份声明",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        return _service_actor_info(actor, x_actor_role, x_actor_tenant)
+
+    # 只接受 Authorization 头：不再支持 ?access_token= / ?token=
+    # （避免令牌进入浏览器历史、Referer、网关 access log 与共享链接）
+    if credentials is None:
         return None
 
-    token = credentials.credentials if credentials else access_token
+    token = credentials.credentials
     payload = _verify_token(token)
     if payload is None:
         raise HTTPException(
@@ -334,6 +386,42 @@ def require_auth(
             headers={"WWW-Authenticate": "Bearer"},
         )
     return user
+
+
+def _internal_token() -> str:
+    """读取内部接口共享凭据（每次调用时读取，而非模块导入时固化）。
+
+    Returns:
+        已配置的共享凭据；未配置时为空字符串（调用方据此 fail-closed 拒绝）。
+    """
+    return (os.environ.get("OPENSCA_INTERNAL_TOKEN") or "").strip()
+
+
+def require_internal_token(
+    x_internal_token: str = Header("", alias="X-Internal-Token"),
+) -> None:
+    """校验内部接口（``/api/internal/**``）的服务间调用凭据。
+
+    内部接口只能被受信任的调用方（如 Java 后端）访问，因此使用独立于用户 JWT 的
+    共享密钥，并且 **fail-closed**：未配置密钥时拒绝所有调用，而不是放行。
+
+    Args:
+        x_internal_token: 请求头 ``X-Internal-Token`` 中的共享密钥。
+
+    Raises:
+        HTTPException: 503（未配置内部凭据）或 401（凭据缺失/不匹配）。
+    """
+    expected = _internal_token()
+    if not expected:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="内部接口未启用：请配置 OPENSCA_INTERNAL_TOKEN",
+        )
+    if not x_internal_token or not hmac.compare_digest(x_internal_token, expected):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="内部调用凭据无效",
+        )
 
 
 def is_admin(user: dict[str, Any] | None) -> bool:

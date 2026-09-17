@@ -15,6 +15,8 @@ classifiers = [
 ]
 dependencies = [
     "celery>=5.4",
+    "docxtpl>=0.16",
+    "fastapi>=0.110",
     "httpx>=0.27",
     "jinja2>=3.0",
     "minio>=7.2",
@@ -27,9 +29,15 @@ dependencies = [
     "requests>=2.31",
     "rich>=13.0",
     "typer>=0.12",
+    "uvicorn[standard]>=0.29",
 ]
 
 [project.optional-dependencies]
+# AI 推理运行时：ONNX 路径只需 onnxruntime + transformers（无需 torch）
+ai = [
+    "onnxruntime>=1.18",
+    "transformers>=4.40",
+]
 pdf = [
     "playwright>=1.40",
 ]
@@ -92,6 +100,7 @@ select = [
 ignore = [
     "E501",  # line length (handled by formatter)
     "S101",  # assert allowed in tests
+    # S110 全局豁免属已知债务：AGENTS.md 禁止吞异常，需在专项批次逐处判定后移除
     "S110",  # try-except-pass (intentional in some contexts)
     "SIM102", # collapsible-if (prefer readability)
     "SIM115", # open-file-with-context-handler
@@ -104,14 +113,12 @@ ignore = [
 "opensca_scanner/service/*" = ["B008"]
 "opensca_scanner/service/celery_app.py" = ["B904"]
 "opensca_scanner/cli/opensca_wrapper.py" = ["S603"]
-"opensca_scanner/core/engines/*.py" = ["S603", "S607"]
-"opensca_scanner/core/engines/dast_engine.py" = ["S603", "S607", "S104"]
-"opensca_scanner/core/analysis/webhook_handler.py" = ["S603", "S607"]
-"opensca_scanner/core/report/sbom/cyclonedx_ext.py" = ["S603", "S607"]
-"opensca_scanner/service/auth.py" = ["S105"]
-"opensca_scanner/service/db.py" = ["S608"]
-"opensca_scanner/core/report/html_renderer.py" = ["S701"]
-
+    "opensca_scanner/core/engines/*.py" = ["S603", "S607"]
+    # S104：ZAP 必须监听容器内所有网卡才能被 docker 端口转发命中，
+    # 对宿主机的暴露面已由 -p 127.0.0.1:8090:8090 收敛（见 dast_engine._zap_docker_scan）
+    "opensca_scanner/core/engines/dast_engine.py" = ["S603", "S607", "S104"]
+    "opensca_scanner/core/analysis/webhook_handler.py" = ["S603", "S607"]
+    "opensca_scanner/core/report/sbom/cyclonedx_ext.py" = ["S603", "S607"]
 [tool.ruff.format]
 quote-style = "double"
 indent-style = "space"

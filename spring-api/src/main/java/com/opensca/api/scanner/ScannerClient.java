@@ -8,6 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.http.MediaType;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 
 @Component
@@ -22,6 +23,8 @@ public class ScannerClient {
   }
 
   public ScannerTaskResponse createTask(ScannerTaskRequest request) {
+    // 凭据缺失直接失败：不进入重试循环（匿名重试无意义，且会掩盖配置错误）
+    String internalToken = internalToken();
     long deadline = System.currentTimeMillis() + properties.getScanner().getTaskTimeoutMs();
     int maxAttempts = properties.getScanner().getMaxRetries();
     Exception lastError = null;
@@ -33,10 +36,16 @@ public class ScannerClient {
         }
         return restClient.post()
             .uri(properties.getScanner().getBaseUrl() + "/tasks")
+            .header("X-Internal-Token", internalToken())
             .contentType(MediaType.APPLICATION_JSON)
             .body(request)
             .retrieve()
             .body(ScannerTaskResponse.class);
+      } catch (HttpClientErrorException ex) {
+        // 4xx 属于请求/配置错误（如输入路径不在白名单、参数校验失败）：重试无意义，
+        // 直接失败并保留上游错误信息，避免 3 次重试 + 退避把失败反馈拖到数秒后。
+        throw new RuntimeException(
+            "Scanner API 拒绝请求（" + ex.getStatusCode() + "）: " + ex.getResponseBodyAsString(), ex);
       } catch (Exception ex) {
         lastError = ex;
         if (attempt < maxAttempts) {
@@ -52,8 +61,27 @@ public class ScannerClient {
   public ScannerStatusResponse getTask(String scannerTaskId) {
     return restClient.get()
         .uri(properties.getScanner().getBaseUrl() + "/tasks/" + scannerTaskId)
+        .header("X-Internal-Token", internalToken())
         .retrieve()
         .body(ScannerStatusResponse.class);
+  }
+
+  /**
+   * 内部扫描接口（{@code /api/internal/**}）的共享凭据。
+   *
+   * <p>未配置时直接抛异常：宁可不扫描，也不允许以“无凭据”方式调用内部接口
+   * （扫描服务侧同样 fail-closed 地拒绝）。
+   *
+   * @return 非空的内部调用凭据
+   * @throws IllegalStateException 未配置 {@code OPENSCA_INTERNAL_TOKEN}
+   */
+  private String internalToken() {
+    String token = properties.getScanner().getInternalToken();
+    if (token == null || token.isBlank()) {
+      throw new IllegalStateException(
+          "未配置 opensca.scanner.internal-token（OPENSCA_INTERNAL_TOKEN），拒绝调用扫描服务内部接口");
+    }
+    return token;
   }
 
   public record ScannerTaskRequest(
@@ -67,7 +95,11 @@ public class ScannerClient {
       String source_object_name,
       String callback_url,
       String ai_model_path,
+      double ai_threshold,
       boolean enable_ai,
+      boolean enable_llm,
+      String llm_api_key,
+      String llm_endpoint,
       boolean enable_cn_vuln,
       boolean enable_malicious,
       boolean enable_source_risk,
@@ -89,6 +121,7 @@ public class ScannerClient {
   public void cancelTask(String scannerTaskId) {
     restClient.post()
         .uri(properties.getScanner().getBaseUrl() + "/tasks/" + scannerTaskId + "/cancel")
+        .header("X-Internal-Token", internalToken())
         .retrieve()
         .toBodilessEntity();
   }

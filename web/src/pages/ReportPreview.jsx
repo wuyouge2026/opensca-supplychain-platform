@@ -12,7 +12,7 @@ import Alert from '@mui/material/Alert'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import FileDownloadIcon from '@mui/icons-material/FileDownload'
 import VisibilityIcon from '@mui/icons-material/Visibility'
-import { fetchReport, getReportDownloadUrl } from '../api/client'
+import { fetchReport, getReportDownloadUrl, downloadWithAuth } from '../api/client'
 import { formatDateTime } from '../utils'
 
 export default function ReportPreview() {
@@ -55,7 +55,7 @@ export default function ReportPreview() {
               <Typography variant="body2" sx={{ color: 'text.secondary', mt: 0.3 }}>生成时间: {formatDateTime(r.createdAt)}</Typography>
             </Box>
             <Box sx={{ display: 'flex', gap: 1 }}>
-              <Button variant="contained" startIcon={<FileDownloadIcon />} href={getReportDownloadUrl(reportId)} size="small" sx={{ textTransform: 'none', borderRadius: 6 }}>下载</Button>
+              <Button variant="contained" startIcon={<FileDownloadIcon />} onClick={() => downloadWithAuth(getReportDownloadUrl(reportId))} size="small" sx={{ textTransform: 'none', borderRadius: 6 }}>下载</Button>
               <Button variant="outlined" startIcon={<VisibilityIcon />} size="small" sx={{ textTransform: 'none', borderRadius: 6 }}>预览</Button>
             </Box>
           </Box>

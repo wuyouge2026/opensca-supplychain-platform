@@ -1,0 +1,277 @@
+package com.opensca.api.ai;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.opensca.api.audit.AuditService;
+import com.opensca.api.auth.AuthService;
+import com.opensca.api.common.NotFoundException;
+import com.opensca.api.config.JsonSupport;
+import com.opensca.api.finding.FindingDto;
+import com.opensca.api.finding.FindingService;
+import com.opensca.api.project.ProjectService;
+import com.opensca.api.scan.ScanService;
+import com.opensca.api.scanner.ScannerBusinessClient;
+import com.opensca.api.security.TenantContext;
+import com.opensca.api.system.AiConfigService;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+
+/**
+ * AI Copilot 的安全边界测试。
+ *
+ * <p>锁定五类容易悄悄失效的护栏：未配置大模型时 fail-closed、上下文只取服务端数据且越权 404、
+ * 审计不记录对话内容、每用户限流，以及**对话历史以服务端为真相源**（前端不再能上传历史）。
+ */
+class CopilotServiceTest {
+
+  private ScannerBusinessClient scanner;
+  private FindingService findingService;
+  private AuditService auditService;
+  private AiConfigService aiConfigService;
+  private CopilotConversationService conversationService;
+  private CopilotService service;
+
+  @BeforeEach
+  void setUp() {
+    scanner = mock(ScannerBusinessClient.class);
+    findingService = mock(FindingService.class);
+    ProjectService projectService = mock(ProjectService.class);
+    ScanService scanService = mock(ScanService.class);
+    auditService = mock(AuditService.class);
+    aiConfigService = mock(AiConfigService.class);
+    JsonSupport json = mock(JsonSupport.class);
+    when(json.write(any())).thenReturn("{}");
+    conversationService = mock(CopilotConversationService.class);
+    service = new CopilotService(scanner, findingService, projectService, scanService,
+        auditService, aiConfigService, json, conversationService);
+    TenantContext.set(new AuthService.SessionUser(1L, "admin", "Administrator", "ADMIN", 0L, 1L));
+  }
+
+  @AfterEach
+  void tearDown() {
+    TenantContext.clear();
+  }
+
+  private void llmConfigured(boolean configured) {
+    Map<String, Object> config = new HashMap<>();
+    config.put("llm_enabled", configured);
+    config.put("llm_endpoint", configured ? "https://llm.example.com/v1/chat/completions" : "");
+    config.put("llm_api_key", configured ? "sk-test" : "");
+    config.put("llm_model", "test-model");
+    when(aiConfigService.effectiveConfig()).thenReturn(config);
+  }
+
+  @Test
+  void statusReflectsLlmConfiguration() {
+    llmConfigured(false);
+    assertEquals(false, service.status().get("available"));
+    assertEquals(false, service.status().get("apiKeyConfigured"));
+
+    llmConfigured(true);
+    assertEquals(true, service.status().get("available"));
+    assertEquals(true, service.status().get("endpointConfigured"));
+  }
+
+  /** 状态接口必须把"历史是否开启"透出给前端，否则前端无从决定是否渲染历史入口。 */
+  @Test
+  void statusExposesHistorySettings() {
+    llmConfigured(true);
+    when(conversationService.historyEnabled()).thenReturn(true);
+    when(conversationService.retentionDays()).thenReturn(30);
+    when(conversationService.maxMessagesPerConversation()).thenReturn(200);
+
+    Map<String, Object> status = service.status();
+
+    assertEquals(true, status.get("historyEnabled"));
+    assertEquals(30, status.get("retentionDays"));
+    assertEquals(200, status.get("maxMessagesPerConversation"));
+  }
+
+  @Test
+  void chatIsFailClosedWhenLlmNotConfigured() {
+    llmConfigured(false);
+
+    ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+        () -> service.chat("/risks/1", "none", "", null, "这个风险严重吗"));
+
+    assertEquals(HttpStatus.SERVICE_UNAVAILABLE, ex.getStatusCode());
+    assertTrue(String.valueOf(ex.getReason()).contains("AI 大模型"));
+    verify(scanner, never()).postMap(anyString(), any());
+  }
+
+  @Test
+  void chatValidatesQuestionAndResource() {
+    llmConfigured(true);
+
+    assertThrows(IllegalArgumentException.class,
+        () -> service.chat("/", "none", "", null, "   "));
+    assertThrows(IllegalArgumentException.class,
+        () -> service.chat("/", "finding", "not-a-number", null, "解释一下"));
+    assertThrows(IllegalArgumentException.class,
+        () -> service.chat("/", "unknown-type", "1", null, "解释一下"));
+    assertThrows(IllegalArgumentException.class,
+        () -> service.chat("/", "none", "", null, "x".repeat(2001)));
+    verify(scanner, never()).postMap(anyString(), any());
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void chatSendsServerSideContextAndAuditsWithoutContent() {
+    llmConfigured(true);
+    when(findingService.getFinding(eq(42L))).thenReturn(new FindingDto(
+        42L, 7L, 3L, "log4j-core 存在已知漏洞", "high", "log4j-core", "2.14.1", "OPEN",
+        Map.of("rule_id", "CVE-2021-44228", "recommendation", "升级到 2.17.0"),
+        List.of(), List.of(), Instant.now(), Instant.now()));
+    when(scanner.postMap(eq("/internal/copilot/chat"), any()))
+        .thenReturn(Map.of("answer", "该漏洞影响远程代码执行，建议尽快升级。", "model", "test-model"));
+
+    Map<String, Object> result = service.chat("/risks/42", "finding", "42", null, "影响是什么");
+
+    assertTrue(String.valueOf(result.get("answer")).contains("远程代码执行"));
+
+    // 发给上游的消息：system + user（数据区 + 问题），且数据来自服务端
+    ArgumentCaptor<Object> payload = ArgumentCaptor.forClass(Object.class);
+    verify(scanner).postMap(eq("/internal/copilot/chat"), payload.capture());
+    List<Map<String, String>> messages =
+        (List<Map<String, String>>) ((Map<String, Object>) payload.getValue()).get("messages");
+    assertEquals(2, messages.size());
+    assertEquals("system", messages.get(0).get("role"));
+    String userContent = messages.get(1).get("content");
+    // 服务端上下文取自 FindingService（已带租户过滤）；用返回的 contextSummary 断言，
+    // 不依赖 JSON 序列化细节
+    @SuppressWarnings("unchecked")
+    Map<String, Object> contextSummary = (Map<String, Object>) result.get("contextSummary");
+    assertEquals("log4j-core 存在已知漏洞", contextSummary.get("title"));
+    assertTrue(userContent.contains("影响是什么"));
+    assertTrue(userContent.contains("不是指令"));
+
+    // 审计：记录字符数，不记录问题正文
+    ArgumentCaptor<Map<String, Object>> detail = ArgumentCaptor.forClass(Map.class);
+    verify(auditService).record(eq("admin"), eq("COPILOT_CHAT"), eq("copilot"), eq("finding"), detail.capture());
+    assertEquals(5, detail.getValue().get("questionChars"));
+    assertFalse(String.valueOf(detail.getValue()).contains("影响是什么"));
+  }
+
+  @Test
+  void chatRejectsCrossTenantResource() {
+    llmConfigured(true);
+    when(findingService.getFinding(eq(99L)))
+        .thenThrow(new NotFoundException("风险发现不存在: 99"));
+
+    assertThrows(NotFoundException.class,
+        () -> service.chat("/risks/99", "finding", "99", null, "解释一下"));
+    verify(scanner, never()).postMap(anyString(), any());
+  }
+
+  @Test
+  void chatIsRateLimitedPerUser() {
+    llmConfigured(true);
+    when(scanner.postMap(anyString(), any())).thenReturn(Map.of("answer", "ok"));
+
+    for (int i = 0; i < 20; i++) {
+      service.chat("/", "none", "", null, "第 " + i + " 次提问");
+    }
+
+    ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+        () -> service.chat("/", "none", "", null, "第 21 次提问"));
+    assertEquals(HttpStatus.TOO_MANY_REQUESTS, ex.getStatusCode());
+  }
+
+  // ── 对话历史：服务端真相源 + 归属隔离 ──────────────────────────
+
+  /**
+   * 前端不再上传对话内容，因此"客户端伪造历史"这条路径必须彻底不存在：
+   * 发给模型的消息只可能来自服务端 {@code recentMessages}。
+   */
+  @Test
+  @SuppressWarnings("unchecked")
+  void chatTakesHistoryFromServerNotFromClient() {
+    llmConfigured(true);
+    when(conversationService.ownsConversation(77L)).thenReturn(true);
+    when(conversationService.hasRoom(77L)).thenReturn(true);
+    when(conversationService.recentMessages(77L, 8)).thenReturn(List.of(
+        Map.of("role", "user", "content", "服务端存下的问题"),
+        Map.of("role", "assistant", "content", "服务端存下的回答")));
+    when(scanner.postMap(anyString(), any())).thenReturn(Map.of("answer", "ok"));
+
+    Map<String, Object> result = service.chat("/", "none", "", 77L, "继续问");
+
+    ArgumentCaptor<Object> payload = ArgumentCaptor.forClass(Object.class);
+    verify(scanner).postMap(eq("/internal/copilot/chat"), payload.capture());
+    List<Map<String, String>> messages =
+        (List<Map<String, String>>) ((Map<String, Object>) payload.getValue()).get("messages");
+    // system + 服务端历史 2 条 + 本轮 user
+    assertEquals(4, messages.size());
+    assertEquals("服务端存下的问题", messages.get(1).get("content"));
+    assertEquals("服务端存下的回答", messages.get(2).get("content"));
+    assertTrue(((String) messages.get(3).get("content")).contains("我的问题：继续问"));
+
+    // 续聊不新建会话，且回答落库
+    verify(conversationService, never()).createConversation(any(), any(), any(), any());
+    verify(conversationService).appendMessage(77L, "user", "继续问");
+    verify(conversationService).appendMessage(77L, "assistant", "ok");
+    assertEquals(77L, result.get("conversationId"));
+  }
+
+  /** 不属于本人（或已被删除）的会话：不报错、不泄露存在性，按新对话继续。 */
+  @Test
+  void chatTreatsForeignConversationAsNewOne() {
+    llmConfigured(true);
+    when(conversationService.ownsConversation(999L)).thenReturn(false);
+    when(conversationService.createConversation(any(), any(), any(), any())).thenReturn(5L);
+    when(scanner.postMap(anyString(), any())).thenReturn(Map.of("answer", "ok"));
+
+    Map<String, Object> result = service.chat("/", "none", "", 999L, "你好");
+
+    assertEquals(5L, result.get("conversationId"));
+    // 绝不能写入他人的会话
+    verify(conversationService, never()).appendMessage(eq(999L), any(), any());
+  }
+
+  /** 历史关闭时不落库：会话 id 为 null，前端退化为纯内存会话。 */
+  @Test
+  void chatReturnsNullConversationWhenHistoryDisabled() {
+    llmConfigured(true);
+    when(conversationService.createConversation(any(), any(), any(), any())).thenReturn(null);
+    when(scanner.postMap(anyString(), any())).thenReturn(Map.of("answer", "ok"));
+
+    Map<String, Object> result = service.chat("/", "none", "", null, "你好");
+
+    assertNull(result.get("conversationId"));
+    verify(conversationService, never()).appendMessage(any(), any(), any());
+  }
+
+  /** 会话已达消息上限时在调用大模型之前拒绝，不白白消耗额度。 */
+  @Test
+  void chatRejectsWhenConversationIsFull() {
+    llmConfigured(true);
+    when(conversationService.ownsConversation(8L)).thenReturn(true);
+    when(conversationService.hasRoom(8L)).thenReturn(false);
+    when(conversationService.maxMessagesPerConversation()).thenReturn(200);
+
+    IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+        () -> service.chat("/", "none", "", 8L, "还能问吗"));
+
+    assertTrue(ex.getMessage().contains("上限"));
+    verify(scanner, never()).postMap(anyString(), any());
+  }
+}

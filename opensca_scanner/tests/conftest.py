@@ -1,9 +1,22 @@
 """pytest 公共 fixtures。"""
 
+import json
+import os
 from pathlib import Path
 from typing import Any
 
 import pytest
+
+# 服务已改为 fail-closed：缺少必需密钥时导入即失败（与 Java/compose/Helm 一致）。
+# 测试环境显式提供测试用密钥，并保持"认证关闭"模式（现有用例按未认证调用编写）。
+os.environ.setdefault("OPENSCA_JWT_SECRET", "pytest-secret-0123456789abcdefghijklmn")
+os.environ.setdefault("OPENSCA_REQUIRE_AUTH", "false")
+# 加固后应用不再内置默认/弱口令用户，而认证类用例需要真实用户才能登录：
+# 这里提供测试用户表（仅测试环境生效，生产由部署方通过环境变量注入真实用户）
+os.environ.setdefault(
+    "OPENSCA_USERS",
+    json.dumps({"admin": {"password": "pytest-admin-Passw0rd", "role": "admin", "name": "测试管理员"}}),
+)
 
 from opensca_scanner.cli.opensca_wrapper import OpenSCAWrapper
 from opensca_scanner.core.models import Component, Vulnerability

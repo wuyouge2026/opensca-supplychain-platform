@@ -59,12 +59,14 @@ persistence:
   storageClass: ""
 
 # ── 认证配置 ──
-auth:
-  jwtSecret: "change-this-in-production"
-  requireAuth: true
-  allowDefaultUsers: false
-  usersJson: "{}"
-  enableMockData: false
+  auth:
+    requireAuth: true
+    allowDefaultUsers: false
+    # 必填：必须是至少 32 字节的随机串（helm 渲染时会校验非空）
+    jwtSecret: ""
+    usersJson: "{}"
+    # 扫描服务内部接口（/api/internal/**）共享凭据；未提供则 helm 渲染失败
+    internalToken: ""  enableMockData: false
 
 # ── 告警配置 ──
 alerting:

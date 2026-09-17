@@ -23,11 +23,22 @@ def test_local_artifact_store_roundtrip(tmp_path):
     assert downloaded.read_text(encoding="utf-8") == "hello"
 
 
-def test_internal_scanner_capabilities_endpoint():
+def test_internal_scanner_capabilities_endpoint(monkeypatch):
+    # 内部接口已改为 fail-closed：必须配置服务间凭据并随请求携带
+    monkeypatch.setenv("OPENSCA_INTERNAL_TOKEN", "test-internal-token")
     client = TestClient(fastapi_app.app)
-    response = client.get("/api/internal/scanner/capabilities")
+    response = client.get(
+        "/api/internal/scanner/capabilities",
+        headers={"X-Internal-Token": "test-internal-token"},
+    )
     assert response.status_code == 200
     assert response.json()["name"] == "opensca-scanner"
+
+
+def test_internal_scanner_capabilities_endpoint_requires_token():
+    client = TestClient(fastapi_app.app)
+    # 未携带凭据时必须被拒绝（未配置凭据为 503，配置后凭据错误为 401）
+    assert client.get("/api/internal/scanner/capabilities").status_code in (401, 503)
 
 
 def test_internal_scanner_task_lifecycle(monkeypatch):
@@ -42,9 +53,13 @@ def test_internal_scanner_task_lifecycle(monkeypatch):
         )
 
     monkeypatch.setattr(scanner_router._REGISTRY.runtime, "run_task", fake_run_task)
+    # 内部接口已改为 fail-closed：必须配置服务间凭据并随请求携带
+    monkeypatch.setenv("OPENSCA_INTERNAL_TOKEN", "test-internal-token")
+    headers = {"X-Internal-Token": "test-internal-token"}
     client = TestClient(fastapi_app.app)
     response = client.post(
         "/api/internal/scanner/tasks",
+        headers=headers,
         json={
             "business_task_id": "task_001",
             "input_object_key": "uploads/task_001/source.zip",
@@ -55,7 +70,7 @@ def test_internal_scanner_task_lifecycle(monkeypatch):
     assert response.status_code == 200
     task_id = response.json()["scanner_task_id"]
 
-    status = client.get(f"/api/internal/scanner/tasks/{task_id}")
+    status = client.get(f"/api/internal/scanner/tasks/{task_id}", headers=headers)
     assert status.status_code == 200
     body = status.json()
     assert body["status"] == "completed"
@@ -81,8 +96,8 @@ def test_internal_scanner_task_posts_callback(monkeypatch):
         def __exit__(self, exc_type, exc, tb):
             return None
 
-        def post(self, url, json):
-            callbacks.append((url, json))
+        def post(self, url, json, **kwargs):
+            callbacks.append((url, json, kwargs.get("headers", {})))
             return FakeResponse()
 
     def fake_run_task(req):
@@ -95,10 +110,15 @@ def test_internal_scanner_task_posts_callback(monkeypatch):
 
     monkeypatch.setattr(scanner_router._REGISTRY.runtime, "run_task", fake_run_task)
     monkeypatch.setattr("httpx.Client", FakeClient)
+    # 内部接口已改为 fail-closed：必须配置服务间凭据并随请求携带
+    monkeypatch.setenv("OPENSCA_INTERNAL_TOKEN", "test-internal-token")
+    # 服务间回调地址属于受信内网目标，需显式加入出站白名单
+    monkeypatch.setenv("OPENSCA_ALLOWED_OUTBOUND_HOSTS", "spring-api")
 
     client = TestClient(fastapi_app.app)
     response = client.post(
         "/api/internal/scanner/tasks",
+        headers={"X-Internal-Token": "test-internal-token"},
         json={
             "business_task_id": "task_cb",
             "input_object_key": "uploads/task_cb/source.zip",
@@ -112,6 +132,8 @@ def test_internal_scanner_task_posts_callback(monkeypatch):
     assert callbacks[0][0] == "http://spring-api:8080/api/internal/scanner/callback"
     assert callbacks[0][1]["businessTaskId"] == "task_cb"
     assert callbacks[0][1]["status"] == "completed"
+    # 回调必须携带服务间凭据（后端内部接口已改为 fail-closed）
+    assert callbacks[0][2].get("X-Internal-Token") == "test-internal-token"
 
 
 def test_scanner_task_request_schema_accepts_object_storage_fields():

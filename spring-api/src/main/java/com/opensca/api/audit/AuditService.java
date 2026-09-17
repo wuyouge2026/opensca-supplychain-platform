@@ -1,6 +1,8 @@
 package com.opensca.api.audit;
 
 import com.opensca.api.config.JsonSupport;
+import com.opensca.api.auth.AuthService;
+import com.opensca.api.security.TenantContext;
 import java.sql.ResultSet;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -50,7 +52,24 @@ public class AuditService {
         INSERT INTO audit_log (actor, action, target_type, target_id, detail_json)
         VALUES (?, ?, ?, ?, CAST(? AS JSON))
         """,
-        actor, action, targetType, targetId, json.write(detail == null ? Map.of() : detail));
+        resolveActor(actor), action, targetType, targetId, json.write(detail == null ? Map.of() : detail));
+  }
+
+  /**
+   * 审计主体：优先取当前登录用户。
+   *
+   * <p>历史实现把所有增删改都记成 {@code "system"}，事后无法追责；现在若调用方未提供
+   * 真实主体，则从请求上下文取登录用户名（未登录时才回落为 {@code system}）。
+   */
+  private String resolveActor(String actor) {
+    if (actor != null && !actor.isBlank() && !"system".equals(actor)) {
+      return actor;
+    }
+    AuthService.SessionUser user = TenantContext.get();
+    if (user != null && user.username() != null && !user.username().isBlank()) {
+      return user.username();
+    }
+    return "system";
   }
 
   private RowMapper<AuditDto> mapper() {

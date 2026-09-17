@@ -4,6 +4,7 @@
 """
 
 import logging
+import os
 from typing import Any
 
 from opensca_scanner.core.models import Component, Finding
@@ -11,6 +12,17 @@ from opensca_scanner.core.nlp.detector import MaliciousDetector
 from opensca_scanner.core.rules.base import BaseRule
 
 logger = logging.getLogger(__name__)
+
+
+def _use_onnx_enabled() -> bool:
+    """是否启用 ONNX Runtime 推理。
+
+    默认开启：检测器会先看模型目录下是否存在 ``onnx/model.onnx``，不存在则自动回退
+    PyTorch，因此默认开启是安全的。若需排查 ONNX / PyTorch 的数值差异，可设
+    ``OPENSCA_AI_USE_ONNX=false`` 强制走 PyTorch。
+    """
+    raw = (os.environ.get("OPENSCA_AI_USE_ONNX") or "true").strip().lower()
+    return raw not in {"0", "false", "no", "off"}
 
 
 class AIMaliciousRule(BaseRule):
@@ -43,6 +55,8 @@ class AIMaliciousRule(BaseRule):
         self._model_path = model_path
         self._threshold = threshold
         self._device = device
+        # 是否启用 ONNX 推理（默认开启；无 onnx/model.onnx 时检测器自动回退 PyTorch）
+        self._use_onnx = _use_onnx_enabled()
         self._detector: MaliciousDetector | None = None
 
     @property
@@ -54,6 +68,7 @@ class AIMaliciousRule(BaseRule):
                     model_path=self._model_path,
                     device=self._device,
                     threshold=self._threshold,
+                    use_onnx=self._use_onnx,
                 )
                 if not self._detector.is_model_ready():
                     logger.warning(

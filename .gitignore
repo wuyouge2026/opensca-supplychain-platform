@@ -38,6 +38,9 @@ web/node_modules/
 web/.npm-cache/
 web/dist/
 
+# Java / Maven（构建产物，勿提交；例如 spring-api/target）
+target/
+
 # Generated
 *.generated.*
 output/

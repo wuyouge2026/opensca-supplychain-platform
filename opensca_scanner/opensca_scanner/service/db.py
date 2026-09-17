@@ -716,6 +716,37 @@ def _get_pg_connection():
     return psycopg2.connect(_DATABASE_URL)
 
 
+# scan_tasks 表的可更新列白名单。
+# 列名不能来自调用方输入，否则 f-string 拼接 UPDATE 语句即为 SQL 注入面；
+# 这里显式枚举，新增字段时必须同步维护。
+_SCAN_TASK_COLUMNS = frozenset(
+    {
+        "tenant_id",
+        "workspace_id",
+        "project_id",
+        "project_name",
+        "customer_name",
+        "owner",
+        "tags",
+        "project_path",
+        "status",
+        "overall_score",
+        "overall_level",
+        "total_components",
+        "total_findings",
+        "report_paths",
+        "request_data",
+        "error",
+        "created_at",
+        "completed_at",
+        "started_at",
+        "queued_at",
+        "retry_count",
+        "parent_scan_id",
+    }
+)
+
+
 class PostgresStorage(ScanStorage):
     """基于 PostgreSQL 的持久化存储。"""
 
@@ -1168,31 +1199,37 @@ class PostgresStorage(ScanStorage):
             conn.close()
 
     def update(self, scan_id: str, data: dict[str, Any]) -> None:
-        """更新扫描任务的部分字段。"""
+        """更新扫描任务的部分字段。
+
+        列名只允许来自 _SCAN_TASK_COLUMNS 白名单，并用 psycopg2.sql.Identifier
+        交给驱动安全引用；值一律走参数绑定。列名与值两条路径都不接受调用方
+        输入直接拼进 SQL。
+
+        Raises:
+            ValueError: data 中包含 scan_tasks 不存在的字段。
+        """
+        from psycopg2 import sql
+
         conn = _get_pg_connection()
         try:
             with conn.cursor() as cur:
-                # 构建动态 UPDATE 语句
                 set_parts = []
                 values = []
                 for key, val in data.items():
                     if key == "scan_id":
                         continue
-                    pg_key = key
-                    if key == "report_paths":
+                    if key not in _SCAN_TASK_COLUMNS:
+                        raise ValueError(f"scan_tasks 不支持的更新字段: {key}")
+                    if key in ("report_paths", "tags", "request_data"):
                         val = json.dumps(val, ensure_ascii=False)
-                    if key == "tags":
-                        val = json.dumps(val, ensure_ascii=False)
-                    if key == "request_data":
-                        val = json.dumps(val, ensure_ascii=False)
-                    set_parts.append(f"{pg_key} = %s")
+                    set_parts.append(sql.SQL("{} = %s").format(sql.Identifier(key)))
                     values.append(val)
                 if set_parts:
                     values.append(scan_id)
-                    cur.execute(
-                        f"UPDATE scan_tasks SET {', '.join(set_parts)} WHERE scan_id = %s",
-                        values,
+                    query = sql.SQL("UPDATE scan_tasks SET {} WHERE scan_id = %s").format(
+                        sql.SQL(", ").join(set_parts)
                     )
+                    cur.execute(query, values)
             conn.commit()
         finally:
             conn.close()

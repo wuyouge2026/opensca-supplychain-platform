@@ -55,16 +55,30 @@ def _compute_metrics(eval_pred: Any) -> dict[str, float]:
 
 
 def _training_arguments(**kwargs: Any):
-    """Create TrainingArguments across transformers versions."""
+    """Create TrainingArguments across transformers versions.
+
+    不同版本的参数名会变（如 evaluation_strategy→eval_strategy，新版本又移除了 warmup_ratio）。
+    因此按目标类的实际签名收敛：已知改名做映射，不支持的参数丢弃并告警，
+    避免整段训练因为一个参数名而直接失败。
+    """
+    import inspect
+
     from transformers import TrainingArguments
 
-    try:
-        return TrainingArguments(**kwargs)
-    except TypeError as exc:
-        if "evaluation_strategy" not in str(exc):
-            raise
-        kwargs["eval_strategy"] = kwargs.pop("evaluation_strategy")
-        return TrainingArguments(**kwargs)
+    parameters = set(inspect.signature(TrainingArguments.__init__).parameters)
+    renamed = {"evaluation_strategy": "eval_strategy"}
+    for old, new in renamed.items():
+        if old in kwargs and old not in parameters and new in parameters:
+            kwargs[new] = kwargs.pop(old)
+    unsupported = sorted(key for key in kwargs if key not in parameters)
+    for key in unsupported:
+        kwargs.pop(key)
+    if unsupported:
+        logger.warning(
+            "当前 transformers 不支持以下训练参数，已忽略（不设默认调度器）: %s",
+            ", ".join(unsupported),
+        )
+    return TrainingArguments(**kwargs)
 
 
 def fine_tune(

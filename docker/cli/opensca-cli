@@ -1,4 +1,141 @@
 #!/bin/sh
-echo "OpenSCA Linux CLI binary is not installed in docker/cli/opensca-cli." >&2
-echo "Place the real Linux executable here or set OPENSCA_LINUX_CLI_PATH to it." >&2
+# ═══════════════════════════════════════════════════════════
+# OpenSCA CLI — 引导脚本（Docker 容器内使用）
+# ═══════════════════════════════════════════════════════════
+#
+# 如果 /opt/opensca/bin/opensca-cli 不是真实的 CLI 二进制，
+# 尝试从以下来源获取：
+#   1. 环境变量 OPENSCA_LINUX_CLI_PATH 指向的外部挂载路径（可选 SHA-256 校验）
+#   2. 回退：打印错误提示（exit 127）
+#
+# 说明：运行期从网络下载并执行可执行文件的分支已移除
+#（供应链安全，见下方第 3 节）。
+#
+# 安全约束（fail-closed）：
+#   * 目标为本脚本自身时拒绝执行（否则会 exec 自我递归、CPU 占满）；
+#   * 目标为 shell 脚本（含占位脚本）时不视为可用 CLI；
+#   * 无法确认目标为可执行二进制时，一律视为不可用，不得默认放行。
+#
+# 安装：将本脚本复制到 docker/cli/opensca-cli
+# ═══════════════════════════════════════════════════════════
+
+set -e
+
+INSTALL_DIR="/opt/opensca/bin"
+TARGET="${INSTALL_DIR}/opensca-cli"
+
+# 本引导脚本的身份标记（护栏用）。
+# 用“内容标记”而非“文件路径”判定“目标就是脚本自身”：
+#   * 路径比较会在“先把真实二进制写入 TARGET 再 exec”时误报（路径未变但内容已变）；
+#   * 内容比较既能拦住自身/自身副本，又不妨碍把真实二进制装到同一路径后正常执行。
+SELF_MARKER="OpenSCA CLI — 引导脚本（Docker 容器内使用）"
+
+# fail-closed 前置条件：身份判定依赖 head/grep；若它们不可用则无法确认目标身份，
+# 此时一律不认为 CLI 已就绪（宁可最终 exit 127，也不误放行）
+if command -v head >/dev/null 2>&1 && command -v grep >/dev/null 2>&1; then
+    HAVE_ID_CHECK_TOOLS=1
+else
+    HAVE_ID_CHECK_TOOLS=0
+fi
+
+# ── 1. 检查目标是否已就绪 ──────────────────────────────
+sha256_file() {
+    # 计算文件 SHA-256（sha256sum / shasum 任一可用；都不可用时返回空串）
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" 2>/dev/null | cut -d' ' -f1
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$1" 2>/dev/null | cut -d' ' -f1
+    else
+        echo ""
+    fi
+}
+
+is_valid_cli() {
+    candidate="$1"
+    # 无法做身份判定（缺 head/grep）时不得放行
+    [ "${HAVE_ID_CHECK_TOOLS}" = "1" ] || return 1
+    [ -n "${candidate}" ] || return 1
+    [ -f "${candidate}" ] || return 1
+    [ -x "${candidate}" ] || return 1
+
+    # 护栏：目标不能是本引导脚本自身（或其副本）
+    if grep -q "${SELF_MARKER}" "${candidate}" 2>/dev/null; then
+        return 1
+    fi
+
+    # shell 脚本（含占位脚本、含本脚本）一律不算真实 CLI
+    first_line=$(head -n 1 "${candidate}" 2>/dev/null || echo "")
+    case "${first_line}" in
+        "#!"*) return 1 ;;
+    esac
+
+    # 有 file 命令时要求其为可执行二进制格式（ELF/Mach-O）；
+    # 无 file 时依据上面的判定（已排除脚本）
+    if command -v file >/dev/null 2>&1; then
+        fmt=$(file -b "${candidate}" 2>/dev/null || echo "")
+        case "${fmt}" in
+            *ELF*|*Mach-O*) return 0 ;;
+            *) return 1 ;;
+        esac
+    fi
+    return 0
+}
+
+# 护栏：目标为本脚本自身时，is_valid_cli 返回 1，不会 exec 自我递归
+if is_valid_cli "${TARGET}"; then
+    echo "[opensca-cli] 已就绪: ${TARGET}"
+    exec "${TARGET}" "$@"
+fi
+
+echo "[opensca-cli] ${TARGET} 不可用或为占位脚本" >&2
+
+# ── 2. 尝试从环境变量路径获取 ──────────────────────────
+if [ -n "${OPENSCA_LINUX_CLI_PATH}" ] && [ -f "${OPENSCA_LINUX_CLI_PATH}" ]; then
+    echo "[opensca-cli] 从 OPENSCA_LINUX_CLI_PATH 复制: ${OPENSCA_LINUX_CLI_PATH}"
+    # 可选完整性校验：设置 OPENSCA_LINUX_CLI_SHA256 后必须匹配，否则拒绝安装
+    if [ -n "${OPENSCA_LINUX_CLI_SHA256:-}" ]; then
+        actual_sha=$(sha256_file "${OPENSCA_LINUX_CLI_PATH}")
+        if [ "${actual_sha}" != "${OPENSCA_LINUX_CLI_SHA256}" ]; then
+            echo "[opensca-cli] SHA-256 校验失败，拒绝安装（期望 ${OPENSCA_LINUX_CLI_SHA256}，实际 ${actual_sha:-无法计算}）" >&2
+            exit 1
+        fi
+        echo "[opensca-cli] SHA-256 校验通过"
+    fi
+    # 先写临时文件再原子替换：当 TARGET 恰为本脚本时，避免“边执行边覆盖自身”
+    tmp_target="${TARGET}.tmp.$$"
+    if cp "${OPENSCA_LINUX_CLI_PATH}" "${tmp_target}" && chmod +x "${tmp_target}" && mv -f "${tmp_target}" "${TARGET}"; then
+        if is_valid_cli "${TARGET}"; then
+            exec "${TARGET}" "$@"
+        fi
+    else
+        echo "[opensca-cli] 安装到 ${TARGET} 失败" >&2
+        rm -f "${tmp_target}" 2>/dev/null || true
+    fi
+fi
+
+# ── 3. 运行期下载已移除（供应链安全）─────────────────────
+# 出于供应链安全考虑，本脚本不再在运行期从网络下载并执行可执行文件：
+#   * 无校验和/签名，默认拉取 latest，存在中间人或上游仓库失陷即被替换的风险；
+#   * 对一个"供应链安全检测工具"而言这是自我否证的行为。
+# 请改为以下方式提供真实 CLI：
+#   1) 构建期注入并在 Dockerfile 中校验 SHA-256（推荐）；
+#   2) 通过 OPENSCA_LINUX_CLI_PATH 挂载外部二进制，并用
+#      OPENSCA_LINUX_CLI_SHA256 做完整性校验。
+# ── 4. 全部失败 ─────────────────────────────────────────
+cat >&2 <<EOF
+
+╔══════════════════════════════════════════════════════════════╗
+║  OpenSCA CLI 不可用                                          ║
+╠══════════════════════════════════════════════════════════════╣
+║  请将 Linux 版 opensca-cli 放入以下路径：                     ║
+║    ${TARGET}                         ║
+║                                                              ║
+║  或通过环境变量指定：                                          ║
+║    OPENSCA_LINUX_CLI_PATH=/path/to/opensca-cli                ║
+║                                                              ║
+║  获取方式：构建期注入并校验 SHA-256，或挂载外部二进制         ║
+║  并设置 OPENSCA_LINUX_CLI_SHA256 做完整性校验                 ║
+╚══════════════════════════════════════════════════════════════╝
+
+EOF
 exit 127

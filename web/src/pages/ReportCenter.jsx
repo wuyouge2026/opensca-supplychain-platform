@@ -30,7 +30,7 @@ import FileDownloadIcon from '@mui/icons-material/FileDownload'
 import AddIcon from '@mui/icons-material/Add'
 import VisibilityIcon from '@mui/icons-material/Visibility'
 import { useNavigate } from 'react-router-dom'
-import { fetchReports, getReportDownloadUrl } from '../api/client'
+import { fetchReports, getReportDownloadUrl, downloadWithAuth } from '../api/client'
 import { formatDateTime } from '../utils'
 
 const steps = ['选择项目', '选择格式', '配置选项']
@@ -146,7 +146,7 @@ export default function ReportCenter() {
                     <TableCell>
                       <Box sx={{ display: 'flex', gap: 0.5 }}>
                         <Button size="small" variant="outlined" disabled={!r.id} startIcon={<VisibilityIcon />} onClick={() => navigate(`/reports/${r.id}/preview`)} sx={{ textTransform: 'none', fontSize: 12 }}>查看</Button>
-                        <Button size="small" variant="text" disabled={!r.id} startIcon={<FileDownloadIcon />} href={r.id ? getReportDownloadUrl(r.id) : undefined} sx={{ textTransform: 'none', fontSize: 12 }}>下载</Button>
+                        <Button size="small" variant="text" disabled={!r.id} startIcon={<FileDownloadIcon />} onClick={() => r.id && downloadWithAuth(getReportDownloadUrl(r.id))} sx={{ textTransform: 'none', fontSize: 12 }}>下载</Button>
                       </Box>
                     </TableCell>
                   </TableRow>

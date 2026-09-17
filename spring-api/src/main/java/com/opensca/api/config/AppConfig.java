@@ -2,6 +2,8 @@ package com.opensca.api.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.minio.MinioClient;
+import java.util.Arrays;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -44,14 +46,29 @@ public class AppConfig {
   }
 
   @Bean
-  public WebMvcConfigurer webMvcConfigurer(AuthInterceptor authInterceptor) {
+  public WebMvcConfigurer webMvcConfigurer(
+      AuthInterceptor authInterceptor,
+      @Value("${opensca.web.allowed-origins:}") String allowedOrigins) {
     return new WebMvcConfigurer() {
       @Override
       public void addCorsMappings(CorsRegistry registry) {
+        // 默认不注册任何跨域规则（前端与 API 同源部署）。
+        // 确需跨域时用 OPENSCA_ALLOWED_ORIGINS 显式列出；禁止通配 + 携带凭据的组合
+        // （原先 allowedOriginPatterns("*") + allowCredentials(true) 允许任意站点带凭据访问）。
+        if (allowedOrigins == null || allowedOrigins.isBlank()) {
+          return;
+        }
+        String[] origins = Arrays.stream(allowedOrigins.split(","))
+            .map(String::trim)
+            .filter(origin -> !origin.isEmpty() && !"*".equals(origin))
+            .toArray(String[]::new);
+        if (origins.length == 0) {
+          return;
+        }
         registry.addMapping("/api/**")
-            .allowedOriginPatterns("*")
+            .allowedOrigins(origins)
             .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
-            .allowedHeaders("*")
+            .allowedHeaders("Authorization", "Content-Type", "Accept")
             .allowCredentials(true);
       }
 
@@ -59,7 +76,7 @@ public class AppConfig {
       public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(authInterceptor)
             .addPathPatterns("/api/**")
-            .excludePathPatterns("/api/auth/login", "/api/health", "/api/internal/**");
+            .excludePathPatterns("/api/auth/login", "/api/health");
       }
     };
   }

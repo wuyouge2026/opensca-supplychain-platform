@@ -5,56 +5,87 @@ import CircularProgress from '@mui/material/CircularProgress'
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
 import PsychotherapyIcon from '@mui/icons-material/Psychology'
+import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline'
 import api from '../api/client'
 
 /**
- * AI 误报检测建议标签
+ * AI **误报判定**标签（注意：这是"是不是误报"，不是"该怎么修"）。
  *
  * Props:
  *   findingId  - 风险发现的 ID
- *   severity   - 风险级别 (可选，用于风格判断)
  *   onResult   - 回调，返回 AI 判定结果
+ *
+ * 失败语义（重要）：接口出错时**保持"无结论"并显示可读错误**，绝不回落到演示数据。
+ * 之前这里会 `setSuggestion(getMockResult(severity))`，把一个编造的
+ * `fp_probability` 渲染成"AI 误报分析结果"，而且 `error` 状态从未被渲染——
+ * 用户看到的是**没有任何错误提示的假结论**，这与 `OPENSCA_ENABLE_MOCK_DATA=false`
+ * （"避免把样例数据当作真实评估结论"）的既定原则直接冲突。
+ * 需要"该怎么修"时，请使用「生成修复建议草稿」（服务端生成、需人工审核、不回写业务数据）。
  */
-export default function AiSuggestionBadge({ findingId, severity, onResult }) {
+export default function AiSuggestionBadge({ findingId, onResult }) {
   const [loading, setLoading] = useState(false)
   const [suggestion, setSuggestion] = useState(null)
-  const [error, setError] = useState(null)
+  const [error, setError] = useState('')
 
   const handleClick = async () => {
     if (loading || suggestion) return
     setLoading(true)
-    setError(null)
+    setError('')
 
     try {
       const data = await api.post(`/ai/findings/${findingId}/suggestion`)
-      const suggestion = data?.suggestion || data
-      setSuggestion(suggestion)
-      if (onResult) onResult(suggestion)
+      const result = data?.suggestion || data
+      setSuggestion(result)
+      if (onResult) onResult(result)
     } catch (err) {
-      setError('AI 分析暂不可用')
-      // 模拟数据用于演示
-      const mockResult = getMockResult(severity)
-      setSuggestion(mockResult)
-      if (onResult) onResult(mockResult)
+      // 不编造结论：清空结果 + 展示可读错误，用户可选择重试
+      setSuggestion(null)
+      setError(err?.message || 'AI 误报分析暂不可用，请稍后重试')
     } finally {
       setLoading(false)
     }
   }
 
+  if (error) {
+    return (
+      <Tooltip title={error} arrow placement="bottom">
+        <Chip
+          icon={<ErrorOutlineIcon sx={{ fontSize: 16 }} />}
+          label="AI 分析失败（无结论）"
+          size="small"
+          variant="outlined"
+          onClick={handleClick}
+          sx={{
+            cursor: 'pointer',
+            fontWeight: 500,
+            fontSize: 11,
+            borderColor: '#D4380D',
+            color: '#D4380D',
+            bgcolor: '#FFF2E8',
+            '&:hover': { opacity: 0.85 },
+          }}
+        />
+      </Tooltip>
+    )
+  }
+
   if (suggestion) {
+    const fpProbability = Number(suggestion.fp_probability)
     return (
       <Tooltip
         title={
           <Box>
             <Typography variant="caption" sx={{ fontWeight: 600, display: 'block', mb: 0.5 }}>
-              AI 误报分析结果
+              AI 误报分析结果（仅供参考，以人工复核为准）
             </Typography>
             <Typography variant="caption" sx={{ display: 'block' }}>
               {suggestion.explanation || '基于规则综合判定'}
             </Typography>
-            <Typography variant="caption" sx={{ display: 'block', mt: 0.5, opacity: 0.7 }}>
-              误报概率: {(suggestion.fp_probability * 100).toFixed(1)}%
-            </Typography>
+            {Number.isFinite(fpProbability) ? (
+              <Typography variant="caption" sx={{ display: 'block', mt: 0.5, opacity: 0.7 }}>
+                误报概率: {(fpProbability * 100).toFixed(1)}%
+              </Typography>
+            ) : null}
           </Box>
         }
         arrow
@@ -110,17 +141,4 @@ export default function AiSuggestionBadge({ findingId, severity, onResult }) {
       }}
     />
   )
-}
-
-/** 模拟 AI 分析结果（后端不可用时降级使用） */
-function getMockResult(severity) {
-  const isFp = !severity || ['info', 'low'].includes(severity)
-  return {
-    is_fp: isFp,
-    fp_probability: isFp ? 0.75 : 0.15,
-    explanation: isFp
-      ? `严重级别为 ${severity || 'unknown'}，误报可能性较高`
-      : `严重级别为 ${severity}，需人工复核确认`,
-    source: 'rule',
-  }
 }

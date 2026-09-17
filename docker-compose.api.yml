@@ -48,12 +48,12 @@ services:
       # 不设 DATABASE_URL → 使用 JSON 文件存储（无需数据库）
       # DATABASE_URL: "postgresql://opensca:password@postgres:5432/opensca"
       REDIS_URL: ""
-      OPENSCA_REQUIRE_AUTH: ${OPENSCA_REQUIRE_AUTH:-false}
-      OPENSCA_ALLOW_DEFAULT_USERS: ${OPENSCA_ALLOW_DEFAULT_USERS:-true}
-      OPENSCA_JWT_SECRET: ${OPENSCA_JWT_SECRET:-dev-secret-do-not-use-in-prod}
+      OPENSCA_REQUIRE_AUTH: ${OPENSCA_REQUIRE_AUTH:-true}
+      OPENSCA_ALLOW_DEFAULT_USERS: ${OPENSCA_ALLOW_DEFAULT_USERS:-false}
+      OPENSCA_JWT_SECRET: "${OPENSCA_JWT_SECRET:?OPENSCA_JWT_SECRET is required (>=32 bytes random)}"
       OPENSCA_JWT_EXPIRY: "24"
       OPENSCA_USERS: '${OPENSCA_USERS:-{}}'
-      OPENSCA_ENABLE_MOCK_DATA: ${OPENSCA_ENABLE_MOCK_DATA:-true}
+      OPENSCA_ENABLE_MOCK_DATA: ${OPENSCA_ENABLE_MOCK_DATA:-false}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LOG_LEVEL: DEBUG
     ports:

@@ -11,6 +11,8 @@ import re
 import subprocess
 from typing import Any
 
+from opensca_scanner.core.scan_guard import UnsafeInputError, assert_safe_outbound_url
+
 logger = logging.getLogger(__name__)
 
 # GitLab / GitHub 仓库 URL 匹配模式
@@ -201,7 +203,17 @@ def clone_repo(repo_url: str, branch: str, target_dir: str) -> bool:
 
     Returns:
         clone 是否成功
+
+    Note:
+        仓库地址来自外部（Webhook 载荷），先做 SSRF 护栏：只允许公网 http(s)。
+        无法确认安全的地址直接判为失败，不发起网络请求。
     """
+    try:
+        assert_safe_outbound_url(repo_url, purpose="Webhook 仓库地址")
+    except UnsafeInputError as exc:
+        logger.error("拒绝 clone 不安全的仓库地址: %s", exc)
+        return False
+
     try:
         result = subprocess.run(
             ["git", "clone", "--depth", "1", "--branch", branch, repo_url, target_dir],

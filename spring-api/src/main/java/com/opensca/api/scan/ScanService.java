@@ -6,6 +6,8 @@ import com.opensca.api.config.JsonSupport;
 import com.opensca.api.finding.FindingService;
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.scanner.ScannerClient;
+import com.opensca.api.security.TenantScope;
+import com.opensca.api.system.AiConfigService;
 import io.minio.BucketExistsArgs;
 import io.minio.MakeBucketArgs;
 import io.minio.MinioClient;
@@ -41,6 +43,8 @@ public class ScanService {
   private final AppProperties properties;
   private final FindingService findingService;
   private final AuditService auditService;
+  private final TenantScope tenantScope;
+  private final AiConfigService aiConfigService;
 
   public ScanService(
       JdbcTemplate jdbcTemplate,
@@ -49,7 +53,9 @@ public class ScanService {
       MinioClient minioClient,
       AppProperties properties,
       FindingService findingService,
-      AuditService auditService) {
+      AuditService auditService,
+      TenantScope tenantScope,
+      AiConfigService aiConfigService) {
     this.jdbcTemplate = jdbcTemplate;
     this.json = json;
     this.scannerClient = scannerClient;
@@ -57,21 +63,27 @@ public class ScanService {
     this.properties = properties;
     this.findingService = findingService;
     this.auditService = auditService;
+    this.tenantScope = tenantScope;
+    this.aiConfigService = aiConfigService;
   }
 
   public List<ScanTaskDto> listTasks() {
+    Long tenantId = tenantScope.requireTenantId();
     return jdbcTemplate.query(
         """
         SELECT id, business_task_id, project_id, project_name, scanner_task_id, input_object_key,
                output_prefix, source_object_name, formats_json, status, progress, summary_json,
                result_object_key, report_object_keys_json, error_message, created_at, updated_at
         FROM scan_task
+        WHERE tenant_id = ?
         ORDER BY id DESC
         """,
-        mapper());
+        mapper(),
+        tenantId);
   }
 
   public ScanTaskDto getTask(long id) {
+    Long tenantId = tenantScope.requireTenantId();
     try {
       return jdbcTemplate.queryForObject(
           """
@@ -79,10 +91,11 @@ public class ScanService {
                  output_prefix, source_object_name, formats_json, status, progress, summary_json,
                  result_object_key, report_object_keys_json, error_message, created_at, updated_at
           FROM scan_task
-          WHERE id = ?
+          WHERE id = ? AND tenant_id = ?
           """,
           mapper(),
-          id);
+          id,
+          tenantId);
     } catch (EmptyResultDataAccessException ex) {
       throw new NotFoundException("扫描任务不存在: " + id);
     }
@@ -278,6 +291,16 @@ public class ScanService {
         formats);
 
     try {
+      // 全局 AI 配置作为默认值来源（管理员在「AI 大模型配置」中维护）；
+      // 单次扫描未显式提供的参数由此回填，使全局配置真正生效。
+      Map<String, Object> aiConfig = aiConfigService.effectiveConfig();
+      boolean aiEnabled = enableAi || asBoolean(aiConfig.get("ai_enabled"));
+      String aiModelPath = aiEnabled
+          ? asText(aiConfig.get("ai_model_path"), "/models/fine-tuned")
+          : "";
+      boolean llmEnabled = asBoolean(aiConfig.get("llm_enabled"));
+      String llmKey = asText(aiConfig.get("llm_api_key"), "");
+      String llmEndpoint = asText(aiConfig.get("llm_endpoint"), "");
       ScannerClient.ScannerTaskResponse scannerResponse = scannerClient.createTask(
           new ScannerClient.ScannerTaskRequest(
               businessTaskId,
@@ -289,8 +312,12 @@ public class ScanService {
               formats,
               blankToEmpty(sourceObjectName),
               "http://spring-api:8080/api/internal/scanner/callback",
-              enableAi ? "/models/fine-tuned" : "",
-              enableAi,
+              aiModelPath,
+              asDouble(aiConfig.get("ai_threshold"), 0.8),
+              aiEnabled,
+              llmEnabled && !llmKey.isEmpty(),
+              llmKey,
+              llmEndpoint,
               true,
               true,
               true,
@@ -329,9 +356,9 @@ public class ScanService {
           """
           INSERT INTO scan_task (
             business_task_id, project_id, project_name, input_object_key, output_prefix,
-            source_object_name, formats_json, status, progress
+            source_object_name, formats_json, status, progress, tenant_id
           )
-          VALUES (?, ?, ?, ?, ?, ?, CAST(? AS JSON), 'CREATED', 0)
+          VALUES (?, ?, ?, ?, ?, ?, CAST(? AS JSON), 'CREATED', 0, ?)
           """,
           new String[] {"id"});
       ps.setString(1, businessTaskId);
@@ -341,6 +368,8 @@ public class ScanService {
       ps.setString(5, outputPrefix);
       ps.setString(6, sourceObjectName);
       ps.setString(7, json.write(formats));
+      // 任务直接归属当前租户：无项目的扫描（project_id 为空）也必须对自己可见（审计 F-3）
+      ps.setObject(8, tenantScope.requireTenantId());
       return ps;
     }, keyHolder);
     return keyHolder.getKey().longValue();
@@ -513,6 +542,35 @@ public class ScanService {
 
   private String blankToDefault(String value, String defaultValue) {
     return value == null || value.isBlank() ? defaultValue : value;
+  }
+
+  /** 读取 AI 配置项（内部使用；缺失或类型不符时回退默认值）。 */
+  private boolean asBoolean(Object value) {
+    if (value instanceof Boolean bool) {
+      return bool;
+    }
+    return value != null && "true".equalsIgnoreCase(String.valueOf(value));
+  }
+
+  /** 读取字符串配置项。 */
+  private String asText(Object value, String fallback) {
+    if (value == null) {
+      return fallback;
+    }
+    String text = String.valueOf(value).trim();
+    return text.isEmpty() ? fallback : text;
+  }
+
+  /** 读取数值配置项。 */
+  private double asDouble(Object value, double fallback) {
+    if (value instanceof Number number) {
+      return number.doubleValue();
+    }
+    try {
+      return value == null ? fallback : Double.parseDouble(String.valueOf(value));
+    } catch (NumberFormatException ex) {
+      return fallback;
+    }
   }
 
   private String blankToEmpty(String value) {

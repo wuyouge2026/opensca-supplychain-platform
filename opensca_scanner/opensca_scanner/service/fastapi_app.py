@@ -23,9 +23,15 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Response, APIRouter
 
+from opensca_scanner import setup_logging
 from opensca_scanner.cli.scan_engine import ScanEngine
 from opensca_scanner.core.models import Finding, Report
 from opensca_scanner.core.report.json_renderer import JSONRenderer
+from opensca_scanner.core.scan_guard import (
+    UnsafeInputError,
+    safe_audit_log_path,
+    validate_scan_request_paths,
+)
 from opensca_scanner.service.auth import (
     _USERS,
     get_current_user,
@@ -45,6 +51,10 @@ from opensca_scanner.service.routers.auth import create_auth_router
 from opensca_scanner.service.routers.fix import router as fix_router
 from opensca_scanner.service.routers.impact import router as impact_router
 from opensca_scanner.service.routers.intel import router as intel_router
+from opensca_scanner.service.routers.internal_ai import router as internal_ai_router
+from opensca_scanner.service.routers.internal_models import router as internal_models_router
+from opensca_scanner.service.routers.internal_copilot import router as internal_copilot_router
+from opensca_scanner.service.routers.internal_remediation import router as internal_remediation_router
 from opensca_scanner.service.routers.webhooks import router as webhook_router
 from opensca_scanner.service.routers.enterprise import router as enterprise_router
 from opensca_scanner.service.routers.runtime_deps import router as runtime_deps_router
@@ -74,6 +84,11 @@ from opensca_scanner.service.schemas import (
 logger = logging.getLogger(__name__)
 
 # 创建存储后端（自动选择 PostgreSQL 或 JSON 文件）
+# 集中化日志配置必须在本模块做任何实际工作之前生效：根日志器没有 handler 时，Python 只输出
+# WARNING 及以上，模块级 logger.info(...) 会被静默丢弃（此前 API 服务的应用日志完全不可见，
+# 只剩 uvicorn 访问日志；见审计报告 §11.31 F-15）。CLI 入口一直有调用，本入口曾漏掉。
+setup_logging()
+
 _storage: ScanStorage = create_storage()
 
 # 线程安全锁
@@ -118,6 +133,14 @@ _api_router.include_router(binary_router)
 _api_router.include_router(enterprise_router)
 _api_router.include_router(runtime_deps_router)
 _api_router.include_router(scanner_router)
+# 服务间内部端点（仅持内部凭据的 Java 后端调用）
+_api_router.include_router(internal_ai_router)
+# 模型管理（数据集/微调作业/模型产物）：同样仅服务间凭据可达
+_api_router.include_router(internal_models_router)
+# AI Copilot 对话（LLM 网关）：同样仅服务间凭据可达
+_api_router.include_router(internal_copilot_router)
+# AI 修复建议草稿（LLM 网关）：同样仅服务间凭据可达
+_api_router.include_router(internal_remediation_router)
 
 
 
@@ -190,25 +213,35 @@ def _can_access_scope(
     *,
     write: bool = False,
 ) -> bool:
-    if not is_auth_required() and not user:
+    # 认证关闭模式（联调/受控内网）不做用户维度判定；认证开启后一律 fail-closed
+    if not is_auth_required():
         return True
+    if not user:
+        return False
     if is_admin(user):
         return True
-    item_tenant = item.get("tenant_id", "") or ""
+
     user_tenant = (user or {}).get("tenant_id", "") or ""
-    if user_tenant and item_tenant and item_tenant != user_tenant:
+    item_tenant = item.get("tenant_id", "") or ""
+    # 缺失即拒绝：用户未绑定租户，或数据未标注租户，都不放行
+    if not user_tenant or not item_tenant or item_tenant != user_tenant:
         return False
 
-    workspace_ids = set((user or {}).get("workspace_ids", []) or [])
     item_workspace = item.get("workspace_id", "") or ""
-    if workspace_ids and item_workspace and item_workspace not in workspace_ids:
-        return False
+    if item_workspace:
+        workspace_ids = set((user or {}).get("workspace_ids", []) or [])
+        if not workspace_ids or item_workspace not in workspace_ids:
+            return False
 
-    project_ids = _user_project_ids(user)
     item_project = item.get("project_id", "") or ""
-    if project_ids and item_project and item_project not in project_ids:
+    if item_project:
+        project_ids = _user_project_ids(user)
+        if not project_ids or item_project not in project_ids:
+            return False
+    elif write:
+        # 写操作必须能定位到明确的项目归属
         return False
-    return not (project_ids and write and not item_project)
+    return True
 
 
 def _ensure_scope_access(
@@ -635,8 +668,13 @@ def _run_scan_task(
     Args:
         scan_id: 扫描任务 ID
         req: 扫描请求参数
+
+    Raises:
+        UnsafeInputError: 工具/输入路径不满足安全约束（由外层 except 记为扫描失败）。
     """
     try:
+        # 防御纵深：入队时已校验过，执行前再校一次（存量任务/直接调用路径）
+        validate_scan_request_paths(req)
         with _scan_lock:
             _storage.update(scan_id, {"status": "running", "started_at": _now()})
 
@@ -669,7 +707,7 @@ def _run_scan_task(
             cn_vuln_db=req.cn_vuln_db,
             report_template=req.report_template,
             anonymize_paths=req.anonymize_paths,
-            audit_log=req.audit_log,
+            audit_log=safe_audit_log_path(req.audit_log, req.output_dir),
             dedup_strategy=req.dedup_strategy,
             enable_summary=req.enable_summary,
             enable_compliance=req.enable_compliance,
@@ -771,7 +809,15 @@ def submit_scan(
     """提交扫描任务。
 
     异步执行扫描，返回 scan_id 用于后续查询结果。
+
+    Raises:
+        HTTPException: 400 —— 请求中的工具/输入路径不满足安全约束。
     """
+    try:
+        validate_scan_request_paths(req)
+    except UnsafeInputError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     scoped = _apply_scope_defaults(req.model_dump(), user)
     if not scoped.get("project_id"):
         scoped["project_id"] = uuid.uuid4().hex[:12]
@@ -838,7 +884,6 @@ def get_scan_result(
             status_code=404,
             detail=f"扫描任务不存在: {scan_id}",
         )
-    _ensure_scope_access(result, user, detail="无权访问该扫描任务")
     _ensure_scope_access(result, user, detail="无权访问该扫描任务")
 
     return ScanResultResponse(

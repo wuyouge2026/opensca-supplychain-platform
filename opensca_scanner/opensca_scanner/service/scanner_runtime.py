@@ -12,6 +12,7 @@ from typing import Any
 
 from opensca_scanner.cli.scan_engine import ScanEngine
 from opensca_scanner.core.report.json_renderer import JSONRenderer
+from opensca_scanner.core.scan_guard import safe_audit_log_path, validate_scan_request_paths
 from opensca_scanner.service.artifacts import ArtifactStore, create_artifact_store
 from opensca_scanner.service.scanner_models import ScannerTaskCreateRequest
 
@@ -44,6 +45,16 @@ class ScannerRuntime:
         self.artifact_store = artifact_store or create_artifact_store()
 
     def _build_engine(self, req: ScannerTaskCreateRequest, output_dir: str) -> ScanEngine:
+        """根据请求构建扫描引擎。
+
+        Args:
+            req: 内部扫描任务请求。
+            output_dir: 本任务输出目录（审计日志、报告均落在此目录内）。
+
+        Raises:
+            UnsafeInputError: 请求中的工具/输入路径不满足安全约束。
+        """
+        validate_scan_request_paths(req)
         return ScanEngine(
             cli_path=os.getenv("OPEN_SCA_CLI_PATH", ""),
             mock=not bool(os.getenv("OPEN_SCA_CLI_PATH", "")),
@@ -72,7 +83,7 @@ class ScannerRuntime:
             cn_vuln_db=req.cn_vuln_db,
             report_template=req.report_template,
             anonymize_paths=req.anonymize_paths,
-            audit_log=req.audit_log,
+            audit_log=safe_audit_log_path(req.audit_log, output_dir),
             dedup_strategy=req.dedup_strategy,
             enable_summary=req.enable_summary,
             enable_compliance=req.enable_compliance,

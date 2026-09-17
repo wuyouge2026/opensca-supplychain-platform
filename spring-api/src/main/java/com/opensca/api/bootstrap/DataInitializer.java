@@ -32,6 +32,15 @@ public class DataInitializer implements CommandLineRunner {
         Integer.class,
         admin.getUsername());
     if (count == null || count == 0) {
+      if (admin.getPassword() == null
+          || admin.getPassword().isBlank()
+          || "admin123".equals(admin.getPassword())
+          || "admin".equals(admin.getPassword())) {
+        // 首次创建管理员时必须由部署方提供真实口令：
+        // 否则部署后存在“公开已知口令的管理员账号”。
+        throw new IllegalStateException(
+            "未配置合法的 OPENSCA_ADMIN_PASSWORD（禁止空值/内置示例口令），拒绝播入默认管理员");
+      }
       jdbcTemplate.update(
           """
           INSERT INTO sys_user (username, password_hash, display_name, role, enabled)
@@ -81,5 +90,8 @@ public class DataInitializer implements CommandLineRunner {
         VALUES (?, '默认工作区', 'default')
         """,
         tenantId);
+    // 多租户归属：未绑定租户的用户归入 default 租户，
+    // 否则服务层的 fail-closed 归属判定会直接 403（无租户即拒绍）
+    jdbcTemplate.update("UPDATE sys_user SET tenant_id = ? WHERE tenant_id IS NULL", tenantId);
   }
 }

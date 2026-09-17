@@ -2,6 +2,7 @@ package com.opensca.api.report;
 
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.config.AppProperties;
+import com.opensca.api.security.TenantScope;
 import io.minio.GetObjectArgs;
 import io.minio.MinioClient;
 import io.minio.StatObjectArgs;
@@ -24,34 +25,48 @@ public class ReportService {
   private final JdbcTemplate jdbcTemplate;
   private final MinioClient minioClient;
   private final AppProperties properties;
+  private final TenantScope tenantScope;
 
-  public ReportService(JdbcTemplate jdbcTemplate, MinioClient minioClient, AppProperties properties) {
+  public ReportService(JdbcTemplate jdbcTemplate, MinioClient minioClient, AppProperties properties, TenantScope tenantScope) {
     this.jdbcTemplate = jdbcTemplate;
     this.minioClient = minioClient;
     this.properties = properties;
+    this.tenantScope = tenantScope;
   }
 
   public List<ReportDto> listReports(Long scanTaskId) {
+    Long tenantId = tenantScope.requireTenantId();
     String sql = """
         SELECT id, scan_task_id, business_task_id, name, format, object_key, created_at
         FROM report
+        WHERE scan_task_id IN (
+          SELECT st.id FROM scan_task st
+          JOIN project p ON p.id = st.project_id
+          WHERE p.tenant_id = ?
+        )
         """;
     if (scanTaskId == null) {
-      return jdbcTemplate.query(sql + " ORDER BY id DESC", mapper());
+      return jdbcTemplate.query(sql + " ORDER BY id DESC", mapper(), tenantId);
     }
-    return jdbcTemplate.query(sql + " WHERE scan_task_id = ? ORDER BY id DESC", mapper(), scanTaskId);
+    return jdbcTemplate.query(sql + " AND scan_task_id = ? ORDER BY id DESC", mapper(), tenantId, scanTaskId);
   }
 
   public ReportDto getReport(long id) {
+    Long tenantId = tenantScope.requireTenantId();
     try {
       return jdbcTemplate.queryForObject(
           """
           SELECT id, scan_task_id, business_task_id, name, format, object_key, created_at
           FROM report
-          WHERE id = ?
+          WHERE id = ? AND scan_task_id IN (
+            SELECT st.id FROM scan_task st
+            JOIN project p ON p.id = st.project_id
+            WHERE p.tenant_id = ?
+          )
           """,
           mapper(),
-          id);
+          id,
+          tenantId);
     } catch (EmptyResultDataAccessException ex) {
       throw new NotFoundException("报告不存在: " + id);
     }

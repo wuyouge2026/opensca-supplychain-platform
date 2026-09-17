@@ -1,12 +1,16 @@
 package com.opensca.api.config;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.util.unit.DataSize;
 
 @ConfigurationProperties(prefix = "opensca")
 public class AppProperties {
   private final Auth auth = new Auth();
   private final Scanner scanner = new Scanner();
   private final Minio minio = new Minio();
+  private final Binary binary = new Binary();
+  private final Copilot copilot = new Copilot();
+  private final Remediation remediation = new Remediation();
 
   public Auth getAuth() {
     return auth;
@@ -20,10 +24,134 @@ public class AppProperties {
     return minio;
   }
 
+  public Binary getBinary() {
+    return binary;
+  }
+
+  public Copilot getCopilot() {
+    return copilot;
+  }
+
+  public Remediation getRemediation() {
+    return remediation;
+  }
+
+  /** AI Copilot 对话历史的留存与容量策略。 */
+  public static class Copilot {
+    /**
+     * 留存天数；{@code 0} 表示**关闭历史**（不落库，等价于“关闭即清”）。
+     *
+     * <p>负值同样是关闭：负留存没有业务含义，按关闭处理比抛异常更安全（fail-closed）。
+     */
+    private int retentionDays = 30;
+
+    /** 单个会话的消息条数上限；达到后拒绝继续追加，引导用户新建对话。 */
+    private int maxMessagesPerConversation = 200;
+
+    /** 到期会话清理任务的 cron 表达式（全局清理，跨租户）。 */
+    private String purgeCron = "0 30 3 * * *";
+
+    /** 是否启用对话历史（留存 0 或负值均视为关闭）。 */
+    public boolean isHistoryEnabled() {
+      return retentionDays > 0;
+    }
+
+    public int getRetentionDays() {
+      return retentionDays;
+    }
+
+    public void setRetentionDays(int retentionDays) {
+      this.retentionDays = retentionDays;
+    }
+
+    public int getMaxMessagesPerConversation() {
+      return maxMessagesPerConversation;
+    }
+
+    public void setMaxMessagesPerConversation(int maxMessagesPerConversation) {
+      this.maxMessagesPerConversation = maxMessagesPerConversation;
+    }
+
+    public String getPurgeCron() {
+      return purgeCron;
+    }
+
+    public void setPurgeCron(String purgeCron) {
+      this.purgeCron = purgeCron;
+    }
+  }
+
+  /**
+   * AI 修复建议草稿的开关与容量策略。
+   *
+   * <p>草稿域与业务域物理隔离：本功能的写操作只落 {@code remediation_draft} 与 {@code audit_log}，
+   * **不得**写 {@code finding}/{@code finding_review}/{@code finding_retest}/{@code report}。
+   */
+  public static class Remediation {
+    /** 是否开启该功能；关闭时生成与读写一律拒绝（前端据 /status 隐藏入口）。 */
+    private boolean enabled = true;
+
+    /** 单份草稿正文的字符上限；模型返回超长时**截断并告警**（而非拒绝，避免白烧一次额度）。 */
+    private int maxContentChars = 20000;
+
+    /** 审核/编辑意见的字符上限；超出直接拒绝。 */
+    private int maxCommentChars = 1000;
+
+    /** 每用户每分钟最多生成几次：生成要花大模型额度，比对话更贵，因此限流更紧。 */
+    private int rateLimitPerMinute = 10;
+
+    public boolean isEnabled() {
+      return enabled;
+    }
+
+    public void setEnabled(boolean enabled) {
+      this.enabled = enabled;
+    }
+
+    public int getMaxContentChars() {
+      return maxContentChars;
+    }
+
+    public void setMaxContentChars(int maxContentChars) {
+      this.maxContentChars = maxContentChars;
+    }
+
+    public int getMaxCommentChars() {
+      return maxCommentChars;
+    }
+
+    public void setMaxCommentChars(int maxCommentChars) {
+      this.maxCommentChars = maxCommentChars;
+    }
+
+    public int getRateLimitPerMinute() {
+      return rateLimitPerMinute;
+    }
+
+    public void setRateLimitPerMinute(int rateLimitPerMinute) {
+      this.rateLimitPerMinute = rateLimitPerMinute;
+    }
+  }
+
+  /** 二进制制品上传相关配置。 */
+  public static class Binary {
+    /** 上传大小上限（与扫描服务侧限制保持一致）。 */
+    private DataSize maxSize = DataSize.ofMegabytes(500);
+
+    public DataSize getMaxSize() {
+      return maxSize;
+    }
+
+    public void setMaxSize(DataSize maxSize) {
+      this.maxSize = maxSize;
+    }
+  }
+
   public static class Auth {
     private final DefaultAdmin defaultAdmin = new DefaultAdmin();
     private int tokenHours = 24;
-    private String jwtSecret = "change_this_to_a_long_secret_key_for_jwt!";
+    /** JWT 签名密钥；必须由部署方注入（OPENSCA_JWT_SECRET ≥ 32 字节），不得有默认值。 */
+    private String jwtSecret = "";
 
     public DefaultAdmin getDefaultAdmin() {
       return defaultAdmin;
@@ -48,7 +176,8 @@ public class AppProperties {
 
   public static class DefaultAdmin {
     private String username = "admin";
-    private String password = "admin123";
+    // 口令不得有默认值：首次播种管理员时若为空/示例口令，启动即失败（见 DataInitializer）
+    private String password = "";
     private String displayName = "Administrator";
 
     public String getUsername() {
@@ -78,11 +207,21 @@ public class AppProperties {
 
   public static class Scanner {
     private String baseUrl = "http://localhost:8000/api/internal/scanner";
+    /**
+     * 扫描服务「业务接口」根地址（单一前门架构）。
+     *
+     * <p>浏览器不直接访问扫描服务；本服务在完成用户鉴权与租户判定后，
+     * 以内部共享凭据调用该地址下的 {@code /api/**} 业务接口。
+     */
+    private String businessUrl = "http://localhost:8000/api";
     private int maxRetries = 3;
     private int taskTimeoutMs = 180_000;
     private String trivyPath = "";
     private String semgrepPath = "";
     private String osvscannerPath = "";
+
+    /** 调用扫描服务内部接口（/api/internal/**）的共享凭据，由部署方注入。 */
+    private String internalToken = "";
 
     public String getBaseUrl() {
       return baseUrl;
@@ -130,6 +269,22 @@ public class AppProperties {
 
     public void setOsvscannerPath(String osvscannerPath) {
       this.osvscannerPath = osvscannerPath;
+    }
+
+    public String getInternalToken() {
+      return internalToken;
+    }
+
+    public String getBusinessUrl() {
+      return businessUrl;
+    }
+
+    public void setBusinessUrl(String businessUrl) {
+      this.businessUrl = businessUrl;
+    }
+
+    public void setInternalToken(String internalToken) {
+      this.internalToken = internalToken;
     }
   }
 

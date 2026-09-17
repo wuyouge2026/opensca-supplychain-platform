@@ -6,14 +6,55 @@
 
 import logging
 import os
+import re
 import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from docxtpl import DocxTemplate
-
 logger = logging.getLogger(__name__)
+
+
+def _safe_filename(value: str, *, fallback: str = "report", max_length: int = 80) -> str:
+    """把外部字符串（如被扫描项目名）收敛为安全的文件名片段。
+
+    只保留字母/数字/汉字与 ``._-``，其余字符（含路径分隔符、控制字符）统一替换为下划线，
+    并剔除以点/横线开头结尾的组合，避免路径穿越或隐藏文件；空值时回退到 fallback。
+
+    Args:
+        value: 原始字符串。
+        fallback: 清洗后为空时使用的名称。
+        max_length: 最大长度（避免超长文件名导致落盘失败）。
+
+    Returns:
+        安全的文件名片段（不含目录分隔符）。
+    """
+    raw = (value or "").strip()
+    cleaned = re.sub(r"[^A-Za-z0-9\u4e00-\u9fff._-]+", "_", raw).strip("._-")
+    if not cleaned:
+        cleaned = fallback
+    return cleaned[:max_length]
+
+
+def _load_docx_template_class():
+    """延迟导入 docxtpl 的 DocxTemplate。
+
+    仅生成 Word 报告时才需要 docxtpl（及其 python-docx 依赖），
+    顶层导入会让本模块在依赖缺失时直接 ImportError。
+
+    Returns:
+        docxtpl.DocxTemplate 类。
+
+    Raises:
+        RuntimeError: docxtpl 未安装。
+    """
+    try:
+        from docxtpl import DocxTemplate
+    except ImportError as exc:
+        raise RuntimeError(
+            "生成 Word 报告需要 docxtpl：pip install docxtpl"
+        ) from exc
+    return DocxTemplate
 
 
 class DocxRenderer:
@@ -83,16 +124,17 @@ class DocxRenderer:
         # 自动生成输出路径
         if not output_path:
             ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-            safe_name = report.project_name.replace("/", "_").replace("\\", "_") if report.project_name else "report"
-            output_path = f"./output/{safe_name}_{ts}.docx"
+            safe_name = _safe_filename(report.project_name)
+            output_path = str(Path("./output") / f"{safe_name}_{ts}.docx")
         os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
 
         # 构建模板上下文
         context = self._build_context(report, template_id, compliance_results)
 
-        # 渲染
+        # 渲染（docxtpl 延迟导入：顶层导入会让整个报告模块在缺依赖时无法加载）
         try:
-            doc = DocxTemplate(tpl_path)
+            docx_template = _load_docx_template_class()
+            doc = docx_template(tpl_path)
             doc.render(context)
             doc.save(output_path)
             logger.info(f"Word 报告已生成: {output_path}")

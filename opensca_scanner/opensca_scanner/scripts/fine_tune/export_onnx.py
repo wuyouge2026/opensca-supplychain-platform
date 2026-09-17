@@ -42,6 +42,11 @@ def export_to_onnx(model_path: str, output_path: str = None):
             "attention_mask": {0: "batch_size", 1: "seq_len"},
         },
         opset_version=14,
+        # 使用传统（TorchScript）导出器：新版 torch 默认的 dynamo 导出器产出的图
+        # 在 onnxruntime 量化（quantize_dynamic）时会报
+        # "Inferred shape and existing shape differ in dimension 0: (768) vs (2)"，
+        # 且会拆出外置数据文件；传统导出器产出单文件且可正常量化（实测 390MB → 98MB）。
+        dynamo=False,
     )
 
     # 保存 tokenizer 到同目录

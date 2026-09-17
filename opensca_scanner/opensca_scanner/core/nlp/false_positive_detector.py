@@ -8,8 +8,8 @@
     suggestions = detector.predict_batch(findings) # 批量预测
 """
 
+import hashlib
 import logging
-import pickle
 import re
 from pathlib import Path
 from typing import Any
@@ -29,6 +29,20 @@ except ImportError:
     HAS_SKLEARN = False
 
 logger = logging.getLogger(__name__)
+
+
+def _digest_path(model_path: Path) -> Path:
+    """返回模型文件对应的 SHA-256 校验文件路径。"""
+    return model_path.with_suffix(model_path.suffix + ".sha256")
+
+
+def _sha256_file(path: Path) -> str:
+    """计算文件 SHA-256（用于反序列化前的完整性校验）。"""
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 # ─────────────────────────────────────────────
 # 误报启发式规则
@@ -187,15 +201,39 @@ class FalsePositiveDetector:
             raise RuntimeError("无已训练的模型可保存")
         path = Path(model_path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "wb") as f:
-            pickle.dump(self._pipeline, f)
-        logger.info("模型已保存: %s", model_path)
+        import joblib  # 延迟导入：仅持久化路径需要
+
+        joblib.dump(self._pipeline, path)
+        digest = _sha256_file(path)
+        _digest_path(path).write_text(digest, encoding="utf-8")
+        logger.info("模型已保存: %s (sha256=%s…)", model_path, digest[:12])
         return model_path
 
     def _load_model(self, model_path: str) -> None:
-        """加载已训练的模型。"""
-        with open(model_path, "rb") as f:
-            self._pipeline = pickle.load(f)  # noqa: S301
+        """加载已训练的模型（先校验完整性再反序列化）。
+
+        不再使用 ``pickle.load`` 直接加载：模型文件被替换/篡改时可被用于任意代码执行，
+        因此写入时生成同目录 ``<模型>.sha256``，加载时逐字节校验；不一致则拒绝加载。
+
+        Raises:
+            ValueError: 校验文件存在但与模型文件不一致。
+        """
+        path = Path(model_path)
+        digest_file = _digest_path(path)
+        if digest_file.is_file():
+            expected = digest_file.read_text(encoding="utf-8").strip()
+            actual = _sha256_file(path)
+            if expected and actual != expected:
+                raise ValueError(
+                    "模型文件完整性校验失败，拒绝加载（期望 "
+                    f"{expected[:12]}…，实际 {actual[:12]}…）"
+                )
+        else:
+            logger.warning("模型缺少完整性校验文件 %s，本次跳过校验（建议重新保存）", digest_file)
+
+        import joblib
+
+        self._pipeline = joblib.load(path)
         self._classifier = self._pipeline.named_steps.get("clf")
         self._vectorizer = self._pipeline.named_steps.get("tfidf")
 

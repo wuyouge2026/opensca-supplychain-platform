@@ -35,6 +35,9 @@ celery_app.conf.update(
     task_acks_late=True,
     worker_prefetch_multiplier=1,
     result_expires=timedelta(days=7),
+    # 训练任务路由到独立队列（由 training-worker 消费），避免挤占扫描任务
+    task_routes={"opensca_scanner.training.*": {"queue": "training"}},
+    imports=("opensca_scanner.service.training_tasks",),
 )
 
 # ── 定时任务 ─────────────────────────────────

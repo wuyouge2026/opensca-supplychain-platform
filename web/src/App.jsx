@@ -1,4 +1,4 @@
-import React, { Suspense, useState, useMemo } from 'react'
+import React, { Suspense, useEffect, useMemo, useState } from 'react'
 import { Routes, Route, Navigate } from 'react-router-dom'
 import { ThemeProvider, createTheme } from '@mui/material/styles'
 import CssBaseline from '@mui/material/CssBaseline'
@@ -6,6 +6,7 @@ import Layout from './components/Layout'
 import Box from '@mui/material/Box'
 import CircularProgress from '@mui/material/CircularProgress'
 import Typography from '@mui/material/Typography'
+import { verifySession, clearAuthToken } from './api/client'
 
 // ===== Route-level code splitting with React.lazy =====
 function lazyPage(importFn) {
@@ -57,14 +58,47 @@ const ComplianceCenter = lazyPage(() => import('./pages/ComplianceCenter'))
 const ComplianceDetail = lazyPage(() => import('./pages/ComplianceDetail'))
 const AuditCenter = lazyPage(() => import('./pages/AuditCenter'))
 const SystemSetting = lazyPage(() => import('./pages/SystemSetting'))
+const AiDetection = lazyPage(() => import('./pages/AiDetection'))
 const BinaryCenter = lazyPage(() => import('./pages/BinaryCenter'))
 const EnterpriseDashboard = lazyPage(() => import('./pages/EnterpriseDashboard'))
+const RemediationDrafts = lazyPage(() => import('./pages/RemediationDrafts'))
 
 export default function App() {
   const [mode, setMode] = useState('light')
-  const [isAuthenticated, setIsAuthenticated] = useState(() => !!localStorage.getItem('token'))
+  // 鉴权状态不再只看 localStorage 里“有没有 token”：启动时向后端确认会话是否有效。
+  // 本地随便写一个 token 不再能进入受保护路由（审计 P2-6）。
+  const [authState, setAuthState] = useState(() =>
+    localStorage.getItem('token') ? 'checking' : 'anonymous',
+  )
+  const isAuthenticated = authState === 'authenticated'
+
+  useEffect(() => {
+    if (authState !== 'checking') return undefined
+    let cancelled = false
+    verifySession()
+      .then((user) => {
+        if (cancelled) return
+        if (user) {
+          setAuthState('authenticated')
+        } else {
+          clearAuthToken()
+          setAuthState('anonymous')
+        }
+      })
+      .catch(() => {
+        if (cancelled) return
+        clearAuthToken()
+        setAuthState('anonymous')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [authState])
 
   function ProtectedRoute({ children }) {
+    if (authState === 'checking') {
+      return <PageLoading />
+    }
     if (!isAuthenticated) {
       return <Navigate to="/login" replace />
     }
@@ -75,7 +109,7 @@ export default function App() {
     if (isAuthenticated) {
       return <Navigate to="/" replace />
     }
-    return <Login onLoginSuccess={() => setIsAuthenticated(true)} />
+    return <Login onLoginSuccess={() => setAuthState('authenticated')} />
   }
 
   // ===== Figma Design System Colors =====
@@ -197,6 +231,7 @@ export default function App() {
           <Route path="/risks" element={<ProtectedRoute><RiskCenter /></ProtectedRoute>} />
           <Route path="/risks/:riskId" element={<ProtectedRoute><RiskDetail /></ProtectedRoute>} />
           <Route path="/reviews" element={<ProtectedRoute><ReviewCenter /></ProtectedRoute>} />
+          <Route path="/remediation-drafts" element={<ProtectedRoute><RemediationDrafts /></ProtectedRoute>} />
           <Route path="/reviews/:reviewId" element={<ProtectedRoute><ReviewDetail /></ProtectedRoute>} />
           <Route path="/retests" element={<ProtectedRoute><RetestCenter /></ProtectedRoute>} />
           <Route path="/retests/:retestId" element={<ProtectedRoute><RetestDetail /></ProtectedRoute>} />
@@ -220,7 +255,9 @@ export default function App() {
           <Route path="/policy" element={<Navigate to="/compliance" replace />} />
           <Route path="/rules" element={<Navigate to="/settings" replace />} />
           <Route path="/engines" element={<Navigate to="/settings" replace />} />
-          <Route path="/ai-detection" element={<Navigate to="/settings" replace />} />
+          {/* AI 大模型配置已独立成一个功能（功能栏「AI 能力」分组），旧链接保留兼容 */}
+          <Route path="/ai-detection" element={<Navigate to="/ai-config" replace />} />
+          <Route path="/ai-config" element={<ProtectedRoute><AiDetection /></ProtectedRoute>} />
           <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
             </Layout>

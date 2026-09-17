@@ -1,0 +1,39 @@
+package com.opensca.api.binary;
+
+import java.util.Map;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+
+/**
+ * 二进制制品接口（单一前门架构）。
+ *
+ * <p>用户鉴权由 {@code AuthInterceptor} 统一完成；大小校验、项目归属判定与对扫描服务的
+ * 流式转发见 {@link BinaryService}。
+ */
+@RestController
+@RequestMapping("/api/binary")
+public class BinaryController {
+
+  private final BinaryService binaryService;
+
+  public BinaryController(BinaryService binaryService) {
+    this.binaryService = binaryService;
+  }
+
+  /**
+   * 上传二进制制品进行分析。
+   *
+   * @param file 上传文件（表单字段 {@code file}）
+   * @param projectId 关联项目 id（可选）
+   * @return 分析结果
+   */
+  @PostMapping("/upload")
+  public Map<String, Object> upload(
+      @RequestParam("file") MultipartFile file,
+      @RequestParam(value = "project_id", required = false) String projectId) {
+    return binaryService.upload(file, projectId);
+  }
+}

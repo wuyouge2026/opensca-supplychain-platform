@@ -32,10 +32,13 @@ import TimelineConnector from '@mui/lab/TimelineConnector'
 import TimelineContent from '@mui/lab/TimelineContent'
 import TimelineDot from '@mui/lab/TimelineDot'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
+import AutoFixHighIcon from '@mui/icons-material/AutoFixHigh'
 import DownloadIcon from '@mui/icons-material/Download'
 import RateReviewIcon from '@mui/icons-material/RateReview'
 import ReplayIcon from '@mui/icons-material/Replay'
 import AiSuggestionBadge from '../components/AiSuggestionBadge'
+// 误报判定是"是不是误报"，修复建议草稿是"该怎么修"：两个能力分开调用
+import { createRemediationDraft, getRemediationStatus } from '../api/client'
 import { RISK_COLORS, formatDateTime } from '../utils'
 import request from '../sdk/request'
 
@@ -80,6 +83,9 @@ export default function RiskDetail() {
   const [reviewStatus, setReviewStatus] = useState('CONFIRMED')
   const [reviewComment, setReviewComment] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [remediation, setRemediation] = useState({ checked: false, available: false })
+  const [generatingDraft, setGeneratingDraft] = useState(false)
+  const [draftNotice, setDraftNotice] = useState('')
 
   useEffect(() => {
     let mounted = true
@@ -90,6 +96,15 @@ export default function RiskDetail() {
       .finally(() => { if (mounted) setLoading(false) })
     return () => { mounted = false }
   }, [riskId])
+
+  // 修复建议草稿是否可用（总开关 + 大模型是否已配置）：不可用时按钮置灰并说明原因
+  useEffect(() => {
+    let mounted = true
+    getRemediationStatus()
+      .then((data) => { if (mounted) setRemediation({ ...data, checked: true }) })
+      .catch(() => { if (mounted) setRemediation({ checked: true, available: false }) })
+    return () => { mounted = false }
+  }, [])
 
   const handleReview = async () => {
     setSubmitting(true)
@@ -131,6 +146,29 @@ export default function RiskDetail() {
   const rc = RISK_COLORS[f.severity] || {}
   const raw = f.rawJson || {}
 
+  // 草稿可用性说明（按钮 title）：只在服务端已确认状态后才给原因，避免误报
+  const draftDisabledReason = !remediation.checked
+    ? ''
+    : !remediation.enabled
+      ? '该功能已关闭（OPENSCA_REMEDIATION_ENABLED=false）'
+      : !remediation.llmAvailable
+        ? '大模型未启用或未配置，请先到「AI 大模型配置」启用'
+        : ''
+
+  const handleGenerateDraft = async () => {
+    setDraftNotice('')
+    setGeneratingDraft(true)
+    try {
+      const created = await createRemediationDraft(f.id)
+      // 草稿只在草稿域：跳到草稿箱查看与审核（不会改变本风险的任何状态）
+      navigate(`/remediation-drafts?draft=${created.id}`)
+    } catch (err) {
+      setDraftNotice(err.message || '生成修复建议草稿失败')
+    } finally {
+      setGeneratingDraft(false)
+    }
+  }
+
   const handleExportCsv = () => {
     const headers = ['组件名称', '组件版本', '严重性', '状态']
     const rows = [[f.componentName, f.componentVersion, f.severity, f.status]]
@@ -161,7 +199,22 @@ export default function RiskDetail() {
                     <Chip label={`#${f.id}`} size="small" sx={{ bgcolor: '#E6F7FF', color: '#1677FF', fontSize: 12 }} />
                     <Chip label={sevLabel} size="small"
                       sx={{ bgcolor: rc.bg || '#FFF1F0', color: rc.text || '#CF1322', fontWeight: 600, fontSize: 12 }} />
-                    <AiSuggestionBadge findingId={f.id} severity={f.severity} />
+                    <AiSuggestionBadge findingId={f.id} />
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      aria-label="generate-remediation-draft"
+                      title={draftDisabledReason || '由 AI 生成修复建议草稿，需人工审核；不会改变本风险的状态'}
+                      disabled={generatingDraft || (remediation.checked && !remediation.available)}
+                      onClick={handleGenerateDraft}
+                      startIcon={<AutoFixHighIcon sx={{ fontSize: 16 }} />}
+                      sx={{ textTransform: 'none', borderRadius: 6, fontSize: 12, py: 0.25 }}
+                    >
+                      {generatingDraft ? '生成中...' : '生成修复建议草稿'}
+                    </Button>
+                    {draftNotice ? (
+                      <Typography variant="caption" sx={{ color: 'error.main' }}>{draftNotice}</Typography>
+                    ) : null}
                     <Typography variant="caption" sx={{ color: 'text.secondary' }}>组件: {f.componentName}@{f.componentVersion}</Typography>
                   </Box>
                 </Box>

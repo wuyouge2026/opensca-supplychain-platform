@@ -41,7 +41,7 @@ class TestServiceHealth:
 
     def test_health_endpoint(self):
         """健康检查返回 ok。"""
-        response = self.client.get("/health")
+        response = self.client.get("/api/health")
         assert response.status_code == 200
         data = response.json()
         assert data["status"] == "ok"
@@ -50,8 +50,7 @@ class TestServiceHealth:
     def test_scan_submit_and_query(self):
         """提交扫描并查询结果。"""
         # 提交扫描
-        response = self.client.post(
-            "/scan",
+        response = self.client.post("/api/scan",
             json={
                 "project_path": "./test_project",
                 "formats": ["json"],
@@ -67,7 +66,7 @@ class TestServiceHealth:
         import time
         time.sleep(0.5)
 
-        result = self.client.get(f"/scan/{scan_id}")
+        result = self.client.get(f"/api/scan/{scan_id}")
         assert result.status_code == 200
         result_data = result.json()
         assert result_data["scan_id"] == scan_id
@@ -76,12 +75,12 @@ class TestServiceHealth:
 
     def test_scan_not_found(self):
         """不存在的 scan_id 返回 404。"""
-        response = self.client.get("/scan/nonexistent123")
+        response = self.client.get("/api/scan/nonexistent123")
         assert response.status_code == 404
 
     def test_list_scans(self):
         """列出所有扫描任务。"""
-        response = self.client.get("/scan")
+        response = self.client.get("/api/scan")
         assert response.status_code == 200
         data = response.json()
         assert isinstance(data, list)
@@ -141,8 +140,7 @@ class TestServiceHealth:
             "type": "CVE",
         }])
 
-        response = self.client.put(
-            f"/findings/{finding_id}/status",
+        response = self.client.put(f"/api/findings/{finding_id}/status",
             json={"status": "整改中", "comment": "已派发整改"},
         )
         assert response.status_code == 200
@@ -184,15 +182,14 @@ class TestServiceHealth:
             "type": "CVE",
         }])
 
-        assets = self.client.get("/assets").json()
-        findings = self.client.get("/findings").json()
+        assets = self.client.get("/api/assets").json()
+        findings = self.client.get("/api/findings").json()
         assert any(a["name"] == "pkg-real" for a in assets)
         assert any(f["cveId"] == "CVE-REAL-0001" for f in findings)
 
     def test_project_crud_and_scan_aggregation(self):
         """项目档案和扫描聚合应合并展示。"""
-        response = self.client.post(
-            "/projects",
+        response = self.client.post("/api/projects",
             json={
                 "project_id": "proj_delivery_1",
                 "project_name": "交付项目A",
@@ -222,15 +219,14 @@ class TestServiceHealth:
             "completed_at": "2026-06-14T10:00:00",
         })
 
-        projects = self.client.get("/projects").json()
+        projects = self.client.get("/api/projects").json()
         target = next(p for p in projects if p["project_id"] == "proj_delivery_1")
         assert target["total_scans"] >= 1
         assert target["latest_score"] == 88
 
     def test_supplier_asset_and_sbom_upload(self):
         """供应商、资产和 SBOM 上传应形成可检索归档。"""
-        supplier = self.client.post(
-            "/suppliers",
+        supplier = self.client.post("/api/suppliers",
             json={
                 "supplier_id": "sup_acme",
                 "name": "ACME Software",
@@ -242,8 +238,7 @@ class TestServiceHealth:
         assert supplier.status_code == 200
         assert supplier.json()["supplier"]["supplier_id"] == "sup_acme"
 
-        asset = self.client.post(
-            "/assets",
+        asset = self.client.post("/api/assets",
             json={
                 "id": "asset_supplier_pkg",
                 "name": "pkg-supplier",
@@ -256,11 +251,10 @@ class TestServiceHealth:
             },
         )
         assert asset.status_code == 200
-        assets = self.client.get("/assets?supplier_id=sup_acme").json()
+        assets = self.client.get("/api/assets?supplier_id=sup_acme").json()
         assert any(a["name"] == "pkg-supplier" for a in assets)
 
-        sbom = self.client.post(
-            "/sbom",
+        sbom = self.client.post("/api/sbom",
             json={
                 "project_name": "交付项目A",
                 "project_id": "proj_delivery_1",
@@ -282,7 +276,7 @@ class TestServiceHealth:
             },
         )
         assert sbom.status_code == 200
-        sbom_list = self.client.get("/sbom?project=交付项目A").json()
+        sbom_list = self.client.get("/api/sbom?project=交付项目A").json()
         assert any(item["components"] == 1 for item in sbom_list)
 
     def test_finding_review_and_bulk_status_update(self):
@@ -322,8 +316,7 @@ class TestServiceHealth:
             },
         ])
 
-        review = self.client.post(
-            f"/findings/{finding_ids[0]}/review",
+        review = self.client.post(f"/api/findings/{finding_ids[0]}/review",
             json={
                 "reviewer": "auditor",
                 "decision": "false_positive",
@@ -335,8 +328,7 @@ class TestServiceHealth:
         assert reviewed["status"] == "误报"
         assert reviewed["reviews"][-1]["reviewer"] == "auditor"
 
-        bulk = self.client.put(
-            "/findings/status",
+        bulk = self.client.put("/api/findings/status",
             json={
                 "finding_ids": finding_ids,
                 "status": "整改中",
@@ -409,13 +401,11 @@ class TestServiceHealth:
 
     def test_tenant_workspace_project_scope_and_membership(self):
         """租户/工作区/项目成员作用域应贯穿项目、资产、风险。"""
-        tenant = self.client.post(
-            "/tenants",
+        tenant = self.client.post("/api/tenants",
             json={"tenant_id": "tenant_scope", "name": "租户A"},
         )
         assert tenant.status_code == 200
-        workspace = self.client.post(
-            "/workspaces",
+        workspace = self.client.post("/api/workspaces",
             json={
                 "workspace_id": "ws_scope",
                 "tenant_id": "tenant_scope",
@@ -423,8 +413,7 @@ class TestServiceHealth:
             },
         )
         assert workspace.status_code == 200
-        project = self.client.post(
-            "/projects",
+        project = self.client.post("/api/projects",
             json={
                 "tenant_id": "tenant_scope",
                 "workspace_id": "ws_scope",
@@ -433,8 +422,7 @@ class TestServiceHealth:
             },
         )
         assert project.status_code == 200
-        member = self.client.post(
-            "/projects/proj_scope/members",
+        member = self.client.post("/api/projects/proj_scope/members",
             json={"username": "auditor", "role": "viewer", "permissions": ["finding:read"]},
         )
         assert member.status_code == 200
@@ -462,13 +450,12 @@ class TestServiceHealth:
             "component": "pkg-scope",
             "type": "CVE",
         }])
-        findings = self.client.get("/findings?project=隔离项目").json()
+        findings = self.client.get("/api/findings?project=隔离项目").json()
         assert any(f["cveId"] == "CVE-SCOPE-0001" for f in findings)
 
     def test_sbom_compare_evidence_export_and_retest(self):
         """SBOM 对比、证据包导出和风险复测应形成交付闭环。"""
-        self.client.post(
-            "/projects",
+        self.client.post("/api/projects",
             json={
                 "tenant_id": "tenant_delivery",
                 "workspace_id": "ws_delivery",
@@ -476,8 +463,7 @@ class TestServiceHealth:
                 "project_name": "交付闭环项目",
             },
         )
-        base = self.client.post(
-            "/sbom",
+        base = self.client.post("/api/sbom",
             json={
                 "tenant_id": "tenant_delivery",
                 "workspace_id": "ws_delivery",
@@ -491,8 +477,7 @@ class TestServiceHealth:
                 },
             },
         ).json()["sbom"]
-        target = self.client.post(
-            "/sbom",
+        target = self.client.post("/api/sbom",
             json={
                 "tenant_id": "tenant_delivery",
                 "workspace_id": "ws_delivery",
@@ -506,7 +491,7 @@ class TestServiceHealth:
                 },
             },
         ).json()["sbom"]
-        compare = self.client.get(f"/sbom/compare?base={base['id']}&target={target['id']}")
+        compare = self.client.get(f"/api/sbom/compare?base={base['id']}&target={target['id']}")
         assert compare.status_code == 200
         assert compare.json()["counts"]["added"] >= 1
         assert compare.json()["counts"]["removed"] >= 1
@@ -534,8 +519,7 @@ class TestServiceHealth:
             "component": "pkg-a",
             "type": "CVE",
         }])
-        retest = self.client.post(
-            "/findings/scan_delivery:1/retest",
+        retest = self.client.post("/api/findings/scan_delivery:1/retest",
             json={"tester": "qa", "result": "passed", "comment": "复测通过"},
         )
         assert retest.status_code == 200
@@ -543,7 +527,7 @@ class TestServiceHealth:
         assert finding["status"] == "已复测"
         assert finding["retests"][-1]["tester"] == "qa"
 
-        export = self.client.get("/projects/proj_delivery/evidence/export")
+        export = self.client.get("/api/projects/proj_delivery/evidence/export")
         assert export.status_code == 200
         assert export.headers["content-type"] == "application/zip"
 
@@ -556,10 +540,10 @@ class TestServiceHealth:
             lambda: True,
         )
 
-        assert self.client.post("/auth/refresh").status_code == 401
-        assert self.client.get("/users").status_code == 401
-        assert self.client.put("/system/config", json={"logLevel": "DEBUG"}).status_code == 401
-        assert self.client.get("/system/config").status_code == 401
+        assert self.client.post("/api/auth/refresh").status_code == 401
+        assert self.client.get("/api/users").status_code == 401
+        assert self.client.put("/api/system/config", json={"logLevel": "DEBUG"}).status_code == 401
+        assert self.client.get("/api/system/config").status_code == 401
 
     def test_finding_shortcuts_update_persisted_status(self):
         """接受风险/误报快捷接口应复用真实状态流转并写回存储。"""
@@ -583,11 +567,11 @@ class TestServiceHealth:
             "type": "CVE",
         }])
 
-        accepted = self.client.post(f"/findings/{finding_id}/accept")
+        accepted = self.client.post(f"/api/findings/{finding_id}/accept")
         assert accepted.status_code == 200
         assert accepted.json()["finding"]["status"] == "接受风险"
 
-        false_positive = self.client.post(f"/findings/{finding_id}/false-positive")
+        false_positive = self.client.post(f"/api/findings/{finding_id}/false-positive")
         assert false_positive.status_code == 200
         updated = false_positive.json()["finding"]
         assert updated["status"] == "误报"
@@ -595,23 +579,21 @@ class TestServiceHealth:
 
     def test_policy_and_system_config_are_persisted(self):
         """策略配置和系统配置应写入存储，避免服务重启后丢失。"""
-        login = self.client.post(
-            "/auth/login",
-            json={"username": "admin", "password": "admin123"},
+        login = self.client.post("/api/auth/login",
+            # 加固后 admin123 这类弱默认口令已被禁止；使用 conftest 提供的测试用户
+            json={"username": "admin", "password": "pytest-admin-Passw0rd"},
         )
         assert login.status_code == 200
         headers = {"Authorization": f"Bearer {login.json()['token']}"}
 
-        system = self.client.put(
-            "/system/config",
+        system = self.client.put("/api/system/config",
             json={"scanTimeout": 900},
             headers=headers,
         )
         assert system.status_code == 200
         assert self.storage.get_config("system_config")["value"]["scanTimeout"] == 900
 
-        weights = self.client.put(
-            "/policy/weights",
+        weights = self.client.put("/api/policy/weights",
             json={"vulnerability_density": 50, "malicious_risk": 50},
             headers=headers,
         )

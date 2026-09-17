@@ -13,7 +13,7 @@ from opensca_scanner.core.engines.private_registry import (
     get_registry_state,
     scan_registry,
 )
-from opensca_scanner.service.auth import get_current_user, is_auth_required
+from opensca_scanner.service.auth import is_auth_required, require_auth
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +43,7 @@ class RegistryConfig(BaseModel):
 @router.post("/test-connection")
 def test_registry_connection(
     config: RegistryConfig,
-    user: dict[str, Any] | None = Depends(get_current_user if is_auth_required() else lambda: None),
+    user: dict[str, Any] | None = Depends(require_auth if is_auth_required() else lambda: None),
 ) -> dict[str, Any]:
     """测试私有仓库连接。"""
     try:
@@ -67,7 +67,7 @@ def test_registry_connection(
 
 @router.get("/configs")
 def list_registry_configs(
-    user: dict[str, Any] | None = Depends(get_current_user if is_auth_required() else lambda: None),
+    user: dict[str, Any] | None = Depends(require_auth if is_auth_required() else lambda: None),
 ) -> list[dict[str, Any]]:
     """获取所有仓库配置。"""
     return [
@@ -79,7 +79,7 @@ def list_registry_configs(
 @router.post("/configs")
 def upsert_registry_config(
     config: RegistryConfig,
-    user: dict[str, Any] | None = Depends(get_current_user if is_auth_required() else lambda: None),
+    user: dict[str, Any] | None = Depends(require_auth if is_auth_required() else lambda: None),
 ) -> dict[str, Any]:
     """创建或更新仓库配置。"""
     cfg_id = config.name.lower().replace(" ", "-")
@@ -102,7 +102,7 @@ def upsert_registry_config(
 @router.delete("/configs/{config_id}")
 def delete_registry_config(
     config_id: str,
-    user: dict[str, Any] | None = Depends(get_current_user if is_auth_required() else lambda: None),
+    user: dict[str, Any] | None = Depends(require_auth if is_auth_required() else lambda: None),
 ) -> dict[str, str]:
     """删除仓库配置。"""
     _registry_configs.pop(config_id, None)
@@ -115,7 +115,7 @@ def delete_registry_config(
 @router.post("/{config_id}/scan")
 def execute_registry_scan(
     config_id: str,
-    user: dict[str, Any] | None = Depends(get_current_user if is_auth_required() else lambda: None),
+    user: dict[str, Any] | None = Depends(require_auth if is_auth_required() else lambda: None),
 ) -> dict[str, Any]:
     """对指定仓库配置执行扫描。"""
     config = _registry_configs.get(config_id)
@@ -161,7 +161,7 @@ def execute_registry_scan(
 @router.get("/{config_id}/history")
 def get_registry_scan_history(
     config_id: str,
-    user: dict[str, Any] | None = Depends(get_current_user if is_auth_required() else lambda: None),
+    user: dict[str, Any] | None = Depends(require_auth if is_auth_required() else lambda: None),
 ) -> list[dict[str, Any]]:
     """获取仓库扫描历史。"""
     return _registry_scan_history.get(config_id, [])
@@ -170,7 +170,7 @@ def get_registry_scan_history(
 @router.get("/{config_id}/state")
 def get_registry_state_endpoint(
     config_id: str,
-    user: dict[str, Any] | None = Depends(get_current_user if is_auth_required() else lambda: None),
+    user: dict[str, Any] | None = Depends(require_auth if is_auth_required() else lambda: None),
 ) -> dict[str, Any]:
     """获取仓库扫描状态（已扫描组件数等）。"""
     state = get_registry_state(config_id)

@@ -1,0 +1,8 @@
+/* 报告模板 Tailwind 输入文件（离线构建用）。
+ *
+ * 构建产物：opensca_scanner/templates/assets/tailwind.min.css
+ * 构建命令见 tailwind.config.js 顶部注释；产物随报告交付，不再外联 CDN。
+ */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;

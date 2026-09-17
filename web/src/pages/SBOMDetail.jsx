@@ -17,6 +17,7 @@ import Typography from '@mui/material/Typography'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import FileDownloadIcon from '@mui/icons-material/FileDownload'
 import { formatDateTime } from '../utils'
+import { downloadWithAuth } from '../api/client'
 import request from '../sdk/request'
 
 export default function SBOMDetail() {
@@ -53,12 +54,10 @@ export default function SBOMDetail() {
 
   const handleDownload = () => {
     if (!sbom) return
-    const token = localStorage.getItem('token')
-    const url = `/api/sbom/${sbom.id}/download`
-    const a = document.createElement('a')
-    a.href = token ? `${url}?token=${encodeURIComponent(token)}` : url
-    a.download = `sbom-${sbom.id}.${sbom.format || 'json'}`
-    a.click()
+    downloadWithAuth(
+      `/api/sbom/${sbom.id}/download`,
+      `sbom-${sbom.id}.${sbom.format || 'json'}`,
+    )
   }
 
   if (loading) {

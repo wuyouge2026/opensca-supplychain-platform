@@ -3,6 +3,7 @@ package com.opensca.api.finding;
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.config.JsonSupport;
+import com.opensca.api.security.TenantScope;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -23,11 +24,13 @@ public class FindingService {
   private final JdbcTemplate jdbcTemplate;
   private final JsonSupport json;
   private final AuditService auditService;
+  private final TenantScope tenantScope;
 
-  public FindingService(JdbcTemplate jdbcTemplate, JsonSupport json, AuditService auditService) {
+  public FindingService(JdbcTemplate jdbcTemplate, JsonSupport json, AuditService auditService, TenantScope tenantScope) {
     this.jdbcTemplate = jdbcTemplate;
     this.json = json;
     this.auditService = auditService;
+    this.tenantScope = tenantScope;
   }
 
   public List<FindingDto> listFindings(Long projectId, String severity, String status) {
@@ -35,9 +38,11 @@ public class FindingService {
         SELECT f.id, f.scan_task_id, f.project_id, f.title, f.severity, f.component_name,
                f.component_version, f.status, f.raw_json, f.created_at, f.updated_at
         FROM finding f
-        WHERE 1=1
+        WHERE f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
         """);
     var params = new ArrayList<>();
+    // 租户归属：无条件过滤（fail-closed），无租户绑定直接 403
+    params.add(tenantScope.requireTenantId());
     if (projectId != null) {
       sql.append(" AND f.project_id = ?");
       params.add(projectId);
@@ -60,16 +65,18 @@ public class FindingService {
   }
 
   public FindingDto getFinding(long id) {
+    Long tenantId = tenantScope.requireTenantId();
     try {
       FindingDto finding = jdbcTemplate.queryForObject(
           """
           SELECT f.id, f.scan_task_id, f.project_id, f.title, f.severity, f.component_name,
                  f.component_version, f.status, f.raw_json, f.created_at, f.updated_at
           FROM finding f
-          WHERE f.id = ?
+          WHERE f.id = ? AND f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
           """,
           findingMapper(),
-          id);
+          id,
+          tenantId);
       return attachReviewsAndRetests(finding);
     } catch (EmptyResultDataAccessException ex) {
       throw new NotFoundException("风险发现不存在: " + id);

@@ -14,6 +14,36 @@ export function setAuthToken(token) {
   else window.localStorage.removeItem(TOKEN_KEY)
 }
 
+/**
+ * 向服务端确认当前令牌是否仍然有效。
+ *
+ * 仅判断 localStorage 里"有没有 token"无法构成鉴权（任意字符串都能通过），
+ * 因此受保护路由必须以此结果为准（审计 P2-6）。
+ *
+ * @returns {Promise<object|null>} 会话有效时返回用户信息，否则 null。
+ */
+export async function verifySession() {
+  const token = getAuthToken()
+  if (!token) return null
+  try {
+    const res = await fetch(`${API_BASE}/auth/me`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    if (!res.ok) return null
+    return await res.json()
+  } catch {
+    return null
+  }
+}
+
+/** 清除本地令牌（服务端判定会话失效时调用）。 */
+export function clearAuthToken() {
+  setAuthToken('')
+  if (typeof window !== 'undefined') {
+    window.localStorage.removeItem('user')
+  }
+}
+
 async function request(url, options = {}) {
   const method = (options.method || 'GET').toLowerCase()
   const body = options.body !== undefined ? toRequestBody(options.body) : undefined
@@ -28,7 +58,11 @@ async function request(url, options = {}) {
     if (options.responseType === 'blob') return res
     return res.data
   } catch (err) {
-    throw new Error(err.response?.data?.message || err.response?.data?.detail || err.message || '请求失败')
+    // 保留 HTTP 状态：页面需要据此区分“无权限(403)”“未登录(401)”与普通错误
+    const error = new Error(err.response?.data?.message || err.response?.data?.detail || err.message || '请求失败')
+    error.status = err.response?.status
+    error.response = err.response
+    throw error
   }
 }
 
@@ -247,13 +281,28 @@ export async function upsertProjectMember(id, member) {
   })
 }
 
-/** GET /projects/:id/evidence/export — 证据包下载地址 */
-export function getProjectEvidenceExportUrl(id) {
-  const params = new URLSearchParams()
+/**
+ * 带鉴权的文件下载：用 Authorization 头请求后以 blob 落盘。
+ * 不再把令牌拼进 URL（避免进入浏览器历史、Referer 与网关 access log）。
+ */
+export async function downloadWithAuth(url, filename) {
   const token = getAuthToken()
-  if (token) params.set("access_token", token)
-  const qs = params.toString()
-  return `${API_BASE}/projects/${encodeURIComponent(id)}/evidence/export${qs ? '?' + qs : ''}`
+  const res = await fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+  if (!res.ok) throw new Error(`下载失败: HTTP ${res.status}`)
+  const blob = await res.blob()
+  const objectUrl = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = objectUrl
+  if (filename) link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(objectUrl)
+}
+
+/** GET /projects/:id/evidence/export — 证据包下载地址（令牌走 Authorization 头） */
+export function getProjectEvidenceExportUrl(id) {
+  return `${API_BASE}/projects/${encodeURIComponent(id)}/evidence/export`
 }
 
 /** GET /suppliers — 获取供应商列表 */
@@ -419,13 +468,9 @@ export async function fetchReport(reportId) {
   return request(`/reports/${encodeURIComponent(reportId)}`)
 }
 
-/** GET /reports/:id/download — 下载报告 */
+/** GET /reports/:id/download — 下载报告（令牌走 Authorization 头） */
 export function getReportDownloadUrl(reportId) {
-  const params = new URLSearchParams()
-  const token = getAuthToken()
-  if (token) params.set("access_token", token)
-  const qs = params.toString()
-  return `${API_BASE}/reports/${encodeURIComponent(reportId)}/download${qs ? '?' + qs : ''}`
+  return `${API_BASE}/reports/${encodeURIComponent(reportId)}/download`
 }
 
 // ============================================================
@@ -440,6 +485,72 @@ export async function fetchComplianceControls() {
 /** GET /compliance/check/:scanId — 执行等保合规检查 */
 export async function checkCompliance(scanId) {
   return request(`/compliance/check/${encodeURIComponent(scanId)}`)
+}
+
+/** GET /system/ai-config — 读取 AI 大模型配置（仅管理员；密钥不回显，只返回 hasLlmApiKey） */
+export async function getAiConfig() {
+  return request('/system/ai-config')
+}
+
+/**
+ * PUT /system/ai-config — 更新 AI 大模型配置（仅管理员）。
+ *
+ * 密钥语义：`llm_api_key` 缺省=保持不变；传空串=清除；传非空值=设置新密钥。
+ * 密钥一旦保存不会再回显，前端不得把它写入 localStorage。
+ */
+export async function updateAiConfig(payload) {
+  return request('/system/ai-config', { method: 'PUT', body: payload })
+}
+
+// ============================================================
+// 模型管理（数据集 / 训练作业 / 模型产物）——仅管理员
+// ============================================================
+
+/** GET /system/models/datasets — 已导入的训练数据集列表 */
+export async function listDatasets() {
+  return request('/system/models/datasets')
+}
+
+/** POST /system/models/datasets — 上传数据集（multipart，服务端校验格式与样本分布） */
+export async function uploadDataset(file) {
+  const formData = new FormData()
+  formData.append('file', file)
+  return request('/system/models/datasets', { method: 'POST', body: formData })
+}
+
+/** GET /system/models/training-jobs — 训练作业列表 */
+export async function listTrainingJobs() {
+  return request('/system/models/training-jobs')
+}
+
+/** POST /system/models/training-jobs — 提交微调作业（参数由服务端白名单校验） */
+export async function submitTrainingJob(payload) {
+  return request('/system/models/training-jobs', { method: 'POST', body: payload })
+}
+
+/** GET /system/models/training-jobs/:jobId — 作业详情（状态/进度/消息） */
+export async function getTrainingJob(jobId) {
+  return request(`/system/models/training-jobs/${encodeURIComponent(jobId)}`)
+}
+
+/** GET /system/models/artifacts — 已登记的模型产物（含指纹与评估指标） */
+export async function listModelArtifacts() {
+  return request('/system/models/artifacts')
+}
+
+/**
+ * POST /system/models/artifacts/:version/activate — 启用某个模型产物。
+ *
+ * 启用即将全局 `ai_model_path` 指向该产物；切回其它版本即为回滚。
+ */
+export async function activateModelArtifact(version) {
+  return request(`/system/models/artifacts/${encodeURIComponent(version)}/activate`, { method: 'POST' })
+}
+
+/** POST /system/models/artifacts/:version/export-onnx — 导出 ONNX（随产物交付，加速推理） */
+export async function exportModelOnnx(version, quantize = '') {
+  const suffix = quantize ? `?quantize=${encodeURIComponent(quantize)}` : ''
+  return request(`/system/models/artifacts/${encodeURIComponent(version)}/export-onnx${suffix}`, { method: 'POST' })
 }
 
 // ============================================================
@@ -580,4 +691,116 @@ export const MOCK_DATA = {
     { id: "8.1.5", name: "数据完整性", status: "未覆盖", severity: "高危" },
     { id: "8.1.6", name: "剩余信息保护", status: "未覆盖", severity: "低危" },
   ],
+}
+// ============================================================
+// AI Copilot（对话式安全助手）
+// ============================================================
+
+/** GET /ai/copilot/status — 助手是否可用（取决于大模型是否已配置） */
+export async function getCopilotStatus() {
+  return request('/ai/copilot/status')
+}
+
+/**
+ * POST /ai/copilot/chat — 对话一次。
+ *
+ * 只发送页面与资源类型/id（上下文由服务端按 id 取数、带租户过滤），
+ * 不要在前端拼接业务数据，避免越权与把不可信文本喂给模型。
+ */
+export async function copilotChat(payload) {
+  return request('/ai/copilot/chat', { method: 'POST', body: payload })
+}
+
+/**
+ * 续聊时只提交 conversationId，**不上传对话内容**。
+ *
+ * 对话历史以服务端存储为真相源：客户端若能上传历史，就可以伪造 assistant 消息
+ * 污染模型上下文。因此 payload 里不应出现 history/content 字段。
+ */
+export function buildCopilotChatPayload({ page, resourceType, resourceId, conversationId, question }) {
+  return {
+    page,
+    resourceType,
+    resourceId,
+    conversationId: conversationId || null,
+    question,
+  }
+}
+
+/** GET /ai/copilot/conversations — 我的会话列表（仅本人；历史关闭时服务端返回空） */
+export async function listCopilotConversations(limit) {
+  const query = limit ? `?limit=${encodeURIComponent(limit)}` : ''
+  const data = await request(`/ai/copilot/conversations${query}`)
+  return data?.items || []
+}
+
+/** GET /ai/copilot/conversations/{id} — 会话详情（含消息，按时间升序） */
+export async function getCopilotConversation(id) {
+  return request(`/ai/copilot/conversations/${encodeURIComponent(id)}`)
+}
+
+/** DELETE /ai/copilot/conversations/{id} — 删除单个会话（越权/不存在返回 404） */
+export async function deleteCopilotConversation(id) {
+  return request(`/ai/copilot/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+/** DELETE /ai/copilot/conversations — 清空我的全部会话 */
+export async function clearCopilotConversations() {
+  return request('/ai/copilot/conversations', { method: 'DELETE' })
+}
+
+// ============================================================
+// AI 修复建议草稿（草稿域：与业务数据物理隔离，审核不回写）
+// ============================================================
+
+/** GET /ai/remediation-drafts/status — 功能是否可用（总开关 + 大模型是否已配置） */
+export async function getRemediationStatus() {
+  return request('/ai/remediation-drafts/status')
+}
+
+/**
+ * POST /ai/findings/{findingId}/remediation-drafts — 生成一份修复建议草稿。
+ *
+ * 消耗大模型额度，服务端按用户限流（超限 429）。只提交 findingId，
+ * 上下文由服务端按 id 现取（带租户过滤）。
+ */
+export async function createRemediationDraft(findingId) {
+  return request(`/ai/findings/${encodeURIComponent(findingId)}/remediation-drafts`, { method: 'POST' })
+}
+
+/** GET /ai/remediation-drafts — 我的草稿箱（仅本人；列表项**不含正文**） */
+export async function listRemediationDrafts({ status, limit } = {}) {
+  const params = new URLSearchParams()
+  if (status) params.set('status', status)
+  if (limit) params.set('limit', String(limit))
+  const query = params.toString()
+  const data = await request(`/ai/remediation-drafts${query ? `?${query}` : ''}`)
+  return data?.items || []
+}
+
+/** GET /ai/remediation-drafts/{id} — 草稿详情（含正文） */
+export async function getRemediationDraft(id) {
+  return request(`/ai/remediation-drafts/${encodeURIComponent(id)}`)
+}
+
+/** PUT /ai/remediation-drafts/{id} — 人工修正正文（仅 DRAFT 状态可改） */
+export async function updateRemediationDraft(id, content) {
+  return request(`/ai/remediation-drafts/${encodeURIComponent(id)}`, { method: 'PUT', body: { content } })
+}
+
+/**
+ * POST /ai/remediation-drafts/{id}/review — 人工审核（认可/驳回）。
+ *
+ * 只改草稿自身状态：**不会**调用复核/复测接口，也不会改变风险发现的状态。
+ */
+export async function reviewRemediationDraft(id, decision, comment) {
+  return request(`/ai/remediation-drafts/${encodeURIComponent(id)}/review`, {
+    method: 'POST',
+    body: { decision, comment },
+  })
+}
+
+/** DELETE /ai/remediation-drafts/{id} — 删除草稿 */
+export async function deleteRemediationDraft(id) {
+  return request(`/ai/remediation-drafts/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }

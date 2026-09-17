@@ -2,6 +2,7 @@ package com.opensca.api.supplier;
 
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.common.NotFoundException;
+import com.opensca.api.security.TenantScope;
 import java.sql.ResultSet;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -20,73 +21,81 @@ import org.springframework.transaction.annotation.Transactional;
 public class SupplierService {
   private final JdbcTemplate jdbcTemplate;
   private final AuditService auditService;
+  private final TenantScope tenantScope;
 
-  public SupplierService(JdbcTemplate jdbcTemplate, AuditService auditService) {
+  public SupplierService(JdbcTemplate jdbcTemplate, AuditService auditService, TenantScope tenantScope) {
     this.jdbcTemplate = jdbcTemplate;
     this.auditService = auditService;
+    this.tenantScope = tenantScope;
   }
 
   public List<SupplierDto> listSuppliers() {
+    Long tenantId = tenantScope.requireTenantId();
     return jdbcTemplate.query("""
         SELECT s.id, s.name, s.code, s.contact, s.status,
                (SELECT COUNT(*) FROM asset a
                 JOIN project p ON p.id = a.project_id
-                WHERE p.supplier_name = s.name) AS packages,
+                WHERE p.supplier_name = s.name AND p.tenant_id = s.tenant_id) AS packages,
                (SELECT COUNT(*) FROM finding f
                 JOIN project p ON p.id = f.project_id
-                WHERE p.supplier_name = s.name) AS risks,
+                WHERE p.supplier_name = s.name AND p.tenant_id = s.tenant_id) AS risks,
                (SELECT COUNT(*) FROM finding f
                 JOIN project p ON p.id = f.project_id
-                WHERE p.supplier_name = s.name AND f.severity IN ('critical','CRITICAL')) AS critical,
+                WHERE p.supplier_name = s.name AND p.tenant_id = s.tenant_id AND f.severity IN ('critical','CRITICAL')) AS critical,
                s.created_at, s.updated_at
         FROM supplier s
+        WHERE s.tenant_id = ?
         ORDER BY s.name ASC
-        """, supplierMapper());
+        """, supplierMapper(), tenantId);
   }
 
   public SupplierDto getSupplier(long id) {
+    Long tenantId = tenantScope.requireTenantId();
     try {
       return jdbcTemplate.queryForObject("""
           SELECT s.id, s.name, s.code, s.contact, s.status,
                  (SELECT COUNT(*) FROM asset a
                   JOIN project p ON p.id = a.project_id
-                  WHERE p.supplier_name = s.name) AS packages,
+                  WHERE p.supplier_name = s.name AND p.tenant_id = s.tenant_id) AS packages,
                  (SELECT COUNT(*) FROM finding f
                   JOIN project p ON p.id = f.project_id
-                  WHERE p.supplier_name = s.name) AS risks,
+                  WHERE p.supplier_name = s.name AND p.tenant_id = s.tenant_id) AS risks,
                  (SELECT COUNT(*) FROM finding f
                   JOIN project p ON p.id = f.project_id
-                  WHERE p.supplier_name = s.name AND f.severity IN ('critical','CRITICAL')) AS critical,
+                  WHERE p.supplier_name = s.name AND p.tenant_id = s.tenant_id AND f.severity IN ('critical','CRITICAL')) AS critical,
                  s.created_at, s.updated_at
           FROM supplier s
-          WHERE s.id = ?
-          """, supplierMapper(), id);
+          WHERE s.id = ? AND s.tenant_id = ?
+          """, supplierMapper(), id, tenantId);
     } catch (EmptyResultDataAccessException ex) {
       throw new NotFoundException("供应商不存在: " + id);
     }
   }
 
   public boolean exists(long id) {
+    Long tenantId = tenantScope.requireTenantId();
     Integer count = jdbcTemplate.queryForObject(
-        "SELECT COUNT(*) FROM supplier WHERE id = ?", Integer.class, id);
+        "SELECT COUNT(*) FROM supplier WHERE id = ? AND tenant_id = ?", Integer.class, id, tenantId);
     return count != null && count > 0;
   }
 
   @Transactional
   public SupplierDto createSupplier(SupplierController.UpsertSupplierRequest request) {
     String code = normalizeCode(request.code(), request.name());
+    Long tenantId = tenantScope.requireTenantId();
     KeyHolder keyHolder = new GeneratedKeyHolder();
     jdbcTemplate.update(con -> {
       var ps = con.prepareStatement(
           """
-          INSERT INTO supplier (name, code, contact, status)
-          VALUES (?, ?, ?, ?)
+          INSERT INTO supplier (name, code, contact, status, tenant_id)
+          VALUES (?, ?, ?, ?, ?)
           """,
           new String[] {"id"});
       ps.setString(1, request.name());
       ps.setString(2, code);
       ps.setString(3, blankToEmpty(request.contact()));
       ps.setString(4, normalizeStatus(request.status()));
+      ps.setLong(5, tenantId);
       return ps;
     }, keyHolder);
     long id = keyHolder.getKey().longValue();
@@ -102,13 +111,14 @@ public class SupplierService {
     jdbcTemplate.update("""
         UPDATE supplier
         SET name = ?, code = ?, contact = ?, status = ?
-        WHERE id = ?
+        WHERE id = ? AND tenant_id = ?
         """,
         request.name(),
         code,
         blankToEmpty(request.contact()),
         normalizeStatus(request.status()),
-        id);
+        id,
+        tenantScope.requireTenantId());
     auditService.record("system", "UPDATE_SUPPLIER", "supplier", String.valueOf(id),
         Map.of("name", request.name(), "code", code));
     return getSupplier(id);
@@ -117,7 +127,7 @@ public class SupplierService {
   @Transactional
   public void deleteSupplier(long id) {
     SupplierDto supplier = getSupplier(id);
-    jdbcTemplate.update("DELETE FROM supplier WHERE id = ?", id);
+    jdbcTemplate.update("DELETE FROM supplier WHERE id = ? AND tenant_id = ?", id, tenantScope.requireTenantId());
     auditService.record("system", "DELETE_SUPPLIER", "supplier", String.valueOf(id),
         Map.of("name", supplier.name(), "code", supplier.code()));
   }

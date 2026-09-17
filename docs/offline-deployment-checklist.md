@@ -1,0 +1,317 @@
+# 离线部署包依赖清单
+
+> 生成时间：2026-06-30  
+> 适用版本：v3.0  
+> 用途：无互联网环境下的全量离线部署
+
+---
+
+## 1. Docker 镜像
+
+### 1.1 必须预拉取的公共镜像（4 个）
+
+| # | 镜像全名 | Tag | 来源 Registry | 用途 | 大小（估算）|
+|---|---------|-----|-------------|------|------------|
+| 1 | `public.ecr.aws/docker/library/mysql` | `8.4` | AWS ECR Public | SpringBoot 业务数据库 | ~600MB |
+| 2 | `public.ecr.aws/docker/library/redis` | `7-alpine` | AWS ECR Public | 消息队列 / 缓存 | ~35MB |
+| 3 | `quay.io/minio/minio` | `RELEASE.2024-12-18T13-15-44Z` | Quay.io | 对象存储 | ~300MB |
+| 4 | `public.ecr.aws/docker/library/nginx` | `1.27-alpine` | AWS ECR Public | Web 前端反向代理 | ~25MB |
+
+**合计约：960MB**
+
+### 1.2 本地构建镜像时依赖的基础镜像（5 个）
+
+构建 `opensca-scanner:latest`（根 Dockerfile）时需要：
+
+| # | 镜像全名 | Tag | 用途 | 大小（估算）|
+|---|---------|-----|------|------------|
+| 5 | `public.ecr.aws/docker/library/python` | `3.13-slim` | 后端运行环境 | ~150MB |
+| 6 | `public.ecr.aws/docker/library/node` | `22-alpine` | 前端构建 | ~130MB |
+
+构建 `spring-api`（spring-api/Dockerfile）时需要：
+
+| # | 镜像全名 | Tag | 用途 | 大小（估算）|
+|---|---------|-----|------|------------|
+| 7 | `public.ecr.aws/docker/library/maven` | `3.9.9-eclipse-temurin-21` | SpringBoot 构建 | ~700MB |
+| 8 | `public.ecr.aws/docker/library/eclipse-temurin` | `21-jre` | SpringBoot 运行环境 | ~200MB |
+
+**合计约：1.18GB**
+
+### 1.3 可选扫描工具镜像（2 个）
+
+| # | 镜像全名 | Tag | 用途 | 大小（估算）|
+|---|---------|-----|------|------------|
+| 9 | `aboutcode/scancode-toolkit` | `latest` | 代码克隆检测 Phase 1 | ~2GB |
+| 10 | `aquasec/trivy` | `latest` | Trivy 容器镜像扫描备选 | ~100MB |
+
+**合计约：2.1GB**
+
+> **Docker 镜像总预拉取量：8 个必需 + 2 个可选 ≈ 4.2GB（含可选约 6.3GB）**
+
+---
+
+## 2. Python 依赖
+
+### 2.1 核心运行依赖（来自 pyproject.toml + Dockerfile）
+
+| 包名 | 版本要求 | 用途 | 来源 |
+|------|---------|------|------|
+| `celery` | >=5.4 | 分布式任务队列 | PyPI |
+| `httpx` | >=0.27 | HTTP 客户端 | PyPI |
+| `jinja2` | >=3.0 | HTML 模板引擎 | PyPI |
+| `minio` | >=7.2 | MinIO 对象存储 SDK | PyPI |
+| `numpy` | >=1.26 | AI 模型数值计算 | PyPI |
+| `pydantic` | >=2.0,<3.0 | 数据模型验证 | PyPI |
+| `pydantic-settings` | >=2.0 | 配置管理 | PyPI |
+| `python-multipart` | >=0.0.9 | 文件上传解析 | PyPI |
+| `pyyaml` | >=6.0 | YAML 配置解析 | PyPI |
+| `redis` | >=5.0 | Redis 客户端 | PyPI |
+| `requests` | >=2.31 | HTTP 客户端 | PyPI |
+| `rich` | >=13.0 | CLI 输出美化 | PyPI |
+| `typer` | >=0.12 | CLI 框架 | PyPI |
+| `fastapi` | — | Web 框架 | PyPI |
+| `uvicorn[standard]` | — | ASGI 服务器 | PyPI |
+| `psycopg2-binary` | >=2.9 | PostgreSQL 驱动 | PyPI |
+| `python-docx` | — | Word 报告生成 | PyPI |
+| `docxtpl` | — | Word 模板引擎 | PyPI |
+| `pyyaml` | >=6.0 | YAML 配置 | PyPI |
+| `semgrep` | — | SAST 引擎（可选）| PyPI |
+
+**合计：20 个包，约 250MB（含传递依赖）**
+
+### 2.2 PDF 报告可选依赖
+
+| 包名 | 用途 |
+|------|------|
+| `playwright` | HTML→PDF 渲染，需额外下载浏览器二进制（~300MB）|
+
+### 2.3 AI 模型训练可选依赖（fine-tune）
+
+| 包名 | 用途 | 大小（估算）|
+|------|------|------------|
+| `torch` | 深度学习框架 | ~800MB |
+| `transformers` | HuggingFace 模型库 | ~50MB |
+| `scikit-learn` | 机器学习 | ~30MB |
+| `onnx` | 模型格式转换 | ~20MB |
+| `onnxruntime` | ONNX 推理引擎 | ~30MB |
+| `datasets` | 数据集加载 | ~20MB |
+
+**合计：约 950MB（仅需在模型训练环境安装，生产环境可跳过）**
+
+---
+
+## 3. Node.js / 前端依赖
+
+### 3.1 运行时依赖（来自 web/package.json）
+
+| 包名 | 版本 | 用途 |
+|------|------|------|
+| `@emotion/react` | ^11.11.0 | CSS-in-JS |
+| `@emotion/styled` | ^11.11.0 | 样式组件 |
+| `@mui/icons-material` | ^5.15.0 | Material 图标 |
+| `@mui/lab` | ^9.0.0-beta.5 | MUI 实验组件 |
+| `@mui/material` | ^5.15.0 | MUI 核心组件 |
+| `@tanstack/react-query` | ^5.101.0 | 数据请求管理 |
+| `axios` | ^1.17.0 | HTTP 客户端 |
+| `echarts` | ^6.1.0 | 图表库 |
+| `echarts-for-react` | ^3.0.6 | ECharts React 封装 |
+| `react` | ^18.2.0 | UI 框架 |
+| `react-dom` | ^18.2.0 | DOM 渲染 |
+| `react-router-dom` | ^6.20.0 | 路由 |
+
+### 3.2 开发依赖（构建时需要）
+
+| 包名 | 版本 | 用途 |
+|------|------|------|
+| `@vitejs/plugin-react` | ^4.2.0 | Vite React 插件 |
+| `vite` | ^5.0.0 | 构建工具 |
+| `vitest` | ^4.1.8 | 测试框架 |
+| `@playwright/test` | ^1.60.0 | E2E 测试 |
+| `@testing-library/react` | ^16.3.2 | 组件测试 |
+| `jsdom` | ^29.1.1 | DOM 模拟 |
+
+**npm ci 安装后约为 300MB（含 node_modules）**
+
+---
+
+## 4. SpringBoot / Maven 依赖
+
+### 4.1 JVM 运行环境
+
+| 组件 | 版本 | 用途 |
+|------|------|------|
+| Eclipse Temurin JDK 21 | 21 | 编译环境 |
+| Eclipse Temurin JRE 21 | 21 | 运行环境 |
+| Apache Maven | 3.9.9 | 构建工具 |
+
+### 4.2 Maven 核心依赖（来自 pom.xml）
+
+| 依赖 | 版本 | 用途 |
+|------|------|------|
+| `spring-boot-starter-web` | 3.3.5 | Web 框架 |
+| `spring-boot-starter-jdbc` | 3.3.5 | 数据库访问 |
+| `spring-boot-starter-data-redis` | 3.3.5 | Redis 缓存 |
+| `mysql-connector-j` | — | MySQL JDBC 驱动 |
+| `flyway-mysql` | — | 数据库迁移 |
+| `minio` | 8.5.13 | 对象存储 SDK |
+| `spring-security-crypto` | — | 密码加密 |
+| `jjwt-api/jjwt-impl/jjwt-jackson` | 0.12.6 | JWT 认证 |
+
+**Maven 依赖下载约 200MB（含传递依赖）**
+
+---
+
+## 5. 外部扫描工具 CLI
+
+| 工具 | 版本 | 获取方式 | 预期路径 | 架构 | 大小 |
+|------|------|---------|---------|------|------|
+| **OpenSCA CLI** | 最新 | 源码编译或预编译二进制 | `docker/cli/opensca-cli` | amd64/arm64 | ~50MB |
+| **Trivy** | 0.63.0 | GitHub Releases 预编译 | `/usr/local/bin/trivy` | amd64/arm64 | ~60MB |
+| **OSV-Scanner** | 2.0.1 | GitHub Releases 预编译 | `/usr/local/bin/osv-scanner` | amd64/arm64 | ~20MB |
+| **Semgrep** | 最新 | pip 安装（扫描依赖时自动安装）| `/usr/local/bin/semgrep` | amd64/arm64 | ~30MB |
+| **binwalk** | 最新 | pip 或 apt 安装 | `/usr/local/bin/binwalk` | amd64/arm64 | ~5MB |
+
+**合计：约 165MB**
+
+---
+
+## 6. 配置文件与数据文件
+
+| 文件 | 大小 | 说明 | 是否必需 |
+|------|------|------|---------|
+| `config.json` | 2.4KB | 扫描引擎配置 | ✅ 必需 |
+| `VERSION` | 8B | 版本号文件 | ✅ 必需 |
+| `.env` | 1.8KB | 环境变量（可基于 .env.example 生成）| ✅ 必需 |
+| `nginx.conf` | 5.3KB | Nginx 反向代理配置 | ✅ 必需 |
+| `docker/cli/opensca-cli` | 184B | **当前为占位脚本，需替换为真正 Linux 二进制** | ⚠️ 必须替换 |
+| `rules/cn_vuln_db.json` | — | 国内漏洞库 | ✅ 必需 |
+| `rules/malicious_packages.json` | — | 恶意包列表 | ✅ 必需 |
+| `rules/source_risk_domains.json` | — | 来源风险域名 | ✅ 必需 |
+| `rules/license_db.json` | — | 许可证数据库 | ✅ 必需 |
+| `core/compliance/compliance_baselines.json` | — | 行业合规基线 | ✅ 必需 |
+| `core/engines/fingerprint_db.json` | — | 代码克隆指纹库 | ✅ 必需 |
+
+### 6.1 AI Copilot 对话历史（可选）
+
+仅 `spring-api` 读取；未设置时均使用默认值，**不配置也能正常启动**。
+
+| 环境变量 | 默认值 | 说明 |
+|------|--------|------|
+| `OPENSCA_COPILOT_RETENTION_DAYS` | `30` | 对话历史留存天数；**`0` = 关闭历史**（不落库，等价于"关闭即清"） |
+| `OPENSCA_COPILOT_MAX_MESSAGES` | `200` | 单个会话的消息条数上限（达到后需新建对话） |
+| `OPENSCA_COPILOT_PURGE_CRON` | `0 30 3 * * *` | 到期会话清理任务 cron（跨租户全局清理，每天 03:30） |
+
+> 对话历史**仅本人可见**，只存消息文本不存上下文快照；到期会话由定时任务删除，删除会话同时级联删除消息。
+
+### 6.2 AI 修复建议草稿（可选）
+
+仅 `spring-api` 读取；未设置时均使用默认值。**草稿与业务数据物理隔离**：该功能的写操作只落
+`remediation_draft` 与 `audit_log`，不会修改风险发现、复核记录或报告。
+
+| 环境变量 | 默认值 | 说明 |
+|------|--------|------|
+| `OPENSCA_REMEDIATION_ENABLED` | `true` | 总开关；`false` 时生成与读写一律拒绝（前端隐藏入口） |
+| `OPENSCA_REMEDIATION_MAX_CONTENT_CHARS` | `20000` | 单份草稿正文的字符上限（模型返回超长时截断并告警） |
+| `OPENSCA_REMEDIATION_MAX_COMMENT_CHARS` | `1000` | 审核/编辑意见的字符上限 |
+| `OPENSCA_REMEDIATION_RATE_LIMIT_PER_MINUTE` | `10` | 每用户每分钟最多生成几次（生成消耗大模型额度） |
+
+> 生成依赖大模型：未在「AI 大模型配置」中启用 LLM 时，生成接口返回 **503 且不产生任何草稿记录**。
+
+---
+
+## 7. AI 模型文件（可选）
+
+| 模型 | 预期路径 | 大小 | 用途 |
+|------|---------|------|------|
+| `chinese-roberta-wwm-ext` | `$OPENSCA_MODEL_DIR` | ~400MB | AI 恶意包检测 |
+| fine-tuned 模型 | `$OPENSCA_FINE_TUNED_DIR` | ~100MB | 微调模型 |
+
+---
+
+## 8. 数据库初始化脚本
+
+| 脚本 | 用途 | 说明 |
+|------|------|------|
+| `scripts/init-db.sql` | 创建 MySQL 数据库表结构 + 初始用户 | 首次部署时自动执行 |
+| `flyway` 迁移脚本 | SpringBoot 自动执行 | 位于 spring-api 资源目录 |
+
+---
+
+## 9. 构建与部署脚本
+
+| 脚本 | 用途 |
+|------|------|
+| `scripts/build.sh` | 一键构建所有 Docker 镜像 |
+| `scripts/install.sh` | 常规安装脚本 |
+| `scripts/install_xinchuang.sh` | 信创环境 ARM64 安装脚本 |
+| `scripts/docker-entrypoint.sh` | Docker 容器入口脚本 |
+| `scripts/backup.sh` | 数据备份 |
+| `scripts/load-test.sh` | 负载测试 |
+| `scripts/prepare-offline-package.sh` | **离线部署包准备脚本（新增）** — 一键拉取 Docker 镜像 + pip wheel + npm 缓存 + Maven 缓存 + 外部工具下载 |
+
+---
+
+---
+
+## 10. 缺失清单（必须补齐）
+
+以下组件在离线部署前 **必须准备**，当前为缺失或仅占位状态：
+
+| # | 缺失项 | 缺失说明 | 处理方案 | 优先级 | 状态 |
+|---|--------|---------|---------|--------|------|
+| 🔴 1 | **OpenSCA CLI Linux 二进制** | `docker/cli/opensca-cli` 原为占位脚本 | ✅ **已替换** 为智能引导脚本：自动检测架构、支持环境变量覆盖、GitHub 自动下载 | **P0 已修复** | ✅ |
+| 🔴 2 | **Docker 镜像离线包** | 8+ 个基础镜像需要预拉取并打包为 tar | `scripts/prepare-offline-package.sh` 一键拉取 + 导出 + 生成加载脚本 | **P0 脚本已就绪** | ✅ |
+| 🟡 3 | **Python 依赖离线包** | 20+ pip 包需在有网环境 `pip download` | `scripts/prepare-offline-package.sh` 含 wheel 下载 + `install-python-deps.sh` | **P1 脚本已就绪** | ✅ |
+| 🟡 4 | **npm 依赖离线包** | 18+ npm 包需离线缓存 | `scripts/prepare-offline-package.sh` 含 node_modules 打包 + 解压脚本 | **P1 脚本已就绪** | ✅ |
+| 🟡 5 | **Maven 依赖缓存** | spring-api 构建需 Maven 仓库 | `scripts/prepare-offline-package.sh` 含 `mvn dependency:go-offline` | **P1 脚本已就绪** | ✅ |
+| 🔵 6 | **AI 模型文件** | chinese-roberta-wwm-ext 约 400MB | HuggingFace 下载后放入指定目录 | **P2 可选** | ⏳ |
+| 🔵 7 | **scancode-toolkit 镜像** | 代码克隆 Phase 1 可选依赖，约 2GB | `prepare-offline-package.sh` 含可选镜像下载 | **P2 可选** | ✅ |
+| 🔵 8 | **Trivy/OSV-Scanner 二进制** | 可选外部扫描工具 | `prepare-offline-package.sh` 含 GitHub Releases 下载 | **P2 可选** | ✅ |
+
+---
+
+## 11. 离线部署包总容量预估
+
+| 类别 | 最小值（必需） | 最大值（含可选） |
+|------|--------------|----------------|
+| Docker 基础镜像 | 2.1 GB | 4.2 GB |
+| Python pip 包 | 250 MB | 1.2 GB（含 AI 训练）|
+| npm 包 | 300 MB | 300 MB |
+| Maven 依赖 | 200 MB | 200 MB |
+| 外部 CLI 工具 | 50 MB | 215 MB |
+| 配置文件/数据 | 10 MB | 10 MB |
+| AI 模型 | — | 500 MB |
+| **合计** | **~2.9 GB** | **~6.6 GB** |
+
+### 离线部署包建议结构
+
+```
+opensca-offline-deployment/
+├── docker-images/                # Docker 镜像 tar 包
+│   ├── mysql-8.4.tar
+│   ├── redis-7-alpine.tar
+│   ├── minio.tar
+│   ├── nginx-1.27-alpine.tar
+│   ├── python-3.13-slim.tar
+│   ├── node-22-alpine.tar
+│   ├── maven-3.9.9-jdk21.tar
+│   └── eclipse-temurin-21-jre.tar
+├── python-packages/              # pip wheel 包
+│   ├── requirements.txt
+│   └── packages/*.whl
+├── npm-cache/                    # npm 离线缓存
+├── maven-repo/                   # Maven 仓库离线缓存
+├── tools/                        # CLI 二进制
+│   ├── opensca-cli-linux-amd64
+│   ├── trivy-0.63.0-linux-amd64.tar.gz
+│   ├── osv-scanner-linux-amd64
+│   └── semgrep (pip 包中)
+├── ai-models/                    # AI 模型（可选）
+│   └── chinese-roberta-wwm-ext/
+├── scripts/                      # 离线安装脚本
+│   ├── load-images.sh            # docker load 所有镜像
+│   ├── install-python-deps.sh    # 离线安装 pip 依赖
+│   ├── build-images.sh           # 本地构建 opensca-scanner + spring-api
+│   └── deploy.sh                 # docker compose up -d
+└── README.md                     # 离线部署说明
+```

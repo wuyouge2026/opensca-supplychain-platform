@@ -21,7 +21,7 @@ class TestScanFlow:
 
     def test_health_check(self):
         """健康检查端点可用。"""
-        resp = client.get("/health")
+        resp = client.get("/api/health")
         assert resp.status_code == 200
         data = resp.json()
         assert data["status"] == "ok"
@@ -41,7 +41,7 @@ class TestScanFlow:
 
         # 提交扫描
         with tempfile.TemporaryDirectory() as tmpdir:
-            resp = client.post("/scan", json={
+            resp = client.post("/api/scan", json={
                 "project_path": tmpdir,
                 "output_formats": ["json"],
             })
@@ -51,31 +51,31 @@ class TestScanFlow:
             assert scan_id
 
             # 查询扫描结果
-            resp = client.get(f"/scan/{scan_id}")
+            resp = client.get(f"/api/scan/{scan_id}")
             assert resp.status_code == 200
 
     def test_list_scans(self):
         """列出所有扫描任务。"""
-        resp = client.get("/scan")
+        resp = client.get("/api/scan")
         assert resp.status_code == 200
         data = resp.json()
         assert isinstance(data, list)
 
     def test_list_findings(self):
         """获取风险发现列表。"""
-        resp = client.get("/findings")
+        resp = client.get("/api/findings")
         assert resp.status_code == 200
 
     def test_crypto_api_rules(self):
         """加密算法检测规则列表可用。"""
-        resp = client.get("/crypto/rules")
+        resp = client.get("/api/crypto/rules")
         assert resp.status_code == 200
         data = resp.json()
         assert len(data) > 0
 
     def test_impact_unknown_vuln(self):
         """未知漏洞影响查询返回空结果。"""
-        resp = client.get("/vulnerabilities/NONEXISTENT/impact")
+        resp = client.get("/api/vulnerabilities/NONEXISTENT/impact")
         assert resp.status_code == 200
         data = resp.json()
         assert data["total"] == 0
@@ -87,12 +87,12 @@ class TestFindingLifecycle:
     def test_finding_status_flow(self):
         """风险发现状态可以更新。"""
         # 先获取一个 finding
-        resp = client.get("/findings")
+        resp = client.get("/api/findings")
         if resp.status_code != 200:
             return  # 无数据时跳过
 
         # 尝试更新状态（使用不存在的 finding，验证错误处理）
-        resp = client.put("/findings/nonexistent/status", json={"status": "已确认"})
+        resp = client.put("/api/findings/nonexistent/status", json={"status": "已确认"})
         assert resp.status_code == 404
 
 
@@ -101,13 +101,12 @@ class TestCompliance:
 
     def test_compliance_controls(self):
         """等保合规控制项列表可用。"""
-        resp = client.get("/compliance/controls")
+        resp = client.get("/api/compliance/controls")
         assert resp.status_code == 200
 
     def test_crypto_scan_code(self):
         """加密算法代码片段检测。"""
-        resp = client.post(
-            "/crypto/scan/code?code=import+hashlib%3B+h+%3D+hashlib.md5(b%22data%22)&language=python"
+        resp = client.post("/api/crypto/scan/code?code=import+hashlib%3B+h+%3D+hashlib.md5(b%22data%22)&language=python"
         )
         assert resp.status_code == 200
         data = resp.json()

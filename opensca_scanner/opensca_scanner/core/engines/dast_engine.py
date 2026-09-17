@@ -15,6 +15,7 @@ import contextlib
 import json
 import logging
 import os
+import secrets
 import subprocess
 import tempfile
 import time
@@ -36,6 +37,9 @@ class DASTEngine:
     NUCLEI_IMAGE = "projectdiscovery/nuclei:latest"
     # ZAP Docker 镜像
     ZAP_IMAGE = "ghcr.io/zaproxy/zaproxy:stable"
+    # ZAP 容器内必须监听所有网卡，否则 docker 端口转发无法命中；
+    # 对宿主机的暴露面由 -p 127.0.0.1:... 收敛（见 _zap_docker_scan）
+    _ZAP_CONTAINER_BIND_HOST = "0.0.0.0"
 
     def __init__(
         self,
@@ -333,23 +337,27 @@ class DASTEngine:
             return []
 
         container_name = f"opensca-zap-{int(time.time())}"
-        zap_api_key = "opensca-scan-2026"
+        # 每次运行生成随机 API key，不再硬编码口令；
+        # 必须与 _zap_api_scan 中传入的 apikey 参数保持一致
+        zap_api_key = secrets.token_urlsafe(24)
 
         try:
             # 确保镜像已拉取
             self._docker_pull(self.ZAP_IMAGE)
 
             # 启动 ZAP 容器（守护进程模式）
+            # -p 仅发布到宿主机回环地址，ZAP API 端口不对宿主机外网暴露；
+            # 原先同时设置 api.key 与 api.disablekey=true，会关闭密钥校验使 api.key 失效，
+            # 这里只保留 api.key，调用方在 _zap_api_scan 中按 key 鉴权。
             run_cmd = [
                 "docker", "run", "-d", "--rm",
                 "--name", container_name,
-                "-p", "8090:8090",
+                "-p", "127.0.0.1:8090:8090",
                 self.ZAP_IMAGE,
                 "zap.sh", "-daemon",
                 "-port", "8090",
-                "-host", "0.0.0.0",
+                "-host", self._ZAP_CONTAINER_BIND_HOST,
                 "-config", f"api.key={zap_api_key}",
-                "-config", "api.disablekey=true",
             ]
             logger.info(f"启动 ZAP 容器: {container_name}")
             subprocess.run(run_cmd, capture_output=True, text=True, timeout=30)

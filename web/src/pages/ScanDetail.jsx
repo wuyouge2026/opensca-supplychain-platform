@@ -19,7 +19,7 @@ import RefreshIcon from '@mui/icons-material/Refresh'
 import FileDownloadIcon from '@mui/icons-material/FileDownload'
 import VisibilityIcon from '@mui/icons-material/Visibility'
 import CancelIcon from '@mui/icons-material/Cancel'
-import { fetchReports, fetchScanTask, cancelScan, getReportDownloadUrl } from '../api/client'
+import { fetchReports, fetchScanTask, cancelScan, getReportDownloadUrl, downloadWithAuth } from '../api/client'
 import { formatDateTime } from '../utils'
 
 const statusMeta = {
@@ -198,7 +198,7 @@ export default function ScanDetail() {
                     secondaryAction={
                       <Box sx={{ display: 'flex', gap: 0.5 }}>
                         <Button size="small" variant="outlined" startIcon={<VisibilityIcon />} onClick={() => navigate(`/reports/${report.id}/preview`)}>查看</Button>
-                        <Button size="small" startIcon={<FileDownloadIcon />} href={getReportDownloadUrl(report.id)}>下载</Button>
+                        <Button size="small" startIcon={<FileDownloadIcon />} onClick={() => downloadWithAuth(getReportDownloadUrl(report.id))}>下载</Button>
                       </Box>
                     }
                   >

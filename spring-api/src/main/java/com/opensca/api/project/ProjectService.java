@@ -2,6 +2,7 @@ package com.opensca.api.project;
 
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.audit.AuditService;
+import com.opensca.api.security.TenantScope;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -20,32 +21,39 @@ import org.springframework.stereotype.Service;
 public class ProjectService {
   private final JdbcTemplate jdbcTemplate;
   private final AuditService auditService;
+  private final TenantScope tenantScope;
 
-  public ProjectService(JdbcTemplate jdbcTemplate, AuditService auditService) {
+  public ProjectService(JdbcTemplate jdbcTemplate, AuditService auditService, TenantScope tenantScope) {
     this.jdbcTemplate = jdbcTemplate;
     this.auditService = auditService;
+    this.tenantScope = tenantScope;
   }
 
   public List<ProjectDto> listProjects() {
+    Long tenantId = tenantScope.requireTenantId();
     return jdbcTemplate.query(
         """
         SELECT id, name, code, supplier_name, owner, status, description, created_at, updated_at
         FROM project
+        WHERE tenant_id = ?
         ORDER BY id DESC
         """,
-        mapper());
+        mapper(),
+        tenantId);
   }
 
   public ProjectDto getProject(long id) {
+    Long tenantId = tenantScope.requireTenantId();
     try {
       return jdbcTemplate.queryForObject(
           """
           SELECT id, name, code, supplier_name, owner, status, description, created_at, updated_at
           FROM project
-          WHERE id = ?
+          WHERE id = ? AND tenant_id = ?
           """,
           mapper(),
-          id);
+          id,
+          tenantId);
     } catch (EmptyResultDataAccessException ex) {
       throw new NotFoundException("项目不存在: " + id);
     }
@@ -53,8 +61,9 @@ public class ProjectService {
 
   public ProjectDto createProject(ProjectController.CreateProjectRequest request) {
     String code = normalizeCode(request.code(), request.name());
-    Long tenantId = jdbcTemplate.queryForObject("SELECT id FROM tenant WHERE code = 'default'", Long.class);
-    Long workspaceId = jdbcTemplate.queryForObject("SELECT id FROM workspace WHERE code = 'default'", Long.class);
+    // 归属：新项目必须落在当前用户的租户下（不再硬编码 default 租户）
+    Long tenantId = tenantScope.requireTenantId();
+    Long workspaceId = workspaceIdForTenant(tenantId);
     KeyHolder keyHolder = new GeneratedKeyHolder();
     jdbcTemplate.update(con -> {
       var ps = con.prepareStatement(
@@ -76,6 +85,31 @@ public class ProjectService {
     auditService.record("system", "CREATE_PROJECT", "project", String.valueOf(projectId),
         Map.of("name", request.name(), "code", code));
     return getProject(projectId);
+  }
+
+  /**
+   * 取当前租户下可用的工作区 ID；若该租户还没有工作区，则为其创建一个默认工作区。
+   *
+   * @param tenantId 租户 ID
+   * @return 工作区 ID
+   */
+  private Long workspaceIdForTenant(Long tenantId) {
+    List<Long> ids = jdbcTemplate.queryForList(
+        "SELECT id FROM workspace WHERE tenant_id = ? ORDER BY id ASC LIMIT 1", Long.class, tenantId);
+    if (!ids.isEmpty()) {
+      return ids.get(0);
+    }
+    KeyHolder keyHolder = new GeneratedKeyHolder();
+    jdbcTemplate.update(con -> {
+      var ps = con.prepareStatement(
+          "INSERT INTO workspace (tenant_id, name, code) VALUES (?, ?, ?)", new String[] {"id"});
+      ps.setLong(1, tenantId);
+      ps.setString(2, "默认工作区");
+      // code 全局唯一，因此按租户拼接，避免多租户下重复
+      ps.setString(3, "default-" + tenantId);
+      return ps;
+    }, keyHolder);
+    return keyHolder.getKey().longValue();
   }
 
   private String normalizeCode(String code, String name) {

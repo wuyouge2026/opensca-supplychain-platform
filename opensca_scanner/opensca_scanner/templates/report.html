@@ -4,11 +4,14 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>供应链安全评估报告 - {{ project_name }}</title>
-<script src="https://cdn.tailwindcss.com"></script>
-<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+<!-- Tailwind 已离线化：构建期用 3.4.5 生成只含实际使用类的 CSS（见 tailwind/tailwind.config.js），
+     随 assets/ 目录交付，打开报告不再向 CDN 发起请求 -->
+<link rel="stylesheet" href="assets/tailwind.min.css">
+<!-- ECharts 已本地化：报告连同 assets/ 目录交付即可完全离线，不再外联 CDN -->
+<script src="assets/echarts.min.js"></script>
 <style>
-  @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;400;500;700&display=swap');
-  * { font-family: 'Noto Sans SC', sans-serif; }
+  /* 不再引入 Google Fonts（离线环境会阻塞渲染，且暴露“报告在何时被打开”），改用系统字体栈 */
+  * { font-family: 'Noto Sans SC', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif; }
   .severity-none { color: #16a34a; }
   .severity-low { color: #22c55e; }
   .severity-medium { color: #eab308; }

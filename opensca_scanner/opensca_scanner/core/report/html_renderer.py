@@ -6,9 +6,10 @@
 
 import logging
 import os
+import shutil
 from pathlib import Path
 
-from jinja2 import Environment, FileSystemLoader
+from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from opensca_scanner.core.models import Report
 from opensca_scanner.core.report.renderer import ReportRenderer
@@ -29,7 +30,12 @@ class HTMLRenderer(ReportRenderer):
     def render(self, report: Report, output_path: str) -> str:
         """渲染 HTML 报告。"""
 
-        env = Environment(loader=FileSystemLoader(self.template_dir))
+        # autoescape 必须显式打开：报告模板会插入被扫描项目的项目名/组件名等外部字符串，
+        # Jinja2 默认 autoescape=False，不打开即形成报告的存储型 XSS
+        env = Environment(
+            loader=FileSystemLoader(self.template_dir),
+            autoescape=select_autoescape(["html", "htm", "xml"]),
+        )
         template = env.get_template(self.template_name)
 
         # 构建基础上下文
@@ -45,7 +51,25 @@ class HTMLRenderer(ReportRenderer):
         output = Path(output_path)
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(html, encoding="utf-8")
+        self._copy_assets(output.parent)
         return str(output.resolve())
+
+    def _copy_assets(self, destination: Path) -> None:
+        """把报告本地静态资源（ECharts 等）复制到报告目录。
+
+        模板通过相对路径引用 ``assets/``：报告连同该目录一起交付即可完全离线打开，
+        不再向 CDN 发起请求（审计 P2-8）。
+
+        Args:
+            destination: 报告所在目录。
+        """
+        assets_dir = Path(self.template_dir) / "assets"
+        if not assets_dir.is_dir():
+            return
+        try:
+            shutil.copytree(assets_dir, destination / "assets", dirs_exist_ok=True)
+        except OSError as exc:  # pragma: no cover - 仅在文件系统异常时触发
+            logger.warning("复制报告静态资源失败，报告图表可能无法渲染: %s", exc)
 
     def _build_context(self, report: Report) -> dict:
         """构建模板上下文。"""

@@ -16,7 +16,7 @@ import { PieChart, BarChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, LegendComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
-import { fetchReports, fetchScanTask, getReportDownloadUrl } from '../api/client'
+import { fetchReports, fetchScanTask, getReportDownloadUrl, downloadWithAuth } from '../api/client'
 
 echarts.use([PieChart, BarChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer])
 
@@ -105,7 +105,7 @@ export default function ScanResult() {
           <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 2 }}>
             <Typography variant="h5" sx={{ fontWeight: 600 }}>{r.project} 扫描结果</Typography>
             <Box sx={{ display: 'flex', gap: 1 }}>
-              <Button variant="contained" size="small" disabled={!firstReport} href={firstReport ? getReportDownloadUrl(firstReport.id) : undefined} sx={{ textTransform: 'none', borderRadius: 6 }}>下载报告</Button>
+              <Button variant="contained" size="small" disabled={!firstReport} onClick={() => firstReport && downloadWithAuth(getReportDownloadUrl(firstReport.id))} sx={{ textTransform: 'none', borderRadius: 6 }}>下载报告</Button>
               <Button variant="outlined" size="small" sx={{ textTransform: 'none', borderRadius: 6 }}>查看 SBOM</Button>
             </Box>
           </Box>

@@ -2,6 +2,8 @@ package com.opensca.api.asset;
 
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.common.NotFoundException;
+import com.opensca.api.common.ForbiddenException;
+import com.opensca.api.security.TenantScope;
 import java.sql.ResultSet;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -20,24 +22,29 @@ import org.springframework.transaction.annotation.Transactional;
 public class AssetService {
   private final JdbcTemplate jdbcTemplate;
   private final AuditService auditService;
+  private final TenantScope tenantScope;
 
-  public AssetService(JdbcTemplate jdbcTemplate, AuditService auditService) {
+  public AssetService(JdbcTemplate jdbcTemplate, AuditService auditService, TenantScope tenantScope) {
     this.jdbcTemplate = jdbcTemplate;
     this.auditService = auditService;
+    this.tenantScope = tenantScope;
   }
 
   public List<AssetDto> listAssets() {
+    Long tenantId = tenantScope.requireTenantId();
     return jdbcTemplate.query("""
         SELECT a.id, a.project_id, a.name, a.version, a.ecosystem, a.purl, a.license,
                (SELECT COUNT(*) FROM finding f WHERE f.component_name = a.name) AS vulns,
                (SELECT COUNT(*) FROM finding f WHERE f.component_name = a.name AND f.severity IN ('critical','CRITICAL')) AS critical,
                a.created_at, a.updated_at
         FROM asset a
+        WHERE a.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
         ORDER BY a.name ASC
-        """, assetMapper());
+        """, assetMapper(), tenantId);
   }
 
   public AssetDto getAsset(long id) {
+    Long tenantId = tenantScope.requireTenantId();
     try {
       return jdbcTemplate.queryForObject("""
           SELECT a.id, a.project_id, a.name, a.version, a.ecosystem, a.purl, a.license,
@@ -45,15 +52,33 @@ public class AssetService {
                  (SELECT COUNT(*) FROM finding f WHERE f.component_name = a.name AND f.severity IN ('critical','CRITICAL')) AS critical,
                  a.created_at, a.updated_at
           FROM asset a
-          WHERE a.id = ?
-          """, assetMapper(), id);
+          WHERE a.id = ? AND a.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
+          """, assetMapper(), id, tenantId);
     } catch (EmptyResultDataAccessException ex) {
       throw new NotFoundException("资产不存在: " + id);
     }
   }
 
+  /**
+   * 校验目标项目属于当前租户（防止把资产挂到其他租户的项目下）。
+   *
+   * @throws ForbiddenException 项目不属于当前租户
+   */
+  private void assertProjectInTenant(Long projectId) {
+    if (projectId == null) {
+      return;
+    }
+    Long tenantId = tenantScope.requireTenantId();
+    Integer count = jdbcTemplate.queryForObject(
+        "SELECT COUNT(*) FROM project WHERE id = ? AND tenant_id = ?", Integer.class, projectId, tenantId);
+    if (count == null || count == 0) {
+      throw new ForbiddenException("项目不属于当前租户，拒绝操作: " + projectId);
+    }
+  }
+
   @Transactional
   public AssetDto createAsset(AssetController.UpsertAssetRequest request) {
+    assertProjectInTenant(request.projectId());
     KeyHolder keyHolder = new GeneratedKeyHolder();
     jdbcTemplate.update(con -> {
       var ps = con.prepareStatement(
@@ -83,6 +108,7 @@ public class AssetService {
   @Transactional
   public AssetDto updateAsset(long id, AssetController.UpsertAssetRequest request) {
     getAsset(id);
+    assertProjectInTenant(request.projectId());
     jdbcTemplate.update("""
         UPDATE asset
         SET project_id = ?, name = ?, version = ?, ecosystem = ?, purl = ?, license = ?

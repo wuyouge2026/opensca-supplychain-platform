@@ -230,7 +230,7 @@ build_and_start() {
     max_retries=30
     counter=0
     while [ $counter -lt $max_retries ]; do
-        if curl -s http://localhost:8000/health 2>/dev/null | grep -q '"status":"ok"'; then
+        if curl -s http://localhost:8000/api/health 2>/dev/null | grep -q '"status":"ok"'; then
             log_ok "API 服务已就绪 ✓"
             break
         fi
@@ -252,7 +252,7 @@ verify_deployment() {
 
     echo ""
     echo -e "${GREEN}━━━ API 健康检查 ━━━${NC}"
-    curl -s http://localhost:8000/health | python3 -m json.tool 2>/dev/null || curl -s http://localhost:8000/health
+    curl -s http://localhost:8000/api/health | python3 -m json.tool 2>/dev/null || curl -s http://localhost:8000/api/health
 
     echo ""
     echo -e "${GREEN}━━━ 服务端口 ━━━${NC}"

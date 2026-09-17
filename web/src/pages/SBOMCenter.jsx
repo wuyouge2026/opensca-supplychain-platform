@@ -15,7 +15,7 @@ import Chip from '@mui/material/Chip'
 import CircularProgress from '@mui/material/CircularProgress'
 import VisibilityIcon from '@mui/icons-material/Visibility'
 import FileDownloadIcon from '@mui/icons-material/FileDownload'
-import { fetchSbomProjects } from '../api/client'
+import { fetchSbomProjects, downloadWithAuth } from '../api/client'
 import { severityLabel, severityColor } from '../utils'
 
 export default function SBOMCenter() {
@@ -94,14 +94,12 @@ export default function SBOMCenter() {
                         variant="text"
                         startIcon={<FileDownloadIcon />}
                         sx={{ textTransform: 'none', fontSize: 12 }}
-                        onClick={() => {
-                          const token = localStorage.getItem('token')
-                          const url = `/api/sbom/${sbom.id}/download`
-                          const a = document.createElement('a')
-                          a.href = token ? `${url}?token=${encodeURIComponent(token)}` : url
-                          a.download = `sbom-${sbom.id}.${sbom.format || 'json'}`
-                          a.click()
-                        }}
+                        onClick={() =>
+                          downloadWithAuth(
+                            `/api/sbom/${sbom.id}/download`,
+                            `sbom-${sbom.id}.${sbom.format || 'json'}`,
+                          )
+                        }
                       >
                         下载
                       </Button>

@@ -1,5 +1,8 @@
 """AI 恶意包检测测试。"""
 
+from pathlib import Path
+
+import pytest
 
 from opensca_scanner.core.models import Component
 from opensca_scanner.core.nlp.detector import MaliciousDetector
@@ -11,9 +14,13 @@ class TestMaliciousDetector:
     """测试 MaliciousDetector（模拟模式）。"""
 
     def test_detector_init_valid_path(self):
-        """使用有效模型路径初始化。"""
+        """使用有效模型路径初始化（需 torch 与本地模型目录，否则跳过）。"""
+        pytest.importorskip("torch")
+        model_dir = Path(__file__).resolve().parents[3] / "chinese-roberta-wwm-ext"
+        if not model_dir.is_dir():
+            pytest.skip("本地未提供 chinese-roberta-wwm-ext 模型目录")
         detector = MaliciousDetector(
-            model_path="D:/Thinkpad/Desktop/新的/供应链/chinese-roberta-wwm-ext"
+            model_path=str(model_dir)
         )
         assert detector.is_model_ready()
         assert detector.threshold == 0.8
@@ -40,9 +47,13 @@ class TestMaliciousDetector:
         assert 0.0 <= result["malicious_prob"] <= 1.0
 
     def test_predict_invalid_package_name(self):
-        """空包名不应导致崩溃。"""
+        """空包名不应导致崩溃（需 torch 与本地模型目录，否则跳过）。"""
+        pytest.importorskip("torch")
+        model_dir = Path(__file__).resolve().parents[3] / "chinese-roberta-wwm-ext"
+        if not model_dir.is_dir():
+            pytest.skip("本地未提供 chinese-roberta-wwm-ext 模型目录")
         detector = MaliciousDetector(
-            model_path="D:/Thinkpad/Desktop/新的/供应链/chinese-roberta-wwm-ext"
+            model_path=str(model_dir)
         )
         result = detector.predict(package_name="", description="")
         assert result["error"] is None or result["error"] == ""

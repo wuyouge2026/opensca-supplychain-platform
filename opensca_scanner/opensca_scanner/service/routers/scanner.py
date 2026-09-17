@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import logging
+import os
 import uuid
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+
+from opensca_scanner.core.scan_guard import UnsafeInputError, assert_safe_outbound_url, validate_scan_request_paths
+from opensca_scanner.service.auth import require_internal_token
 
 from opensca_scanner.service.scanner_models import (
     ScannerCapabilitiesResponse,
@@ -19,7 +23,12 @@ from opensca_scanner.service.scanner_runtime import ScannerRuntime, ScannerTaskR
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/internal/scanner", tags=["scanner"])
+router = APIRouter(
+    prefix="/internal/scanner",
+    tags=["scanner"],
+    # 内部接口统一要求服务间凭据（fail-closed）；不接受匿名与普通用户凭据
+    dependencies=[Depends(require_internal_token)],
+)
 
 
 class _ScannerRegistry:
@@ -111,11 +120,17 @@ def _notify_callback(
         "reportObjectKeys": task.get("report_object_keys", []),
         "error": task.get("error", ""),
     }
+    headers: dict[str, str] = {}
+    internal_token = (os.environ.get("OPENSCA_INTERNAL_TOKEN") or "").strip()
+    if internal_token:
+        # 回调目标是已通过出站白名单校验的受信内部服务，携带服务间凭据
+        # （后端 /api/internal/** 已改为 fail-closed，不带凭据会被拒）
+        headers["X-Internal-Token"] = internal_token
     try:
         import httpx
 
         with httpx.Client(timeout=10.0) as client:
-            response = client.post(req.callback_url, json=payload)
+            response = client.post(req.callback_url, json=payload, headers=headers)
             response.raise_for_status()
     except Exception:
         logger.exception("Scanner callback failed: %s url=%s", scanner_task_id, req.callback_url)
@@ -140,6 +155,21 @@ def create_task(
     req: ScannerTaskCreateRequest,
     background_tasks: BackgroundTasks,
 ) -> ScannerTaskResponse:
+    """创建扫描任务（仅内部调用方）。
+
+    入参中的回调地址与工具/输入路径均来自外部，因此在受理阶段先做安全校验：
+    回调地址必须为公网 http(s)，工具与输入路径必须位于服务端允许的根目录内。
+
+    Raises:
+        HTTPException: 400 —— 回调地址或路径不满足安全约束。
+    """
+    try:
+        if req.callback_url:
+            assert_safe_outbound_url(req.callback_url, purpose="扫描回调地址")
+        validate_scan_request_paths(req)
+    except UnsafeInputError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     task = _REGISTRY.create_task(req)
     background_tasks.add_task(_execute_task, task["scanner_task_id"])
     return ScannerTaskResponse(

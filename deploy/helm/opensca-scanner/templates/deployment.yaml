@@ -28,7 +28,9 @@ spec:
             - name: OPENSCA_ALLOW_DEFAULT_USERS
               value: {{ .Values.auth.allowDefaultUsers | quote }}
             - name: OPENSCA_JWT_SECRET
-              value: {{ .Values.auth.jwtSecret | quote }}
+              value: {{ required "auth.jwtSecret is required (>= 32 bytes random)" .Values.auth.jwtSecret | quote }}
+            - name: OPENSCA_INTERNAL_TOKEN
+              value: {{ required "auth.internalToken is required" .Values.auth.internalToken | quote }}
             - name: OPENSCA_USERS
               value: {{ .Values.auth.usersJson | quote }}
             - name: OPENSCA_ENABLE_MOCK_DATA
@@ -44,13 +46,13 @@ spec:
             {{- toYaml .Values.api.resources | nindent 12 }}
           livenessProbe:
             httpGet:
-              path: /health
+              path: /api/health
               port: {{ .Values.api.port }}
             initialDelaySeconds: 10
             periodSeconds: 15
           readinessProbe:
             httpGet:
-              path: /health
+              path: /api/health
               port: {{ .Values.api.port }}
             initialDelaySeconds: 5
             periodSeconds: 10
