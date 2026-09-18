@@ -23,8 +23,8 @@ import TableHead from '@mui/material/TableHead'
 import TableRow from '@mui/material/TableRow'
 import MenuItem from '@mui/material/MenuItem'
 import SaveIcon from '@mui/icons-material/Save'
-import { getSystemSettings, updateSystemSettings, listUsers, createUser, updateUser } from '../api/client'
-import { formatDateTime } from '../utils'
+import { getSystemSettings, updateSystemSettings, listUsers, createUser, updateUser, getLibpackInfo } from '../api/client'
+import { formatBytes, formatDateTime } from '../utils'
 
 const ROLE_LABEL = { ADMIN: '管理员', USER: '业务用户' }
 
@@ -50,6 +50,10 @@ export default function SystemSetting() {
   const [newUser, setNewUser] = useState(EMPTY_NEW_USER)
   const [userFormError, setUserFormError] = useState('')
   const [userSubmitting, setUserSubmitting] = useState(false)
+
+  const [libpack, setLibpack] = useState(null)
+  const [libpackLoading, setLibpackLoading] = useState(true)
+  const [libpackError, setLibpackError] = useState('')
 
   const loadSettings = useCallback(async () => {
     setSettingsLoading(true)
@@ -81,10 +85,24 @@ export default function SystemSetting() {
     }
   }, [])
 
+  const loadLibpack = useCallback(async () => {
+    setLibpackLoading(true)
+    try {
+      const data = await getLibpackInfo()
+      setLibpack(data || null)
+      setLibpackError('')
+    } catch (err) {
+      setLibpackError(err.message || '规则库版本加载失败')
+    } finally {
+      setLibpackLoading(false)
+    }
+  }, [])
+
   useEffect(() => {
     loadSettings()
     loadUsers()
-  }, [loadSettings, loadUsers])
+    loadLibpack()
+  }, [loadSettings, loadUsers, loadLibpack])
 
   const handleSave = async () => {
     setSaving(true)
@@ -259,6 +277,106 @@ export default function SystemSetting() {
                       </Button>
                     </Grid>
                   </Grid>
+                </>
+              )}
+            </CardContent>
+          </Card>
+        </Grid>
+
+        {/* 规则库/特征库版本：离线升级包应用后一眼确认「生效的是哪一版、数据是哪天的」（只读，仅管理员） */}
+        <Grid item xs={12}>
+          <Card sx={{ borderRadius: 2 }}>
+            <CardContent>
+              <Typography variant="h6" sx={{ fontWeight: 600, mb: 0.5, fontSize: 16 }}>规则库 / 特征库版本</Typography>
+              <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                离线升级包应用后显示当前生效的版本；「实际文件」列是服务端在磁盘上的实测结果，与声明值不一致说明库包被手工替换过。
+              </Typography>
+
+              {libpackLoading ? (
+                <Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }}><CircularProgress size={22} /></Box>
+              ) : libpackError ? (
+                <Alert severity="error" sx={{ mt: 2 }}>{libpackError}</Alert>
+              ) : !libpack ? (
+                <Alert severity="info" sx={{ mt: 2 }}>暂无可用的库包信息。</Alert>
+              ) : !libpack.exists ? (
+                <Alert severity="info" sx={{ mt: 2 }}>
+                  {libpack.message || '未安装离线库包'}
+                  <Typography variant="caption" sx={{ display: 'block', mt: 0.5 }}>检查路径：{libpack.libpackRoot}</Typography>
+                  {/* 「装了但没接上」是最常见的故障（悬空软链 / 清单名不符），页面要能直接看出原因 */}
+                  {libpack.diagnosis?.isSymlink && (
+                    <Typography variant="caption" sx={{ display: 'block', mt: 0.5 }}>
+                      current 软链指向 {libpack.diagnosis.linkTarget || '--'}（{libpack.diagnosis.exists ? '目标存在' : '目标不存在，链已失效'}）
+                    </Typography>
+                  )}
+                  {(libpack.diagnosis?.availableVersions || []).length > 0 && (
+                    <Typography variant="caption" sx={{ display: 'block', mt: 0.5 }}>
+                      同级可用版本：{libpack.diagnosis.availableVersions.join('、')}
+                    </Typography>
+                  )}
+                </Alert>
+              ) : (
+                <>
+                  <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', my: 2 }}>
+                    <Chip
+                      size="small"
+                      label={libpack.networkMode === 'offline' ? '断网离线模式' : '联网模式'}
+                      sx={libpack.networkMode === 'offline'
+                        ? { bgcolor: '#fff7e6', color: '#FA8C16' }
+                        : { bgcolor: '#e6f7ff', color: '#1677FF' }}
+                    />
+                    <Chip size="small" label={`库包版本 ${libpack.packageVersion || '--'}`} sx={{ bgcolor: '#f6ffed', color: '#52C41A' }} />
+                    <Chip size="small" label={`生成时间 ${formatDateTime(libpack.generatedAt)}`} sx={{ bgcolor: '#f5f5f5', color: '#595959' }} />
+                  </Box>
+
+                  {(libpack.components || []).length === 0 ? (
+                    <Typography variant="body2" sx={{ color: 'text.secondary', py: 1 }}>库包清单为空</Typography>
+                  ) : (
+                    <TableContainer>
+                      <Table size="small" aria-label="libpack-components">
+                        <TableHead>
+                          <TableRow>
+                            <TableCell>库</TableCell>
+                            <TableCell>版本</TableCell>
+                            <TableCell>数据日期</TableCell>
+                            <TableCell>实际文件</TableCell>
+                          </TableRow>
+                        </TableHead>
+                        <TableBody>
+                          {libpack.components.map((component) => (
+                            <TableRow key={component.name || component.path}>
+                              <TableCell>{component.name || component.path}</TableCell>
+                              <TableCell>{component.version || '--'}</TableCell>
+                              <TableCell>{component.dataDate || '--'}</TableCell>
+                              <TableCell>
+                                <Chip
+                                  size="small"
+                                  label={component.present ? '已就位' : '缺失'}
+                                  sx={component.present
+                                    ? { bgcolor: '#f6ffed', color: '#52C41A', fontSize: 11 }
+                                    : { bgcolor: '#fff1f0', color: '#F5222D', fontSize: 11 }}
+                                />
+                                {component.present && (
+                                  <Typography variant="caption" sx={{ ml: 1, color: 'text.secondary' }}>
+                                    {formatBytes(component.sizeBytes)}
+                                    {component.fileCount != null ? ` / ${component.fileCount} 个文件` : ''}
+                                  </Typography>
+                                )}
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </TableContainer>
+                  )}
+
+                  {(libpack.history || []).length > 0 && (
+                    <Box sx={{ mt: 2 }}>
+                      <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 0.5 }}>最近应用记录</Typography>
+                      {(libpack.history || []).map((line, index) => (
+                        <Typography key={index} variant="caption" sx={{ display: 'block', fontFamily: 'monospace', color: 'text.secondary' }}>{line}</Typography>
+                      ))}
+                    </Box>
+                  )}
                 </>
               )}
             </CardContent>

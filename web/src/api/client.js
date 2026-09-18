@@ -827,6 +827,16 @@ export async function updateSystemSettings(payload) {
   return request('/system/settings', { method: 'PUT', body: payload })
 }
 
+/**
+ * GET /system/libpack — 当前生效的离线库包（规则库/特征库）版本信息（仅管理员）。
+ *
+ * 返回的是服务端读 manifest 得到的「声明值」+ 目录实测得到的「磁盘值」：
+ * 两者不一致（例如库里文件被手工替换过）时页面才能看出来，所以页面不要只展示版本号。
+ */
+export async function getLibpackInfo() {
+  return request('/system/libpack')
+}
+
 /** GET /system/users — 用户列表（仅管理员；不下发口令哈希） */
 export async function listUsers() {
   const data = await request('/system/users')

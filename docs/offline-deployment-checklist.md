@@ -315,3 +315,66 @@ opensca-offline-deployment/
 │   └── deploy.sh                 # docker compose up -d
 └── README.md                     # 离线部署说明
 ```
+
+---
+
+## 12. 离线库包（libpack）契约与已知坑
+
+> 适用范围：`OPENSCA_LIBPACK_ROOT` 指向的「当前生效版本」目录（compose 默认把卷 `libpack` 挂在 `/opt/opensca/libpack`）。
+> 现场核对入口：**系统设置 → 规则库 / 特征库版本**（`GET /api/system/libpack`，仅管理员）。升级完先看这一页，再判成败。
+
+### 12.1 目录契约
+
+```
+<卷根>/
+├── current -> 2026.09.18-3        # 相对软链，指向当前生效的版本目录
+├── 2026.09.18-3/                  # 版本目录（由 apply 脚本落地）
+│   ├── manifest.json              # 清单（必需，文件名必须就叫 manifest.json）
+│   ├── trivy/                     # trivy 漏洞库（trivy.db）
+│   ├── osv/                       # OSV 离线数据
+│   ├── platform/                  # 平台规则：cn_vuln_db.json / license_db.json /
+│   │                              # malicious_packages.json / source_risk_domains.json / sast/
+│   ├── semgrep/rules/             # SAST 规则
+│   └── license-snapshot.json      # 许可证快照
+└── apply-history.log              # 谁、什么时候、切到哪一版（审计；页面会显示最后 5 行）
+```
+
+`manifest.json` 字段：`packageVersion`、`generatedAt`、`components[]`（每项 `name` / `path` / `version` / `dataDate`，可选 `sha256`——**给了 sha256 就强校验，没给只告警不拦**）。
+
+### 12.2 五个已知坑（均为实测踩到）
+
+| # | 现象 | 原因 | 处理 |
+|---|------|------|------|
+| 1 | 页面显示「未安装离线库包」，但卷里明明有版本目录 | `current` 是**绝对路径**软链（`current -> /libpack/2026.09.18-1`），而卷挂在 `/opt/opensca/libpack` → 容器内链是断的 | 已修：`scripts/apply-libpack.sh` 的 apply 与 `--rollback` 都改为**相对软链**。存量环境执行 `ln -sfn <版本目录名> /opt/opensca/libpack/current`，并在 `apply-history.log` 追加一行 `REPAIR` |
+| 2 | 链是好的，页面仍说「未安装」 | 版本目录里的清单名不是 `manifest.json`（收集器产出的是 `libpack-manifest.json`） | 组装包时保证包根有 `manifest.json`；页面诊断会列出「长得像清单」的候选文件 |
+| 3 | 页面说「未安装」，但 api 容器里 `ls /opt/opensca/libpack` 正常 | `spring-api` 容器**没挂** libpack 卷（原先只有 api / worker / beat 挂了） | 已修：compose 给 `spring-api` 加 `- libpack:/opt/opensca/libpack:ro` |
+| 4 | apply 报 `cp: cannot create regular file ...: Permission denied` 或 `preserving times ...: Operation not permitted` | 在容器里用**非 root** 用户跑脚本，而卷内历史目录属 root | 用 `--user 0` 跑（脚本会把新版本目录 chown 给容器用户 `999:999`） |
+| 5 | apply 报 `cp: cannot copy a directory into itself`，或把内容写回源目录 | 清单里的 `packageVersion` 与**已存在的版本目录重名**（典型：直接拿现有版本目录当包） | 用一个**新**的 packageVersion，别复用已存在的版本号 |
+
+### 12.3 应用与验证
+
+```bash
+# 应用（外网收包 → 内网导入后执行；必须在能写卷的容器里、以 root 运行）
+# 包目录：内含 manifest.json 与该清单声明的全部数据
+docker run --rm --user 0 --entrypoint sh \
+  -v "$PWD/scripts:/s:ro" -v opensca_libpack:/libpack \
+  -e LIBROOT=/libpack -e LIBPACK_ACTOR=ops opensca-scanner:latest \
+  /s/apply-libpack.sh /libpack/<包目录>
+
+# 回滚到上一版（按目录时间挑上一版）
+#   ... 同样的 docker run，脚本参数换成 --rollback
+```
+
+```bash
+# 验证：不进容器，直接问接口
+curl -s -H "Authorization: Bearer <管理员令牌>" \
+  http://127.0.0.1:8080/api/system/libpack
+```
+
+判定标准：`exists=true` + `packageVersion` 是本次包版本 + `components[]` 的 `dataDate` 与预期一致 + 每项 `present=true`；
+再到「系统设置 → 规则库 / 特征库版本」对照**磁盘实测**（体积/文件数/最新修改时间）——若某库 `present=false` 或声明值与实测值明显不符，说明包不完整或文件被手工替换过。
+
+补充两点：
+
+- 引擎只在**每次扫描时**读取规则/库，因此 apply 之后**不需要重启容器**（要强制刷新缓存可重启扫描容器）。
+- 联网/断网由 `OPENSCA_NETWORK_MODE` 决定：`online` 时 trivy/osv 仍走联网自更新，libpack 主要供 `platform/` 规则与许可证快照；`offline` 时四个取数口全部切到 libpack。

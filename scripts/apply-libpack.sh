@@ -48,7 +48,8 @@ if [ "${1:-}" = "--rollback" ]; then
   done)
   [ -n "${prev}" ] || fail "历史记录里找不到上一版"
   [ -d "${LIBROOT}/${prev}" ] || fail "上一版目录不存在：${LIBROOT}/${prev}"
-  ln -sfn "${LIBROOT}/${prev}" "${LIBROOT}/current"
+  # 相对软链：与 APPLY 同理，避免换挂载点后指向不存在的路径
+  ln -sfn "${prev}" "${LIBROOT}/current"
   record "ROLLBACK" "${prev}"
   log "已回滚 current -> ${prev}"
   exit 0
@@ -106,10 +107,13 @@ cp -a "${PKG}/." "${DEST}/"
 chown -R "${OWNER}" "${DEST}" 2>/dev/null || log "WARNING: 改属主失败（非 root 运行时属正常），请确认容器用户可读"
 
 # ── 3. 原子切换 current ─────────────────────────────────
+# 用相对软链（current -> <版本目录名>）：相对软链按所在目录解析，换容器挂载点也不会断。
+# 为什么强调这个：写绝对路径实际踩过坑——LIBROOT 默认 /libpack，而 compose 把同一个卷挂在
+# /opt/opensca/libpack，链就指向容器里不存在的 /libpack/...，引擎只能静默回落默认行为。
 PREV=""
 [ -L "${LIBROOT}/current" ] && PREV=$(basename "$(readlink -f "${LIBROOT}/current")")
-ln -sfn "${DEST}" "${LIBROOT}/current"
+ln -sfn "${VERSION}" "${LIBROOT}/current"
 record "APPLY" "${VERSION}"
 
-log "已切换 current -> ${DEST}${PREV:+（上一版 ${PREV}，可用 --rollback 回滚）}"
+log "已切换 ${LIBROOT}/current -> ${VERSION}（相对软链）${PREV:+（上一版 ${PREV}，可用 --rollback 回滚）}"
 log "生效时机：下一次扫描即读取新库，无需重启服务；如需强制刷新缓存可重启扫描容器。"

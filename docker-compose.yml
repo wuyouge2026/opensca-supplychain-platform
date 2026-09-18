@@ -145,6 +145,7 @@ services:
       - ${OPENSCA_LINUX_CLI_PATH:-./docker/cli/opensca-cli}:/opt/opensca/bin/opensca-cli:ro
       - ./opensca-cli:/opt/opensca/windows/opensca-cli:ro
       - ${OPENSCA_MODEL_DIR:-D:/Thinkpad/Desktop/新的/供应链/chinese-roberta-wwm-ext}:/models/chinese-roberta-wwm-ext:ro
+      - libpack:/opt/opensca/libpack:ro
       - ${OPENSCA_FINE_TUNED_DIR:-D:/Thinkpad/Desktop/新的/供应链/models/fine-tuned}:/models/fine-tuned:ro
     environment:
       DATABASE_URL: ""
@@ -203,6 +204,9 @@ services:
         condition: service_healthy
       api:
         condition: service_healthy
+    volumes:
+      # 离线库包（规则库/特征库）只读挂载：/api/system/libpack 与系统设置页靠它读「生效版本 + 数据日期」
+      - libpack:/opt/opensca/libpack:ro
     environment:
       SERVER_PORT: 8080
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-opensca}?useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
@@ -218,6 +222,9 @@ services:
       SCANNER_TRIVY_PATH: ${SCANNER_TRIVY_PATH:-}
       SCANNER_SEMGREP_PATH: ${SCANNER_SEMGREP_PATH:-}
       SCANNER_OSVSCANNER_PATH: ${SCANNER_OSVSCANNER_PATH:-}
+      # 离线库包信息（只读挂载 + 运行模式），供「规则库与特征库」页面展示
+      OPENSCA_NETWORK_MODE: ${OPENSCA_NETWORK_MODE:-online}
+      OPENSCA_LIBPACK_ROOT: ${OPENSCA_LIBPACK_ROOT:-/opt/opensca/libpack/current}
       MINIO_ENDPOINT: http://minio:9000
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-opensca}
       MINIO_SECRET_KEY: "${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}"
