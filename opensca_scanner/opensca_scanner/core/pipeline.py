@@ -262,9 +262,11 @@ def create_default_pipeline(
     from opensca_scanner.core.rules.source_risk import SourceRiskRule
     from opensca_scanner.core.rules.version_policy import VersionPolicyRule
 
-    rules_dir = os.path.join(
-        os.path.dirname(os.path.dirname(__file__)), "rules"
-    )
+    # 规则目录可被环境变量 / 离线库包覆盖（断网环境下规则随包分发）；
+    # 默认仍是包内 rules，保持既有行为
+    from opensca_scanner.core.runtime_mode import rules_dir as _resolve_rules_dir
+
+    rules_dir = _resolve_rules_dir()
 
     pipeline = Pipeline()
     pipeline.register_rule(

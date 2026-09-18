@@ -23,6 +23,9 @@
 # ═══════════════════════════════════════════════════════════
 
 # ──── 第一阶段：构建前端 ──────────────────────────────────
+# 全局构建参数：必须在第一个 FROM 之前声明，否则 FROM 里引用不到（会直接报 invalid reference format）
+ARG TRIVY_VERSION=0.63.0
+
 FROM --platform=$BUILDPLATFORM public.ecr.aws/docker/library/node:22-alpine AS web-builder
 WORKDIR /app
 
@@ -91,6 +94,13 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 
 
 # ──── 第三阶段：运行时镜像 ────────────────────────────────
+# ──── 只用于提取 trivy 二进制的辅助阶段（不进入最终镜像） ────
+# 为什么不用 GitHub Release 下载：官方 install.sh 是去 releases/download 取 tar.gz，
+# 部分网络下 trivy 的发布包直接 404（本项目当前环境实测），构建必然失败；
+# 官方镜像走 registry，可达性更稳且版本同样固定。
+FROM public.ecr.aws/aquasecurity/trivy:${TRIVY_VERSION} AS trivy-bin
+
+# ──── 第三阶段：运行时镜像 ────────────────────────────────
 FROM public.ecr.aws/docker/library/python:3.13-slim AS runtime
 
 # ── 元数据 ──
@@ -133,19 +143,22 @@ ARG TARGETARCH
 ARG TRIVY_VERSION=0.63.0
 ARG OSV_SCANNER_VERSION=2.0.1
 ARG INSTALL_SCANNER_TOOLS=false
+# trivy 二进制来自 trivy-bin 阶段（见上方说明）；关掉开关时会在下面的 RUN 里删掉
+COPY --from=trivy-bin /usr/local/bin/trivy /opt/opensca/trivy-bin/trivy
 RUN set -eux; \
     if [ "${INSTALL_SCANNER_TOOLS}" != "true" ]; then \
       echo "Skipping bundled scanner tools; set INSTALL_SCANNER_TOOLS=true for production scanner image builds."; \
+      rm -rf /opt/opensca/trivy-bin; \
       exit 0; \
     fi; \
+    mv /opt/opensca/trivy-bin/trivy /usr/local/bin/trivy; \
+    rmdir /opt/opensca/trivy-bin; \
     case "${TARGETARCH:-amd64}" in \
       amd64) osv_arch="amd64" ;; \
       arm64) osv_arch="arm64" ;; \
       *) echo "Unsupported TARGETARCH=${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
     pip install --no-cache-dir ${PIP_INDEX_URL:+-i "${PIP_INDEX_URL}"} semgrep; \
-    curl -fsSL -o /tmp/install-trivy.sh https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh; \
-    sh /tmp/install-trivy.sh -b /usr/local/bin "v${TRIVY_VERSION}"; \
     curl -fsSL -o /usr/local/bin/osv-scanner \
       "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_${osv_arch}"; \
     chmod +x /usr/local/bin/trivy /usr/local/bin/osv-scanner; \

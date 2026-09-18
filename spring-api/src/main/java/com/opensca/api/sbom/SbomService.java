@@ -110,6 +110,11 @@ public class SbomService {
   public SbomDto uploadSbom(Map<String, Object> request) {
     Map<String, Object> document = sbomDocument(request);
     long projectId = longValue(request.get("projectId"), request.get("project_id"), 0);
+    // SBOM 是项目资产：没有项目时写入的记录 project_id 为空，后续按项目做租户过滤会读不回来
+    // （表现为 404「SBOM 记录不存在」），因此这里直接拒绍，而不是先写库再报错。
+    if (projectId <= 0) {
+      throw new IllegalArgumentException("必须指定关联项目（SBOM 属于项目资产）");
+    }
     // 归属校验：不允许把 SBOM 记录挂到其他租户的项目下
     if (projectId > 0) {
       Integer owned = jdbcTemplate.queryForObject(

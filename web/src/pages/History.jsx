@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
@@ -10,200 +10,237 @@ import TableCell from '@mui/material/TableCell'
 import TableContainer from '@mui/material/TableContainer'
 import TableHead from '@mui/material/TableHead'
 import TableRow from '@mui/material/TableRow'
+import LinearProgress from '@mui/material/LinearProgress'
 import Card from '@mui/material/Card'
-import CardContent from '@mui/material/CardContent'
 import Button from '@mui/material/Button'
+import Alert from '@mui/material/Alert'
 import InputAdornment from '@mui/material/InputAdornment'
 import IconButton from '@mui/material/IconButton'
 import Tooltip from '@mui/material/Tooltip'
 import SearchIcon from '@mui/icons-material/Search'
+import RefreshIcon from '@mui/icons-material/Refresh'
 import VisibilityIcon from '@mui/icons-material/Visibility'
-import DeleteIcon from '@mui/icons-material/Delete'
-import { severityLabel, severityColor } from '../utils'
+import BarChartIcon from '@mui/icons-material/BarChart'
+import CancelIcon from '@mui/icons-material/Cancel'
+import AddIcon from '@mui/icons-material/Add'
+import { formatDateTime } from '../utils'
+import { fetchScanTasks, cancelScan } from '../api/client'
 
-const filterOptions = [
-  { label: '全部', value: 'all' },
-  { label: '极危', value: 'critical' },
-  { label: '高危', value: 'high' },
-  { label: '中危', value: 'medium' },
-  { label: '低危', value: 'low' },
-  { label: '安全', value: 'safe' },
+/** 任务状态展示口径：与后端 scan_task.status 对齐。 */
+export const STATUS_META = {
+  CREATED: { label: '已创建', color: '#8C8C8C', bg: '#F5F5F5' },
+  QUEUED: { label: '排队中', color: '#1677FF', bg: '#E6F7FF' },
+  RUNNING: { label: '扫描中', color: '#FA8C16', bg: '#FFF7E6' },
+  COMPLETED: { label: '已完成', color: '#52C41A', bg: '#F6FFED' },
+  FAILED: { label: '失败', color: '#F5222D', bg: '#FFF1F0' },
+  CANCELLED: { label: '已取消', color: '#8C8C8C', bg: '#F5F5F5' },
+}
+
+const FILTERS = [
+  { key: 'all', label: '全部' },
+  { key: 'RUNNING', label: '进行中' },
+  { key: 'COMPLETED', label: '已完成' },
+  { key: 'FAILED', label: '失败' },
 ]
 
-const scanRecords = [
-  { id: 's1', name: 'spring-boot-app', time: '2026-06-13 14:30', components: 156, findings: 12, score: 72, level: 'medium' },
-  { id: 's2', name: 'react-frontend', time: '2026-06-13 13:20', components: 89, findings: 3, score: 85, level: 'low' },
-  { id: 's3', name: 'node-api-service', time: '2026-06-13 11:45', components: 234, findings: 28, score: 45, level: 'critical' },
-  { id: 's4', name: 'python-ml-pipeline', time: '2026-06-12 16:10', components: 67, findings: 5, score: 78, level: 'medium' },
-  { id: 's5', name: 'go-micro-service', time: '2026-06-12 10:00', components: 45, findings: 1, score: 95, level: 'safe' },
-  { id: 's6', name: 'dotnet-web-api', time: '2026-06-11 15:20', components: 112, findings: 9, score: 68, level: 'high' },
-  { id: 's7', name: 'vue-admin-panel', time: '2026-06-11 09:15', components: 78, findings: 2, score: 90, level: 'low' },
-  { id: 's8', name: 'rust-cli-tool', time: '2026-06-10 17:30', components: 34, findings: 0, score: 100, level: 'safe' },
-  { id: 's9', name: 'fastapi-backend', time: '2026-06-10 14:00', components: 95, findings: 15, score: 55, level: 'high' },
-  { id: 's10', name: 'flutter-mobile-app', time: '2026-06-09 11:20', components: 145, findings: 22, score: 50, level: 'critical' },
-]
+/** 「进行中」覆盖排队/运行中/已创建三种未结束状态。 */
+export function matchStatusFilter(status, filter) {
+  if (filter === 'all') return true
+  if (filter === 'RUNNING') return ['CREATED', 'QUEUED', 'RUNNING'].includes(status)
+  return status === filter
+}
 
+/** 是否允许取消：只有未结束的任务可以取消（与后端 cancelTask 的校验一致）。 */
+export function canCancel(status) {
+  return ['CREATED', 'QUEUED', 'RUNNING'].includes(status)
+}
+
+/**
+ * 扫描历史（扫描任务列表）。
+ *
+ * 这页原本是写死 10 条 mock 记录、删除按钮只改本地数组的假页面，且没有接入路由，
+ * 导致「仪表板 → 查看全部」只能落到新建扫描表单。现在接 /api/scans 真实任务：
+ * 支持按项目名搜索、按状态筛选、查看详情/结果、取消未结束任务。
+ */
 export default function History() {
   const navigate = useNavigate()
+  const [tasks, setTasks] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('all')
-  const [records, setRecords] = useState(scanRecords)
 
-  const filteredRecords = records.filter(record => {
-    const matchSearch = record.name.toLowerCase().includes(search.toLowerCase())
-    const matchFilter = filter === 'all' || record.level === filter
-    return matchSearch && matchFilter
-  })
+  const loadTasks = useCallback(async () => {
+    setLoading(true)
+    try {
+      const data = await fetchScanTasks()
+      setTasks(data || [])
+      setError('')
+    } catch (err) {
+      setError(err.message || '扫描任务加载失败')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
 
-  const handleDelete = (id, e) => {
-    e.stopPropagation()
-    setRecords(prev => prev.filter(r => r.id !== id))
+  useEffect(() => { loadTasks() }, [loadTasks])
+
+  const filtered = useMemo(() => tasks.filter((task) => {
+    const name = String(task.projectName || '')
+    const keyword = search.trim().toLowerCase()
+    if (keyword && !name.toLowerCase().includes(keyword)) return false
+    return matchStatusFilter(task.status, filter)
+  }), [tasks, search, filter])
+
+  const handleCancel = async (task, event) => {
+    event.stopPropagation()
+    if (!window.confirm(`取消扫描任务 #${task.id}（${task.projectName || '未命名'}）？`)) return
+    setError('')
+    try {
+      await cancelScan(task.id)
+      setNotice(`任务 #${task.id} 已取消`)
+      await loadTasks()
+    } catch (err) {
+      setError(err.message || '取消失败')
+    }
   }
+
+  const summaryOf = (task) => task.summary || {}
 
   return (
     <Box>
-      <Typography variant="h5" sx={{ fontWeight: 600, mb: 3 }}>
-        扫描历史
-      </Typography>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2.5, flexWrap: 'wrap', gap: 1 }}>
+        <Typography variant="h5" sx={{ fontWeight: 600 }}>扫描历史</Typography>
+        <Box sx={{ display: 'flex', gap: 1 }}>
+          <Button variant="outlined" startIcon={<RefreshIcon />} aria-label="scan-history-refresh" onClick={loadTasks} sx={{ textTransform: 'none', borderRadius: 6 }}>
+            刷新
+          </Button>
+          <Button variant="contained" startIcon={<AddIcon />} onClick={() => navigate('/scans')} sx={{ textTransform: 'none', borderRadius: 6 }}>
+            新建扫描
+          </Button>
+        </Box>
+      </Box>
 
-      {/* Search Bar & Stats */}
+      {notice && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNotice('')}>{notice}</Alert>}
+      {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
+
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2, flexWrap: 'wrap', gap: 1 }}>
         <TextField
           size="small"
           placeholder="按项目名称搜索"
+          inputProps={{ 'aria-label': 'scan-history-search' }}
           value={search}
-          onChange={e => setSearch(e.target.value)}
+          onChange={(e) => setSearch(e.target.value)}
           sx={{ maxWidth: 360 }}
-          InputProps={{
-            startAdornment: (
-              <InputAdornment position="start">
-                <SearchIcon sx={{ color: '#9e9e9e' }} />
-              </InputAdornment>
-            ),
-          }}
+          InputProps={{ startAdornment: (<InputAdornment position="start"><SearchIcon sx={{ color: '#9e9e9e' }} /></InputAdornment>) }}
         />
-        <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-          共 {filteredRecords.length} 条记录
-        </Typography>
+        <Typography variant="body2" sx={{ color: 'text.secondary' }}>共 {filtered.length} 条任务</Typography>
       </Box>
 
-      {/* Filter Chips */}
       <Box sx={{ display: 'flex', gap: 1, mb: 2, flexWrap: 'wrap' }}>
-        {filterOptions.map(opt => (
+        {FILTERS.map((opt) => (
           <Chip
-            key={opt.value}
+            key={opt.key}
             label={opt.label}
-            onClick={() => setFilter(opt.value)}
-            variant={filter === opt.value ? 'filled' : 'outlined'}
-            sx={{
-              fontWeight: 500,
-              bgcolor: filter === opt.value ? (opt.value !== 'all' ? severityColor[opt.value] : '#2563eb') : 'transparent',
-              color: filter === opt.value ? '#fff' : 'inherit',
-              borderColor: opt.value !== 'all' ? severityColor[opt.value] : undefined,
-              '&:hover': { opacity: 0.85 },
-            }}
+            onClick={() => setFilter(opt.key)}
+            variant={filter === opt.key ? 'filled' : 'outlined'}
+            sx={{ fontWeight: 500 }}
           />
         ))}
       </Box>
 
-      {/* Scan Records Table */}
       <Card sx={{ borderRadius: 2 }}>
         <TableContainer>
           <Table size="small">
             <TableHead>
               <TableRow>
-                <TableCell sx={{ fontWeight: 600 }}>项目名称</TableCell>
-                <TableCell sx={{ fontWeight: 600 }}>扫描时间</TableCell>
-                <TableCell sx={{ fontWeight: 600 }}>组件数</TableCell>
-                <TableCell sx={{ fontWeight: 600 }}>发现数</TableCell>
-                <TableCell sx={{ fontWeight: 600 }}>评分</TableCell>
-                <TableCell sx={{ fontWeight: 600 }}>等级</TableCell>
-                <TableCell sx={{ fontWeight: 600, width: 140 }}>操作</TableCell>
+                <TableCell sx={{ fontWeight: 600 }}>任务</TableCell>
+                <TableCell sx={{ fontWeight: 600 }}>项目</TableCell>
+                <TableCell sx={{ fontWeight: 600 }}>状态</TableCell>
+                <TableCell sx={{ fontWeight: 600, width: 140 }}>进度</TableCell>
+                <TableCell align="center" sx={{ fontWeight: 600 }}>发现数</TableCell>
+                <TableCell sx={{ fontWeight: 600 }}>创建时间</TableCell>
+                <TableCell align="center" sx={{ fontWeight: 600, width: 170 }}>操作</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
-              {filteredRecords.map((row) => (
-                <TableRow
-                  key={row.id}
-                  sx={{ cursor: 'pointer', '&:hover': { bgcolor: '#f8fafc' } }}
-                  onClick={() => navigate(`/history/${row.id}`)}
-                >
-                  <TableCell>
-                    <Typography variant="body2" sx={{ fontWeight: 500 }}>{row.name}</Typography>
-                  </TableCell>
-                  <TableCell>
-                    <Typography variant="body2" sx={{ fontSize: 13 }}>{row.time}</Typography>
-                  </TableCell>
-                  <TableCell>
-                    <Typography variant="body2" sx={{ fontWeight: 500, color: '#2563eb' }}>
-                      {row.components}
-                    </Typography>
-                  </TableCell>
-                  <TableCell>
-                    <Typography
-                      variant="body2"
-                      sx={{
-                        fontWeight: 500,
-                        color: row.findings > 0 ? '#dc2626' : '#16a34a',
-                      }}
-                    >
-                      {row.findings}
-                    </Typography>
-                  </TableCell>
-                  <TableCell>
-                    <Typography variant="body2" sx={{ fontWeight: 600, color: severityColor[row.level] }}>
-                      {row.score}
-                    </Typography>
-                  </TableCell>
-                  <TableCell>
-                    <Chip
-                      label={severityLabel[row.level]}
-                      size="small"
-                      sx={{ bgcolor: severityColor[row.level], color: '#fff', fontSize: 11, fontWeight: 500 }}
-                    />
-                  </TableCell>
-                  <TableCell>
-                    <Box sx={{ display: 'flex', gap: 0.5 }}>
-                      <Tooltip title="查看报告">
-                        <IconButton
-                          size="small"
-                          onClick={(e) => { e.stopPropagation(); navigate(`/history/${row.id}`) }}
-                          sx={{ color: '#2563eb' }}
-                        >
-                          <VisibilityIcon fontSize="small" />
-                        </IconButton>
-                      </Tooltip>
-                      <Tooltip title="删除记录">
-                        <IconButton
-                          size="small"
-                          onClick={(e) => handleDelete(row.id, e)}
-                          sx={{ color: '#94a3b8' }}
-                        >
-                          <DeleteIcon fontSize="small" />
-                        </IconButton>
-                      </Tooltip>
-                    </Box>
-                  </TableCell>
+              {loading && (
+                <TableRow>
+                  <TableCell colSpan={7} align="center" sx={{ py: 5 }}>加载中…</TableCell>
                 </TableRow>
-              ))}
-              {filteredRecords.length === 0 && (
+              )}
+              {!loading && filtered.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={7} align="center" sx={{ py: 6, color: 'text.secondary' }}>
                     <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 }}>
                       <SearchIcon sx={{ fontSize: 40, color: '#cbd5e1' }} />
-                      <Typography variant="body2">暂无匹配的扫描记录</Typography>
-                      <Button
-                        size="small"
-                        variant="outlined"
-                        onClick={() => navigate('/scan')}
-                        sx={{ textTransform: 'none' }}
-                      >
+                      <Typography variant="body2">暂无匹配的扫描任务</Typography>
+                      <Button size="small" variant="outlined" onClick={() => navigate('/scans')} sx={{ textTransform: 'none' }}>
                         新建扫描
                       </Button>
                     </Box>
                   </TableCell>
                 </TableRow>
               )}
+              {!loading && filtered.map((task) => {
+                const meta = STATUS_META[task.status] || { label: task.status, color: '#8C8C8C', bg: '#F5F5F5' }
+                const summary = summaryOf(task)
+                return (
+                  <TableRow
+                    key={task.id}
+                    hover
+                    sx={{ cursor: 'pointer' }}
+                    onClick={() => navigate(`/scans/${task.id}`)}
+                  >
+                    <TableCell>
+                      <Typography variant="body2" sx={{ fontWeight: 500 }}>#{task.id}</Typography>
+                      <Typography variant="caption" sx={{ color: 'text.secondary' }}>{task.businessTaskId}</Typography>
+                    </TableCell>
+                    <TableCell>
+                      <Typography variant="body2">{task.projectName || '--'}</Typography>
+                      <Typography variant="caption" sx={{ color: 'text.secondary' }}>{task.sourceObjectName || ''}</Typography>
+                    </TableCell>
+                    <TableCell>
+                      <Chip label={meta.label} size="small" sx={{ bgcolor: meta.bg, color: meta.color, fontSize: 11, fontWeight: 500 }} />
+                    </TableCell>
+                    <TableCell>
+                      <LinearProgress
+                        variant="determinate"
+                        value={Number(task.progress) || 0}
+                        sx={{ height: 6, borderRadius: 3, mb: 0.5 }}
+                      />
+                      <Typography variant="caption" sx={{ color: 'text.secondary' }}>{Number(task.progress) || 0}%</Typography>
+                    </TableCell>
+                    <TableCell align="center">
+                      <Typography variant="body2" sx={{ fontWeight: 600, color: (summary.total_findings || 0) > 0 ? '#F5222D' : 'inherit' }}>
+                        {summary.total_findings ?? 0}
+                      </Typography>
+                      <Typography variant="caption" sx={{ color: 'text.secondary' }}>组件 {summary.total_components ?? 0}</Typography>
+                    </TableCell>
+                    <TableCell><Typography variant="caption">{formatDateTime(task.createdAt)}</Typography></TableCell>
+                    <TableCell align="center">
+                      <Tooltip title="任务详情">
+                        <IconButton size="small" aria-label={`scan-task-detail-${task.id}`} onClick={(e) => { e.stopPropagation(); navigate(`/scans/${task.id}`) }} sx={{ color: '#1677FF' }}>
+                          <VisibilityIcon fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
+                      <Tooltip title="扫描结果">
+                        <IconButton size="small" aria-label={`scan-task-result-${task.id}`} onClick={(e) => { e.stopPropagation(); navigate(`/scans/${task.id}/result`) }}>
+                          <BarChartIcon fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
+                      {canCancel(task.status) && (
+                        <Tooltip title="取消任务">
+                          <IconButton size="small" aria-label={`scan-task-cancel-${task.id}`} onClick={(e) => handleCancel(task, e)} sx={{ color: '#F5222D' }}>
+                            <CancelIcon fontSize="small" />
+                          </IconButton>
+                        </Tooltip>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                )
+              })}
             </TableBody>
           </Table>
         </TableContainer>

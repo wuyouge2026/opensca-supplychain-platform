@@ -16,7 +16,7 @@ import { PieChart, BarChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, LegendComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
-import { fetchReports, fetchScanTask, getReportDownloadUrl, downloadWithAuth } from '../api/client'
+import { fetchReports, fetchScanTask, getReportDownloadUrl, downloadWithAuth, fetchSbomByScanTask } from '../api/client'
 
 echarts.use([PieChart, BarChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer])
 
@@ -27,6 +27,28 @@ export default function ScanResult() {
   const [reports, setReports] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  /**
+   * 查看 SBOM：按扫描任务查它登记过的 SBOM 记录，有则进详情，没有则给出可读提示。
+   *
+   * 为什么不在前端拼 SBOM id：SBOM 与扫描任务是两条独立记录，只有服务端的
+   * scanTaskId 过滤查询才能拿到本租户下的正确记录。
+   */
+  const openSbom = async () => {
+    setNotice('')
+    try {
+      const list = await fetchSbomByScanTask(scanId)
+      const target = (list || [])[0]
+      if (!target) {
+        setNotice('这个扫描任务还没有登记 SBOM，可在「SBOM 中心」生成并登记。')
+        return
+      }
+      navigate(`/sbom/${target.id}`)
+    } catch (err) {
+      setNotice(err.message || 'SBOM 信息加载失败')
+    }
+  }
 
   useEffect(() => {
     async function load() {
@@ -100,13 +122,14 @@ export default function ScanResult() {
   return (
     <Box>
       <Button startIcon={<ArrowBackIcon />} onClick={() => navigate('/scans/' + scanId)} sx={{ textTransform: 'none', mb: 2, color: 'text.secondary' }}>返回扫描详情</Button>
+      {notice && <Alert severity="warning" sx={{ mb: 2 }} onClose={() => setNotice('')}>{notice}</Alert>}
       <Card sx={{ borderRadius: 2, mb: 2.5 }}>
         <CardContent>
           <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 2 }}>
             <Typography variant="h5" sx={{ fontWeight: 600 }}>{r.project} 扫描结果</Typography>
             <Box sx={{ display: 'flex', gap: 1 }}>
               <Button variant="contained" size="small" disabled={!firstReport} onClick={() => firstReport && downloadWithAuth(getReportDownloadUrl(firstReport.id))} sx={{ textTransform: 'none', borderRadius: 6 }}>下载报告</Button>
-              <Button variant="outlined" size="small" sx={{ textTransform: 'none', borderRadius: 6 }}>查看 SBOM</Button>
+              <Button variant="outlined" size="small" aria-label="result-view-sbom" onClick={openSbom} sx={{ textTransform: 'none', borderRadius: 6 }}>查看 SBOM</Button>
             </Box>
           </Box>
           <Grid container spacing={2}>

@@ -26,6 +26,7 @@ class OSVScannerEngine:
         osvscanner_path: str = "osv-scanner",
         recursive: bool = True,
         timeout: int = 300,
+        offline: bool = False,
     ):
         """初始化 OSVScannerEngine。
 
@@ -37,6 +38,8 @@ class OSVScannerEngine:
         self.osvscanner_path = osvscanner_path
         self.recursive = recursive
         self.timeout = timeout
+        # 离线（断网）模式：只读本地库缓存，不发任何网络请求；默认关闭
+        self.offline = offline
 
     def scan(self, project_path: str) -> list[dict[str, Any]]:
         """执行 osv-scanner 扫描。
@@ -77,6 +80,8 @@ class OSVScannerEngine:
 
         try:
             logger.info(f"执行 OSV-Scanner 扫描: {project_path}")
+            # 把真实命令行打出来：离线/联网两种模式下参数差异很大，排障时需要能一眼看到
+            logger.info("OSV-Scanner 命令: %s", " ".join(cmd))
             result = subprocess.run(
                 cmd,
                 capture_output=True,
@@ -133,7 +138,11 @@ class OSVScannerEngine:
         """
         cmd = [self.osvscanner_path, "scan", "source"]
         cmd.extend(["--format", "json"])
-        cmd.extend(["--output-file", output_path])
+        # 离线（断网）模式：只用已缓存的本地库，不发网络请求（库由离线包预置）
+        if self.offline:
+            cmd.append("--offline")
+            cmd.append("--offline-vulnerabilities")
+        cmd.extend(["--output", output_path])
         if self.recursive:
             cmd.append("-r")
         if binary_mode:

@@ -1,0 +1,129 @@
+import React from 'react'
+import { render, screen, waitFor, fireEvent } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import RiskCenter, { BATCH_STATUS_OPTIONS, normalizeSeverity, findingCveId } from '../pages/RiskCenter'
+import { fetchFindings, bulkUpdateFindingStatus } from '../api/client'
+
+vi.mock('../api/client', () => ({
+  fetchFindings: vi.fn(),
+  bulkUpdateFindingStatus: vi.fn(),
+}))
+
+// 风险中心的「批量处理」和「导出」原本都是死按钮。
+// 批量处理契约：必须先勾选、逐条提交复核（服务端每条都会校验租户归属）、
+// 成功后清空选择并刷新列表；不勾选时按钮不可用。
+// 导出契约：把当前筛选结果导出成 CSV。
+
+const FINDINGS = [
+  { id: 11, title: 'log4j RCE', severity: '极危', component_name: 'log4j-core', project_name: 'spring-app', status: 'OPEN', created_at: '2026-09-01T10:00:00Z' },
+  { id: 12, title: 'lodash 原型污染', severity: '高危', component_name: 'lodash', project_name: 'web-app', status: 'OPEN', created_at: '2026-09-02T10:00:00Z' },
+]
+
+function renderPage() {
+  return render(
+    <MemoryRouter>
+      <RiskCenter />
+    </MemoryRouter>,
+  )
+}
+
+describe('风险中心 · 批量处理 / 导出', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    fetchFindings.mockResolvedValue(FINDINGS)
+    URL.createObjectURL = vi.fn(() => 'blob:mock')
+    URL.revokeObjectURL = vi.fn()
+  })
+
+  it('未勾选任何风险时，批量处理按钮不可用', async () => {
+    renderPage()
+    await waitFor(() => expect(screen.getByText('log4j-core')).toBeTruthy())
+
+    expect(screen.getByLabelText('risk-batch-open')).toBeDisabled()
+  })
+
+  it('勾选后批量处理提交：按所选状态逐条提交并刷新列表', async () => {
+    bulkUpdateFindingStatus.mockResolvedValue(undefined)
+    renderPage()
+    await waitFor(() => expect(screen.getByText('log4j-core')).toBeTruthy())
+
+    fireEvent.click(screen.getByLabelText('risk-select-11'))
+    expect(screen.getByLabelText('risk-batch-open')).not.toBeDisabled()
+
+    fireEvent.click(screen.getByLabelText('risk-batch-open'))
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy())
+    fireEvent.change(screen.getByLabelText('备注（可选）'), { target: { value: '  已核对  ' } })
+    fireEvent.click(screen.getByLabelText('risk-batch-submit'))
+
+    await waitFor(() => expect(bulkUpdateFindingStatus).toHaveBeenCalledTimes(1))
+    expect(bulkUpdateFindingStatus.mock.calls[0]).toEqual([[11], 'CONFIRMED', '已核对'])
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(fetchFindings).toHaveBeenCalledTimes(2))
+    expect(screen.getByText(/已处理 1 条风险/)).toBeTruthy()
+  })
+
+  it('全选后批量处理覆盖当前列表全部风险', async () => {
+    bulkUpdateFindingStatus.mockResolvedValue(undefined)
+    renderPage()
+    await waitFor(() => expect(screen.getByText('log4j-core')).toBeTruthy())
+
+    fireEvent.click(screen.getByLabelText('risk-select-all'))
+    fireEvent.click(screen.getByLabelText('risk-batch-open'))
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy())
+    fireEvent.click(screen.getByLabelText('risk-batch-submit'))
+
+    await waitFor(() => expect(bulkUpdateFindingStatus).toHaveBeenCalledTimes(1))
+    expect(bulkUpdateFindingStatus.mock.calls[0][0]).toEqual([11, 12])
+  })
+
+  it('批量处理失败时展示可读错误且保留弹窗与选择', async () => {
+    bulkUpdateFindingStatus.mockRejectedValue(new Error('风险不存在: 11'))
+    renderPage()
+    await waitFor(() => expect(screen.getByText('log4j-core')).toBeTruthy())
+
+    fireEvent.click(screen.getByLabelText('risk-select-11'))
+    fireEvent.click(screen.getByLabelText('risk-batch-open'))
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy())
+    fireEvent.click(screen.getByLabelText('risk-batch-submit'))
+
+    await waitFor(() => expect(screen.getByText('风险不存在: 11')).toBeTruthy())
+    expect(screen.getByRole('dialog')).toBeTruthy()
+  })
+
+  it('漏洞编号优先取 rawJson.rule_id，取不到再退回数字 id（避免整列都是 --）', () => {
+    expect(findingCveId({ id: 5, rawJson: { rule_id: 'CVE-2021-44228' } })).toBe('CVE-2021-44228')
+    expect(findingCveId({ id: 5 })).toBe('#5')
+    expect(findingCveId(null)).toBe('--')
+  })
+
+  it('严重程度英文值统一成中文标签（否则统计卡会全是 0）', () => {
+    expect(normalizeSeverity('high')).toBe('高危')
+    expect(normalizeSeverity('LOW')).toBe('低危')
+    expect(normalizeSeverity('critical')).toBe('极危')
+    expect(normalizeSeverity('')).toBe('低危')
+    // 未识别的值原样返回，不吞掉信息
+    expect(normalizeSeverity('unknown')).toBe('unknown')
+  })
+
+  it('批量处理下拉只提供后端真正会改状态的目标值', () => {
+    expect(BATCH_STATUS_OPTIONS.map((o) => o.value)).toEqual(['CONFIRMED', 'FALSE_POSITIVE', 'WONT_FIX'])
+  })
+
+  it('点击"导出"会生成 CSV', async () => {
+    renderPage()
+    await waitFor(() => expect(screen.getByText('log4j-core')).toBeTruthy())
+
+    fireEvent.click(screen.getByLabelText('risk-export'))
+
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(1)
+  })
+
+  it('列表加载失败时展示可读错误', async () => {
+    fetchFindings.mockRejectedValue(new Error('风险数据加载失败'))
+
+    renderPage()
+
+    await waitFor(() => expect(screen.getByText('风险数据加载失败')).toBeTruthy())
+  })
+})

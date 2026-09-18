@@ -340,8 +340,13 @@ export async function fetchSbomDetail(project) {
   return request(`/sbom/${encodeURIComponent(project)}`)
 }
 
-/** POST /sbom — 上传 SBOM JSON */
-export async function uploadSbom(sbomRecord) {
+/** GET /sbom?scanTaskId=:id — 按扫描任务查该任务登记过的 SBOM（服务端按租户过滤） */
+export async function fetchSbomByScanTask(scanTaskId) {
+  const data = await request(`/sbom?scanTaskId=${encodeURIComponent(scanTaskId)}`)
+  return data || []
+}
+
+/** POST /sbom — 上传 SBOM JSON */export async function uploadSbom(sbomRecord) {
   return request('/sbom', {
     method: 'POST',
     body: sbomRecord,
@@ -803,4 +808,47 @@ export async function reviewRemediationDraft(id, decision, comment) {
 /** DELETE /ai/remediation-drafts/{id} — 删除草稿 */
 export async function deleteRemediationDraft(id) {
   return request(`/ai/remediation-drafts/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+// ============================================================
+// 系统设置与用户管理（仅管理员）
+// ============================================================
+
+/** GET /system/settings — 系统运行配置（Token 有效期 / 审计开关 / JWT 密钥是否已配置） */
+export async function getSystemSettings() {
+  return request('/system/settings')
+}
+
+/**
+ * PUT /system/settings — 更新系统运行配置。
+ *
+ * 服务端只接受白名单键（token_hours、audit_log_enabled），其余键会被拒绝。
+ */
+export async function updateSystemSettings(payload) {
+  return request('/system/settings', { method: 'PUT', body: payload })
+}
+
+/** GET /system/users — 用户列表（仅管理员；不下发口令哈希） */
+export async function listUsers() {
+  const data = await request('/system/users')
+  return data || []
+}
+
+/** POST /system/users — 新建用户（仅管理员，口令落库前由服务端哈希） */
+export async function createUser(user) {
+  return request('/system/users', { method: 'POST', body: user })
+}
+
+/** PUT /system/users/:id — 更新用户（仅管理员）；password 留空表示不修改口令 */
+export async function updateUser(id, patch) {
+  return request(`/system/users/${encodeURIComponent(id)}`, { method: 'PUT', body: patch })
+}
+
+// ============================================================
+// 证据中心（按项目打包导出）
+// ============================================================
+
+/** GET /evidence — 证据清单（按项目汇总报告与 SBOM；仅当前租户） */
+export async function fetchEvidenceSummary() {
+  const data = await request('/evidence')
+  return data || []
 }

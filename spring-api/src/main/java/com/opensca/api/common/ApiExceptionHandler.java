@@ -6,6 +6,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
@@ -115,6 +116,18 @@ public class ApiExceptionHandler {
   @ExceptionHandler(MaxUploadSizeExceededException.class)
   public ResponseEntity<Map<String, Object>> uploadTooLarge(MaxUploadSizeExceededException ex) {
     return error(HttpStatus.PAYLOAD_TOO_LARGE, "上传文件超过大小上限");
+  }
+
+  /**
+   * 唯一约束撞车（如供应商编号/用户名重复）。
+   *
+   * <p>映射成 409 + 可读文案：以前这类异常会落到通用处理器变成 500「服务端内部错误」，
+   * 用户只看到“系统错了”，不知道是自己填的编号已存在。
+   */
+  @ExceptionHandler(DuplicateKeyException.class)
+  public ResponseEntity<Map<String, Object>> duplicateKey(DuplicateKeyException ex) {
+    log.warn("唯一约束冲突: {}", ex.getMessage());
+    return error(HttpStatus.CONFLICT, "数据已存在（编号或名称重复），请换一个再试");
   }
 
   @ExceptionHandler(Exception.class)

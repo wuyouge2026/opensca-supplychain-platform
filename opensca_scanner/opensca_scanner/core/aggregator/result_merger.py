@@ -10,6 +10,48 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+SEVERITY_LEVELS = {"critical", "high", "medium", "low", "info"}
+
+# 中文等级 → 等级（部分引擎/历史数据返回中文）
+SEVERITY_CN = {"极危": "critical", "高危": "high", "中危": "medium", "低危": "low", "信息": "info"}
+
+
+def normalize_severity(value: Any) -> str:
+    """把严重程度归一成等级（critical/high/medium/low/info）。
+
+    为什么需要：OSV-Scanner / DepReach 的结果里 severity 有时是 CVSS 分值（如 9.8），
+    直接入库会让「严重程度」列显示成数字、统计卡与严重程度筛选全部失真（实测约一半数据受影响）。
+    分值按通用分段映射（与 trivy_engine 的口径保持一致）：
+    >=9.0 critical / >=7.0 high / >=4.0 medium / >0 low。
+
+    Args:
+        value: 引擎给出的严重程度（可能为等级、中文、CVSS 分值或空）
+
+    Returns:
+        标准等级；无法识别时原样返回（不猜）
+    """
+    if value is None:
+        return "medium"
+    text = str(value).strip()
+    if not text:
+        return "medium"
+    lowered = text.lower()
+    if lowered in SEVERITY_LEVELS:
+        return lowered
+    if text in SEVERITY_CN:
+        return SEVERITY_CN[text]
+    try:
+        score = float(text)
+    except ValueError:
+        return lowered
+    if score >= 9.0:
+        return "critical"
+    if score >= 7.0:
+        return "high"
+    if score >= 4.0:
+        return "medium"
+    return "low"
+
 
 class ResultMerger:
     """结果合并器。

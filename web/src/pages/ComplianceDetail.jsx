@@ -51,7 +51,7 @@ export default function ComplianceDetail() {
                     <Chip label={c.status} size="small" sx={{ bgcolor: '#fff1f0', color: '#F5222D', fontSize: 11 }} />
                   </Box>
                 </Box>
-                <Button variant="contained" size="small" sx={{ textTransform: 'none', borderRadius: 6 }}>查看整改建议</Button>
+                <Button variant="contained" size="small" aria-label="compliance-view-remediation" onClick={() => navigate('/remediation-drafts')} sx={{ textTransform: 'none', borderRadius: 6 }}>查看整改建议</Button>
               </Box>
               <Typography variant="body2" sx={{ color: 'text.secondary', mb: 2 }}>{c.description}</Typography>
               <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>评估项</Typography>

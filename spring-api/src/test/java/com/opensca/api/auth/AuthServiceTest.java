@@ -1,6 +1,7 @@
 package com.opensca.api.auth;
 
 import com.opensca.api.config.AppProperties;
+import com.opensca.api.system.SystemSettingsService;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -33,7 +34,10 @@ class AuthServiceTest {
     when(passwordEncoder.matches("admin123", "$2a$10$K7CEa8xU1Q6dN1h9F6g3Y.Ry7V9x8Jx3wP0v9kQ1gQGfZ9mV6gX7K"))
         .thenReturn(true);
 
-    AuthService service = new AuthService(jdbcTemplate, passwordEncoder, properties);
+    // Token 有效期现在取自系统配置（SystemSettingsService），单测里用真实实现 + mock 的 JdbcTemplate：
+    // 读不到配置会回落 properties，符合“配置读不到不影响登录”的预期
+    SystemSettingsService settingsService = new SystemSettingsService(jdbcTemplate, properties);
+    AuthService service = new AuthService(jdbcTemplate, passwordEncoder, properties, settingsService);
 
     AuthController.LoginResponse response = assertDoesNotThrow(() -> service.login("admin", "admin123"));
     assertThat(response.token()).isNotBlank();

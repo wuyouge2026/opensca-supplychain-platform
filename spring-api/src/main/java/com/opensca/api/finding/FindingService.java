@@ -11,6 +11,8 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -21,6 +23,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class FindingService {
+
+  private static final Logger log = LoggerFactory.getLogger(FindingService.class);
+
   private final JdbcTemplate jdbcTemplate;
   private final JsonSupport json;
   private final AuditService auditService;
@@ -184,11 +189,24 @@ public class FindingService {
     if (findings == null) {
       return;
     }
+    int inserted = 0;
+    int skipped = 0;
     for (Map<String, Object> f : findings) {
       String title = stringOr(f.get("description"), f.get("title"), "");
       String severity = stringOr(f.get("severity"), f.get("severity"), "medium");
       String compName = stringOr(f.get("component_name"), f.get("componentName"), "");
       String compVersion = stringOr(f.get("component_version"), f.get("componentVersion"), "");
+      // 去重：同一项目下 (组件, 版本, 标题) 视为同一条风险，重复扇描只算「重新确认」。
+      // 为什么不用 raw_json.rule_id：它存在 JSON 列里，做条件要逐行 JSON_EXTRACT；
+      // trivy/osv 的标题本身已含漏洞编号（如 CVE-2021-44228），三列组合与 rule_id 等价。
+      Integer exists = jdbcTemplate.queryForObject("""
+          SELECT COUNT(*) FROM finding
+          WHERE project_id <=> ? AND component_name = ? AND component_version = ? AND title = ?
+          """, Integer.class, projectId, compName, compVersion, title);
+      if (exists != null && exists > 0) {
+        skipped++;
+        continue;
+      }
       String raw = json.write(f);
 
       jdbcTemplate.update(
@@ -197,6 +215,11 @@ public class FindingService {
           VALUES (?, ?, ?, ?, ?, ?, 'OPEN', CAST(? AS JSON))
           """,
           scanTaskId, projectId, title, severity, compName, compVersion, raw);
+      inserted++;
+    }
+    // 不做静默丢弃：跳过多少条要能看到，便于核对去重口径
+    if (skipped > 0 || inserted > 0) {
+      log.info("风险入库：新增 {} 条，去重跳过 {} 条（projectId={}）", inserted, skipped, projectId);
     }
   }
 

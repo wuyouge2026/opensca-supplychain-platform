@@ -144,3 +144,41 @@ export function formatDateTime(isoStr) {
     return d.toLocaleDateString('zh-CN') + ' ' + d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
   } catch { return isoStr }
 }
+
+// ---- 导出辅助 ----
+
+/**
+ * CSV 单元格转义：含逗号/引号/换行的内容必须加引号，引号本身双写。
+ *
+ * @param value 任意值
+ * @returns 可直接拼进 CSV 的字符串
+ */
+export function escapeCsvCell(value) {
+  const text = value === null || value === undefined ? '' : String(value)
+  return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
+}
+
+/**
+ * 把表格数据导出成 CSV 文件并触发浏览器下载。
+ *
+ * 为什么在前端生成：这些导出（资产、风险、审计日志）的取数接口已经返回了完整列表，
+ * 为了导出再开一组后端接口属于重复建设；前端拼 CSV 既省接口也不会有取数不一致。
+ * 前缀 BOM 是为了让 Excel 正确识别 UTF-8 中文。
+ *
+ * @param filename 下载文件名（含 .csv）
+ * @param headers 表头数组
+ * @param rows 二维数组数据
+ */
+export function exportCsv(filename, headers, rows) {
+  const lines = [headers, ...rows].map((row) => row.map(escapeCsvCell).join(','))
+  const csv = '\uFEFF' + lines.join('\r\n')
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
+}

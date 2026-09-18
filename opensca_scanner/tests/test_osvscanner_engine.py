@@ -42,7 +42,7 @@ class TestOSVScannerEngine:
         assert cmd[2] == "source"
         assert "--format" in cmd
         assert "json" in cmd
-        assert "--output-file" in cmd
+        assert "--output" in cmd
         assert "-r" in cmd
         assert cmd[-1] == "/path/to/project"
 
@@ -263,7 +263,7 @@ class TestOSVScannerIntegration:
             cmd_list = args[0] if args else kwargs.get("args", [])
             output_file = None
             for i, arg in enumerate(cmd_list):
-                if arg == "--output-file" and i + 1 < len(cmd_list):
+                if arg == "--output" and i + 1 < len(cmd_list):
                     output_file = cmd_list[i + 1]
                     break
 
@@ -322,7 +322,7 @@ class TestOSVScannerIntegration:
             cmd_list = args[0] if args else kwargs.get("args", [])
             output_file = None
             for i, arg in enumerate(cmd_list):
-                if arg == "--output-file" and i + 1 < len(cmd_list):
+                if arg == "--output" and i + 1 < len(cmd_list):
                     output_file = cmd_list[i + 1]
                     break
 

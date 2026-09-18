@@ -492,7 +492,7 @@ export default function Dashboard() {
             <CardContent>
               <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
                 <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>最近扫描</Typography>
-                <Button size="small" onClick={() => navigate('/scans')} endIcon={<ArrowForwardIcon />} sx={{ textTransform: 'none' }}>
+                <Button size="small" onClick={() => navigate('/scans/history')} endIcon={<ArrowForwardIcon />} sx={{ textTransform: 'none' }}>
                   查看全部
                 </Button>
               </Box>

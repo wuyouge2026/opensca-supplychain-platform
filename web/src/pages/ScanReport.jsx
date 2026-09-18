@@ -16,6 +16,7 @@ import Chip from '@mui/material/Chip'
 import Tabs from '@mui/material/Tabs'
 import Tab from '@mui/material/Tab'
 import Button from '@mui/material/Button'
+import Alert from '@mui/material/Alert'
 import Divider from '@mui/material/Divider'
 import IconButton from '@mui/material/IconButton'
 import Tooltip from '@mui/material/Tooltip'
@@ -23,6 +24,7 @@ import LinearProgress from '@mui/material/LinearProgress'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import DownloadIcon from '@mui/icons-material/Download'
 import WarningAmberIcon from '@mui/icons-material/WarningAmber'
+import { fetchReports, getReportDownloadUrl, downloadWithAuth } from '../api/client'
 import CheckCircleIcon from '@mui/icons-material/CheckCircle'
 import ErrorIcon from '@mui/icons-material/Error'
 import {
@@ -150,6 +152,7 @@ export default function ScanReport() {
   const { scanId } = useParams()
   const navigate = useNavigate()
   const [tabValue, setTabValue] = useState(0)
+  const [downloadError, setDownloadError] = useState('')
 
   const report = mockReport
   const scores = report.dimension_scores
@@ -162,6 +165,27 @@ export default function ScanReport() {
   const gaugeCircumference = 2 * Math.PI * gaugeRadius
   const gaugeOffset = gaugeCircumference * (1 - report.overall_score / 100)
 
+  /**
+   * 下载报告：取本次扫描任务下真实的报告记录再下载。
+   *
+   * 本页展示的图表数据仍是原型占位数据（页面暂未接入路由），因此这里不能假定
+   * 报告一定存在——取不到时给可读提示，而不是静默失败。
+   */
+  const handleDownloadReport = async () => {
+    setDownloadError('')
+    try {
+      const list = await fetchReports({ scanTaskId: scanId })
+      const target = (list || [])[0]
+      if (!target) {
+        setDownloadError('这次扫描还没有生成报告，请先到「报告中心」生成。')
+        return
+      }
+      await downloadWithAuth(getReportDownloadUrl(target.id), `report-${target.id}.json`)
+    } catch (err) {
+      setDownloadError(err.message || '报告下载失败')
+    }
+  }
+
   return (
     <Box>
       {/* Header */}
@@ -173,11 +197,13 @@ export default function ScanReport() {
           扫描报告
         </Typography>
         <Tooltip title="下载 JSON 报告">
-          <Button variant="outlined" size="small" startIcon={<DownloadIcon />} sx={{ textTransform: 'none' }}>
+          <Button variant="outlined" size="small" startIcon={<DownloadIcon />} aria-label="scan-report-download" onClick={handleDownloadReport} sx={{ textTransform: 'none' }}>
             下载报告
           </Button>
         </Tooltip>
       </Box>
+
+      {downloadError && <Alert severity="warning" sx={{ mb: 2 }} onClose={() => setDownloadError('')}>{downloadError}</Alert>}
 
       {/* Summary Cards */}
       <Grid container spacing={2} sx={{ mb: 3 }}>

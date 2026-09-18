@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
@@ -17,10 +17,14 @@ import InputAdornment from '@mui/material/InputAdornment'
 import Grid from '@mui/material/Grid'
 import Alert from '@mui/material/Alert'
 import CircularProgress from '@mui/material/CircularProgress'
+import Dialog from '@mui/material/Dialog'
+import DialogTitle from '@mui/material/DialogTitle'
+import DialogContent from '@mui/material/DialogContent'
+import DialogActions from '@mui/material/DialogActions'
 import SearchIcon from '@mui/icons-material/Search'
 import AddIcon from '@mui/icons-material/Add'
 import { RISK_COLORS, getLevelFromScore, formatDateTime } from '../utils'
-import { fetchProjects } from '../api/client'
+import { fetchProjects, upsertProject } from '../api/client'
 
 function normalizeProject(project) {
   const score = Math.round(project.latest_score ?? project.score ?? 0)
@@ -37,16 +41,36 @@ function normalizeProject(project) {
   }
 }
 
+/** 新建项目表单的初始值：与后端 CreateProjectRequest 字段一一对应。 */
+const EMPTY_FORM = { name: '', code: '', supplierName: '', owner: '', description: '' }
+
 export default function ProjectCenter() {
   const navigate = useNavigate()
   const [search, setSearch] = useState('')
   const [projects, setProjects] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [createOpen, setCreateOpen] = useState(false)
+  const [form, setForm] = useState(EMPTY_FORM)
+  const [submitting, setSubmitting] = useState(false)
+  const [formError, setFormError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  const loadProjects = useCallback(async () => {
+    setLoading(true)
+    try {
+      const data = await fetchProjects()
+      setProjects((data || []).map(normalizeProject))
+      setError('')
+    } catch (err) {
+      setError(err.message || '项目数据加载失败')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
 
   useEffect(() => {
     let mounted = true
-    setLoading(true)
     fetchProjects()
       .then(data => {
         if (mounted) setProjects((data || []).map(normalizeProject))
@@ -59,6 +83,45 @@ export default function ProjectCenter() {
       })
     return () => { mounted = false }
   }, [])
+
+  const openCreate = () => {
+    setForm(EMPTY_FORM)
+    setFormError('')
+    setCreateOpen(true)
+  }
+
+  const closeCreate = () => {
+    if (submitting) return
+    setCreateOpen(false)
+  }
+
+  const handleCreate = useCallback(async () => {
+    const name = form.name.trim()
+    // 后端 name 是 @NotBlank，前端先拦一次，省掉一次必然失败的请求
+    if (!name) {
+      setFormError('请输入项目名称')
+      return
+    }
+    setSubmitting(true)
+    setFormError('')
+    try {
+      await upsertProject({
+        name,
+        code: form.code.trim(),
+        supplierName: form.supplierName.trim(),
+        owner: form.owner.trim(),
+        description: form.description.trim(),
+      })
+      setCreateOpen(false)
+      setForm(EMPTY_FORM)
+      setNotice(`项目「${name}」已创建`)
+      await loadProjects()
+    } catch (err) {
+      setFormError(err.message || '创建失败，请稍后重试')
+    } finally {
+      setSubmitting(false)
+    }
+  }, [form, loadProjects])
 
   const filtered = projects.filter(p => !search || p.name.toLowerCase().includes(search.toLowerCase()))
 
@@ -73,10 +136,18 @@ export default function ProjectCenter() {
     <Box>
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2.5 }}>
         <Typography variant="h4" sx={{ fontWeight: 600 }}>项目中心</Typography>
-        <Button variant="contained" startIcon={<AddIcon />} sx={{ textTransform: 'none', borderRadius: 6 }}>
+        <Button
+          variant="contained"
+          startIcon={<AddIcon />}
+          aria-label="project-create-open"
+          onClick={openCreate}
+          sx={{ textTransform: 'none', borderRadius: 6 }}
+        >
           新建项目
         </Button>
       </Box>
+
+      {notice && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNotice('')}>{notice}</Alert>}
 
       {/* Stats */}
       <Grid container spacing={2} sx={{ mb: 2.5 }}>
@@ -168,6 +239,52 @@ export default function ProjectCenter() {
           </Table>
         </TableContainer>
       </Card>
+
+      {/* 新建项目：字段与后端 POST /api/projects 的 CreateProjectRequest 一致 */}
+      <Dialog open={createOpen} onClose={closeCreate} maxWidth="sm" fullWidth>
+        <DialogTitle sx={{ fontWeight: 600 }}>新建项目</DialogTitle>
+        <DialogContent>
+          {formError && <Alert severity="error" sx={{ mb: 2 }}>{formError}</Alert>}
+          <TextField
+            autoFocus fullWidth required label="项目名称" size="small" sx={{ mt: 1, mb: 2 }}
+            value={form.name}
+            onChange={(e) => setForm({ ...form, name: e.target.value })}
+          />
+          <TextField
+            fullWidth label="项目编号" size="small" sx={{ mb: 2 }}
+            helperText="留空时按项目名称自动生成"
+            value={form.code}
+            onChange={(e) => setForm({ ...form, code: e.target.value })}
+          />
+          <TextField
+            fullWidth label="供应商" size="small" sx={{ mb: 2 }}
+            value={form.supplierName}
+            onChange={(e) => setForm({ ...form, supplierName: e.target.value })}
+          />
+          <TextField
+            fullWidth label="负责人" size="small" sx={{ mb: 2 }}
+            value={form.owner}
+            onChange={(e) => setForm({ ...form, owner: e.target.value })}
+          />
+          <TextField
+            fullWidth label="项目说明" size="small" multiline minRows={2} maxRows={4}
+            value={form.description}
+            onChange={(e) => setForm({ ...form, description: e.target.value })}
+          />
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={closeCreate} disabled={submitting} sx={{ textTransform: 'none' }}>取消</Button>
+          <Button
+            variant="contained"
+            aria-label="project-create-submit"
+            onClick={handleCreate}
+            disabled={submitting}
+            sx={{ textTransform: 'none', borderRadius: 2 }}
+          >
+            {submitting ? '创建中…' : '创建'}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   )
 }

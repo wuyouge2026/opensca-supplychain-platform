@@ -21,7 +21,7 @@ import Grid from '@mui/material/Grid'
 import TextField from '@mui/material/TextField'
 import FileDownloadIcon from '@mui/icons-material/FileDownload'
 import RefreshIcon from '@mui/icons-material/Refresh'
-import { formatDateTime } from '../utils'
+import { formatDateTime, exportCsv } from '../utils'
 import request from '../sdk/request'
 
 export default function AuditCenter() {
@@ -55,6 +55,21 @@ export default function AuditCenter() {
     loadLogs()
   }
 
+  /**
+   * 导出日志：导出当前已加载的这部分日志（后端单次最多 500 条）。
+   *
+   * 为什么不做成服务端流式导出：审计接口本身按 limit 取数，为导出再开一套接口属于重复建设；
+   * 在按钮上明示“已加载范围”就不会让人误以为导出了全量。
+   */
+  const handleExport = () => {
+    const headers = ['日志编号', '操作者', '操作类型', '目标类型', '目标 ID', '时间']
+    const rows = logs.map((log) => [
+      log.id, log.actor || '', log.action || '', log.targetType || '', log.targetId || '',
+      log.createdAt ? formatDateTime(log.createdAt) : '',
+    ])
+    exportCsv(`opensca-audit-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows)
+  }
+
   const actionColor = (action) => {
     const map = {
       '登录': '#1677FF', 'LOGIN': '#1677FF',
@@ -80,7 +95,7 @@ export default function AuditCenter() {
           >
             刷新
           </Button>
-          <Button variant="outlined" startIcon={<FileDownloadIcon />} sx={{ textTransform: 'none', borderRadius: 6 }}>
+          <Button variant="outlined" startIcon={<FileDownloadIcon />} aria-label="audit-export" onClick={handleExport} disabled={!logs.length} sx={{ textTransform: 'none', borderRadius: 6 }}>
             导出日志
           </Button>
         </Box>

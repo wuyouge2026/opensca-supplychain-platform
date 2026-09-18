@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Alert from '@mui/material/Alert'
+import Avatar from '@mui/material/Avatar'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
 import Chip from '@mui/material/Chip'
@@ -20,6 +21,8 @@ import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import CloseIcon from '@mui/icons-material/Close'
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline'
 import HistoryIcon from '@mui/icons-material/History'
+import LightbulbOutlinedIcon from '@mui/icons-material/LightbulbOutlined'
+import PersonOutlineIcon from '@mui/icons-material/PersonOutline'
 import SendIcon from '@mui/icons-material/Send'
 import SmartToyIcon from '@mui/icons-material/SmartToy'
 import {
@@ -32,10 +35,13 @@ import {
   listCopilotConversations,
 } from '../api/client'
 
-const DRAWER_WIDTH = 400
+// 浮层宽度：固定 400px 在中文长回答下换行过密，改为随断点放大；窄屏占满全宽。
+const DRAWER_WIDTH = { xs: '100%', sm: 560, md: 640 }
 const CONVERSATION_LIMIT = 30
 
-/** 按路径推断上下文类型与资源 id（服务端只按 id 取数，前端不传自由文本）。 */
+/**
+ * 按路径推断上下文类型与资源 id（服务端只按 id 取数，前端不传自由文本）。
+ */
 export function resolveContext(pathname) {
   const path = pathname || '/'
   const match = (regex) => {
@@ -49,6 +55,14 @@ export function resolveContext(pathname) {
   const scanId = match(/^\/scans\/(\d+)/)
   if (scanId) return { resourceType: 'scan', resourceId: scanId }
   return { resourceType: 'none', resourceId: '' }
+}
+
+/** 把上下文类型翻成用户看得懂的副标题，让用户知道 AI 在看哪条数据。 */
+function describeContext(context) {
+  if (context.resourceType === 'finding') return `当前风险 #${context.resourceId}`
+  if (context.resourceType === 'project') return `当前项目 #${context.resourceId}`
+  if (context.resourceType === 'scan') return `当前扫描 #${context.resourceId}`
+  return '通用问答'
 }
 
 /**
@@ -85,6 +99,9 @@ export function formatConversationTime(value, now = Date.now()) {
  *   opensca.copilot.retention-days 控制，0 = 关闭历史（此时不渲染历史入口）；
  * - 历史仅本人可见；删除/清空走显式确认；
  * - 大模型未配置时**明确置灰**并引导去「AI 大模型配置」。
+ *
+ * 视觉规格（2026-09 改版）：正文 15.5/1.8、副标题 13、标签 12.5、快捷问题 13；
+ * 宽度 640（md）/ 560（sm）/ 全宽（xs）。统一走 theme 色板，深浅色主题都成立。
  */
 export default function CopilotDrawer() {
   const [open, setOpen] = useState(false)
@@ -240,26 +257,58 @@ export default function CopilotDrawer() {
       </Tooltip>
 
       <Drawer anchor="right" open={open} onClose={() => setOpen(false)}>
-        <Box sx={{ width: DRAWER_WIDTH, height: '100%', display: 'flex', flexDirection: 'column' }} role="region" aria-label="copilot-panel">
-          <Box sx={{ px: 2, py: 1.5, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              {view === 'history' ? (
-                <IconButton size="small" aria-label="copilot-history-back" onClick={() => setView('chat')}>
-                  <ArrowBackIcon fontSize="small" />
-                </IconButton>
-              ) : (
-                <SmartToyIcon color="primary" />
-              )}
-              <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+        <Box
+          sx={{ width: DRAWER_WIDTH, maxWidth: '100vw', height: '100%', display: 'flex', flexDirection: 'column' }}
+          role="region"
+          aria-label="copilot-panel"
+        >
+          {/* 头部：品牌图标 + 标题 + 模型/上下文副标题 */}
+          <Box sx={{ px: 2.5, pt: 2, pb: 1.5, display: 'flex', alignItems: 'flex-start', gap: 1.5 }}>
+            {view === 'history' ? (
+              <IconButton size="small" aria-label="copilot-history-back" onClick={() => setView('chat')} sx={{ width: 36, height: 36, mt: 0.25 }}>
+                <ArrowBackIcon />
+              </IconButton>
+            ) : (
+              <Box
+                sx={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: 2,
+                  flexShrink: 0,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  bgcolor: 'primary.main',
+                  color: 'primary.contrastText',
+                }}
+              >
+                <SmartToyIcon sx={{ fontSize: 20 }} />
+              </Box>
+            )}
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              <Typography sx={{ fontSize: 18, fontWeight: 600, lineHeight: 1.3 }}>
                 {view === 'history' ? '历史对话' : 'AI 助手'}
               </Typography>
-              {view === 'chat' && status.model ? <Chip size="small" label={status.model} /> : null}
+              {view === 'chat' ? (
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mt: 0.4, minWidth: 0 }}>
+                  {status.model ? (
+                    <Chip
+                      size="small"
+                      label={status.model}
+                      sx={{ height: 22, fontSize: 12.5, fontWeight: 500, bgcolor: 'action.hover', maxWidth: 200 }}
+                    />
+                  ) : null}
+                  <Typography noWrap sx={{ fontSize: 12.5, color: 'text.secondary' }}>
+                    {describeContext(context)}
+                  </Typography>
+                </Box>
+              ) : null}
             </Box>
-            <Box>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25, ml: 0.5 }}>
               {view === 'chat' && historyEnabled ? (
                 <Tooltip title="历史对话">
-                  <IconButton size="small" aria-label="copilot-history" onClick={openHistory}>
-                    <HistoryIcon fontSize="small" />
+                  <IconButton size="small" aria-label="copilot-history" onClick={openHistory} sx={{ width: 36, height: 36 }}>
+                    <HistoryIcon />
                   </IconButton>
                 </Tooltip>
               ) : null}
@@ -271,14 +320,15 @@ export default function CopilotDrawer() {
                       aria-label="copilot-new"
                       disabled={!messages.length && !conversationId}
                       onClick={startNewConversation}
+                      sx={{ width: 36, height: 36 }}
                     >
-                      <AddCommentOutlinedIcon fontSize="small" />
+                      <AddCommentOutlinedIcon />
                     </IconButton>
                   </span>
                 </Tooltip>
               ) : null}
-              <IconButton size="small" aria-label="copilot-close" onClick={() => setOpen(false)}>
-                <CloseIcon fontSize="small" />
+              <IconButton size="small" aria-label="copilot-close" onClick={() => setOpen(false)} sx={{ width: 36, height: 36 }}>
+                <CloseIcon />
               </IconButton>
             </Box>
           </Box>
@@ -289,17 +339,18 @@ export default function CopilotDrawer() {
               <List sx={{ flex: 1, overflowY: 'auto', px: 1.5, py: 1 }}>
                 {historyLoading ? (
                   <ListItem disableGutters>
-                    <CircularProgress size={16} sx={{ mr: 1 }} />
-                    <Typography variant="caption" sx={{ color: 'text.secondary' }}>正在加载…</Typography>
+                    <CircularProgress size={18} sx={{ mr: 1.25 }} />
+                    <Typography sx={{ fontSize: 13.5, color: 'text.secondary' }}>正在加载…</Typography>
                   </ListItem>
                 ) : conversations.length === 0 ? (
-                  <Typography variant="body2" sx={{ color: 'text.secondary', px: 0.5, py: 1 }}>
+                  <Typography sx={{ fontSize: 13.5, color: 'text.secondary', px: 1, py: 1.5, lineHeight: 1.8 }}>
                     还没有历史对话。提问后会自动保存（仅你本人可见）。
                   </Typography>
                 ) : conversations.map((item) => (
                   <ListItem
                     key={item.id}
                     disableGutters
+                    sx={{ mb: 0.5, alignItems: 'center' }}
                     secondaryAction={(
                       <Tooltip title="删除该对话">
                         <IconButton
@@ -307,6 +358,7 @@ export default function CopilotDrawer() {
                           size="small"
                           aria-label={`copilot-history-delete-${item.id}`}
                           onClick={() => handleDeleteConversation(item.id)}
+                          sx={{ width: 34, height: 34 }}
                         >
                           <DeleteOutlineIcon fontSize="small" />
                         </IconButton>
@@ -316,13 +368,13 @@ export default function CopilotDrawer() {
                     <ListItemButton
                       aria-label={`copilot-conversation-${item.id}`}
                       onClick={() => openConversation(item.id)}
-                      sx={{ borderRadius: 1 }}
+                      sx={{ borderRadius: 2, py: 1, pr: 6 }}
                     >
                       <Box sx={{ minWidth: 0 }}>
-                        <Typography variant="body2" noWrap sx={{ fontWeight: 500 }}>
+                        <Typography noWrap sx={{ fontSize: 14.5, fontWeight: 500, mb: 0.25 }}>
                           {item.title || '新对话'}
                         </Typography>
-                        <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                        <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>
                           {formatConversationTime(item.updatedAt)} · {item.messageCount || 0} 条消息
                         </Typography>
                       </Box>
@@ -331,14 +383,14 @@ export default function CopilotDrawer() {
                 ))}
               </List>
               <Divider />
-              <Box sx={{ p: 1.5 }}>
+              <Box sx={{ p: 2 }}>
                 <Button
                   fullWidth
-                  size="small"
                   color="error"
                   aria-label="copilot-clear-all"
                   disabled={!conversations.length}
                   onClick={handleClearAll}
+                  sx={{ fontSize: 14, py: 1, borderRadius: 2 }}
                 >
                   清空我的全部对话
                 </Button>
@@ -346,83 +398,181 @@ export default function CopilotDrawer() {
             </>
           ) : (
             <>
-              <Alert severity="info" sx={{ m: 1.5, mb: 0, py: 0.5, fontSize: 12 }}>
+              <Alert
+                severity="info"
+                sx={{
+                  mx: 2.5,
+                  mt: 2,
+                  py: 1,
+                  px: 1.5,
+                  borderRadius: 2,
+                  fontSize: 13,
+                  lineHeight: 1.7,
+                  alignItems: 'flex-start',
+                  '& .MuiAlert-icon': { py: 0.25, mr: 1 },
+                  '& .MuiAlert-message': { py: 0 },
+                }}
+              >
                 AI 生成内容仅供参考，请以平台数据与人工判断为准。回答依据当前页面对应资源的只读数据。{historyHint}
               </Alert>
 
               {unavailable ? (
-                <Alert severity="warning" sx={{ m: 1.5 }}>
+                <Alert severity="warning" sx={{ mx: 2.5, mt: 1.5, fontSize: 13.5, borderRadius: 2 }}>
                   大模型未启用或未配置：请到「AI 大模型配置」启用 LLM 并填写 Endpoint 与 API Key 后再使用。
                 </Alert>
               ) : null}
 
-              <List ref={listRef} sx={{ flex: 1, overflowY: 'auto', px: 1.5, py: 1 }}>
-                {messages.length === 0 ? (
-                  <Typography variant="body2" sx={{ color: 'text.secondary', px: 0.5, py: 1 }}>
-                    可以问我：解释当前风险/扫描结果、给出修复方向，或引导你在平台内完成操作。
+              {messages.length === 0 && !sending ? (
+                <Box
+                  sx={{
+                    flex: 1,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    textAlign: 'center',
+                    gap: 1.25,
+                    px: 4,
+                    py: 3,
+                  }}
+                >
+                  <Box
+                    sx={{
+                      width: 56,
+                      height: 56,
+                      borderRadius: '50%',
+                      bgcolor: 'action.hover',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <LightbulbOutlinedIcon sx={{ fontSize: 28, color: 'text.secondary' }} />
+                  </Box>
+                  <Typography sx={{ fontSize: 15.5, fontWeight: 600 }}>可以帮你解答</Typography>
+                  <Typography sx={{ fontSize: 13.5, color: 'text.secondary', lineHeight: 1.8 }}>
+                    解释当前风险 / 扫描结果、给出修复方向，或引导你在平台内完成操作。
                   </Typography>
-                ) : messages.map((item, index) => (
-                  <ListItem key={index} disableGutters sx={{ display: 'block', mb: 1 }}>
-                    <Paper
-                      elevation={0}
-                      sx={{
-                        p: 1.25,
-                        borderRadius: 2,
-                        whiteSpace: 'pre-wrap',
-                        fontSize: 13.5,
-                        lineHeight: 1.7,
-                        bgcolor: item.role === 'user' ? 'primary.main' : 'action.hover',
-                        color: item.role === 'user' ? 'primary.contrastText' : 'text.primary',
-                        ml: item.role === 'user' ? 6 : 0,
-                        mr: item.role === 'user' ? 0 : 6,
-                      }}
-                    >
-                      {item.content}
-                    </Paper>
-                  </ListItem>
-                ))}
-                {sending ? (
-                  <ListItem disableGutters>
-                    <CircularProgress size={16} sx={{ mr: 1 }} />
-                    <Typography variant="caption" sx={{ color: 'text.secondary' }}>正在基于当前数据思考…</Typography>
-                  </ListItem>
-                ) : null}
-              </List>
+                </Box>
+              ) : (
+                <List ref={listRef} sx={{ flex: 1, overflowY: 'auto', px: 2.5, py: 2 }}>
+                  {messages.map((item, index) => {
+                    const isUser = item.role === 'user'
+                    return (
+                      <ListItem key={index} disableGutters disablePadding sx={{ mb: 2, alignItems: 'flex-start', flexDirection: isUser ? 'row-reverse' : 'row', gap: 1.25 }}>
+                        <Avatar
+                          sx={{
+                            width: 30,
+                            height: 30,
+                            flexShrink: 0,
+                            fontSize: 13,
+                            bgcolor: isUser ? 'primary.main' : 'action.hover',
+                            color: isUser ? 'primary.contrastText' : 'text.secondary',
+                          }}
+                        >
+                          {isUser ? <PersonOutlineIcon sx={{ fontSize: 18 }} /> : <SmartToyIcon sx={{ fontSize: 18 }} />}
+                        </Avatar>
+                        <Paper
+                          elevation={0}
+                          sx={{
+                            px: 2,
+                            py: 1.5,
+                            borderRadius: 2,
+                            minWidth: 0,
+                            maxWidth: '100%',
+                            whiteSpace: 'pre-wrap',
+                            wordBreak: 'break-word',
+                            fontSize: 15.5,
+                            lineHeight: 1.8,
+                            bgcolor: isUser ? 'primary.main' : 'action.hover',
+                            color: isUser ? 'primary.contrastText' : 'text.primary',
+                          }}
+                        >
+                          {item.content}
+                        </Paper>
+                      </ListItem>
+                    )
+                  })}
+                  {sending ? (
+                    <ListItem disableGutters disablePadding>
+                      <CircularProgress size={18} sx={{ mr: 1.25 }} />
+                      <Typography sx={{ fontSize: 13.5, color: 'text.secondary' }}>正在基于当前数据思考…</Typography>
+                    </ListItem>
+                  ) : null}
+                </List>
+              )}
 
-              {error ? <Alert severity="error" sx={{ mx: 1.5, mb: 1 }} onClose={() => setError('')}>{error}</Alert> : null}
+              {error ? (
+                <Alert severity="error" sx={{ mx: 2.5, mb: 1, fontSize: 13.5, borderRadius: 2 }} onClose={() => setError('')}>
+                  {error}
+                </Alert>
+              ) : null}
 
-              <Box sx={{ px: 1.5, pb: 0.5, display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
-                {quickAsks.map((ask) => (
-                  <Chip key={ask} size="small" label={ask} disabled={sending || unavailable} onClick={() => handleSend(ask)} />
-                ))}
+              {/* 建议提问：字号从 11 提到 13，仍保持整行可换行不挤压 */}
+              <Box sx={{ px: 2.5, pb: 1 }}>
+                <Typography sx={{ fontSize: 12.5, color: 'text.secondary', mb: 0.75 }}>建议提问</Typography>
+                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
+                  {quickAsks.map((ask) => (
+                    <Chip
+                      key={ask}
+                      label={ask}
+                      disabled={sending || unavailable}
+                      onClick={() => handleSend(ask)}
+                      sx={{ height: 30, fontSize: 13, borderRadius: 1.5 }}
+                    />
+                  ))}
+                </Box>
               </Box>
 
-              <Box sx={{ p: 1.5, display: 'flex', gap: 1, alignItems: 'flex-end' }}>
-                <TextField
-                  fullWidth
-                  size="small"
-                  multiline
-                  maxRows={4}
-                  placeholder={unavailable ? '未配置大模型，暂不可用' : '输入问题，Enter 发送 / Shift+Enter 换行'}
-                  value={input}
-                  disabled={sending || unavailable}
-                  onChange={(event) => setInput(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' && !event.shiftKey) {
-                      event.preventDefault()
-                      handleSend(input)
-                    }
+              {/* 输入区：整块聚焦高亮，正文 15px，发送键 44x44 */}
+              <Box sx={{ px: 2.5, pb: 2, pt: 0.5 }}>
+                <Paper
+                  elevation={0}
+                  variant="outlined"
+                  sx={{
+                    display: 'flex',
+                    alignItems: 'flex-end',
+                    gap: 1,
+                    p: 0.75,
+                    pl: 1.5,
+                    borderRadius: 2,
+                    transition: 'box-shadow 150ms, border-color 150ms',
+                    '&:focus-within': { borderColor: 'primary.main', boxShadow: '0 0 0 3px rgba(22,119,255,0.12)' },
                   }}
-                />
-                <Button
-                  variant="contained"
-                  aria-label="copilot-send"
-                  disabled={sending || unavailable || !input.trim()}
-                  onClick={() => handleSend(input)}
-                  sx={{ minWidth: 44, height: 40 }}
                 >
-                  <SendIcon fontSize="small" />
-                </Button>
+                  <TextField
+                    variant="standard"
+                    fullWidth
+                    multiline
+                    maxRows={5}
+                    placeholder={unavailable ? '未配置大模型，暂不可用' : '输入问题…'}
+                    value={input}
+                    disabled={sending || unavailable}
+                    onChange={(event) => setInput(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && !event.shiftKey) {
+                        event.preventDefault()
+                        handleSend(input)
+                      }
+                    }}
+                    sx={{
+                      '& .MuiInputBase-root': { fontSize: 15, lineHeight: 1.7, py: 0.75 },
+                      '& .MuiInputBase-root:before, & .MuiInputBase-root:after': { display: 'none' },
+                    }}
+                  />
+                  <Button
+                    variant="contained"
+                    aria-label="copilot-send"
+                    disabled={sending || unavailable || !input.trim()}
+                    onClick={() => handleSend(input)}
+                    sx={{ minWidth: 44, width: 44, height: 44, borderRadius: 2, flexShrink: 0 }}
+                  >
+                    <SendIcon />
+                  </Button>
+                </Paper>
+                <Typography sx={{ fontSize: 12.5, color: 'text.secondary', mt: 0.75, textAlign: 'center' }}>
+                  Enter 发送 · Shift + Enter 换行
+                </Typography>
               </Box>
             </>
           )}

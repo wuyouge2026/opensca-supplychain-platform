@@ -12,7 +12,7 @@ import Alert from '@mui/material/Alert'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import FileDownloadIcon from '@mui/icons-material/FileDownload'
 import VisibilityIcon from '@mui/icons-material/Visibility'
-import { fetchReport, getReportDownloadUrl, downloadWithAuth } from '../api/client'
+import { fetchReport, getReportDownloadUrl, downloadWithAuth, getStoredToken } from '../api/client'
 import { formatDateTime } from '../utils'
 
 export default function ReportPreview() {
@@ -21,6 +21,29 @@ export default function ReportPreview() {
   const [report, setReport] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+
+  /**
+   * 预览：取回报告原件后在新标签页打开。
+   *
+   * 令牌只能走 Authorization 头（不能拼进 URL，否则会进浏览器历史与网关日志），
+   * 所以先取 blob 再生成临时地址打开。
+   */
+  const openRawInNewTab = async () => {
+    try {
+      const token = getStoredToken()
+      const res = await fetch(getReportDownloadUrl(reportId), {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      })
+      if (!res.ok) throw new Error(`预览失败: HTTP ${res.status}`)
+      const blob = await res.blob()
+      const url = URL.createObjectURL(blob)
+      window.open(url, '_blank', 'noopener')
+      // 新标签页需要时间读取 blob，延迟释放临时地址
+      setTimeout(() => URL.revokeObjectURL(url), 60000)
+    } catch (err) {
+      setError(err.message || '预览失败')
+    }
+  }
 
   useEffect(() => {
     fetchReport(reportId)
@@ -56,7 +79,7 @@ export default function ReportPreview() {
             </Box>
             <Box sx={{ display: 'flex', gap: 1 }}>
               <Button variant="contained" startIcon={<FileDownloadIcon />} onClick={() => downloadWithAuth(getReportDownloadUrl(reportId))} size="small" sx={{ textTransform: 'none', borderRadius: 6 }}>下载</Button>
-              <Button variant="outlined" startIcon={<VisibilityIcon />} size="small" sx={{ textTransform: 'none', borderRadius: 6 }}>预览</Button>
+              <Button variant="outlined" startIcon={<VisibilityIcon />} aria-label="report-open-raw" onClick={openRawInNewTab} size="small" sx={{ textTransform: 'none', borderRadius: 6 }}>预览</Button>
             </Box>
           </Box>
           <Grid container spacing={2}>

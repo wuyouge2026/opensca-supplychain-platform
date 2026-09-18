@@ -61,6 +61,7 @@ const navGroups = [
       { label: '企业仪表盘', path: '/enterprise', icon: <DashboardIcon /> },
       { label: '项目中心', path: '/projects', icon: <FolderOpenIcon /> },
       { label: '扫描中心', path: '/scans', icon: <CloudUploadIcon /> },
+      { label: '扫描历史', path: '/scans/history', icon: <HistoryIcon /> },
       { label: '资产中心', path: '/assets', icon: <Inventory2Icon /> },
     ],
   },

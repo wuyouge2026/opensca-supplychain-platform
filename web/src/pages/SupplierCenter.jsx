@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
@@ -21,8 +21,13 @@ import CircularProgress from '@mui/material/CircularProgress'
 import SearchIcon from '@mui/icons-material/Search'
 import AddIcon from '@mui/icons-material/Add'
 import BlockIcon from '@mui/icons-material/Block'
+import Dialog from '@mui/material/Dialog'
+import DialogTitle from '@mui/material/DialogTitle'
+import DialogContent from '@mui/material/DialogContent'
+import DialogActions from '@mui/material/DialogActions'
+import MenuItem from '@mui/material/MenuItem'
 import { RISK_COLORS } from '../utils'
-import { fetchSuppliers } from '../api/client'
+import { fetchSuppliers, upsertSupplier } from '../api/client'
 
 function normalizeSupplier(supplier) {
   const components = supplier.components || []
@@ -34,10 +39,13 @@ function normalizeSupplier(supplier) {
     risks: supplier.risks ?? supplier.findings_count ?? 0,
     score: supplier.score ?? supplier.security_score ?? 0,
     level: riskLevel,
-    status: supplier.blacklist ? 'blacklisted' : (supplier.status || 'active'),
+    status: supplier.blacklist ? 'blacklisted' : String(supplier.status || 'active').toLowerCase(),
     contact: supplier.contact || supplier.email || supplier.phone || '',
   }
 }
+
+/** 新建供应商表单初始值：与后端 UpsertSupplierRequest 字段对应。 */
+const EMPTY_SUPPLIER_FORM = { name: '', code: '', contact: '', status: 'ACTIVE' }
 
 export default function SupplierCenter() {
   const navigate = useNavigate()
@@ -45,22 +53,58 @@ export default function SupplierCenter() {
   const [suppliers, setSuppliers] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [createOpen, setCreateOpen] = useState(false)
+  const [form, setForm] = useState(EMPTY_SUPPLIER_FORM)
+  const [submitting, setSubmitting] = useState(false)
+  const [formError, setFormError] = useState('')
+  const [notice, setNotice] = useState('')
 
-  useEffect(() => {
-    let mounted = true
+  const loadSuppliers = useCallback(async () => {
     setLoading(true)
-    fetchSuppliers()
-      .then(data => {
-        if (mounted) setSuppliers((data || []).map(normalizeSupplier))
-      })
-      .catch(err => {
-        if (mounted) setError(err.message || '供应商数据加载失败')
-      })
-      .finally(() => {
-        if (mounted) setLoading(false)
-      })
-    return () => { mounted = false }
+    try {
+      const data = await fetchSuppliers()
+      setSuppliers((data || []).map(normalizeSupplier))
+      setError('')
+    } catch (err) {
+      setError(err.message || '供应商数据加载失败')
+    } finally {
+      setLoading(false)
+    }
   }, [])
+
+  useEffect(() => { loadSuppliers() }, [loadSuppliers])
+
+  const openCreate = () => {
+    setForm(EMPTY_SUPPLIER_FORM)
+    setFormError('')
+    setCreateOpen(true)
+  }
+
+  const handleCreate = async () => {
+    const name = form.name.trim()
+    // 后端 name 是 @NotBlank，前端先拦一次，省掉一次必然失败的请求
+    if (!name) {
+      setFormError('请输入供应商名称')
+      return
+    }
+    setSubmitting(true)
+    setFormError('')
+    try {
+      await upsertSupplier({
+        name,
+        code: form.code.trim(),
+        contact: form.contact.trim(),
+        status: form.status,
+      })
+      setCreateOpen(false)
+      setNotice(`供应商「${name}」已添加`)
+      await loadSuppliers()
+    } catch (err) {
+      setFormError(err.message || '添加失败，请稍后重试')
+    } finally {
+      setSubmitting(false)
+    }
+  }
 
   const filtered = suppliers.filter(s => !search || s.name.toLowerCase().includes(search.toLowerCase()))
 
@@ -68,10 +112,18 @@ export default function SupplierCenter() {
     <Box>
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2.5 }}>
         <Typography variant="h4" sx={{ fontWeight: 600 }}>供应商中心</Typography>
-        <Button variant="contained" startIcon={<AddIcon />} sx={{ textTransform: 'none', borderRadius: 6 }}>
+        <Button
+          variant="contained"
+          startIcon={<AddIcon />}
+          aria-label="supplier-create-open"
+          onClick={openCreate}
+          sx={{ textTransform: 'none', borderRadius: 6 }}
+        >
           添加供应商
         </Button>
       </Box>
+
+      {notice && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNotice('')}>{notice}</Alert>}
 
       <Card sx={{ borderRadius: 2, mb: 2 }}>
         <CardContent sx={{ py: 1.5, '&:last-child': { pb: 1.5 }, px: 2.5 }}>
@@ -153,6 +205,50 @@ export default function SupplierCenter() {
           </Table>
         </TableContainer>
       </Card>
+
+      {/* 新建供应商：字段与后端 POST /api/suppliers 的 UpsertSupplierRequest 一致 */}
+      <Dialog open={createOpen} onClose={() => !submitting && setCreateOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle sx={{ fontWeight: 600 }}>添加供应商</DialogTitle>
+        <DialogContent>
+          {formError && <Alert severity="error" sx={{ mb: 2 }}>{formError}</Alert>}
+          <TextField
+            autoFocus fullWidth required label="供应商名称" size="small" sx={{ mt: 1, mb: 2 }}
+            value={form.name}
+            onChange={(e) => setForm({ ...form, name: e.target.value })}
+          />
+          <TextField
+            fullWidth label="供应商编号" size="small" sx={{ mb: 2 }}
+            helperText="留空时按名称自动生成"
+            value={form.code}
+            onChange={(e) => setForm({ ...form, code: e.target.value })}
+          />
+          <TextField
+            fullWidth label="联系方式" size="small" sx={{ mb: 2 }}
+            value={form.contact}
+            onChange={(e) => setForm({ ...form, contact: e.target.value })}
+          />
+          <TextField
+            fullWidth select label="状态" size="small"
+            value={form.status}
+            onChange={(e) => setForm({ ...form, status: e.target.value })}
+          >
+            <MenuItem value="ACTIVE">正常</MenuItem>
+            <MenuItem value="BLACKLISTED">黑名单</MenuItem>
+          </TextField>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={() => setCreateOpen(false)} disabled={submitting} sx={{ textTransform: 'none' }}>取消</Button>
+          <Button
+            variant="contained"
+            aria-label="supplier-create-submit"
+            onClick={handleCreate}
+            disabled={submitting}
+            sx={{ textTransform: 'none', borderRadius: 2 }}
+          >
+            {submitting ? '添加中…' : '添加'}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   )
 }

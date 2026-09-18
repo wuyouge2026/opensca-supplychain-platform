@@ -3,6 +3,7 @@ import { Routes, Route, Navigate } from 'react-router-dom'
 import { ThemeProvider, createTheme } from '@mui/material/styles'
 import CssBaseline from '@mui/material/CssBaseline'
 import Layout from './components/Layout'
+import ChunkErrorBoundary from './components/ChunkErrorBoundary'
 import Box from '@mui/material/Box'
 import CircularProgress from '@mui/material/CircularProgress'
 import Typography from '@mui/material/Typography'
@@ -11,10 +12,14 @@ import { verifySession, clearAuthToken } from './api/client'
 // ===== Route-level code splitting with React.lazy =====
 function lazyPage(importFn) {
   const LazyComponent = React.lazy(importFn)
+  // 分块加载失败（部署后旧 hash 分块已被删除）不能只靠 Suspense：未捕获的渲染错误会让
+  // React 卸载整棵树，用户看到的是“点任何功能键都白屏”。这里由错误边界兜住并自恢复。
   return (props) => (
-    <Suspense fallback={<PageLoading />}>
-      <LazyComponent {...props} />
-    </Suspense>
+    <ChunkErrorBoundary>
+      <Suspense fallback={<PageLoading />}>
+        <LazyComponent {...props} />
+      </Suspense>
+    </ChunkErrorBoundary>
   )
 }
 
@@ -38,6 +43,8 @@ const Scan = lazyPage(() => import('./pages/Scan'))
 const BatchScan = lazyPage(() => import('./pages/BatchScan'))
 const ScanDetail = lazyPage(() => import('./pages/ScanDetail'))
 const ScanResult = lazyPage(() => import('./pages/ScanResult'))
+// 扫描历史（真实任务列表）：/scans 是新建扫描表单，历史另开一路由
+const ScanHistory = lazyPage(() => import('./pages/History'))
 const AssetCenter = lazyPage(() => import('./pages/AssetCenter'))
 const AssetDetail = lazyPage(() => import('./pages/AssetDetail'))
 const SupplierCenter = lazyPage(() => import('./pages/SupplierCenter'))
@@ -219,6 +226,7 @@ export default function App() {
           <Route path="/projects/:projectId" element={<ProtectedRoute><ProjectDetail /></ProtectedRoute>} />
           <Route path="/scans" element={<ProtectedRoute><Scan /></ProtectedRoute>} />
           <Route path="/scans/batch" element={<ProtectedRoute><BatchScan /></ProtectedRoute>} />
+          <Route path="/scans/history" element={<ProtectedRoute><ScanHistory /></ProtectedRoute>} />
           <Route path="/scans/:scanId" element={<ProtectedRoute><ScanDetail /></ProtectedRoute>} />
           <Route path="/scans/:scanId/result" element={<ProtectedRoute><ScanResult /></ProtectedRoute>} />
           <Route path="/assets" element={<ProtectedRoute><AssetCenter /></ProtectedRoute>} />
@@ -248,7 +256,7 @@ export default function App() {
           {/* ===== Legacy redirects ===== */}
           <Route path="/scan" element={<ProtectedRoute><Scan /></ProtectedRoute>} />
           <Route path="/scan/batch" element={<ProtectedRoute><BatchScan /></ProtectedRoute>} />
-          <Route path="/history" element={<Navigate to="/scans" replace />} />
+          <Route path="/history" element={<Navigate to="/scans/history" replace />} />
           <Route path="/history/:scanId" element={<ProtectedRoute><ScanDetail /></ProtectedRoute>} />
           <Route path="/findings" element={<Navigate to="/risks" replace />} />
           <Route path="/findings/:cveId" element={<ProtectedRoute><RiskDetail /></ProtectedRoute>} />

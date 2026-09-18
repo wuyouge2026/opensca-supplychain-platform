@@ -134,6 +134,65 @@ public class AssetService {
         auditDetail(asset.name(), asset.projectId()));
   }
 
+  /**
+   * 把扫描出的组件同步到资产清单（扫描回调调用）。
+   *
+   * <p>为什么需要：组件枚举完成后如果只进报告/SBOM，资产中心永远是空的。
+   * 这里按 {@code (项目, 名称, 版本)} 落库：已存在则只补齐空白字段，
+   * 重复扫描不会产生重复行，也不会覆盖人工维护过的非空字段。
+   *
+   * @param projectId 所属项目；为空则跳过（资产必须挂在项目下才能做租户隔离）
+   * @param components 组件列表（扫描明细 JSON 的 components 数组）
+   * @return 实际处理的组件条数
+   */
+  @Transactional
+  public int syncComponentsFromScan(Long projectId, List<Map<String, Object>> components) {
+    if (projectId == null || components == null || components.isEmpty()) {
+      return 0;
+    }
+    int synced = 0;
+    for (Map<String, Object> component : components) {
+      String name = stringOr(component.get("name"));
+      if (name.isBlank()) {
+        continue;
+      }
+      String version = stringOr(component.get("version"));
+      // language 是扫描侧的叫法，ecosystem 是资产侧的叫法，两者取先有值的
+      String ecosystem = firstNonBlank(stringOr(component.get("language")), stringOr(component.get("ecosystem")));
+      String purl = stringOr(component.get("purl"));
+      String license = firstNonBlank(
+          stringOr(component.get("license_spdx_id")), stringOr(component.get("license_name")));
+
+      List<Long> existing = jdbcTemplate.queryForList(
+          "SELECT id FROM asset WHERE project_id = ? AND name = ? AND version = ?",
+          Long.class, projectId, name, version);
+      if (existing.isEmpty()) {
+        jdbcTemplate.update("""
+            INSERT INTO asset (project_id, name, version, ecosystem, purl, license)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """, projectId, name, version, ecosystem, purl, license);
+      } else {
+        jdbcTemplate.update("""
+            UPDATE asset SET
+              ecosystem = IF(ecosystem = '', ?, ecosystem),
+              purl = IF(purl = '', ?, purl),
+              license = IF(license = '', ?, license)
+            WHERE id = ?
+            """, ecosystem, purl, license, existing.get(0));
+      }
+      synced++;
+    }
+    return synced;
+  }
+
+  private String stringOr(Object value) {
+    return value == null ? "" : String.valueOf(value).trim();
+  }
+
+  private String firstNonBlank(String first, String second) {
+    return first == null || first.isBlank() ? (second == null ? "" : second) : first;
+  }
+
   private RowMapper<AssetDto> assetMapper() {
     return (rs, rowNum) -> {
       int vulns = rs.getInt("vulns");

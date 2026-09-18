@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
@@ -21,9 +21,21 @@ import InputLabel from '@mui/material/InputLabel'
 import Grid from '@mui/material/Grid'
 import Alert from '@mui/material/Alert'
 import CircularProgress from '@mui/material/CircularProgress'
+import Checkbox from '@mui/material/Checkbox'
+import Dialog from '@mui/material/Dialog'
+import DialogTitle from '@mui/material/DialogTitle'
+import DialogContent from '@mui/material/DialogContent'
+import DialogActions from '@mui/material/DialogActions'
 import SearchIcon from '@mui/icons-material/Search'
-import { RISK_COLORS, STATUS_COLORS, formatDateTime } from '../utils'
-import { fetchFindings } from '../api/client'
+import { RISK_COLORS, STATUS_COLORS, formatDateTime, exportCsv, severityLabel } from '../utils'
+import { fetchFindings, bulkUpdateFindingStatus } from '../api/client'
+
+/** 批量处理可选的目标状态：与后端 submitReview 能真正改状态的值对齐。 */
+export const BATCH_STATUS_OPTIONS = [
+  { value: 'CONFIRMED', label: '确认风险' },
+  { value: 'FALSE_POSITIVE', label: '标记误报' },
+  { value: 'WONT_FIX', label: '不修复' },
+]
 
 const statusAlias = {
   待确认: 'open',
@@ -36,11 +48,37 @@ const statusAlias = {
   待处理: 'pending',
 }
 
+/**
+ * 严重程度统一成中文标签。
+ *
+ * 历史/外部写入的 finding.severity 可能是英文（critical/high/medium/low），而统计卡与
+ * 筛选都是按中文标签比对的——不转换就会出现“列表里有风险、统计却全是 0”。
+ *
+ * @param value 原始严重程度
+ * @returns 中文标签（无法识别时原样返回）
+ */
+export function normalizeSeverity(value) {
+  const raw = value === null || value === undefined ? '' : String(value).trim()
+  if (!raw) return '低危'
+  return severityLabel[raw.toLowerCase()] || raw
+}
+
+/** 风险条目的展示用 CVE 编号。
+ *
+ * 后端 FindingDto 不直接带 cveId，漏洞编号在 rawJson.rule_id 里（trivy 写入的就是 CVE/OSV 编号）；
+ * 取不到时退回数字 id，保证列表不会出现一列 "--"。
+ */
+export function findingCveId(finding) {
+  if (!finding) return '--'
+  const raw = finding.rawJson || finding.raw_json || {}
+  return finding.cveId || finding.rule_id || raw.rule_id || finding.finding_id || `#${finding.id ?? '--'}`
+}
+
 function normalizeFinding(finding) {
   return {
     id: finding.id || finding.finding_id || finding.cveId,
-    cveId: finding.cveId || finding.finding_id || finding.rule_id || '--',
-    severity: finding.severity || '低危',
+    cveId: findingCveId(finding),
+    severity: normalizeSeverity(finding.severity),
     component: finding.component || finding.component_name || '--',
     project: finding.project || finding.project_name || '--',
     status: statusAlias[finding.status] || finding.status || 'open',
@@ -56,22 +94,27 @@ export default function RiskCenter() {
   const [findings, setFindings] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [selected, setSelected] = useState([])
+  const [batchOpen, setBatchOpen] = useState(false)
+  const [batchForm, setBatchForm] = useState({ status: 'CONFIRMED', comment: '' })
+  const [submitting, setSubmitting] = useState(false)
+  const [batchError, setBatchError] = useState('')
+  const [notice, setNotice] = useState('')
 
-  useEffect(() => {
-    let mounted = true
+  const loadFindings = useCallback(async () => {
     setLoading(true)
-    fetchFindings()
-      .then(data => {
-        if (mounted) setFindings((data || []).map(normalizeFinding))
-      })
-      .catch(err => {
-        if (mounted) setError(err.message || '风险数据加载失败')
-      })
-      .finally(() => {
-        if (mounted) setLoading(false)
-      })
-    return () => { mounted = false }
+    try {
+      const data = await fetchFindings()
+      setFindings((data || []).map(normalizeFinding))
+      setError('')
+    } catch (err) {
+      setError(err.message || '风险数据加载失败')
+    } finally {
+      setLoading(false)
+    }
   }, [])
+
+  useEffect(() => { loadFindings() }, [loadFindings])
 
   const filtered = findings.filter(f => {
     const keyword = search.toLowerCase()
@@ -81,9 +124,46 @@ export default function RiskCenter() {
     return true
   })
 
+  const onlySelectedOnPage = filtered.length > 0 && filtered.every(f => selected.includes(f.id))
+
+  const toggleOne = (id) => {
+    setSelected(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]))
+  }
+
+  const toggleAll = () => {
+    setSelected(onlySelectedOnPage ? [] : filtered.map(f => f.id))
+  }
+
+  const handleExport = () => {
+    const headers = ['CVE ID', '严重程度', '组件', '项目', '状态', '发现时间']
+    const rows = filtered.map(f => [
+      f.cveId, f.severity, f.component, f.project,
+      (STATUS_COLORS[f.status] || {}).label || f.status,
+      formatDateTime(f.createdAt),
+    ])
+    exportCsv(`opensca-risks-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows)
+  }
+
+  const handleBatch = async () => {
+    if (!selected.length) return
+    setSubmitting(true)
+    setBatchError('')
+    try {
+      await bulkUpdateFindingStatus(selected, batchForm.status, batchForm.comment.trim())
+      setBatchOpen(false)
+      setNotice(`已处理 ${selected.length} 条风险`)
+      setSelected([])
+      setBatchForm({ status: 'CONFIRMED', comment: '' })
+      await loadFindings()
+    } catch (err) {
+      setBatchError(err.message || '批量处理失败，请稍后重试')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
   const stats = [
-    { label: '极危', value: findings.filter(f => f.severity === '极危').length, color: RISK_COLORS.critical.text },
-    { label: '高危', value: findings.filter(f => f.severity === '高危').length, color: RISK_COLORS.high.text },
+    { label: '极危', value: findings.filter(f => f.severity === '极危').length, color: RISK_COLORS.critical.text },    { label: '高危', value: findings.filter(f => f.severity === '高危').length, color: RISK_COLORS.high.text },
     { label: '中危', value: findings.filter(f => f.severity === '中危').length, color: RISK_COLORS.medium.text },
     { label: '低危', value: findings.filter(f => f.severity === '低危').length, color: RISK_COLORS.low.text },
   ]
@@ -91,6 +171,7 @@ export default function RiskCenter() {
   return (
     <Box>
       <Typography variant="h4" sx={{ fontWeight: 600, mb: 2.5 }}>风险中心</Typography>
+      {notice && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNotice('')}>{notice}</Alert>}
       <Grid container spacing={2} sx={{ mb: 2.5 }}>
         {stats.map((s, i) => (
           <Grid item xs={6} sm={3} key={i}>
@@ -112,8 +193,8 @@ export default function RiskCenter() {
             </Grid>
             <Grid item xs={6} sm={2}>
               <FormControl fullWidth size="small">
-                <InputLabel>严重程度</InputLabel>
-                <Select value={severityFilter} label="严重程度" onChange={(e) => setSeverityFilter(e.target.value)}>
+                <InputLabel id="risk-severity-label">严重程度</InputLabel>
+                <Select labelId="risk-severity-label" id="risk-severity" value={severityFilter} label="严重程度" onChange={(e) => setSeverityFilter(e.target.value)}>
                   <MenuItem value="">全部</MenuItem>
                   {['极危', '高危', '中危', '低危'].map(s => <MenuItem key={s} value={s}>{s}</MenuItem>)}
                 </Select>
@@ -121,8 +202,8 @@ export default function RiskCenter() {
             </Grid>
             <Grid item xs={6} sm={2}>
               <FormControl fullWidth size="small">
-                <InputLabel>状态</InputLabel>
-                <Select value={statusFilter} label="状态" onChange={(e) => setStatusFilter(e.target.value)}>
+                <InputLabel id="risk-status-label">状态</InputLabel>
+                <Select labelId="risk-status-label" id="risk-status" value={statusFilter} label="状态" onChange={(e) => setStatusFilter(e.target.value)}>
                   <MenuItem value="">全部</MenuItem>
                   {Object.entries(STATUS_COLORS).map(([k, v]) => <MenuItem key={k} value={k}>{v.label}</MenuItem>)}
                 </Select>
@@ -130,8 +211,17 @@ export default function RiskCenter() {
             </Grid>
             <Grid item xs={12} sm={4}>
               <Box sx={{ display: 'flex', gap: 1 }}>
-                <Button variant="contained" size="small" sx={{ textTransform: 'none', borderRadius: 6 }}>批量处理</Button>
-                <Button variant="outlined" size="small" sx={{ textTransform: 'none', borderRadius: 6 }}>导出</Button>
+                <Button
+                  variant="contained"
+                  size="small"
+                  aria-label="risk-batch-open"
+                  disabled={!selected.length}
+                  onClick={() => { setBatchError(''); setBatchOpen(true) }}
+                  sx={{ textTransform: 'none', borderRadius: 6 }}
+                >
+                  批量处理{selected.length ? `（${selected.length}）` : ''}
+                </Button>
+                <Button variant="outlined" size="small" aria-label="risk-export" onClick={handleExport} sx={{ textTransform: 'none', borderRadius: 6 }}>导出</Button>
               </Box>
             </Grid>
           </Grid>
@@ -142,6 +232,15 @@ export default function RiskCenter() {
           <Table size="small">
             <TableHead>
               <TableRow>
+                <TableCell padding="checkbox">
+                  <Checkbox
+                    size="small"
+                    inputProps={{ 'aria-label': 'risk-select-all' }}
+                    checked={onlySelectedOnPage}
+                    indeterminate={!onlySelectedOnPage && selected.length > 0}
+                    onChange={toggleAll}
+                  />
+                </TableCell>
                 <TableCell>CVE ID</TableCell>
                 <TableCell>严重程度</TableCell>
                 <TableCell>组件</TableCell>
@@ -154,21 +253,21 @@ export default function RiskCenter() {
             <TableBody>
               {loading && (
                 <TableRow>
-                  <TableCell colSpan={7} align="center" sx={{ py: 4 }}>
+                  <TableCell colSpan={8} align="center" sx={{ py: 4 }}>
                     <CircularProgress size={24} />
                   </TableCell>
                 </TableRow>
               )}
               {!loading && error && (
                 <TableRow>
-                  <TableCell colSpan={7}>
+                  <TableCell colSpan={8}>
                     <Alert severity="error">{error}</Alert>
                   </TableCell>
                 </TableRow>
               )}
               {!loading && !error && filtered.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={7} align="center" sx={{ py: 4, color: 'text.secondary' }}>
+                  <TableCell colSpan={8} align="center" sx={{ py: 4, color: 'text.secondary' }}>
                     暂无风险数据
                   </TableCell>
                 </TableRow>
@@ -177,7 +276,16 @@ export default function RiskCenter() {
                 const rc = RISK_COLORS[severityLabelRev[f.severity]] || {}
                 const sc = STATUS_COLORS[f.status] || {}
                 return (
-                  <TableRow key={f.id} hover sx={{ cursor: 'pointer' }} onClick={() => navigate(`/risks/${f.cveId}`)}>
+                  <TableRow key={f.id} hover sx={{ cursor: 'pointer' }} onClick={() => navigate(`/risks/${f.id}`)}>
+                    <TableCell padding="checkbox">
+                      <Checkbox
+                        size="small"
+                        inputProps={{ 'aria-label': `risk-select-${f.id}` }}
+                        checked={selected.includes(f.id)}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={() => toggleOne(f.id)}
+                      />
+                    </TableCell>
                     <TableCell><Typography variant="body2" sx={{ fontWeight: 500, color: '#1677FF', fontSize: 12 }}>{f.cveId}</Typography></TableCell>
                     <TableCell><Chip label={f.severity} size="small" sx={{ bgcolor: rc.bg, color: rc.text, fontSize: 11, fontWeight: 600 }} /></TableCell>
                     <TableCell>{f.component}</TableCell>
@@ -186,7 +294,7 @@ export default function RiskCenter() {
                     <TableCell><Typography variant="caption">{formatDateTime(f.createdAt)}</Typography></TableCell>
                     <TableCell align="center">
                       <Button size="small" variant="outlined" sx={{ textTransform: 'none', fontSize: 12, borderRadius: 6 }}
-                        onClick={(e) => { e.stopPropagation(); navigate(`/risks/${f.cveId}`) }}>
+                        onClick={(e) => { e.stopPropagation(); navigate(`/risks/${f.id}`) }}>
                         详情
                       </Button>
                     </TableCell>
@@ -197,6 +305,37 @@ export default function RiskCenter() {
           </Table>
         </TableContainer>
       </Card>
+
+      {/* 批量处理：选中的风险按同一状态逐条提交复核，服务端逐条校验租户归属 */}
+      <Dialog open={batchOpen} onClose={() => !submitting && setBatchOpen(false)} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ fontWeight: 600 }}>批量处理 {selected.length} 条风险</DialogTitle>
+        <DialogContent>
+          {batchError && <Alert severity="error" sx={{ mb: 2 }}>{batchError}</Alert>}
+          <FormControl fullWidth size="small" sx={{ mt: 1, mb: 2 }}>
+            <InputLabel>目标状态</InputLabel>
+            <Select label="目标状态" value={batchForm.status} onChange={(e) => setBatchForm({ ...batchForm, status: e.target.value })}>
+              {BATCH_STATUS_OPTIONS.map(o => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
+            </Select>
+          </FormControl>
+          <TextField
+            fullWidth multiline minRows={2} maxRows={4} size="small" label="备注（可选）"
+            value={batchForm.comment}
+            onChange={(e) => setBatchForm({ ...batchForm, comment: e.target.value })}
+          />
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={() => setBatchOpen(false)} disabled={submitting} sx={{ textTransform: 'none' }}>取消</Button>
+          <Button
+            variant="contained"
+            aria-label="risk-batch-submit"
+            onClick={handleBatch}
+            disabled={submitting || !selected.length}
+            sx={{ textTransform: 'none', borderRadius: 2 }}
+          >
+            {submitting ? '处理中…' : '确认处理'}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   )
 }

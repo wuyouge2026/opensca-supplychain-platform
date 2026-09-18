@@ -3,6 +3,7 @@ package com.opensca.api.auth;
 import com.opensca.api.common.ForbiddenException;
 import com.opensca.api.common.InvalidCredentialsException;
 import com.opensca.api.config.AppProperties;
+import com.opensca.api.system.SystemSettingsService;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
@@ -22,12 +23,18 @@ public class AuthService {
   private final JdbcTemplate jdbcTemplate;
   private final PasswordEncoder passwordEncoder;
   private final AppProperties properties;
+  private final SystemSettingsService settingsService;
   private final SecretKey signingKey;
 
-  public AuthService(JdbcTemplate jdbcTemplate, PasswordEncoder passwordEncoder, AppProperties properties) {
+  public AuthService(
+      JdbcTemplate jdbcTemplate,
+      PasswordEncoder passwordEncoder,
+      AppProperties properties,
+      SystemSettingsService settingsService) {
     this.jdbcTemplate = jdbcTemplate;
     this.passwordEncoder = passwordEncoder;
     this.properties = properties;
+    this.settingsService = settingsService;
     String secret = properties.getAuth().getJwtSecret();
     if (secret == null || secret.isBlank() || secret.getBytes().length < 32) {
       // 安全要求：JWT 签名密钥必须由部署方注入（OPENSCA_JWT_SECRET）且不小于 32 字节；
@@ -60,7 +67,8 @@ public class AuthService {
     String role = String.valueOf(user.get("role"));
     Object tenantValue = user.get("tenant_id");
     Long tenantId = tenantValue instanceof Number number ? number.longValue() : null;
-    long expiresAt = Instant.now().plusSeconds(properties.getAuth().getTokenHours() * 3600L).getEpochSecond();
+    // Token 有效期取自系统配置（未配置时回落环境变量），使「系统设置」里的修改真正生效
+    long expiresAt = Instant.now().plusSeconds(settingsService.tokenHours() * 3600L).getEpochSecond();
 
     // Build JWT with user claims（含租户：服务层据此做资源归属判定）
     var tokenBuilder = Jwts.builder()

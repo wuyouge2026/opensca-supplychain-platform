@@ -13,8 +13,13 @@ from typing import Any
 
 from opensca_scanner.cli.opensca_wrapper import OpenSCAWrapper
 from opensca_scanner.cli.parser import OpenSCAResultParser
+from opensca_scanner.core import runtime_mode
+from opensca_scanner.core.aggregator.result_merger import normalize_severity
 from opensca_scanner.core.models import (
+    Component,
     DimensionScores,
+    EnhancedComponent,
+    Finding,
     Report,
 )
 from opensca_scanner.core.pipeline import (
@@ -28,6 +33,83 @@ from opensca_scanner.core.report.renderer import ReportRenderer
 from opensca_scanner.core.scoring.calculator import ScoreCalculator
 
 logger = logging.getLogger(__name__)
+
+# 可用于反推组件的引擎：它们的 finding 带包名 + 版本
+_COMPONENT_SOURCES = {"trivy", "osv-scanner", "depreach"}
+
+
+def backfill_components_from_findings(
+    enhanced_components: list[EnhancedComponent],
+    all_findings: list[Finding],
+) -> list[EnhancedComponent]:
+    """用 SCA 引擎（trivy / osv-scanner / depreach）的漏洞结果反推组件清单。
+
+    为什么需要：组件枚举原本只依赖 opensca-cli。当它不可用时（例如镜像里只有 Windows 版
+    二进制），扫描能出风险却出不了组件清单，导致资产中心与 SBOM 的组件数恒为 0。
+    这三个引擎的结果里都带「包名 + 版本」，足以还原组件清单。
+
+    约定：
+    - 只补齐「包名在当前清单里找不到」的组件，已有组件不重复添加；
+    - 按 (包名小写, 版本) 去重，同一个包的多个漏洞归到同一个组件；
+    - 语言/路径/purl 从 finding.extra_data 还原，不做猜测；
+    - **不在这里打风险分**：后续统一评分步骤会按组件 findings 计算，避免两套口径。
+
+    Args:
+        enhanced_components: 现有组件清单（可能为空）
+        all_findings: 各引擎产出的全部发现
+
+    Returns:
+        补齐后的组件清单（原地追加后返回）
+    """
+    known: set[tuple[str, str]] = {
+        ((ec.component.name or "").strip().lower(), str(ec.component.version or "").strip())
+        for ec in enhanced_components
+    }
+    grouped: dict[tuple[str, str], list[Finding]] = {}
+    for finding in all_findings:
+        # 去重步骤会把多引擎命中的同一条 finding 合并，source 变成 "osv-scanner+trivy" 这类组合，
+        # 因此按来源集合判断，而不是整串相等比较（否则组合来源会被误过滤）。
+        raw_source = str((finding.extra_data or {}).get("source") or "")
+        sources = {part.strip() for part in raw_source.split("+") if part.strip()}
+        if sources and not (sources & _COMPONENT_SOURCES):
+            # 文件级/代码级发现（semgrep/jelly）没有包版本，不能拿来造组件
+            continue
+        name = (getattr(finding, "component_name", "") or "").strip()
+        if not name:
+            continue
+        version = str(getattr(finding, "component_version", "") or "").strip()
+        if (name.lower(), version) in known:
+            continue
+        grouped.setdefault((name.lower(), version), []).append(finding)
+
+    for findings in grouped.values():
+        first = findings[0]
+        extra = first.extra_data or {}
+        path = str(extra.get("pkg_path") or "")
+        enhanced_components.append(
+            EnhancedComponent(
+                component=Component(
+                    name=(first.component_name or "").strip(),
+                    version=str(first.component_version or "").strip() or "unknown",
+                    language=str(extra.get("pkg_type") or extra.get("ecosystem") or ""),
+                    paths=[path] if path else [],
+                    purl=str(extra.get("purl") or ""),
+                    raw_metadata={
+                        "component_source": str(extra.get("source") or ""),
+                        "backfilled_from_findings": True,
+                    },
+                ),
+                findings=list(findings),
+            )
+        )
+
+    if grouped:
+        logger.info(
+            "组件清单反推：从 %d 条引擎发现中补齐 %d 个组件",
+            len(all_findings),
+            len(grouped),
+        )
+    return enhanced_components
 
 
 class ScanEngine:
@@ -184,6 +266,9 @@ class ScanEngine:
         # 确保输出目录存在
         os.makedirs(output_dir, exist_ok=True)
 
+        # 运行模式与取数根（online / offline 共用同一套代码，差异只在取数口）
+        logger.info("运行模式: %s", runtime_mode.describe())
+
         # 1. wrapper.scan → raw dict
         wrapper = OpenSCAWrapper(
             cli_path=self.cli_path,
@@ -254,6 +339,8 @@ class ScanEngine:
                 trivy = TrivyEngine(
                     trivy_path=self.trivy_path,
                     scan_type=self.trivy_scan_type,
+                    offline=runtime_mode.is_offline(),
+                    cache_dir=runtime_mode.trivy_cache_dir(),
                 )
                 if trivy.is_available():
                     logger.info("正在执行 Trivy 扫描...")
@@ -300,7 +387,8 @@ class ScanEngine:
 
                 semgrep = SemgrepEngine(
                     semgrep_path=self.semgrep_path,
-                    config=self.semgrep_config,
+                    # 离线模式改用包内规则目录（runtime_mode 负责判定是否启用）
+                    config=runtime_mode.semgrep_config(self.semgrep_config),
                 )
                 if semgrep.is_available():
                     logger.info("正在执行 Semgrep 扫描...")
@@ -386,7 +474,10 @@ class ScanEngine:
             try:
                 from opensca_scanner.core.engines.osvscanner_engine import OSVScannerEngine
 
-                osvscanner = OSVScannerEngine(osvscanner_path=self.osvscanner_path)
+                osvscanner = OSVScannerEngine(
+                    osvscanner_path=self.osvscanner_path,
+                    offline=runtime_mode.is_offline(),
+                )
                 if osvscanner.is_available():
                     logger.info("正在执行 OSV-Scanner 扫描...")
                     osvscanner_results = osvscanner.scan(project_path)
@@ -669,6 +760,25 @@ class ScanEngine:
                 )
             except Exception as e:
                 logger.warning(f"Finding 去重失败（继续执行）: {e}")
+
+        # 4b-2. 组件清单反推：opensca-cli 未产出组件时，用 SCA 引擎结果补齐，
+        # 否则会出现「有风险、没组件」——资产/SBOM 组件数恒为 0
+        enhanced_components = backfill_components_from_findings(enhanced_components, all_findings)
+
+        # 4b-2b. 严重程度归一：部分引擎（OSV-Scanner/DepReach）给的是 CVSS 分值，
+        # 直接入库会让「严重程度」显示成数字、统计卡与筛选失真
+        for finding in all_findings:
+            finding.severity = normalize_severity(finding.severity)
+
+        # 4b-3. 许可证补全：本地 LICENSE 证据 → 包注册表元数据（两者都拿不到就保持为空，不猜）
+        try:
+            from opensca_scanner.core.license_resolver import resolve_component_licenses
+
+            resolved = resolve_component_licenses(enhanced_components, project_path)
+            if resolved:
+                logger.info("许可证补全：%d 个组件", resolved)
+        except Exception as e:
+            logger.warning(f"许可证补全失败（继续执行）: {e}")
 
         # 4c. 重新计算每个组件的风险分
         for ec in enhanced_components:

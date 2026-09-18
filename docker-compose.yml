@@ -42,7 +42,9 @@ volumes:
     driver: local
   opensca-output:
     driver: local
-  opensca-rules:
+  trivy-cache:
+  osv-cache:
+  libpack:
     driver: local
   opensca-mysql:
     driver: local
@@ -132,8 +134,11 @@ services:
         condition: service_healthy
     volumes:
       - opensca-data:/app/data
+      # 引擎离线库缓存 + 离线升级包根目录（断网时可整目录替换）
+      - trivy-cache:/app/.cache/trivy
+      - osv-cache:/app/.cache/osv-scanner
+      - libpack:/opt/opensca/libpack
       - opensca-output:/app/output
-      - opensca-rules:/app/opensca_scanner/rules
       - ./opensca_scanner/opensca_scanner:/app/opensca_scanner:ro
       - ./config.json:/app/config.json:ro
       - ./VERSION:/app/VERSION:ro
@@ -144,6 +149,15 @@ services:
     environment:
       DATABASE_URL: ""
       OPENSCA_SCAN_RESULTS_PATH: /app/data/scan_results.json
+      # online=按原行为联网自更新；offline=只用 libpack 内的库（断网）
+      OPENSCA_NETWORK_MODE: ${OPENSCA_NETWORK_MODE:-online}
+      OPENSCA_LIBPACK_ROOT: ${OPENSCA_LIBPACK_ROOT:-/opt/opensca/libpack/current}
+      # 容器内 HOME 必须固定：宿主机 HOME 会渗进来（实测为 Windows 路径），导致引擎缓存路径错乱
+      HOME: /app
+      # 让挂载的源码优先于镜像内安装副本（否则 console script 会导入旧代码）
+      PYTHONPATH: /app
+      # 离线环境：关闭 semgrep 的联网版本检查与遥测，避免被误判为不可用
+      SEMGREP_ENABLE_VERSION_CHECK: "0"
       REDIS_URL: "redis://redis:6379/0"
       MINIO_ENDPOINT: "minio:9000"
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-opensca}
@@ -243,8 +257,11 @@ services:
         condition: service_healthy
     volumes:
       - opensca-data:/app/data
+      # 引擎离线库缓存 + 离线升级包根目录（断网时可整目录替换）
+      - trivy-cache:/app/.cache/trivy
+      - osv-cache:/app/.cache/osv-scanner
+      - libpack:/opt/opensca/libpack
       - opensca-output:/app/output
-      - opensca-rules:/app/opensca_scanner/rules
       - ./opensca_scanner/opensca_scanner:/app/opensca_scanner:ro
       - ./config.json:/app/config.json:ro
       - ./VERSION:/app/VERSION:ro
@@ -255,6 +272,15 @@ services:
     environment:
       DATABASE_URL: ""
       OPENSCA_SCAN_RESULTS_PATH: /app/data/scan_results.json
+      # online=按原行为联网自更新；offline=只用 libpack 内的库（断网）
+      OPENSCA_NETWORK_MODE: ${OPENSCA_NETWORK_MODE:-online}
+      OPENSCA_LIBPACK_ROOT: ${OPENSCA_LIBPACK_ROOT:-/opt/opensca/libpack/current}
+      # 容器内 HOME 必须固定：宿主机 HOME 会渗进来（实测为 Windows 路径），导致引擎缓存路径错乱
+      HOME: /app
+      # 让挂载的源码优先于镜像内安装副本（否则 console script 会导入旧代码）
+      PYTHONPATH: /app
+      # 离线环境：关闭 semgrep 的联网版本检查与遥测，避免被误判为不可用
+      SEMGREP_ENABLE_VERSION_CHECK: "0"
       REDIS_URL: "redis://redis:6379/0"
       MINIO_ENDPOINT: "minio:9000"
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-opensca}
@@ -284,6 +310,10 @@ services:
         condition: service_healthy
     volumes:
       - opensca-data:/app/data
+      # 引擎离线库缓存 + 离线升级包根目录（断网时可整目录替换）
+      - trivy-cache:/app/.cache/trivy
+      - osv-cache:/app/.cache/osv-scanner
+      - libpack:/opt/opensca/libpack
       - ./opensca_scanner/opensca_scanner:/app/opensca_scanner:ro
       - ./config.json:/app/config.json:ro
       - ./VERSION:/app/VERSION:ro
@@ -314,6 +344,10 @@ services:
         condition: service_healthy
     volumes:
       - opensca-data:/app/data
+      # 引擎离线库缓存 + 离线升级包根目录（断网时可整目录替换）
+      - trivy-cache:/app/.cache/trivy
+      - osv-cache:/app/.cache/osv-scanner
+      - libpack:/opt/opensca/libpack
       - opensca-output:/app/output
       - ./opensca_scanner/opensca_scanner:/app/opensca_scanner:ro
     environment:

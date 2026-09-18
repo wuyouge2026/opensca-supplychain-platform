@@ -42,9 +42,9 @@ class TestSemgrepEngine:
         assert cmd[0] == "/opt/semgrep"
         assert cmd[1] == "scan"
         assert cmd[2] == "--json"
-        assert "--severity" in cmd
-        sv = cmd.index("--severity")
-        assert cmd[sv + 1] == "ERROR,WARNING,INFO"
+        # semgrep 的 --severity 只接受单值，必须逐个展开（历史 bug：整串传入导致 SAST 一直 0 结果）
+        severities = [cmd[i + 1] for i, value in enumerate(cmd) if value == "--severity"]
+        assert severities == ["ERROR", "WARNING", "INFO"]
         assert "--no-git-ignore" in cmd
         assert "--no-rewrite-rule-ids" in cmd
         assert cmd[-1] == "/path/to/project"

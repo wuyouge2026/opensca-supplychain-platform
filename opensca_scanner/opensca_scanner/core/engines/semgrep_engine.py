@@ -114,8 +114,11 @@ class SemgrepEngine:
         cmd = [self.semgrep_path, "scan", "--json"]
 
         # 严重级别筛选
+        # semgrep 的 --severity 只接受单个值（INFO/WARNING/ERROR），逗号串会直接报错退出；
+        # 历史上这里传的是 "ERROR,WARNING,INFO" 整串，导致 SAST 一直 0 结果，因此逐个展开
         if self.severity:
-            cmd.extend(["--severity", self.severity])
+            for level in [s.strip() for s in str(self.severity).split(",") if s.strip()]:
+                cmd.extend(["--severity", level])
 
         # 不忽略 .gitignore 中的文件
         cmd.append("--no-git-ignore")

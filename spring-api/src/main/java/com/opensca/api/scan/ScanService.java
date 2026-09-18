@@ -4,6 +4,7 @@ import com.opensca.api.common.NotFoundException;
 import com.opensca.api.config.AppProperties;
 import com.opensca.api.config.JsonSupport;
 import com.opensca.api.finding.FindingService;
+import com.opensca.api.asset.AssetService;
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.scanner.ScannerClient;
 import com.opensca.api.security.TenantScope;
@@ -45,6 +46,7 @@ public class ScanService {
   private final AuditService auditService;
   private final TenantScope tenantScope;
   private final AiConfigService aiConfigService;
+  private final AssetService assetService;
 
   public ScanService(
       JdbcTemplate jdbcTemplate,
@@ -55,7 +57,8 @@ public class ScanService {
       FindingService findingService,
       AuditService auditService,
       TenantScope tenantScope,
-      AiConfigService aiConfigService) {
+      AiConfigService aiConfigService,
+      AssetService assetService) {
     this.jdbcTemplate = jdbcTemplate;
     this.json = json;
     this.scannerClient = scannerClient;
@@ -65,6 +68,7 @@ public class ScanService {
     this.auditService = auditService;
     this.tenantScope = tenantScope;
     this.aiConfigService = aiConfigService;
+    this.assetService = assetService;
   }
 
   public List<ScanTaskDto> listTasks() {
@@ -182,11 +186,25 @@ public class ScanService {
 
     // Parse findings from scanner result JSON
     List<String> callbackReportObjectKeys = request.reportObjectKeys() == null ? List.of() : request.reportObjectKeys();
-    if ("COMPLETED".equals(status) && request.resultObjectKey() != null && !request.resultObjectKey().isBlank()) {
+    if ("COMPLETED".equals(status)) {
       try {
-        Map<String, Object> resultJson = fetchResultJson(request.resultObjectKey());
+        // 明细（findings/components）在 report.json，result.json 只有汇总字段。
+        // 历史实现只读 result.json，导致扫描出的风险永远入不了库；这里优先取明细，取不到再退回汇总。
+        String detailKey = callbackReportObjectKeys.stream()
+            .filter(key -> key != null && (key.endsWith("/report.json") || "report.json".equals(key)))
+            .findFirst()
+            .orElse(null);
+        Map<String, Object> resultJson = detailKey == null ? null : fetchResultJson(detailKey);
+        if (resultJson == null && request.resultObjectKey() != null && !request.resultObjectKey().isBlank()) {
+          resultJson = fetchResultJson(request.resultObjectKey());
+        }
         if (resultJson != null) {
           findingService.ingestFindings(task.id(), task.projectId(), resultJson);
+          // 组件 → 资产清单：资产中心/许可证分析的数据来源（按项目+名称+版本去重）
+          int synced = assetService.syncComponentsFromScan(task.projectId(), componentList(resultJson));
+          if (synced > 0) {
+            log.info("扫描组件已同步到资产清单: {} 条 (projectId={})", synced, task.projectId());
+          }
           // Record SBOM if present
           @SuppressWarnings("unchecked")
           List<Map<String, Object>> sbomRecords = (List<Map<String, Object>>) resultJson.get("sbom_records");
@@ -224,6 +242,13 @@ public class ScanService {
 
     auditService.record("system", "SCAN_CALLBACK", "scan_task", String.valueOf(task.id()),
         Map.of("status", status, "businessTaskId", request.businessTaskId()));
+  }
+
+  /** 读取扫描明细里的组件数组（缺失或格式不对时返回空表）。 */
+  @SuppressWarnings("unchecked")
+  private List<Map<String, Object>> componentList(Map<String, Object> detailJson) {
+    Object value = detailJson.get("components");
+    return value instanceof List<?> list ? (List<Map<String, Object>>) list : List.of();
   }
 
   // Fetch result JSON from MinIO

@@ -33,6 +33,9 @@ class TrivyEngine:
         vuln_type: str = "library",
         timeout: int = 300,
         scan_type: str = "fs",
+        offline: bool = False,
+        cache_dir: str = "",
+        db_repository: str = "",
     ):
         """初始化 TrivyEngine。
 
@@ -48,6 +51,10 @@ class TrivyEngine:
         self.vuln_type = vuln_type
         self.timeout = timeout
         self.scan_type = scan_type
+        # 离线（断网）模式：不更新数据库、用包内缓存目录；默认关闭以保持既有联网行为
+        self.offline = offline
+        self.cache_dir = cache_dir
+        self.db_repository = db_repository
 
     def scan_fs(self, project_path: str) -> list[dict[str, Any]]:
         """扫描文件系统项目目录。
@@ -149,6 +156,14 @@ class TrivyEngine:
                 cmd.extend(["--vuln-type", "library"])
             elif self.vuln_type == "os":
                 cmd.extend(["--vuln-type", "os"])
+
+        # 离线（断网）模式：禁止更新库，并指定缓存目录（库由离线包提供）
+        if self.offline:
+            cmd.extend(["--skip-db-update", "--skip-java-db-update"])
+        if self.cache_dir:
+            cmd.extend(["--cache-dir", self.cache_dir])
+        if self.db_repository:
+            cmd.extend(["--db-repository", self.db_repository])
 
         # JSON 格式输出（不使用 --output 写文件，直接解析 stdout）
         cmd.extend(["--format", "json"])
