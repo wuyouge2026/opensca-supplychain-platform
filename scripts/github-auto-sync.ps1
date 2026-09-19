@@ -1,20 +1,23 @@
 ﻿<#
 .SYNOPSIS
-    定时把 OpenSCA 仓库的改动同步到 GitHub（自动提交 + 推送）。
+    定时把 OpenSCA 仓库的改动做成**本地提交**（不推送）。
 
 .DESCRIPTION
-    为什么需要敏感文件守卫：自动提交会无条件提交工作区里的所有改动，一旦有人临时把
-    .env、私钥、token 文件丢进仓库目录，就会连同历史一起推上远端。因此本脚本在提交前
-    做两层检查（文件名黑名单 + 新增内容特征扫描），命中就中止并记录，宁可不推也不泄密。
+    为什么只提交不推送：推送要经过 Fabric 安全提交通道（带质量门禁与状态追溯），
+    自动化直接 push 会绕过它。所以定时任务只负责把工作区改动落成规范的本地提交，
+    推送由人工确认后走受控通道。
 
-    失败关闭：任何一步失败都不继续后续步骤（不提交、不推送），只写日志并返回非零退出码，
-    等待下一个整点自动重试。
+    为什么需要敏感文件守卫：自动提交会无条件提交工作区里的所有改动，一旦有人临时把
+    .env、私钥、token 文件丢进仓库目录，就会钻进提交历史。因此本脚本在提交前做两层检查
+    （文件名黑名单 + 新增内容特征扫描），命中就中止并记录，宁可不提交也不留痕。
+
+    失败关闭：任何一步失败都不继续，只写日志并返回非零退出码，等待下一次调度。
 
 .PARAMETER DryRun
-    只做检查并输出将要提交的内容，不执行 commit/push（用于人工验证与排障）。
+    只做检查并输出将要提交的内容，不执行 commit（用于人工验证与排障）。
 
 .PARAMETER Branch
-    推送目标分支，默认 master。
+    参照分支，默认 master。
 
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts/github-auto-sync.ps1 -DryRun
@@ -33,6 +36,21 @@ function Write-Log([string]$level, [string]$message) {
   $line = "{0}`t{1}`t{2}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $level, $message
   Add-Content -Path $logFile -Value $line -Encoding UTF8
   Write-Host $line
+}
+
+<# 把 git 命令的 stdout/stderr 都重定向到临时文件再读回来。
+   为什么不用 2>&1 合流：PowerShell 5.1 会把原生命令的 stderr 包成 ErrorRecord，
+   Out-String 后就是一堆 CategoryInfo 噪声，日志变得没法读。 #>
+function Invoke-GitCapture([string[]]$gitArgs) {
+  $tmp = [System.IO.Path]::GetTempFileName()
+  try {
+    $quoted = ($gitArgs | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' '
+    & cmd /c "git $quoted > `"$tmp`" 2>&1" | Out-Null
+    $code = $LASTEXITCODE
+    $output = if (Test-Path $tmp) { (Get-Content $tmp -Raw -ErrorAction SilentlyContinue) } else { '' }
+    [pscustomobject]@{ Code = $code; Output = $output }
+  }
+  finally { Remove-Item $tmp -Force -ErrorAction SilentlyContinue }
 }
 
 # 文件名黑名单：这些文件一旦出现在改动清单里，直接中止
@@ -87,7 +105,12 @@ try {
   $changeCount = ($status | Measure-Object).Count
   if ($DryRun) {
     Write-Log 'DRYRUN' ("守卫通过；待提交 $changeCount 项：" + (($status | ForEach-Object { $_.Substring(3).Trim() }) -join ', '))
-    exit 0
+    # 顺带验证“凭据 + 网络 + 远端可写”这条链路（--dry-run 不会真的推送，也不改动远端）
+    $probe = Invoke-GitCapture @('push', '--dry-run', $Remote, $Branch)
+    $probeTail = (($probe.Output -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -Last 2) -join ' | ')
+    if ($probe.Code -eq 0) { Write-Log 'DRYRUN' ("推送链路自检通过（--dry-run）: {0}" -f $probeTail) }
+    else { Write-Log 'ERROR' ("推送链路自检失败 code={0}: {1}" -f $probe.Code, $probeTail) }
+    exit $probe.Code
   }
 
   # ── 提交 ───────────────────────────────────────────────
@@ -105,12 +128,18 @@ try {
 
   # ── 推送 ───────────────────────────────────────────────
   $env:GIT_TERMINAL_PROMPT = '0'   # 绝不交互等待；无凭据就直接失败留给下一轮
-  & git push $Remote $Branch 2>&1 | ForEach-Object { if ($_ -notmatch '^\s*$') { Write-Log 'PUSH' $_ } }
-  if ($LASTEXITCODE -ne 0) {
-    Write-Log 'ERROR' ("推送失败（本地提交已保留，下轮自动重试）: {0}" -f $sha)
-    exit 5
-  }
-  Write-Log 'INFO' ("推送成功: {0} -> {1}/{2}" -f $sha, $Remote, $Branch)
+  # git 的进度与错误都写 stderr；$ErrorActionPreference='Stop' 会把 2>&1 合流后的 stderr
+  # 当成终止错误（实测推送成功却记成失败）。这里显式降为 Continue 并自行判断退出码。
+  # ── 只做本地提交；推送由人工在 Fabric 安全提交通道确认 ──
+  $aheadProbe = Invoke-GitCapture @('rev-list', '--count', "$Remote/$Branch..HEAD")
+  $ahead = if ($aheadProbe.Code -eq 0) { $aheadProbe.Output.Trim() } else { '未知' }
+
+  # 顺手做一次推送链路自检（--dry-run 不会真的推送），提前暴露凭据/网络问题
+  $pushProbe = Invoke-GitCapture @('push', '--dry-run', $Remote, $Branch)
+  $linkState = if ($pushProbe.Code -eq 0) { '推送链路可用' } else { '推送链路不可用（请检查凭据/网络）' }
+
+  Write-Log 'INFO' ("本地提交完成: {0}（本分支领先 {1}/{2} {3} 个提交）" -f $sha, $Remote, $Branch, $ahead)
+  Write-Log 'INFO' ("未推送：推送需人工确认，走 Fabric 安全提交通道；{0}" -f $linkState)
   exit 0
 }
 catch {
