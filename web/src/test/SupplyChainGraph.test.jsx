@@ -35,8 +35,8 @@ const GRAPH = {
   notice: '',
 }
 
-function renderPage() {
-  return render(<MemoryRouter><SupplyChainGraph /></MemoryRouter>)
+function renderPage(initialPath = '/') {
+  return render(<MemoryRouter initialEntries={[initialPath]}><SupplyChainGraph /></MemoryRouter>)
 }
 
 describe('供应链拓扑页', () => {
@@ -97,6 +97,21 @@ describe('供应链拓扑页', () => {
     renderPage()
 
     await waitFor(() => expect(screen.getByText('拓扑数据加载失败')).toBeTruthy())
+  })
+
+  // 深链：分享/取证都要能直接指向某个项目，而不是"列表里的第一个"
+  it('带 ?project= 深链时按该项目建设即拉取，忽略列表首个', async () => {
+    fetchProjects.mockResolvedValue([{ id: 11, name: 'ft-10-审计与权限' }, { id: 30, name: 'ft-01-React' }])
+    renderPage('/?project=30')
+
+    await waitFor(() => expect(fetchSupplyChainGraph).toHaveBeenCalledWith('30'))
+  })
+
+  it('深链里的项目不在列表时退回列表首个，不用不存在的 id 去请求', async () => {
+    fetchProjects.mockResolvedValue([{ id: 11, name: 'ft-10-审计与权限' }])
+    renderPage('/?project=999')
+
+    await waitFor(() => expect(fetchSupplyChainGraph).toHaveBeenCalledWith('11'))
   })
 
   // 附录是报告"供应链拓扑"章节的落地形式（主报告在扫描时生成、拓扑是扫描后算的，

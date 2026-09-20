@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>许可证义务与结论附录 · 软件供应链安全评估</title>
+<style>
+body{font-family:'Microsoft YaHei',Arial,sans-serif;margin:32px;color:#1f2937}
+h1{font-size:22px} h2{font-size:16px;margin-top:28px;border-left:4px solid #1677FF;padding-left:8px}
+table{border-collapse:collapse;width:100%;margin-top:8px}
+th,td{border:1px solid #e5e7eb;padding:6px 8px;font-size:13px;text-align:left;vertical-align:top}
+th{background:#f5f7fa}
+.kpi{margin:16px 0;padding:12px 16px;background:#e6f7ff;border:1px solid #91d5ff;font-size:14px}
+.warn{padding:12px 16px;background:#fff7e6;border:1px solid #ffd591;font-size:13px;line-height:1.7}
+.deny{color:#cf1322;font-weight:600} .review{color:#d46b08} .allow{color:#389e0d}
+.muted{color:#6b7280;font-size:12px;line-height:1.8}
+</style>
+</head>
+<body>
+<h1>许可证义务与结论附录</h1>
+<p class="muted">生成时间：2026-09-20T08:09:38.872337212Z　生成人：admin　项目：ft-01-React前端供应链　策略条数：16　兜底规则：已配置</p>
+<div class="kpi">组件 <b>9</b>　｜　通过 <b class="allow">7</b>　｜　需审查 <b class="review">0</b>　｜　拒绝 <b class="deny">2</b>　｜　未声明许可证 <b>0</b></div>
+<h2>1. 拒绝明细（需整改或替换）</h2>
+<table>
+<tr><th>组件</th><th>版本</th><th>许可证</th><th>命中规则</th><th>义务 / 理由</th></tr>
+<tr><td>Django</td><td>1.11.0</td><td>BSD-3-Clause</td><td>BSD-3-Clause</td><td>验证用：强制拒绝以确认命中链路　按许可证 BSD-3-Clause 判定；命中规则 BSD-3-Clause</td></tr>
+<tr><td>flask</td><td>0.12.2</td><td>BSD-3-Clause</td><td>BSD-3-Clause</td><td>验证用：强制拒绝以确认命中链路　按许可证 BSD-3-Clause 判定；命中规则 BSD-3-Clause</td></tr>
+</table>
+<h2>2. 需审查清单</h2>
+<p class="muted">没有被判为需审查的组件。</p>
+<h2>3. 通过清单（含义务）</h2>
+<table>
+<tr><th>组件</th><th>版本</th><th>许可证</th><th>命中规则</th><th>需履行的义务</th></tr>
+<tr><td>axios</td><td>0.21.1</td><td>MIT</td><td>MIT</td><td>保留版权与许可证文本</td></tr>
+<tr><td>express</td><td>4.16.0</td><td>MIT</td><td>MIT</td><td>保留版权与许可证文本</td></tr>
+<tr><td>lodash</td><td>4.17.20</td><td>MIT</td><td>MIT</td><td>保留版权与许可证文本</td></tr>
+<tr><td>minimist</td><td>1.2.0</td><td>MIT</td><td>MIT</td><td>保留版权与许可证文本</td></tr>
+<tr><td>org.apache.logging.log4j:log4j-api</td><td>2.14.1</td><td>Apache-2.0</td><td>Apache-2.0</td><td>保留 NOTICE 文件与许可证文本，注意专利授权条款</td></tr>
+<tr><td>org.apache.logging.log4j:log4j-core</td><td>2.14.1</td><td>Apache-2.0</td><td>Apache-2.0</td><td>保留 NOTICE 文件与许可证文本，注意专利授权条款</td></tr>
+<tr><td>PyYAML</td><td>5.1</td><td>MIT</td><td>MIT</td><td>保留版权与许可证文本</td></tr>
+</table>
+<p class="muted">通过判定只代表「符合当前组织策略」，不解除许可证本身要求保留的版权声明、许可证文本与 NOTICE 等义务。</p>
+<h2>4. 判定口径（复核用）</h2>
+<p class="muted">① 组件未声明许可证 → 需审查（不猜许可证，也不当作无许可证）；<br>② 未命中任何策略规则且未配置兜底规则（*）→ 需审查，<b>绝不默认通过</b>；<br>③ 双许可表达式 <code>A OR B</code> 取<b>较宽松</b>的一项（被许可方有选择权）；<code>A AND B</code> 取<b>较严格</b>的一项；<br>④ 表达式无法可靠解析（括号不配对等）→ 需审查；<br>⑤ 例外条款 <code>WITH</code> 不改变动作，只记录在理由中；<br>⑥ 每条拒绝结论都可追溯到「命中规则」，不可解释的拒绝不作为结论输出。</p>
+</body>
+</html>

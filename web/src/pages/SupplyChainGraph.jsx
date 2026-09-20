@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
 import Card from '@mui/material/Card'
@@ -103,8 +104,9 @@ export function buildGraphOption(graph) {
 }
 
 export default function SupplyChainGraph() {
+  const [searchParams, setSearchParams] = useSearchParams()
   const [projects, setProjects] = useState([])
-  const [projectId, setProjectId] = useState('')
+  const [projectId, setProjectId] = useState(() => searchParams.get('project') || '')
   const [graph, setGraph] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -117,11 +119,21 @@ export default function SupplyChainGraph() {
         if (!mounted) return
         const list = data || []
         setProjects(list)
-        setProjectId((prev) => prev || (list[0] ? String(list[0].id) : ''))
+        // 深链里的项目必须在列表里，否则退回第一个：否则会拿着不存在的 id 去请求，还以为是"没有数据"
+        setProjectId((prev) => {
+          if (prev && list.some((p) => String(p.id) === prev)) return prev
+          return list[0] ? String(list[0].id) : ''
+        })
       })
       .catch((err) => { if (mounted) setError(err.message || '项目列表加载失败') })
     return () => { mounted = false }
   }, [])
+
+  /** 切换项目时把项目写进 URL（?project=），便于分享链接与截图取证指向同一个项目。 */
+  const selectProject = useCallback((value) => {
+    setProjectId(value)
+    setSearchParams(value ? { project: value } : {}, { replace: true })
+  }, [setSearchParams])
 
   const loadGraph = useCallback(async (id) => {
     if (!id) {
@@ -176,7 +188,7 @@ export default function SupplyChainGraph() {
         <Typography variant="h4" sx={{ fontWeight: 600 }}>供应链拓扑</Typography>
         <TextField
           select size="small" label="项目" value={projectId} aria-label="topology-project"
-          onChange={(e) => setProjectId(e.target.value)} sx={{ minWidth: 220 }}
+          onChange={(e) => selectProject(e.target.value)} sx={{ minWidth: 220 }}
         >
           {projects.map((p) => <MenuItem key={p.id} value={String(p.id)}>{p.name}</MenuItem>)}
         </TextField>

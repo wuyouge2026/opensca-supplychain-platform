@@ -378,6 +378,20 @@ curl -s -H "Authorization: Bearer <管理员令牌>" \
 
 - 引擎只在**每次扫描时**读取规则/库，因此 apply 之后**不需要重启容器**（要强制刷新缓存可重启扫描容器）。
 - 联网/断网由 `OPENSCA_NETWORK_MODE` 决定：`online` 时 trivy/osv 仍走联网自更新，libpack 主要供 `platform/` 规则与许可证快照；`offline` 时四个取数口全部切到 libpack。
+
+### 12.5 SPDX 全量许可证清单（策略配置的数据底座）
+
+`opensca_scanner/rules/spdx-license-list.json` 是 SPDX 官方许可证清单的离线快照：
+
+| 字段 | 说明 |
+|---|---|
+| `licenseListVersion` | 快照对应的 SPDX 清单版本（如 `3.29.0`），交付时用于说明"规则依据哪一版" |
+| `generatedFrom` / `generatedAt` | 来源 URL 与抓取日期，便于复核与再生成 |
+| `licenses[]` | `{id, name, deprecated, osiApproved}`；`deprecated=true` 的是已被 SPDX 标注废弃的简写（如 `GPL-3.0`） |
+
+- 抓取方式：`Invoke-WebRequest https://spdx.org/licenses/licenses.json`（当前 740 条 / 约 109KB），**只需在联网环境生成一次**，之后随包交付。
+- 与策略判定的关系：许可证策略（V11 `license_policy`）里配置的是 **SPDX ID**；本清单用于校验"用户填的 ID 是否真实存在"以及给出候选，避免拼错 ID 后规则**静默不生效**（不命中的规则会掉到兜底档，而兜底是"需审查"，看起来像"谨慎"，实际是配置没起作用）。
+- 更新通道：文件很小（<150KB），**随镜像走**即可；如需在不重建镜像的前提下更新规则/清单，仍走 libpack 的 `platform/` 目录（复用 §12 的 manifest 校验与原子切换）。
 ---
 
 ## 13. 数据备份与恢复（MySQL + MinIO）

@@ -496,7 +496,55 @@ export function getVexAppendixUrl(filters = {}) {
   if (filters.scanTaskId) params.set('scanTaskId', filters.scanTaskId)
   const qs = params.toString()
   return `${API_BASE}/findings/vex/appendix${qs ? '?' + qs : ''}`
-}// ============================================================
+}/**
+ * GET /license-policy — 当前租户的许可证策略（仅管理员）。
+ */
+export async function fetchLicensePolicies() {
+  return request('/license-policy')
+}
+
+/**
+ * PUT /license-policy/:licenseId — 新增/覆盖一条策略（仅管理员）。
+ *
+ * 服务端会拒绝：动作非法、DENY 不填义务（不可解释的拒绝）。前端只负责把错误原文展示出来。
+ */
+export async function upsertLicensePolicy(licenseId, payload) {
+  return request(`/license-policy/${encodeURIComponent(licenseId)}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  })
+}
+
+/** DELETE /license-policy/:licenseId（仅管理员）。 */
+export async function deleteLicensePolicy(licenseId) {
+  return request(`/license-policy/${encodeURIComponent(licenseId)}`, { method: 'DELETE' })
+}
+
+/** POST /license-policy/template — 导入默认模板，只补缺失条目（仅管理员）。 */
+export async function applyLicensePolicyTemplate() {
+  return request('/license-policy/template', { method: 'POST' })
+}
+
+/**
+ * GET /projects/:id/license-policy/evaluate — 项目许可证判定（项目成员）。
+ *
+ * 返回 summary（通过/需审查/拒绝/未声明）+ components（每条的 action/matchedRule/obligation/reason）
+ * + notice（数据或策略缺失时的说明，页面必须原样展示，不能省略）。
+ */
+export async function fetchLicenseEvaluation(projectId) {
+  return request(`/projects/${encodeURIComponent(projectId)}/license-policy/evaluate`)
+}
+
+/**
+ * GET /projects/:id/license-policy/appendix — 许可证义务与结论附录（HTML）下载地址。
+ *
+ * 仅管理员可生成（对外交付物）；令牌走 Authorization 头。
+ */
+export function getLicenseAppendixUrl(projectId) {
+  return `${API_BASE}/projects/${encodeURIComponent(projectId)}/license-policy/appendix`
+}
+
+// ============================================================
 // 策略配置 (Task 2)
 // ============================================================
 

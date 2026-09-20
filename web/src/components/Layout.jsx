@@ -36,6 +36,7 @@ import RateReviewIcon from '@mui/icons-material/RateReview'
 import AssessmentIcon from '@mui/icons-material/Assessment'
 import FolderZipIcon from '@mui/icons-material/FolderZip'
 import VerifiedIcon from '@mui/icons-material/Verified'
+import GavelIcon from '@mui/icons-material/Gavel'
 import HistoryIcon from '@mui/icons-material/History'
 import SettingsIcon from '@mui/icons-material/Settings'
 
@@ -94,8 +95,8 @@ const navGroups = [
   {
     label: '合规与审计',
     items: [
-      { label: '合规中心', path: '/compliance', icon: <VerifiedIcon /> },
-      { label: '审计中心', path: '/audit', icon: <HistoryIcon /> },
+          { label: '合规中心', path: '/compliance', icon: <VerifiedIcon /> },
+          { label: '许可证策略', path: '/license-policy', icon: <GavelIcon /> },      { label: '审计中心', path: '/audit', icon: <HistoryIcon /> },
     ],
   },
 ]

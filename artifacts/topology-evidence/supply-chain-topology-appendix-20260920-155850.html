@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>供应链拓扑附录 · 软件供应链安全评估</title>
+<style>
+body{font-family:'Microsoft YaHei',Arial,sans-serif;margin:32px;color:#1f2937}
+h1{font-size:22px} h2{font-size:16px;margin-top:28px;border-left:4px solid #1677FF;padding-left:8px}
+table{border-collapse:collapse;width:100%;margin-top:8px}
+th,td{border:1px solid #e5e7eb;padding:6px 8px;font-size:13px;text-align:left}
+th{background:#f5f7fa}
+.kpi{margin:16px 0;padding:12px 16px;background:#e6f7ff;border:1px solid #91d5ff;font-size:14px}
+.warn{padding:12px 16px;background:#fff7e6;border:1px solid #ffd591;font-size:13px;line-height:1.7}
+.path{font-size:14px;line-height:1.9;word-break:break-all}
+.muted{color:#6b7280;font-size:12px}
+</style>
+</head>
+<body>
+<h1>供应链依赖拓扑附录</h1>
+<p class="muted">生成时间：2026-09-20T07:58:58.512420278Z　生成人：admin　项目：ft-01-React前端供应链　数据来源扫描任务：36</p>
+<div class="kpi">节点 <b>3</b>　｜　依赖边 <b>2</b>　｜　最大深度 <b>1</b>　｜　未解析引用 <b>0</b>　｜　环 <b>0</b></div>
+<h2>1. 关键路径（风险沿链路传导）</h2>
+<p class="path">project<span class="muted">(分 0.0)</span> <b>→</b> axios<span class="muted">(分 31.0)</span></p>
+<p class="muted">口径：关键路径取「累计风险分最高」的路径，而不是最长的路径。</p>
+<h2>2. Top 风险节点</h2>
+<table>
+<tr><th>组件</th><th>版本</th><th>风险分</th><th>最高级别</th><th>来源</th></tr>
+<tr><td>axios</td><td>0.21.1</td><td>31.0</td><td>high</td><td>依赖</td></tr>
+<tr><td>lodash</td><td>4.17.20</td><td>28.0</td><td>high</td><td>依赖</td></tr>
+</table>
+<h2>3. 依赖边明细</h2>
+<table>
+<tr><th>上游</th><th>下游</th></tr>
+<tr><td>pkg:generic/project:root</td><td>pkg:generic/axios@0.21.1</td></tr>
+<tr><td>pkg:generic/project:root</td><td>pkg:generic/lodash@4.17.20</td></tr>
+</table>
+<h2>4. 节点清单</h2>
+<table>
+<tr><th>组件</th><th>版本</th><th>生态</th><th>风险分</th><th>发现数</th><th>来源</th></tr>
+<tr><td>axios</td><td>0.21.1</td><td></td><td>31.0</td><td>3</td><td>依赖</td></tr>
+<tr><td>lodash</td><td>4.17.20</td><td></td><td>28.0</td><td>2</td><td>依赖</td></tr>
+<tr><td>project</td><td></td><td></td><td>0.0</td><td>0</td><td>依赖</td></tr>
+</table>
+</body>
+</html>

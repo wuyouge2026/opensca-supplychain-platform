@@ -55,6 +55,7 @@ const SBOMCompare = lazyPage(() => import('./pages/SBOMCompare'))
 const RiskCenter = lazyPage(() => import('./pages/RiskCenter'))
 const RiskDetail = lazyPage(() => import('./pages/RiskDetail'))
 const SupplyChainGraph = lazyPage(() => import('./pages/SupplyChainGraph'))
+const LicensePolicy = lazyPage(() => import('./pages/LicensePolicy'))
 const ReviewCenter = lazyPage(() => import('./pages/ReviewCenter'))
 const ReviewDetail = lazyPage(() => import('./pages/ReviewDetail'))
 const RetestCenter = lazyPage(() => import('./pages/RetestCenter'))
@@ -240,6 +241,7 @@ export default function App() {
           <Route path="/risks" element={<ProtectedRoute><RiskCenter /></ProtectedRoute>} />
           <Route path="/risks/:riskId" element={<ProtectedRoute><RiskDetail /></ProtectedRoute>} />
           <Route path="/topology" element={<ProtectedRoute><SupplyChainGraph /></ProtectedRoute>} />
+          <Route path="/license-policy" element={<ProtectedRoute><LicensePolicy /></ProtectedRoute>} />
           <Route path="/reviews" element={<ProtectedRoute><ReviewCenter /></ProtectedRoute>} />
           <Route path="/remediation-drafts" element={<ProtectedRoute><RemediationDrafts /></ProtectedRoute>} />
           <Route path="/reviews/:reviewId" element={<ProtectedRoute><ReviewDetail /></ProtectedRoute>} />
