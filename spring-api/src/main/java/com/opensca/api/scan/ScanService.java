@@ -124,7 +124,7 @@ public class ScanService {
         request.formats(),
         request.reportTemplate(),
         request.enableAi(),
-        request.enableCicdCheck());
+        request.flags());
   }
 
   @Transactional
@@ -139,7 +139,7 @@ public class ScanService {
         request.formats(),
         request.reportTemplate(),
         request.enableAi(),
-        request.enableCicdCheck());
+        request.flags());
   }
 
   @Transactional
@@ -305,7 +305,7 @@ public class ScanService {
       String formatsText,
       String reportTemplate,
       boolean enableAi,
-      boolean enableCicdCheck) {
+      ScanController.ScanFlags flags) {
     List<String> formats = parseFormats(formatsText);
     String resolvedProjectName = resolveProjectName(projectId, projectName);
     String outputPrefix = "results/" + businessTaskId;
@@ -346,17 +346,24 @@ public class ScanService {
               llmEnabled && !llmKey.isEmpty(),
               llmKey,
               llmEndpoint,
-              true,
-              true,
-              true,
-              true,
-              true,
+              // 规则/引擎开关从请求透传：以前这里写死 true，前端开关静默失效（详见 ScanController.ScanFlags）
+              flags.cnVuln(),
+              flags.malicious(),
+              flags.sourceRisk(),
+              flags.versionPolicy(),
+              flags.licenseCheck(),
               blankToEmpty(properties.getScanner().getTrivyPath()),
               "fs",
               blankToEmpty(properties.getScanner().getSemgrepPath()),
               "auto",
               blankToEmpty(properties.getScanner().getOsvscannerPath()),
-              enableCicdCheck));
+              flags.cicdCheck(),
+              flags.secretScan(),
+              flags.provenanceCheck(),
+              flags.codeClone(),
+              flags.containerCheck(),
+              flags.lifecycleCheck(),
+              flags.activityCheck()));
       jdbcTemplate.update(
           "UPDATE scan_task SET scanner_task_id = ?, status = 'QUEUED', progress = 5 WHERE id = ?",
           scannerResponse == null ? "" : scannerResponse.scanner_task_id(),

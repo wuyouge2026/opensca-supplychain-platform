@@ -47,9 +47,14 @@ class ScannerClientTest {
         "fs",
         "/usr/local/bin/semgrep",
         "auto",
-        "/usr/local/bin/osv-scanner",
-        false);
-  }
+         "/usr/local/bin/osv-scanner",
+         false,
+         false,
+         false,
+         false,
+         false,
+         false,
+         false);  }
 
   @Test
   void createTaskShouldPostJsonWithInternalToken() {

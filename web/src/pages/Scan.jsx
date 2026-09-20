@@ -32,6 +32,21 @@ const ruleSwitches = [
   { label: 'AI 恶意包检测', key: 'aiMalwareCheck', default: false },
 ]
 
+/**
+ * 引擎级开关：与后端 ScanController.ScanFlags 一一对应。
+ *
+ * <p>默认全部关闭——这些引擎要么依赖外部二进制、要么耗时明显；默认值与后端保持一致，
+ * 避免出现「界面关了但后端开着」这种不一致。
+ */
+const engineSwitches = [
+  { key: 'secretScan', label: '密钥/凭据泄露（内置）', field: 'enableSecretScan' },
+  { key: 'provenanceCheck', label: '来源证明检查（SLSA/in-toto）', field: 'enableProvenanceCheck' },
+  { key: 'codeClone', label: '代码克隆检测（scancode/MinHash）', field: 'enableCodeClone' },
+  { key: 'containerCheck', label: '容器配置检查', field: 'enableContainerCheck' },
+  { key: 'lifecycleCheck', label: '组件生命周期（EOL/弃用）', field: 'enableLifecycleCheck' },
+  { key: 'activityCheck', label: '维护活跃度评分', field: 'enableActivityCheck' },
+]
+
 export default function Scan() {
   const navigate = useNavigate()
   const [projectName, setProjectName] = useState('')
@@ -48,6 +63,9 @@ export default function Scan() {
   const [reportTemplate, setReportTemplate] = useState('default')
   const [enableLlm, setEnableLlm] = useState(false)
   const [enableCicdCheck, setEnableCicdCheck] = useState(false)
+  const [engineFlags, setEngineFlags] = useState(
+    Object.fromEntries(engineSwitches.map((s) => [s.key, false])),
+  )
   const [llmApiKey, setLlmApiKey] = useState('')
   const [selectedFile, setSelectedFile] = useState(null)
   const [scanning, setScanning] = useState(false)
@@ -88,6 +106,16 @@ export default function Scan() {
         upload.append('reportTemplate', reportTemplate)
         upload.append('enableAi', String(Boolean(rules.aiMalwareCheck)))
         upload.append('enableCicdCheck', String(Boolean(enableCicdCheck)))
+        // 规则级开关：后端默认 true，这里显式发送当前勾选值（以前前端勾了也传不到后端）
+        upload.append('enableCnVuln', String(Boolean(rules.cnVulnDb)))
+        upload.append('enableMalicious', String(Boolean(rules.malwareCheck)))
+        upload.append('enableSourceRisk', String(Boolean(rules.sourceRisk)))
+        upload.append('enableVersionPolicy', String(Boolean(rules.versionPolicy)))
+        upload.append('enableLicenseCheck', String(Boolean(rules.licenseCheck)))
+        // 引擎级开关：后端默认 false，显式开启才传 true；field 是写死的字段名，便于 grep 与产物自检
+        engineSwitches.forEach((s) => {
+          upload.append(s.field, String(Boolean(engineFlags[s.key])))
+        })
         const task = await submitScan(upload)
         setScanning(false)
         navigate(`/scans/${task.id}`)
@@ -261,6 +289,28 @@ export default function Scan() {
                 }
                 label={<Typography variant="body2">CI/CD 工作流安全检测（zizmor，需已安装二进制）</Typography>}
               />
+
+              <Divider sx={{ my: 2 }} />
+              <Typography variant="body2" sx={{ fontWeight: 500, mb: 1 }}>
+                扩展检测引擎
+              </Typography>
+              <Grid container spacing={1}>
+                {engineSwitches.map((s) => (
+                  <Grid item xs={12} sm={6} key={s.key}>
+                    <FormControlLabel
+                      control={(
+                        <Switch
+                          size="small"
+                          aria-label={`engine-${s.key}`}
+                          checked={Boolean(engineFlags[s.key])}
+                          onChange={() => setEngineFlags((prev) => ({ ...prev, [s.key]: !prev[s.key] }))}
+                        />
+                      )}
+                      label={<Typography variant="body2">{s.label}</Typography>}
+                    />
+                  </Grid>
+                ))}
+              </Grid>
 
               <Divider sx={{ my: 2 }} />
               <Typography variant="body2" sx={{ fontWeight: 500, mb: 1 }}>

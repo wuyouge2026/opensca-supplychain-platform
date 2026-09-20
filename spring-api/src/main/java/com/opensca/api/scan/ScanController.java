@@ -45,6 +45,17 @@ public class ScanController {
       @RequestParam(required = false, defaultValue = "default") String reportTemplate,
       @RequestParam(required = false, defaultValue = "false") boolean enableAi,
       @RequestParam(required = false, defaultValue = "false") boolean enableCicdCheck,
+      @RequestParam(required = false, defaultValue = "true") boolean enableCnVuln,
+      @RequestParam(required = false, defaultValue = "true") boolean enableMalicious,
+      @RequestParam(required = false, defaultValue = "true") boolean enableSourceRisk,
+      @RequestParam(required = false, defaultValue = "true") boolean enableVersionPolicy,
+      @RequestParam(required = false, defaultValue = "true") boolean enableLicenseCheck,
+      @RequestParam(required = false, defaultValue = "false") boolean enableSecretScan,
+      @RequestParam(required = false, defaultValue = "false") boolean enableProvenanceCheck,
+      @RequestParam(required = false, defaultValue = "false") boolean enableCodeClone,
+      @RequestParam(required = false, defaultValue = "false") boolean enableContainerCheck,
+      @RequestParam(required = false, defaultValue = "false") boolean enableLifecycleCheck,
+      @RequestParam(required = false, defaultValue = "false") boolean enableActivityCheck,
       @RequestPart("file") MultipartFile file) {
     return scanService.createTask(new CreateScanRequest(
         projectId,
@@ -52,7 +63,19 @@ public class ScanController {
         formats,
         reportTemplate,
         enableAi,
-        enableCicdCheck,
+        new ScanFlags(
+            enableCnVuln,
+            enableMalicious,
+            enableSourceRisk,
+            enableVersionPolicy,
+            enableLicenseCheck,
+            enableSecretScan,
+            enableProvenanceCheck,
+            enableCodeClone,
+            enableContainerCheck,
+            enableLifecycleCheck,
+            enableActivityCheck,
+            enableCicdCheck),
         file));
   }
 
@@ -67,7 +90,7 @@ public class ScanController {
       String formats,
       String reportTemplate,
       boolean enableAi,
-      boolean enableCicdCheck,
+      ScanFlags flags,
       MultipartFile file) {}
 
   public record CreateObjectScanRequest(
@@ -78,5 +101,28 @@ public class ScanController {
       String formats,
       String reportTemplate,
       boolean enableAi,
-      boolean enableCicdCheck) {}
+      ScanFlags flags) {}
+
+  /**
+   * 单次扫描的开关集合（规则级 + 引擎级）。
+   *
+   * <p>为什么要单独分组：这些开关以前在 ScannerTaskRequest 里被写死（规则级恒为 true），
+   * 前端点了也不生效；两个创建接口又各需要一份，散着写会再次出现「UI 有开关、后端没字段」。
+   * 集中成一个 record 后，新增开关只需改一处加调用点。
+   *
+   * <p>默认值定在接口层（HTTP 参数默认值），这里不设默认，避免两处默认值不一致。
+   */
+  public record ScanFlags(
+      boolean cnVuln,
+      boolean malicious,
+      boolean sourceRisk,
+      boolean versionPolicy,
+      boolean licenseCheck,
+      boolean secretScan,
+      boolean provenanceCheck,
+      boolean codeClone,
+      boolean containerCheck,
+      boolean lifecycleCheck,
+      boolean activityCheck,
+      boolean cicdCheck) {}
 }

@@ -110,7 +110,13 @@ public class ScannerClient {
       String semgrep_path,
       String semgrep_config,
       String osvscanner_path,
-      boolean enable_cicd_check) {}
+      boolean enable_cicd_check,
+      boolean enable_secret_scan,
+      boolean enable_provenance_check,
+      boolean enable_code_clone,
+      boolean enable_container_check,
+      boolean enable_lifecycle_check,
+      boolean enable_activity_check) {}
 
   public record ScannerTaskResponse(
       String business_task_id,
