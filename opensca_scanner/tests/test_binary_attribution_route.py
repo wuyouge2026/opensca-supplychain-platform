@@ -166,3 +166,66 @@ def test_zip_without_binaries_gets_none_ratio(tmp_path: Path, monkeypatch: pytes
     assert attribution["evaluatedFiles"] == 0
     assert attribution["noFingerprintAvailable"] is True
     assert attribution["unrecognizedRatio"] is None
+
+
+# ── L2 接线：哈希未命中也要能出结论 ────────────────────────
+
+
+def _l2_helpers():
+    """复用 L2 测试里手工构造 ELF/PE 的构建器（避免两处各写一份二进制构造逻辑）。"""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "binary_l2_helpers", Path(__file__).with_name("test_binary_signature.py")
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_deep_scan_reports_openssl_from_banner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """L2 的核心场景：L1 没命中，但二进制里内嵌 OpenSSL 横幅 → 仍能判断组件与版本族。"""
+    build_elf64 = _l2_helpers().build_elf64
+
+    path = tmp_path / "app.bin"
+    path.write_bytes(build_elf64(rodata=b"OpenSSL 1.1.1w  11 Sep 2023\x00"))
+
+    deep = binary_service._deep_scan_artifact(path, "elf", {"matches": []})
+
+    assert deep is not None and deep["signaturesAvailable"] is True
+    finding = deep["results"][0]["findings"][0]
+    assert finding["component"] == "openssl"
+    assert finding["versionFamily"] == "1.1.x"
+    assert finding["claim"] == "embedded"  # 静态链接进调用方，不能说"它就是 openssl"
+
+
+def test_deep_scan_is_bounded_and_says_so(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """L2 只扫未命中文件 + 有数量上限，但上限必须写进 notice（不静默截断）。"""
+    build_elf64 = _l2_helpers().build_elf64
+
+    archive = tmp_path / "many.jar"
+    with zipfile.ZipFile(archive, "w") as handle:
+        for index in range(binary_service._MAX_DEEP_FILES + 5):
+            handle.writestr(f"lib/lib{index}.so", build_elf64(rodata=b"OpenSSL 3.0.13\x00"))
+
+    deep = binary_service._deep_scan_artifact(archive, "jar", {"matches": []})
+
+    assert deep is not None
+    assert deep["scannedFiles"] == binary_service._MAX_DEEP_FILES
+    assert "只扫描了前" in deep["notice"]
+
+
+def test_deep_scan_skips_l1_matched_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    build_elf64 = _l2_helpers().build_elf64
+
+    archive = tmp_path / "mixed.jar"
+    with zipfile.ZipFile(archive, "w") as handle:
+        handle.writestr("lib/known.so", b"\x7fELF-known")
+        handle.writestr("lib/unknown.so", build_elf64(rodata=b"OpenSSL 3.0.13\x00"))
+
+    deep = binary_service._deep_scan_artifact(archive, "jar", {"matches": [{"file": "lib/known.so"}]})
+
+    assert deep is not None
+    assert deep["scannedFiles"] == 1  # 已命中的文件不再参与 L2
+    assert deep["results"][0]["archivePath"] == "lib/unknown.so"

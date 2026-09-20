@@ -394,6 +394,57 @@ curl -s -H "Authorization: Bearer <管理员令牌>" \
 - 更新通道：文件很小（<150KB），**随镜像走**即可；如需在不重建镜像的前提下更新规则/清单，仍走 libpack 的 `platform/` 目录（复用 §12 的 manifest 校验与原子切换）。
 ---
 
+### 12.6 二进制指纹库（L1 哈希 + L2 签名）的分发与更新
+
+指纹库是**数据**，且生产级规模会有几十 MB 以上（数千组件、几十万文件哈希），因此走 libpack
+而不是跟镜像走：复用 §12 已有的一套（校验先行 → 原子切换 → 应用历史 → 版本可见性）。
+
+**完整链路（三条命令）**：
+
+```bash
+# ① 生成目标清单（真实来源：PyPI 下载排行 + Spring Boot BOM + 人工维护的 npm 平台子包）
+python scripts/gen_binary_fingerprint_targets.py --pypi-top 2000 --spring-bom 3.3.3 \
+    --out scripts/binary-fingerprint-targets.full.json
+
+# ② 分批采集（可重复跑：--merge-into 增量合并；--require-native 跳过纯 Python 包省带宽）
+python scripts/collect_binary_fingerprints.py --targets scripts/binary-fingerprint-targets.full.json \
+    --only maven --out artifacts/binary-fingerprints/binary-fingerprints.json \
+    --merge-into artifacts/binary-fingerprints/binary-fingerprints.json
+python scripts/collect_binary_fingerprints.py --targets scripts/binary-fingerprint-targets.full.json \
+    --only pypi --limit 500 --require-native --out artifacts/binary-fingerprints/binary-fingerprints.json \
+    --merge-into artifacts/binary-fingerprints/binary-fingerprints.json
+
+# ③ 打包 + 校验（校验不过不落地）
+python scripts/pack_binary_fingerprints_libpack.py \
+    --db artifacts/binary-fingerprints/binary-fingerprints.json \
+    --out dist/libpack-binary-fingerprints --package-version 2026.09.20-1
+scripts/apply-libpack.sh dist/libpack-binary-fingerprints --dry-run
+```
+
+**两个必须知道的坑**：
+
+1. **不能把指纹库单独 apply**：`apply` 会把 `current` 指到**这个包**；如果包里只有指纹库，
+   引擎就看不到同一个 libpack 里的许可证快照等其它 payload。指纹库要与其它 payload **合成一个完整包**
+   再 apply（把 `platform/binary-fingerprints/` 并进现有包目录，并把对应条目并入 `manifest.json`）。
+2. **`--dry-run` 现在无副作用**（不写 `apply-history.log`、不切 `current`）——早期版本干跑会写历史，
+   在只读卷上直接失败，已修。
+
+**扫描器读取优先级**：`OPENSCA_BINARY_FINGERPRINT_DB`（libpack 路径）> 仓库内种子样本
+`rules/binary-fingerprints.seed.json`。接口返回里会带 `attribution.index.records`，
+可据此确认"本次结论是哪一版库算出来的"（实测：种子 89 条 / libpack 侧载 167 条，行为符合预期）。
+
+**实测成本模型（用于排全量跑批）**：
+
+| 项目 | 实测值 | 说明 |
+|---|---|---|
+| 目标筛查 | ≈1 个目标/秒 | 含元数据解析；`--require-native` 时纯 Python 包**不下载** |
+| PyPI 命中率 | ≈19%（500 → 94 条） | 大量包是纯 Python，本来就没有二进制 |
+| Maven BOM 命中率 | ≈45%（105 → 47 条） | `*-starter-*` 这类聚合 POM 包里没有字节码 |
+| 产出体积 | 167 条 / 7520 个指纹文件 ≈ 1.8MB JSON | 归档缓存约 450MB（`.cache/` 不入库） |
+| 推算：3000 条记录 | ≈1.5 万个候选、4–5 小时、数 GB 下载 | 属批处理任务，不在一次会话里跑 |
+
+---
+
 ## 13. 数据备份与恢复（MySQL + MinIO）
 
 > 一句话：`bash scripts/backup.sh` 一次导出 MySQL 逻辑转储 + MinIO 对象快照；

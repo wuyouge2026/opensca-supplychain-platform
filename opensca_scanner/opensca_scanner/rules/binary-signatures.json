@@ -1,0 +1,344 @@
+{
+  "schemaVersion": "1.0",
+  "generatedAt": "2026-09-20",
+  "note": "L2 签名规则：每条规则的 pattern 都对应公开、可复核的横幅或 ABI 命名规范（见 source 字段）。规则表里刻意没有『纯符号名』规则——符号只能说明调用了某库，不能说明制品就是某库；符号仅作为横幅命中的辅助佐证。claim 语义：self=制品即该组件；embedded=制品内含该组件代码/横幅（如静态链接）；reference=制品依赖该组件。 selfNames 是「该组件的已知库名」显式别名（如 libssl→openssl）：只有登记了别名、且文件名/SONAME 命中，才能把 embedded 提升为 self——不靠前缀猜。 另外：SONAME 里形如 lib*.so.6 的数字是 ABI 主版本，这类规则刻意不设版本族（见 glibc-soname / libstdcxx-soname 的 note）。",
+  "rules": [
+    {
+      "id": "openssl-banner",
+      "component": "openssl",
+      "kind": "banner",
+      "pattern": "OpenSSL\\s+(?P<version>\\d+\\.\\d+\\.\\d+[a-z]?)",
+      "claim": "embedded",
+      "source": "OpenSSL 源码 crypto/opensslv.h：OPENSSL_VERSION_TEXT 形如 \"OpenSSL 1.1.1w  11 Sep 2023\"",
+      "note": "库与命令行工具都会内嵌该横幅；被静态链接时出现在调用方二进制里，故默认 claim=embedded",
+      "selfNames": [
+        "libssl",
+        "libcrypto",
+        "ssl",
+        "crypto",
+        "openssl"
+      ]
+    },
+    {
+      "id": "openssl-soname-libssl",
+      "component": "openssl",
+      "kind": "soname",
+      "pattern": "^libssl\\.so\\.(?P<family>\\d+(\\.\\d+)?)$",
+      "claim": "self",
+      "source": "OpenSSL 1.x/3.x 的 SONAME 约定：libssl.so.1.0 / libssl.so.1.1 / libssl.so.3",
+      "note": "制品自身的 SONAME 才是 self；依赖别人时走 needed 规则"
+    },
+    {
+      "id": "openssl-soname-libcrypto",
+      "component": "openssl",
+      "kind": "soname",
+      "pattern": "^libcrypto\\.so\\.(?P<family>\\d+(\\.\\d+)?)$",
+      "claim": "self",
+      "source": "OpenSSL SONAME 约定：libcrypto.so.1.1 / libcrypto.so.3"
+    },
+    {
+      "id": "openssl-needed",
+      "component": "openssl",
+      "kind": "needed",
+      "pattern": "^lib(ssl|crypto)\\.so\\.(?P<family>\\d+(\\.\\d+)?)$",
+      "claim": "reference",
+      "source": "ELF DT_NEEDED 里的库名即 SONAME（System V ABI）",
+      "note": "这就是“这是 openssl 1.1.x 编译产物”的最常见证据来源"
+    },
+    {
+      "id": "openssl-abi",
+      "component": "openssl",
+      "kind": "abi-version",
+      "pattern": "^OPENSSL_(?P<family>\\d+_\\d+)_",
+      "claim": "reference",
+      "source": "OpenSSL 符号版本脚本：OPENSSL_1_1_0 / OPENSSL_3_0_0 等版本节点"
+    },
+    {
+      "id": "openssl-pe-dll",
+      "component": "openssl",
+      "kind": "pe-import",
+      "pattern": "(?i)^lib(ssl|crypto)[-_](?P<family>\\d+_\\d+)",
+      "claim": "reference",
+      "source": "OpenSSL Windows 发行包 DLL 命名：libssl-1_1-x64.dll / libcrypto-3-x64.dll"
+    },
+    {
+      "id": "zlib-banner",
+      "component": "zlib",
+      "kind": "banner",
+      "pattern": "zlib(?:\\s+version)?\\s+(?P<version>\\d+\\.\\d+\\.\\d+)",
+      "claim": "embedded",
+      "source": "zlib 源码 zlib.h 的 ZLIB_VERSION 与 zlib 命令行输出的 \"zlib version x.y.z\"",
+      "selfNames": [
+        "z",
+        "zlib",
+        "zlib1"
+      ]
+    },
+    {
+      "id": "zlib-needed",
+      "component": "zlib",
+      "kind": "needed",
+      "pattern": "^libz\\.so\\.(?P<family>\\d+)$",
+      "claim": "reference",
+      "source": "常见发行版 SONAME 约定：libz.so.1"
+    },
+    {
+      "id": "zlib-abi",
+      "component": "zlib",
+      "kind": "abi-version",
+      "pattern": "^ZLIB_(?P<family>\\\\d+\\\\.\\\\d+)",
+      "claim": "reference",
+      "source": "zlib 从 1.2.9 起提供符号版本 ZLIB_1.2.9 等",
+      "note": "zlib 符号版本节点形如 ZLIB_1.2.9（用点分隔）"
+    },
+    {
+      "id": "curl-banner",
+      "component": "curl",
+      "kind": "banner",
+      "pattern": "libcurl/(?P<version>\\d+\\.\\d+\\.\\d+)",
+      "claim": "embedded",
+      "source": "libcurl 的 curl_version() 返回 \"libcurl/8.4.0 ...\" 形态",
+      "selfNames": [
+        "curl",
+        "libcurl"
+      ]
+    },
+    {
+      "id": "curl-needed",
+      "component": "curl",
+      "kind": "needed",
+      "pattern": "^libcurl\\.so\\.(?P<family>\\d+)$",
+      "claim": "reference",
+      "source": "libcurl SONAME 约定：libcurl.so.4"
+    },
+    {
+      "id": "glibc-abi",
+      "component": "glibc",
+      "kind": "abi-version",
+      "pattern": "^GLIBC_(?P<family>\\\\d+\\\\.\\\\d+)",
+      "claim": "reference",
+      "source": "glibc 符号版本节点：GLIBC_2.34 等",
+      "note": "glibc 符号版本节点实际形如 GLIBC_2.34 / GLIBC_2.3（用点分隔），不是下划线"
+    },
+    {
+      "id": "glibc-banner",
+      "component": "glibc",
+      "kind": "banner",
+      "pattern": "GNU C Library[^\\x00]{0,60}?(?:release version|version)\\s+(?P<version>\\d+\\.\\d+)",
+      "claim": "embedded",
+      "source": "glibc 内嵌 banner：\"GNU C Library (GNU libc) release version 2.35\"",
+      "selfNames": [
+        "c",
+        "libc",
+        "glibc"
+      ]
+    },
+    {
+      "id": "openssh-banner",
+      "component": "openssh",
+      "kind": "banner",
+      "pattern": "SSH-2\\.0-OpenSSH_(?P<version>\\d+\\.\\d+[a-z]?)",
+      "claim": "embedded",
+      "source": "OpenSSH 版本横幅（ssh -V 与协议识别串）"
+    },
+    {
+      "id": "nginx-banner",
+      "component": "nginx",
+      "kind": "banner",
+      "pattern": "nginx/(?P<version>\\d+\\.\\d+\\.\\d+)",
+      "claim": "embedded",
+      "source": "nginx 的 server_tokens 版本串 nginx/1.24.0",
+      "selfNames": [
+        "nginx"
+      ]
+    },
+    {
+      "id": "httpd-banner",
+      "component": "httpd",
+      "kind": "banner",
+      "pattern": "Apache/(?P<version>\\d+\\.\\d+\\.\\d+)",
+      "claim": "embedded",
+      "source": "Apache httpd 的 Server 头与内嵌版本串",
+      "selfNames": [
+        "httpd",
+        "apache",
+        "apache2"
+      ]
+    },
+    {
+      "id": "busybox-banner",
+      "component": "busybox",
+      "kind": "banner",
+      "pattern": "BusyBox v(?P<version>\\d+\\.\\d+\\.\\d+)",
+      "claim": "embedded",
+      "source": "BusyBox 版本串（固件中极常见）",
+      "selfNames": [
+        "busybox"
+      ]
+    },
+    {
+      "id": "python-banner",
+      "component": "python",
+      "kind": "banner",
+      "pattern": "Python (?P<version>\\d+\\.\\d+\\.\\d+)",
+      "claim": "embedded",
+      "source": "CPython sys.version 内嵌串",
+      "selfNames": [
+        "python",
+        "python3"
+      ]
+    },
+    {
+      "id": "libxml2-banner",
+      "component": "libxml2",
+      "kind": "banner",
+      "pattern": "libxml2?[/ ](?P<version>\\d+\\.\\d+\\.\\d+)",
+      "claim": "embedded",
+      "source": "libxml2 的 LIBXML_DOTTED_VERSION 与 X-Powered-By 风格串",
+      "selfNames": [
+        "libxml2",
+        "xml2"
+      ]
+    },
+    {
+      "id": "libxml2-abi",
+      "component": "libxml2",
+      "kind": "abi-version",
+      "pattern": "^LIBXML2_(?P<family>\\\\d+\\\\.\\\\d+)",
+      "claim": "reference",
+      "source": "libxml2 符号版本节点：LIBXML2_2.4.30 等",
+      "note": "libxml2 符号版本节点形如 LIBXML2_2.4.30（用点分隔）"
+    },
+    {
+      "id": "libpng-banner",
+      "component": "libpng",
+      "kind": "banner",
+      "pattern": "libpng version (?P<version>\\d+\\.\\d+\\.\\d+)",
+      "claim": "embedded",
+      "source": "libpng png.c 中的版本串 \"libpng version 1.6.40\"",
+      "selfNames": [
+        "libpng",
+        "png",
+        "png16",
+        "libpng16"
+      ]
+    },
+    {
+      "id": "libpng-needed",
+      "component": "libpng",
+      "kind": "needed",
+      "pattern": "^libpng\\d*\\.so\\.(?P<family>\\d+)$",
+      "claim": "reference",
+      "source": "libpng SONAME 约定：libpng16.so.16"
+    },
+    {
+      "id": "expat-banner",
+      "component": "expat",
+      "kind": "banner",
+      "pattern": "expat_(?P<version>\\d+\\.\\d+\\.\\d+)",
+      "claim": "embedded",
+      "source": "expat 的 XML_ExpatVersion() 返回 expat_2.6.2 形态",
+      "selfNames": [
+        "expat",
+        "libexpat"
+      ]
+    },
+    {
+      "id": "openssl-symbol-soname-family",
+      "component": "openssl",
+      "kind": "needed",
+      "pattern": "^libssl\\.so\\.(?P<family>\\d+)$",
+      "claim": "reference",
+      "source": "OpenSSL 3.x 的 SONAME 为 libssl.so.3（无次版本号）"
+    },
+    {
+      "id": "zlib-soname",
+      "component": "zlib",
+      "kind": "soname",
+      "pattern": "^libz\\.so\\.(?P<family>\\d+)$",
+      "claim": "self",
+      "source": "发行版 SONAME 约定：libz.so.1 的 1 是 ABI 主版本；组件身份由此确定",
+      "note": "制品自身 SONAME 才能说 self；依赖别人时走 zlib-needed",
+      "selfNames": [
+        "z",
+        "zlib",
+        "zlib1"
+      ]
+    },
+    {
+      "id": "curl-soname",
+      "component": "curl",
+      "kind": "soname",
+      "pattern": "^libcurl\\.so\\.(?P<family>\\d+)$",
+      "claim": "self",
+      "source": "libcurl SONAME 约定：libcurl.so.4",
+      "selfNames": [
+        "curl",
+        "libcurl"
+      ]
+    },
+    {
+      "id": "libxml2-soname",
+      "component": "libxml2",
+      "kind": "soname",
+      "pattern": "^libxml2\\.so\\.(?P<family>\\d+)$",
+      "claim": "self",
+      "source": "libxml2 SONAME 约定：libxml2.so.2",
+      "selfNames": [
+        "libxml2",
+        "xml2"
+      ]
+    },
+    {
+      "id": "libpng-soname",
+      "component": "libpng",
+      "kind": "soname",
+      "pattern": "^libpng\\d*\\.so\\.(?P<family>\\d+)$",
+      "claim": "self",
+      "source": "libpng SONAME 约定：libpng16.so.16",
+      "selfNames": [
+        "libpng",
+        "png",
+        "png16"
+      ]
+    },
+    {
+      "id": "expat-soname",
+      "component": "expat",
+      "kind": "soname",
+      "pattern": "^libexpat\\.so\\.(?P<family>\\d+)$",
+      "claim": "self",
+      "source": "expat SONAME 约定：libexpat.so.1",
+      "selfNames": [
+        "expat",
+        "libexpat"
+      ]
+    },
+    {
+      "id": "glibc-soname",
+      "component": "glibc",
+      "kind": "soname",
+      "pattern": "^libc\\.so\\.\\d+$",
+      "claim": "self",
+      "source": "glibc 的 SONAME 是 libc.so.6；注意 6 是 ABI 主版本，不是 glibc 发布版本",
+      "note": "刻意不设 family 组：libc.so.6 的 6 与 glibc 版本号（2.x）无关，据此报版本族就是编造——glibc 版本只能靠横幅或 GLIBC_x.y 符号版本节点推",
+      "selfNames": [
+        "c",
+        "libc"
+      ]
+    },
+    {
+      "id": "libstdcxx-soname",
+      "component": "libstdc++",
+      "kind": "soname",
+      "pattern": "^libstdc\\+\\+\\.so\\.\\d+$",
+      "claim": "self",
+      "source": "libstdc++ 的 SONAME 是 libstdc++.so.6；同 libc，数字是 ABI 主版本而非发布版本",
+      "note": "同样不设 family：ABI 主版本不能当发布版本用",
+      "selfNames": [
+        "stdc++",
+        "libstdc++"
+      ]
+    }
+  ]
+}

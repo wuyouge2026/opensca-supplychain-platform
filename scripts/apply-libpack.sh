@@ -95,8 +95,10 @@ PY
 done
 
 if [ "${DRY_RUN}" = "yes" ]; then
-  record "VALIDATE" "${VERSION}"
-  log "dry-run：校验通过，未做任何切换"
+  # 干跑必须**无副作用**：不写 apply-history.log，也不切换 current。
+  # 为什么要强调：干跑的意义就是"能在只读环境/CI 里先验一遍"，写历史会让它在只读卷上失败，
+  # 也让人以为"没动过"，实际动了。校验记录看终端/CI 输出即可。
+  log "dry-run：校验通过，未做任何切换（也不写 apply-history.log）"
   exit 0
 fi
 

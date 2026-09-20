@@ -281,13 +281,18 @@ def http_head_size(url: str, timeout: int) -> int | None:
         return None
 
 
-def resolve_target(ecosystem: str, component: str, version: str, timeout: int) -> tuple[str, str, str]:
-    """把一个 (ecosystem, component, version) 解析成 (下载地址, registry, license)。
+def resolve_target(ecosystem: str, component: str, version: str, timeout: int) -> tuple[str, str, str, str]:
+    """把一个 (ecosystem, component, version) 解析成 (下载地址, registry, license, 实际版本)。
+
+    `version="latest"` 表示在**采集时**解析最新版本；这不是"不可复现"——记录里的
+    `provenance.sourceUrl` + `archiveSha256` + `fetchedAt` 把这一次采集钉死了。
 
     许可证只从 registry 元数据取；取不到返回空串（**不猜**，与许可证策略同一口径）。
     """
     if ecosystem == "npm":
-        meta = json.loads(http_get(f"https://registry.npmjs.org/{component}/{version}", timeout))
+        endpoint = f"https://registry.npmjs.org/{component}/latest" if version == "latest" else f"https://registry.npmjs.org/{component}/{version}"
+        meta = json.loads(http_get(endpoint, timeout))
+        resolved = str(meta.get("version", "")).strip()
         url = (meta.get("dist") or {}).get("tarball", "")
         if not url:
             raise ValueError("npm 元数据里没有 dist.tarball")
@@ -296,10 +301,12 @@ def resolve_target(ecosystem: str, component: str, version: str, timeout: int) -
             license_value = license_value.get("type", "")
         if isinstance(license_value, list):
             license_value = " OR ".join(str(item.get("type", item)) if isinstance(item, dict) else str(item) for item in license_value)
-        return url, "registry.npmjs.org", str(license_value or "")
+        return url, "registry.npmjs.org", str(license_value or ""), resolved or version
 
     if ecosystem == "pypi":
-        meta = json.loads(http_get(f"https://pypi.org/pypi/{component}/{version}/json", timeout))
+        endpoint = f"https://pypi.org/pypi/{component}/json" if version == "latest" else f"https://pypi.org/pypi/{component}/{version}/json"
+        meta = json.loads(http_get(endpoint, timeout))
+        resolved = str((meta.get("info") or {}).get("version", "")).strip()
         candidates = [item for item in meta.get("urls", []) if item.get("packagetype") == "bdist_wheel"]
         chosen = None
         for tag in PYPI_TAG_PREFERENCE:
@@ -320,18 +327,27 @@ def resolve_target(ecosystem: str, component: str, version: str, timeout: int) -
         if len(license_value) > 120:  # 多数项目这里塞的是整段许可证正文，不是标识符
             classifiers = [c for c in info.get("classifiers", []) if c.startswith("License ::")]
             license_value = classifiers[0].rsplit("::", 1)[-1].strip() if classifiers else ""
-        return str(chosen.get("url", "")), "pypi.org", license_value
+        return str(chosen.get("url", "")), "pypi.org", license_value, resolved or version
 
     if ecosystem == "maven":
         group, _, artifact = component.partition(":")
         if not artifact:
             raise ValueError("maven 坐标必须是 groupId:artifactId")
+        resolved = version
+        if version == "latest":
+            metadata = http_get(
+                f"https://repo1.maven.org/maven2/{group.replace('.', '/')}/{artifact}/maven-metadata.xml", timeout
+            ).decode("utf-8", "ignore")
+            match = re.search(r"<release>(.*?)</release>", metadata) or re.search(r"<latest>(.*?)</latest>", metadata)
+            if not match:
+                raise ValueError("maven-metadata.xml 里没有 release/latest")
+            resolved = match.group(1).strip()
         url = (
-            f"https://repo1.maven.org/maven2/{group.replace('.', '/')}/{artifact}/{version}/"
-            f"{artifact}-{version}.jar"
+            f"https://repo1.maven.org/maven2/{group.replace('.', '/')}/{artifact}/{resolved}/"
+            f"{artifact}-{resolved}.jar"
         )
         # POM 里的许可证块格式太杂（多许可证/自定义 URL），不解析、不猜，留空
-        return url, "repo1.maven.org", ""
+        return url, "repo1.maven.org", "", resolved
 
     raise ValueError(f"不支持的 ecosystem: {ecosystem}")
 
@@ -342,6 +358,7 @@ def collect_one(
     max_archive_bytes: int,
     max_files: int,
     timeout: int,
+    require_native: bool = False,
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """采集单个目标 → (record, skipped)。二者恰有一个非空。"""
     ecosystem = target["ecosystem"]
@@ -351,12 +368,21 @@ def collect_one(
     skip = {"ecosystem": ecosystem, "component": component, "version": version}
 
     try:
-        url, registry, license_value = resolve_target(ecosystem, component, version, timeout)
+        url, registry, license_value, resolved_version = resolve_target(ecosystem, component, version, timeout)
     except (urllib.error.URLError, urllib.error.HTTPError, ValueError, json.JSONDecodeError, TimeoutError) as exc:
         return None, {**skip, "reason": f"resolve_failed: {type(exc).__name__}: {exc}"}
 
     if not url:
         return None, {**skip, "reason": "resolve_failed: 没有下载地址"}
+    if resolved_version != version:
+        # 版本在采集时解析得到，记录里用**实际版本**，并把解析前的写法留在 skipped 之外（不是失败）
+        version = resolved_version
+        skip["version"] = version
+
+    # 带宽守卫：纯 Python 包（py3-none-any wheel）里不可能有原生库，
+    # 大规模扫目标时先按文件名判断，直接跳过下载。
+    if require_native and ecosystem == "pypi" and "-py3-none-any.whl" in url.rsplit("/", 1)[-1]:
+        return None, {**skip, "reason": "not_native: 纯 Python wheel（py3-none-any），不含原生库"}
 
     declared_bytes = http_head_size(url, timeout)
     if declared_bytes is not None and declared_bytes > max_archive_bytes:
@@ -496,6 +522,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-files-per-record", type=int, default=200, help="单条记录最多收录文件数")
     parser.add_argument("--timeout", type=int, default=30, help="单次 HTTP 超时（秒）")
     parser.add_argument("--only", default="", help="只采某个生态（npm/pypi/maven），便于分批跑")
+    parser.add_argument("--limit", type=int, default=0, help="最多采多少个目标（分批跑批用；0=不限制）")
+    parser.add_argument(
+        "--require-native",
+        action="store_true",
+        help="只采「含平台原生产物」的制品：先看元数据（PyPI wheel 标签），纯 Python 包直接跳过、"
+        "**不下载**——大规模扫目标时省带宽的关键开关",
+    )
+    parser.add_argument(
+        "--merge-into",
+        default="",
+        help="把本次结果合并进已有库（分批采集用）：按 (ecosystem, component, version) 去重，"
+        "重复的记入 skipped 并说明原因，合并后重新做契约自检",
+    )
     args = parser.parse_args(argv)
 
     target_file = Path(args.targets)
@@ -503,6 +542,8 @@ def main(argv: list[str] | None = None) -> int:
     targets = [item for item in raw.get("targets", []) if item.get("ecosystem") and item.get("component")]
     if args.only:
         targets = [item for item in targets if item["ecosystem"] == args.only]
+    if args.limit:
+        targets = targets[: args.limit]
     if not targets:
         print("没有可用目标", file=sys.stderr)
         return 2
@@ -520,6 +561,7 @@ def main(argv: list[str] | None = None) -> int:
             max_archive_bytes,
             args.max_files_per_record,
             args.timeout,
+            require_native=args.require_native,
         )
         label = f"{target['ecosystem']}/{target['component']}@{target['version']}"
         if record:
@@ -547,6 +589,41 @@ def main(argv: list[str] | None = None) -> int:
     }
 
     problems = validate_payload(payload)
+
+    # 分批采集：把本次结果合并进已有库（同一生态同一坐标去重）
+    merged_from = ""
+    if args.merge_into:
+        existing_path = Path(args.merge_into)
+        if existing_path.exists():
+            existing = json.loads(existing_path.read_text(encoding="utf-8"))
+            seen = {(item["ecosystem"], item["component"], item["version"]) for item in existing.get("records", [])}
+            for record in records:
+                key = (record["ecosystem"], record["component"], record["version"])
+                if key in seen:
+                    skipped.append(
+                        {
+                            "ecosystem": record["ecosystem"],
+                            "component": record["component"],
+                            "version": record["version"],
+                            "reason": "duplicate_of_existing: 已有库中已存在该坐标",
+                        }
+                    )
+                    continue
+                seen.add(key)
+                existing.setdefault("records", []).append(record)
+            existing.setdefault("skipped", []).extend(skipped)
+            existing["generatedAt"] = payload["generatedAt"]
+            existing["stats"] = {
+                "targets": len(existing["records"]) + len(existing["skipped"]),
+                "records": len(existing["records"]),
+                "skipped": len(existing["skipped"]),
+                "files": sum(len(item["files"]) for item in existing["records"]),
+                "archiveBytes": sum(item["provenance"]["archiveBytes"] for item in existing["records"]),
+            }
+            payload = existing
+            merged_from = str(existing_path)
+            problems = validate_payload(payload)
+
     if problems:
         print("契约自检未通过，不写盘：", file=sys.stderr)
         for problem in problems[:20]:
@@ -557,8 +634,10 @@ def main(argv: list[str] | None = None) -> int:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     elapsed = time.time() - started
-    print(f"\n记录 {payload['stats']['records']} 条 / 指纹文件 {payload['stats']['files']} 个 "
-          f"/ 跳过 {payload['stats']['skipped']} 项 → {out_path}（{elapsed:.1f}s）")
+    print(f"\n本次采到 {len(records)} 条 / 跳过 {len(skipped)} 项"
+          + (f"；合并自 {merged_from}" if merged_from else ""))
+    print(f"库现状：记录 {payload['stats']['records']} 条 / 指纹文件 {payload['stats']['files']} 个 "
+          f"/ 归档 {payload['stats']['archiveBytes'] / 1048576:.1f}MB → {out_path}（{elapsed:.1f}s）")
 
     if args.report:
         write_report(Path(args.report), payload, len(targets), elapsed)

@@ -21,6 +21,11 @@ from opensca_scanner.core.analysis.binary_fingerprint import (
     has_binary_magic,
     sha256_bytes,
 )
+from opensca_scanner.core.analysis.binary_signature import (
+    SignatureSet,
+    deep_scan,
+    default_signature_path,
+)
 from opensca_scanner.core.engines.firmware_engine import FirmwareAnalysisEngine
 from opensca_scanner.core.engines.osvscanner_engine import OSVScannerEngine
 from opensca_scanner.service.auth import is_auth_required, require_auth
@@ -161,6 +166,89 @@ def _attribute(path: Path, file_type: str) -> dict[str, Any] | None:
         return None
 
 
+# ── L2 深度判定（节区/符号/横幅级证据） ──────
+#
+# L1（哈希）未命中时才需要 L2：从 ELF/PE 的 SONAME、DT_NEEDED、ABI 版本节点、
+# PE 导入表与版本横幅里找**可复核**的证据。claim 语义见 core/analysis/binary_signature.py。
+
+_SIGNATURE_CACHE: dict[str, Any] = {}
+#: L2 是补充证据，不是全量扫描：单个制品的参与文件数与单文件体积都要设上限，
+#: 但**上限必须如实报出来**（notice 里写"只扫了前 N 个未命中文件"），不能静默截断。
+_MAX_DEEP_FILES = 25
+_MAX_DEEP_MEMBER_BYTES = 8 * 1024 * 1024
+_DEEP_TYPES = ("elf", "pe", "macho", "jar", "war", "zip")
+
+
+def _signature_db_path() -> Path:
+    override = os.environ.get("OPENSCA_BINARY_SIGNATURES", "").strip()
+    return Path(override) if override else default_signature_path()
+
+
+def _load_signatures() -> SignatureSet | None:
+    path = _signature_db_path()
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        mtime = 0.0
+    if _SIGNATURE_CACHE.get("key") != (str(path), mtime):
+        _SIGNATURE_CACHE["set"] = SignatureSet.load_if_available(path)
+        _SIGNATURE_CACHE["key"] = (str(path), mtime)
+    return _SIGNATURE_CACHE.get("set")
+
+
+def _deep_targets(path: Path, file_type: str, attribution: dict[str, Any] | None) -> tuple[list[tuple[str, bytes]], bool]:
+    """挑出参与 L2 的文件：整文件（elf/pe/macho）或归档里 L1 未命中的成员。"""
+    if file_type in ("elf", "pe", "macho"):
+        return [(path.name, path.read_bytes())], False
+
+    matched = {item.get("file") for item in (attribution or {}).get("matches", [])}
+    targets: list[tuple[str, bytes]] = []
+    truncated = False
+    with zipfile.ZipFile(path) as archive:
+        for info in archive.infolist():
+            if info.is_dir() or info.filename in matched:
+                continue
+            if info.file_size > _MAX_DEEP_MEMBER_BYTES:
+                continue
+            if len(targets) >= _MAX_DEEP_FILES:
+                truncated = True
+                break
+            targets.append((info.filename, archive.read(info)))
+    return targets, truncated
+
+
+def _deep_scan_artifact(path: Path, file_type: str, attribution: dict[str, Any] | None) -> dict[str, Any] | None:
+    """对 L1 未覆盖的部分做 L2；不支持的容器返回 None。"""
+    if file_type not in _DEEP_TYPES:
+        return None
+    signatures = _load_signatures()
+    targets, truncated = _deep_targets(path, file_type, attribution)
+    results: list[dict[str, Any]] = []
+    for member_path, content in targets:
+        scan = deep_scan(content, signatures, member_path.rsplit("/", 1)[-1])
+        if scan.findings:
+            payload = scan.to_dict()
+            payload["archivePath"] = member_path
+            results.append(payload)
+
+    payload = {
+        "signaturesAvailable": signatures is not None,
+        "scannedFiles": len(targets),
+        "filesWithFindings": len(results),
+        "results": results,
+        "notice": "",
+    }
+    notes: list[str] = []
+    if signatures is None:
+        notes.append("L2 签名规则表未就绪：本次未做节区/符号级判定，不代表二进制内没有已知组件")
+    if truncated:
+        notes.append(f"L2 只扫描了前 {_MAX_DEEP_FILES} 个未命中文件（其余未参与），命中数可能偏低")
+    if not notes and not results:
+        notes.append("L2 未在规则表命中的组件范围内找到证据（属正常：规则表只覆盖常见基础库）")
+    payload["notice"] = "；".join(notes)
+    return payload
+
+
 @router.post("/upload")
 async def upload_binary(
     file: UploadFile = File(...),
@@ -243,6 +331,7 @@ async def upload_binary(
     # 二进制成分归属（L1 指纹）：口径与红线见 core/analysis/binary_fingerprint.py。
     # 注意 attribution 里必须同时有 unrecognizedRatio 与 notice——"没有可查的"(None)
     # 与"查了没查到"(0.0~1.0) 是两件事，前端/报告不得只展示命中项。
+    attribution = None
     if file_type in ("jar", "war", "elf", "pe", "macho", "zip"):
         attribution = _attribute(save_path, file_type)
         if attribution is not None:
@@ -259,6 +348,12 @@ async def upload_binary(
             "unrecognizedRatio": None,
             "notice": "固件/镜像容器（squashfs/UBI/cpio 等）需先解包才能做 L1 指纹归属，本次未执行",
         }
+
+    # L2 深度判定：哈希未命中时用 SONAME/DT_NEEDED/ABI 版本节点/PE 导入表/版本横幅补证据。
+    # 与 L1 并列输出，**不合并**：L2 的 claim（self/embedded/reference）与置信档必须能被看到。
+    deep = _deep_scan_artifact(save_path, file_type, attribution)
+    if deep is not None:
+        result["deepScan"] = deep
 
     if project_id:
         result["project_id"] = project_id
