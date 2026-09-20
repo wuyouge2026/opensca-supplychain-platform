@@ -21,7 +21,11 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.Map;
+import org.springframework.util.DigestUtils;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -221,6 +225,18 @@ public class ScanService {
                     VALUES (?, ?, ?, ?)
                     """,
                     task.id(), task.projectId(), sbomFormat, sbomKey);
+                // 依赖拓扑落库（供应链拓扑页与报告的数据来源）。
+                // 单独 try/catch：拓扑是派生视图，「边没存上」不该让一次成功扫描的入库整体失败。
+                try {
+                  int nodes = ingestGraphFromSbom(task, sbomKey);
+                  if (nodes > 0) {
+                    log.info(
+                        "依赖拓扑已入库: 节点 {} 条 (projectId={}, scanTaskId={})",
+                        nodes, task.projectId(), task.id());
+                  }
+                } catch (Exception graphEx) {
+                  log.warn("依赖拓扑入库失败（不影响扫描结果入库）: {}", graphEx.getMessage());
+                }
               }
             }
           }
@@ -234,6 +250,18 @@ public class ScanService {
                   VALUES (?, ?, ?, ?)
                   """,
                   task.id(), task.projectId(), sbomFormat, objectKey);
+              // 依赖拓扑落库：SBOM 也可能只出现在报告对象键里（回调的 sbom_records 可能为空），
+              // 两个入口都要接上——否则“节点表一直是空的”会没有任何报错可查。
+              try {
+                int nodes = ingestGraphFromSbom(task, objectKey);
+                if (nodes > 0) {
+                  log.info(
+                      "依赖拓扑已入库: 节点 {} 条 (projectId={}, scanTaskId={})",
+                      nodes, task.projectId(), task.id());
+                }
+              } catch (Exception graphEx) {
+                log.warn("依赖拓扑入库失败（不影响扫描结果入库）: {}", graphEx.getMessage());
+              }
             }
           }
         }
@@ -244,6 +272,146 @@ public class ScanService {
 
     auditService.record("system", "SCAN_CALLBACK", "scan_task", String.valueOf(task.id()),
         Map.of("status", status, "businessTaskId", request.businessTaskId()));
+  }
+
+  /**
+   * 从 SBOM 对象解析「节点 + 依赖边」并落库（component_node / component_edge）。
+   *
+   * <p>为什么在回调时归一化落库，而不是查询时去读 MinIO：图接口要按项目/扫描任务聚合，读库稳定得多；
+   * 且依赖带时间维度，落库才能做“依赖变化对比”。
+   *
+   * <p>诚实性：SBOM 里没有 dependsOn 时**不造边**（当前部分引擎产不出依赖关系），
+   * 只落节点；页面会显示为孤立节点并提示“无依赖边数据”，而不是造一张假拓扑。
+   *
+   * @param task 扫描任务（取租户/项目/任务归属）
+   * @param sbomObjectKey SBOM 在 MinIO 里的对象键
+   * @return 入库的节点数
+   */
+  private int ingestGraphFromSbom(ScanTaskDto task, String sbomObjectKey) {
+    Map<String, Object> sbom = fetchResultJson(sbomObjectKey);
+    if (sbom == null) {
+      return 0;
+    }
+    List<Map<String, Object>> components = componentList(sbom);
+    if (components.isEmpty()) {
+      return 0;
+    }
+    // 回调是服务间调用，没有登录用户上下文——租户归属从任务记录取，
+    // 不能用 tenantScope（那条路会抛“未识别到登录用户”，拓扑就永远入不了库）。
+    Long tenantId = tenantIdOfTask(task.id());
+    Map<String, String> refToId = new LinkedHashMap<>();
+    int nodes = 0;
+    for (Map<String, Object> component : components) {
+      String id = graphCoordinate(component);
+      if (id.isBlank()) {
+        continue;
+      }
+      String name = graphText(component.get("name"));
+      String version = graphText(component.get("version"));
+      for (String ref : graphRefs(component, id, name, version)) {
+        refToId.putIfAbsent(ref, id);
+      }
+      nodes +=
+          jdbcTemplate.update(
+              """
+              INSERT IGNORE INTO component_node
+                (tenant_id, project_id, scan_task_id, node_ref, node_hash, name, version, ecosystem, source)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+              """,
+              tenantId, task.projectId(), task.id(), id, graphMd5(id),
+              name, version, graphText(component.get("ecosystem")), "sca");
+    }
+
+    for (Map<String, Object> entry : graphMapList(sbom.get("dependencies"))) {
+      String from = refToId.get(graphText(entry.get("ref")));
+      if (from == null) {
+        continue;
+      }
+      for (Object targetRef : graphList(entry.get("dependsOn"))) {
+        String to = refToId.get(String.valueOf(targetRef));
+        if (to == null || to.equals(from)) {
+          continue;
+        }
+        jdbcTemplate.update(
+            """
+            INSERT IGNORE INTO component_edge
+              (tenant_id, project_id, scan_task_id, from_ref, to_ref, from_hash, to_hash)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            tenantId, task.projectId(), task.id(), from, to, graphMd5(from), graphMd5(to));
+      }
+    }
+    return nodes;
+  }
+
+  /**
+   * 图坐标：与扫描服务图模块的取坐标顺序一致（bom-ref → purl → ecosystem:name@version）。
+   *
+   * <p>为什么以 bom-ref 优先：SBOM 里的 dependsOn 引用的就是它；坐标由落库方统一决定，
+   * 查询时只读库，避免两端各算一遍导致“边指向的节点不存在”。
+   */
+  /** 任务所属租户；历史任务可能没有租户（V4 之前的行），返回 0 表示无归属。 */
+  private Long tenantIdOfTask(long taskId) {
+    List<Long> ids =
+        jdbcTemplate.queryForList("SELECT tenant_id FROM scan_task WHERE id = ?", Long.class, taskId);
+    return ids.isEmpty() || ids.get(0) == null ? 0L : ids.get(0);
+  }
+
+  private String graphCoordinate(Map<String, Object> component) {
+    for (String candidate : new String[] {
+      graphText(component.get("bom-ref")), graphText(component.get("purl"))
+    }) {
+      if (!candidate.isBlank()) {
+        return candidate;
+      }
+    }
+    String name = graphText(component.get("name"));
+    String version = graphText(component.get("version"));
+    String ecosystem = graphText(component.get("ecosystem"));
+    String base = ecosystem.isBlank() ? name : ecosystem + ":" + name;
+    return version.isBlank() ? base : base + "@" + version;
+  }
+
+  /** 同一组件可能被 dependsOn 用多种写法引用，全部登记到同一个坐标上。 */
+  private List<String> graphRefs(
+      Map<String, Object> component, String id, String name, String version) {
+    List<String> refs = new ArrayList<>();
+    for (String candidate : new String[] {
+      graphText(component.get("bom-ref")), graphText(component.get("purl")), id
+    }) {
+      if (!candidate.isBlank() && !refs.contains(candidate)) {
+        refs.add(candidate);
+      }
+    }
+    if (!name.isBlank() && !version.isBlank()) {
+      refs.add(name + "@" + version);
+    }
+    return refs;
+  }
+
+  private static String graphMd5(String value) {
+    return DigestUtils.md5DigestAsHex(value.getBytes(StandardCharsets.UTF_8));
+  }
+
+  private static String graphText(Object value) {
+    return value == null ? "" : String.valueOf(value).trim();
+  }
+
+  @SuppressWarnings("unchecked")
+  private static List<Map<String, Object>> graphMapList(Object value) {
+    List<Map<String, Object>> result = new ArrayList<>();
+    if (value instanceof List<?> list) {
+      for (Object item : list) {
+        if (item instanceof Map<?, ?> map) {
+          result.add((Map<String, Object>) map);
+        }
+      }
+    }
+    return result;
+  }
+
+  private static List<Object> graphList(Object value) {
+    return value instanceof List<?> list ? new ArrayList<>(list) : List.of();
   }
 
   /** 读取扫描明细里的组件数组（缺失或格式不对时返回空表）。 */

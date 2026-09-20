@@ -38,9 +38,87 @@ def _compute_component_hash(comp) -> str:
     return hashlib.sha256(identity.encode("utf-8")).hexdigest()
 
 
+def trivy_edges_to_bom_refs(
+    trivy_doc: dict,
+    components: list,
+    root_ref: str = "",
+) -> list[dict]:
+    """把 trivy 的 CycloneDX 依赖关系映射到平台自己的 bom-ref 上。
+
+    为什么必须映射：trivy 用 uuid 引用根节点/锁文件、用 purl 引用包，而平台 SBOM 的
+    bom-ref 是自己生成的（purl 或 ``pkg:generic/name@version``）。不映射直接注入，
+    得到的是一堆断链——图照样连不起来（实测踩过）。
+
+    根节点（uuid 引用、类型为 application/file）统一映射到 ``root_ref``：
+    否则“项目→直接依赖”这批最有价值的边会因为 ref 对不上而全部丢失。
+
+    Args:
+        trivy_doc: ``trivy fs --format cyclonedx`` 的输出
+        components: 平台侧 EnhancedComponent 列表（建立 name@version → bom-ref 映射）
+        root_ref: 根节点坐标；为空时根边丢弃（宁可不连，也不造假节点）
+
+    Returns:
+        ``[{"ref": bom_ref, "dependsOn": [bom_ref, ...]}]``
+    """
+    by_key: dict[str, str] = {}
+    by_purl: dict[str, str] = {}
+    for ec in components:
+        comp = ec.component
+        ref = comp.purl if comp.purl else f"pkg:generic/{comp.name}@{comp.version}"
+        if comp.name and comp.version:
+            by_key[f"{comp.name}@{comp.version}".lower()] = ref
+        if comp.purl:
+            by_purl[comp.purl] = ref
+
+    trivy_components: dict[str, dict] = {}
+    for entry in trivy_doc.get("components") or []:
+        for key in (entry.get("bom-ref"), entry.get("purl")):
+            if key:
+                trivy_components[str(key)] = entry
+
+    def resolve(reference: str) -> str:
+        if not reference:
+            return ""
+        if reference in by_purl:
+            return by_purl[reference]
+        entry = trivy_components.get(reference) or {}
+        # 根节点 / 锁文件（非 library 类型）：映射到根坐标
+        if root_ref and entry and str(entry.get("type") or "") in {"application", "file"}:
+            return root_ref
+        name = entry.get("name")
+        version = entry.get("version")
+        if name and version:
+            hit = by_key.get(f"{name}@{version}".lower())
+            if hit:
+                return hit
+        if name:
+            # 同名多版本时宁可不连，也不要指错（指错比缺失更难查）
+            candidates = {v for k, v in by_key.items() if k.startswith(f"{str(name).lower()}@")}
+            if len(candidates) == 1:
+                return candidates.pop()
+        return ""
+
+    edges: list[dict] = []
+    for item in trivy_doc.get("dependencies") or []:
+        if not isinstance(item, dict):
+            continue
+        source = resolve(str(item.get("ref") or ""))
+        if not source:
+            continue
+        targets = []
+        for target_ref in item.get("dependsOn") or []:
+            target = resolve(str(target_ref))
+            if target and target != source and target not in targets:
+                targets.append(target)
+        if targets:
+            edges.append({"ref": source, "dependsOn": targets})
+    return edges
+
+
 def build_dependency_graph(
     components: list,
     opensca_result=None,
+    extra_edges: list[dict] | None = None,
 ) -> list[dict]:
     """构建依赖关系图。
 
@@ -60,6 +138,11 @@ def build_dependency_graph(
     Returns:
         [{"ref": "bom-ref", "dependsOn": ["ref1", "ref2"]}, ...]
     """
+    # 优先用调用方显式给出的边（如 trivy 的 CycloneDX 依赖关系）：
+    # 它是真实依赖数据，而下面的推断只能“把最深路径当顶级依赖”，不是边。
+    if extra_edges:
+        return extra_edges
+
     dependency_edges = []
 
     # 尝试从原始 OpenSCA 输出中提取依赖关系
@@ -104,6 +187,7 @@ def generate_cyclonedx_sbom(
     components: list,
     gb_entries: list[dict],
     opensca_result=None,
+    trivy_dependencies: dict | None = None,
 ) -> dict:
     """生成 CycloneDX 1.5 格式 SBOM（含国标扩展字段）。
 
@@ -112,7 +196,6 @@ def generate_cyclonedx_sbom(
         components: EnhancedComponent 列表
         gb_entries: 国标格式的 SBOM 条目
         opensca_result: OpenSCAResult 对象（可选，用于生成依赖关系）
-
     Returns:
         CycloneDX JSON dict
     """
@@ -166,8 +249,27 @@ def generate_cyclonedx_sbom(
 
         cyclonedx_components.append(component_entry)
 
-    # 构建依赖关系
-    dependencies = build_dependency_graph(components, opensca_result)
+    # 构建依赖关系：优先用 trivy 的 CycloneDX 依赖关系（真实边），
+    # 拿不到时才回落到原来的“按最深路径推断顶级依赖”（那不是边，图连不起来）。
+    root_ref = f"pkg:generic/{project_name}:root" if project_name else ""
+    extra_edges = (
+        trivy_edges_to_bom_refs(trivy_dependencies, components, root_ref)
+        if trivy_dependencies
+        else []
+    )
+    if extra_edges and root_ref and any(edge["ref"] == root_ref for edge in extra_edges):
+        # 根节点也写成组件：否则边指向的 ref 在 components 里不存在，
+        # 下游（图分析、SBOM 消费者）会把它当断链丢弃。
+        cyclonedx_components.append(
+            {
+                "bom-ref": root_ref,
+                "type": "application",
+                "name": project_name,
+                "version": "",
+                "description": f"{project_name}（项目根节点，由 trivy 依赖关系推导）",
+            }
+        )
+    dependencies = build_dependency_graph(components, opensca_result, extra_edges=extra_edges)
 
     return {
         "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",

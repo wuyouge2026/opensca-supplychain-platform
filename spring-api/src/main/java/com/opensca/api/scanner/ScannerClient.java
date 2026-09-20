@@ -4,6 +4,7 @@ import com.opensca.api.config.AppProperties;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import org.springframework.core.ParameterizedTypeReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -117,6 +118,26 @@ public class ScannerClient {
       boolean enable_container_check,
       boolean enable_lifecycle_check,
       boolean enable_activity_check) {}
+
+  /**
+   * 计算供应链依赖拓扑（扫描服务内部图接口）。
+   *
+   * <p>为什么按负载传递（组件/依赖/发现）：图算法在扫描服务侧只有一份实现，
+   * Java 侧重写一遍必然出现"页面与报告口径不一致"。
+   *
+   * @param payload components / dependencies / findings / binary_components
+   * @return 图结构 + 摘要（nodes / edges / criticalPath / stats / summary）
+   */
+  public Map<String, Object> supplyChainGraph(Map<String, Object> payload) {
+    return restClient
+        .post()
+        .uri(properties.getScanner().getGraphUrl())
+        .header("X-Internal-Token", internalToken())
+        .contentType(MediaType.APPLICATION_JSON)
+        .body(payload)
+        .retrieve()
+        .body(new ParameterizedTypeReference<Map<String, Object>>() {});
+  }
 
   public record ScannerTaskResponse(
       String business_task_id,

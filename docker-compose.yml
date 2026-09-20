@@ -222,6 +222,8 @@ services:
       SCANNER_TRIVY_PATH: ${SCANNER_TRIVY_PATH:-}
       SCANNER_SEMGREP_PATH: ${SCANNER_SEMGREP_PATH:-}
       SCANNER_OSVSCANNER_PATH: ${SCANNER_OSVSCANNER_PATH:-}
+      # 供应链拓扑计算端点（扫描服务内部图接口）：算法在扫描服务侧，本服务只取数并转发
+      SCANNER_GRAPH_URL: ${SCANNER_GRAPH_URL:-http://api:8000/api/internal/graph/supply-chain}
       # 离线库包信息（只读挂载 + 运行模式），供「规则库与特征库」页面展示
       OPENSCA_NETWORK_MODE: ${OPENSCA_NETWORK_MODE:-online}
       OPENSCA_LIBPACK_ROOT: ${OPENSCA_LIBPACK_ROOT:-/opt/opensca/libpack/current}

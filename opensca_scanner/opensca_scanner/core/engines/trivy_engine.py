@@ -170,6 +170,41 @@ class TrivyEngine:
 
         return cmd
 
+    def dependency_document(self, target: str) -> dict[str, Any]:
+        """用 CycloneDX 输出取依赖关系（供应链拓扑的边来源）。
+
+        为什么要单独跑一次：trivy 一次只能出一种格式——漏洞扫描用的是 json，
+        而依赖关系只在 cyclonedx 输出里。相比“自己解析 lockfile”，这条路改动最小，
+        且覆盖 trivy 已支持的全部生态。
+
+        Args:
+            target: 项目路径（fs 模式）
+
+        Returns:
+            解析后的 CycloneDX 文档；取不到或不可解析时返回空 dict（调用方据此回落，
+            绝不用推断出来的“假边”充数）。
+        """
+        cmd = [self.trivy_path, "fs", "--format", "cyclonedx", "--quiet", target]
+        if self.offline:
+            cmd.extend(["--skip-db-update", "--skip-java-db-update"])
+        if self.cache_dir:
+            cmd.extend(["--cache-dir", self.cache_dir])
+        timeout = getattr(self, "timeout", 300)
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+        except (OSError, subprocess.SubprocessError) as exc:
+            logger.warning("trivy 依赖关系获取失败: %s", exc)
+            return {}
+        stdout = proc.stdout or ""
+        if not stdout.strip():
+            logger.warning("trivy 依赖关系输出为空: %s", (proc.stderr or "").strip()[:300])
+            return {}
+        try:
+            return json.loads(stdout)
+        except json.JSONDecodeError as exc:
+            logger.warning("trivy 依赖关系输出无法解析: %s", exc)
+            return {}
+
     def _parse_output(self, stdout: str) -> list[dict[str, Any]]:
         """解析 Trivy JSON 输出。
 

@@ -896,11 +896,33 @@ class ScanEngine:
                 if errors:
                     logger.warning(f"SBOM 国标校验发现 {len(errors)} 个问题")
 
+                # 依赖关系（供应链拓扑的边来源）：用 trivy 的 CycloneDX 输出。
+                # 失败只告警——SBOM 仍要出，只是不含依赖边（页面上会说明原因）。
+                trivy_dependencies = None
+                try:
+                    # 用别名导入：函数内 `import runtime_mode` 会把它变成局部名，
+                    # 遮蔽本文件其它地方对同名模块的引用（实测直接 UnboundLocalError）
+                    from opensca_scanner.core import runtime_mode as runtime_mode_mod
+                    from opensca_scanner.core.engines.trivy_engine import TrivyEngine
+
+                    trivy_dependencies = TrivyEngine(
+                        trivy_path=self.trivy_path,
+                        offline=runtime_mode_mod.is_offline(),
+                        cache_dir=runtime_mode_mod.trivy_cache_dir(),
+                    ).dependency_document(project_path)
+                    if not trivy_dependencies:
+                        logger.warning(
+                            "未取到依赖关系：SBOM 将不含依赖边（供应链拓扑只能显示孤立节点）"
+                        )
+                except Exception as exc:
+                    logger.warning("依赖关系获取失败（SBOM 不含依赖边）: %s", exc)
+
                 sbom_data = generate_cyclonedx_sbom(
                     project_name=report.project_name,
                     components=enhanced_components,
                     gb_entries=gb_entries,
                     opensca_result=opensca_result,
+                    trivy_dependencies=trivy_dependencies,
                 )
 
                 # 签名

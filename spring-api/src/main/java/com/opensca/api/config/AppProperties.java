@@ -214,6 +214,13 @@ public class AppProperties {
      * 以内部共享凭据调用该地址下的 {@code /api/**} 业务接口。
      */
     private String businessUrl = "http://localhost:8000/api";
+    /**
+     * 供应链拓扑计算端点（扫描服务内部图接口）。
+     *
+     * <p>为什么不从 baseUrl 拼：baseUrl 指向 /internal/scanner 一族端点，拓扑在
+     * /internal/graph 下；把前缀关系拼在代码里，端一端改路径就断。
+     */
+    private String graphUrl = "http://localhost:8000/api/internal/graph/supply-chain";
     private int maxRetries = 3;
     private int taskTimeoutMs = 180_000;
     private String trivyPath = "";
@@ -281,6 +288,14 @@ public class AppProperties {
 
     public void setBusinessUrl(String businessUrl) {
       this.businessUrl = businessUrl;
+    }
+
+    public String getGraphUrl() {
+      return graphUrl;
+    }
+
+    public void setGraphUrl(String graphUrl) {
+      this.graphUrl = graphUrl;
     }
 
     public void setInternalToken(String internalToken) {
