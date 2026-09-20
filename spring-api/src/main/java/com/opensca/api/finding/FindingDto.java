@@ -13,6 +13,12 @@ public record FindingDto(
     String componentName,
     String componentVersion,
     String status,
+    /** VEX 声明（取值与校验见 {@link FindingVex}）：判定状态 / 理由 / 来源 / 责任人与时间 */
+    String vexStatus,
+    String vexJustification,
+    String vexSource,
+    String vexUpdatedBy,
+    Instant vexUpdatedAt,
     Map<String, Object> rawJson,
     List<ReviewDto> reviews,
     List<RetestDto> retests,

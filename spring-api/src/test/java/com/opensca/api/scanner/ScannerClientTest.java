@@ -47,7 +47,8 @@ class ScannerClientTest {
         "fs",
         "/usr/local/bin/semgrep",
         "auto",
-        "/usr/local/bin/osv-scanner");
+        "/usr/local/bin/osv-scanner",
+        false);
   }
 
   @Test

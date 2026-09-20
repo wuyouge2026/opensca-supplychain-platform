@@ -3,6 +3,7 @@ package com.opensca.api.finding;
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.config.JsonSupport;
+import com.opensca.api.security.AdminGuard;
 import com.opensca.api.security.TenantScope;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -41,9 +42,11 @@ public class FindingService {
   public List<FindingDto> listFindings(Long projectId, String severity, String status) {
     var sql = new StringBuilder("""
         SELECT f.id, f.scan_task_id, f.project_id, f.title, f.severity, f.component_name,
-               f.component_version, f.status, f.raw_json, f.created_at, f.updated_at
-        FROM finding f
-        WHERE f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
+               f.component_version, f.status,
+               f.vex_status, f.vex_justification, f.vex_source, f.vex_updated_by, f.vex_updated_at,
+               f.raw_json, f.created_at, f.updated_at
+         FROM finding f
+         WHERE f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
         """);
     var params = new ArrayList<>();
     // 租户归属：无条件过滤（fail-closed），无租户绑定直接 403
@@ -75,7 +78,9 @@ public class FindingService {
       FindingDto finding = jdbcTemplate.queryForObject(
           """
           SELECT f.id, f.scan_task_id, f.project_id, f.title, f.severity, f.component_name,
-                 f.component_version, f.status, f.raw_json, f.created_at, f.updated_at
+                 f.component_version, f.status,
+                 f.vex_status, f.vex_justification, f.vex_source, f.vex_updated_by, f.vex_updated_at,
+                 f.raw_json, f.created_at, f.updated_at
           FROM finding f
           WHERE f.id = ? AND f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
           """,
@@ -110,7 +115,10 @@ public class FindingService {
     return new FindingDto(
         finding.id(), finding.scanTaskId(), finding.projectId(), finding.title(),
         finding.severity(), finding.componentName(), finding.componentVersion(),
-        finding.status(), finding.rawJson(), reviews, retests,
+        finding.status(),
+        finding.vexStatus(), finding.vexJustification(), finding.vexSource(),
+        finding.vexUpdatedBy(), finding.vexUpdatedAt(),
+        finding.rawJson(), reviews, retests,
         finding.createdAt(), finding.updatedAt());
   }
 
@@ -180,6 +188,63 @@ public class FindingService {
     return getFinding(findingId);
   }
 
+  /**
+   * 写入 VEX（漏洞可利用性）声明（**仅管理员**）。
+   *
+   * <p>为什么只允许管理员：VEX 是「声明该漏洞在本产品中不可利用」的对外结论，等于一条合法豁免通道。
+   * 放开给业务用户，风险就从技术转移到合规（谁批的、凭什么批，事后说不清）。
+   *
+   * <p>为什么每次都要写审计：必须能区分「评估过」与「随手标的」——审计里同时记录
+   * 从什么状态改成什么状态、理由、来源与责任人。
+   *
+   * @param findingId 风险发现 ID（越权或不存在时由 getFinding 抛 404）
+   * @param status VEX 状态（词表见 {@link FindingVex.Status}）
+   * @param justification 判定理由（仅 NOT_AFFECTED 必填）
+   * @return 更新后的风险发现
+   */
+  @Transactional
+  public FindingDto submitVex(long findingId, String status, String justification) {
+    var actor = AdminGuard.requireAdmin();
+    FindingVex.Status newStatus = FindingVex.parseStatus(status);
+    FindingVex.Justification newJustification = FindingVex.parseJustification(justification);
+    FindingVex.validate(newStatus, newJustification);
+
+    FindingDto current = getFinding(findingId);
+    String fromStatus =
+        current.vexStatus() == null || current.vexStatus().isBlank()
+            ? FindingVex.Status.NOT_STARTED.name()
+            : current.vexStatus();
+
+    jdbcTemplate.update(
+        """
+        UPDATE finding
+        SET vex_status = ?, vex_justification = ?, vex_source = 'MANUAL',
+            vex_updated_by = ?, vex_updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+        """,
+        newStatus.name(),
+        newJustification == null ? null : newJustification.name(),
+        actor.username(),
+        findingId);
+
+    auditService.record(
+        actor.username(),
+        "VEX_FINDING",
+        "finding",
+        String.valueOf(findingId),
+        Map.of(
+            "from",
+            fromStatus,
+            "to",
+            newStatus.name(),
+            "justification",
+            newJustification == null ? "" : newJustification.name(),
+            "source",
+            "MANUAL"));
+
+    return getFinding(findingId);
+  }
+
   // --- Scanner callback: batch insert findings from scanner result ---
 
   @Transactional
@@ -243,6 +308,11 @@ public class FindingService {
           rs.getString("component_name"),
           rs.getString("component_version"),
           rs.getString("status"),
+          rs.getString("vex_status"),
+          rs.getString("vex_justification"),
+          rs.getString("vex_source"),
+          rs.getString("vex_updated_by"),
+          instant(rs, "vex_updated_at"),
           json.readMap(rs.getString("raw_json")),
           List.of(),
           List.of(),

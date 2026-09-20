@@ -139,6 +139,7 @@ class CopilotServiceTest {
     llmConfigured(true);
     when(findingService.getFinding(eq(42L))).thenReturn(new FindingDto(
         42L, 7L, 3L, "log4j-core 存在已知漏洞", "high", "log4j-core", "2.14.1", "OPEN",
+        "NOT_STARTED", null, "MANUAL", null, null,
         Map.of("rule_id", "CVE-2021-44228", "recommendation", "升级到 2.17.0"),
         List.of(), List.of(), Instant.now(), Instant.now()));
     when(scanner.postMap(eq("/internal/copilot/chat"), any()))
