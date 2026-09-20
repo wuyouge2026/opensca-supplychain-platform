@@ -37,19 +37,20 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+# 判定口径必须与运行期（匹配器）**同一份实现**，否则采到的和查到的会悄悄错开。
+# 因此这里直接引用包内模块；脚本要求从仓库根运行（python scripts/collect_binary_fingerprints.py）。
+from opensca_scanner.core.analysis.binary_fingerprint import (  # noqa: E402
+    has_binary_magic,
+    is_fingerprint_worthy,
+    is_native_binary,
+    sha256_bytes,
+)
+
 SCHEMA_VERSION = "1.0"
 GENERATOR = "collect_binary_fingerprints.py"
 SOURCE_NOTE = "从公开发行渠道下载真实制品并逐文件计算 sha256；不含任何构造/随机数据"
 USER_AGENT = "OpenSCA-fingerprint-collector/1.0 (+offline supply-chain assessment)"
 
-#: 允许进指纹库的扩展名：二进制与字节码。纯文本（.js/.py/...）不进——
-#: 那是代码克隆/源码级（L3）的输入，混进来会让"二进制成分"的口径失真。
-FINGERPRINT_EXTENSIONS = {
-    ".so", ".dll", ".dylib", ".node", ".class", ".jar",
-    ".a", ".lib", ".dll.a", ".exe", ".o", ".ko",
-}
-
-_SO_VERSION_SUFFIX = re.compile(r"\.so(\.\d+)+$")
 _HEX64 = re.compile(r"^[a-f0-9]{64}$")
 _TS = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
@@ -57,36 +58,9 @@ _TS = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 PYPI_TAG_PREFERENCE = ("cp312-manylinux", "cp311-manylinux", "cp310-manylinux", "manylinux", "py3-none-any")
 
 
-#: 原生库（比字节码稀有很多，是二进制归属最硬的证据）
-NATIVE_EXTENSIONS = {".so", ".dll", ".dylib", ".node", ".a", ".lib", ".dll.a", ".exe", ".o", ".ko"}
-
-
-def is_native_binary(path: str) -> bool:
-    """是否是原生库（而非字节码）。用于截断排序：原生库永远优先保留。"""
-    name = path.rsplit("/", 1)[-1].lower()
-    if _SO_VERSION_SUFFIX.search(name):
-        return True
-    return Path(name).suffix in NATIVE_EXTENSIONS
-
-
 def sha256_hex(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-def is_fingerprint_worthy(path: str) -> bool:
-    """路径是否属于"指纹文件"（二进制/字节码）。
-
-    除扩展名外还认 `libz.so.1.2.11` 这类带版本号的 .so（真实系统库里极常见，
-    只按扩展名匹配会漏掉一大半）。
-    """
-    name = path.rsplit("/", 1)[-1].lower()
-    if not name:
-        return False
-    if _SO_VERSION_SUFFIX.search(name):
-        return True
-    if name.endswith(".dll.a"):  # MinGW 导入库，先判多段后缀再判单段
-        return True
-    return Path(name).suffix in FINGERPRINT_EXTENSIONS
+    """与运行期共用同一实现（见 binary_fingerprint.sha256_bytes），避免两边口径漂移。"""
+    return sha256_bytes(data)
 
 
 def normalize_member_path(path: str, strip_prefix: str = "") -> str:
@@ -162,7 +136,8 @@ def build_record(
     """
     entries: list[dict[str, Any]] = []
     for path, content in files:
-        if not is_fingerprint_worthy(path):
+        # 扩展名 或 内容魔数 —— 二者之一成立即视为二进制/字节码
+        if not (is_fingerprint_worthy(path) or has_binary_magic(content)):
             continue
         entries.append({"path": path, "bytes": len(content), "sha256": sha256_hex(content)})
 

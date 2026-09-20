@@ -544,6 +544,17 @@ export function getLicenseAppendixUrl(projectId) {
   return `${API_BASE}/projects/${encodeURIComponent(projectId)}/license-policy/appendix`
 }
 
+/**
+ * GET /license-policy/spdx-ids — SPDX 许可证 ID 清单（仅管理员）。
+ *
+ * 用于策略配置时的候选与拼写校验：写错的 ID 不会报错，只会静默落进兜底档（需审查）。
+ * 返回 { available, licenseListVersion, total, licenses: [{id, name, deprecated}] }。
+ * available=false 表示清单未就绪——此时不得把它读成"没有任何合法许可证"。
+ */
+export async function fetchSpdxLicenseIds() {
+  return request('/license-policy/spdx-ids')
+}
+
 // ============================================================
 // 策略配置 (Task 2)
 // ============================================================

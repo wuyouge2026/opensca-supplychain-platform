@@ -178,6 +178,26 @@ def test_build_record_without_fingerprint_files_is_skipped() -> None:
     assert reason == "no_fingerprint_files"
 
 
+def test_has_binary_magic_accepts_extensionless_executables() -> None:
+    # 实测：@esbuild/linux-x64 的 bin/esbuild、@biomejs 的 biome、@ffmpeg-installer 的 ffmpeg 都无后缀
+    assert collector.has_binary_magic(b"\x7fELF\x02\x01\x01\x00") is True
+    assert collector.has_binary_magic(b"MZ\x90\x00") is True
+    assert collector.has_binary_magic(b"\xcf\xfa\xed\xfe\x07\x00") is True  # Mach-O 64
+    assert collector.has_binary_magic(b"just some text") is False
+    assert collector.has_binary_magic(b"") is False
+
+
+def test_build_record_keeps_extensionless_elf_binary() -> None:
+    data = _zip_bytes({"bin/esbuild": b"\x7fELF\x02\x01\x01\x00rest", "lib/index.js": b"text"})
+    record, reason = collector.build_record(
+        "npm", "@esbuild/linux-x64", "0.23.1", "pkg:npm/@esbuild/linux-x64@0.23.1",
+        _provenance(), collector.iter_archive_files(data, "npm"), 200,
+    )
+
+    assert reason is None and record is not None
+    assert [entry["path"] for entry in record["files"]] == ["bin/esbuild"]
+
+
 def test_build_record_truncates_explicitly() -> None:
     data = _zip_bytes({f"lib/lib{i}.so": b"x" for i in range(5)})
     record, reason = collector.build_record(

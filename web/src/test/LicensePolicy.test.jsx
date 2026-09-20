@@ -10,6 +10,7 @@ import {
   fetchLicenseEvaluation,
   fetchLicensePolicies,
   fetchProjects,
+  fetchSpdxLicenseIds,
   getLicenseAppendixUrl,
   upsertLicensePolicy,
 } from '../api/client'
@@ -18,6 +19,7 @@ vi.mock('../api/client', () => ({
   fetchProjects: vi.fn(),
   fetchLicenseEvaluation: vi.fn(),
   fetchLicensePolicies: vi.fn(),
+  fetchSpdxLicenseIds: vi.fn(),
   upsertLicensePolicy: vi.fn(),
   deleteLicensePolicy: vi.fn(),
   applyLicensePolicyTemplate: vi.fn(),
@@ -62,6 +64,16 @@ describe('许可证策略页', () => {
     fetchProjects.mockResolvedValue([{ id: 30, name: 'ft-01-React' }])
     fetchLicenseEvaluation.mockResolvedValue(EVALUATION)
     fetchLicensePolicies.mockResolvedValue(POLICIES)
+    fetchSpdxLicenseIds.mockResolvedValue({
+      available: true,
+      licenseListVersion: '3.29.0',
+      total: 740,
+      licenses: [
+        { id: 'MIT', name: 'MIT License', deprecated: false },
+        { id: 'Apache-2.0', name: 'Apache License 2.0', deprecated: false },
+        { id: 'GPL-3.0', name: 'GNU General Public License v3.0 only', deprecated: true },
+      ],
+    })
   })
 
   it('按项目拉取判定并渲染三类结论与未声明数量', async () => {
@@ -146,6 +158,51 @@ describe('许可证策略页', () => {
     fireEvent.click(screen.getByLabelText('license-appendix'))
 
     await waitFor(() => expect(screen.getByText('下载失败: HTTP 403')).toBeTruthy())
+  })
+
+  // SPDX 清单的作用不是"限制填写"，而是把"填错了"这件事说出来——写错的 ID 不会报错，
+  // 只会静默落进兜底档（需审查），看起来像谨慎，实际是配置没生效。
+  it('SPDX 清单里有的 ID 不提示拼写问题', async () => {
+    renderPage()
+    await waitFor(() => expect(screen.getByLabelText('license-add')).toBeTruthy())
+
+    fireEvent.click(screen.getByLabelText('license-add'))
+    fireEvent.change(screen.getByLabelText('license-form-id'), { target: { value: 'MIT' } })
+
+    expect(screen.queryByText(/不在 SPDX 清单中/)).toBeNull()
+  })
+
+  it('清单里没有的 ID 提示拼写，但不阻止保存', async () => {
+    renderPage()
+    await waitFor(() => expect(screen.getByLabelText('license-add')).toBeTruthy())
+
+    fireEvent.click(screen.getByLabelText('license-add'))
+    fireEvent.change(screen.getByLabelText('license-form-id'), { target: { value: 'Apache2' } })
+
+    await waitFor(() => expect(screen.getByText(/不在 SPDX 清单中/)).toBeTruthy())
+    // 只提示不阻断：确实存在自定义标识，规则是否命中由服务端兜底档负责
+    expect(screen.getByRole('button', { name: '保存' })).not.toBeDisabled()
+  })
+
+  it('兜底规则 * 不触发拼写提示', async () => {
+    renderPage()
+    await waitFor(() => expect(screen.getByLabelText('license-add')).toBeTruthy())
+
+    fireEvent.click(screen.getByLabelText('license-add'))
+    fireEvent.change(screen.getByLabelText('license-form-id'), { target: { value: '*' } })
+
+    expect(screen.queryByText(/不在 SPDX 清单中/)).toBeNull()
+  })
+
+  it('清单未就绪时不提示，避免把"没数据"读成"填错了"', async () => {
+    fetchSpdxLicenseIds.mockResolvedValue({ available: false, licenses: [], notice: '清单未就绪' })
+    renderPage()
+    await waitFor(() => expect(screen.getByLabelText('license-add')).toBeTruthy())
+
+    fireEvent.click(screen.getByLabelText('license-add'))
+    fireEvent.change(screen.getByLabelText('license-form-id'), { target: { value: 'Apache2' } })
+
+    expect(screen.queryByText(/不在 SPDX 清单中/)).toBeNull()
   })
 
   it('汇总卡缺字段时按 0 处理，不渲染 undefined', () => {

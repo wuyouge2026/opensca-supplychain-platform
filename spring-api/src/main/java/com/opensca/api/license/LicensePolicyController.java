@@ -4,6 +4,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import com.opensca.api.scanner.ScannerBusinessClient;
+import com.opensca.api.security.AdminGuard;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -32,9 +34,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class LicensePolicyController {
 
   private final LicensePolicyService licensePolicyService;
+  private final ScannerBusinessClient scannerBusinessClient;
 
-  public LicensePolicyController(LicensePolicyService licensePolicyService) {
+  public LicensePolicyController(
+      LicensePolicyService licensePolicyService, ScannerBusinessClient scannerBusinessClient) {
     this.licensePolicyService = licensePolicyService;
+    this.scannerBusinessClient = scannerBusinessClient;
   }
 
   /** 策略列表（仅管理员）。 */
@@ -79,6 +84,18 @@ public class LicensePolicyController {
   @GetMapping("/license-policy/evaluate")
   public Map<String, Object> evaluateTenant(@RequestParam(required = false) Long projectId) {
     return licensePolicyService.evaluate(projectId);
+  }
+
+  /**
+   * SPDX 许可证 ID 清单（仅管理员）。
+   *
+   * <p>为什么需要它：策略里配的是 SPDX ID，写错的规则**不会报错**，只会静默落进兜底档
+   * （兜底是"需审查"，看着像谨慎，实际是配置没生效）。前端据此给候选并提示拼写。
+   */
+  @GetMapping("/license-policy/spdx-ids")
+  public Map<String, Object> spdxIds() {
+    AdminGuard.requireAdmin();
+    return scannerBusinessClient.getMap("/license/spdx-ids");
   }
 
   /** 许可证义务与结论附录（HTML，仅管理员）。 */

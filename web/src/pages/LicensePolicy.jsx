@@ -20,6 +20,7 @@ import Dialog from '@mui/material/Dialog'
 import DialogTitle from '@mui/material/DialogTitle'
 import DialogContent from '@mui/material/DialogContent'
 import DialogActions from '@mui/material/DialogActions'
+import Autocomplete from '@mui/material/Autocomplete'
 import IconButton from '@mui/material/IconButton'
 import DeleteIcon from '@mui/icons-material/Delete'
 import AddIcon from '@mui/icons-material/Add'
@@ -33,6 +34,7 @@ import {
   fetchLicenseEvaluation,
   fetchLicensePolicies,
   fetchProjects,
+  fetchSpdxLicenseIds,
   getLicenseAppendixUrl,
   upsertLicensePolicy,
 } from '../api/client'
@@ -80,6 +82,19 @@ export default function LicensePolicy() {
   const [busy, setBusy] = useState(false)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [draft, setDraft] = useState({ licenseId: '', action: 'REVIEW', obligation: '', note: '' })
+  // SPDX 候选：null = 还没拿到（不提示），[] = 清单未就绪（也不提示，避免把"没数据"当"填错了"）
+  const [spdx, setSpdx] = useState(null)
+
+  useEffect(() => {
+    let mounted = true
+    fetchSpdxLicenseIds()
+      .then((data) => {
+        if (!mounted) return
+        setSpdx(data && data.available ? (data.licenses || []).map((item) => item) : [])
+      })
+      .catch(() => { if (mounted) setSpdx([]) })
+    return () => { mounted = false }
+  }, [])
 
   useEffect(() => {
     let mounted = true
@@ -191,6 +206,16 @@ export default function LicensePolicy() {
   }
 
   const needsObligation = draft.action === 'DENY'
+
+  // SPDX 候选与拼写提示：**只提示不阻断**——确实存在自定义/非 SPDX 标识，
+  // 但写错的 ID 会让规则静默不生效（落进兜底"需审查"），所以必须提示。
+  const spdxOptions = spdx || []
+  const typedId = draft.licenseId.trim()
+  const unknownId =
+    Boolean(typedId) &&
+    typedId !== '*' &&
+    spdxOptions.length > 0 &&
+    !spdxOptions.some((item) => item.id.toLowerCase() === typedId.toLowerCase())
 
   return (
     <Box>
@@ -366,9 +391,38 @@ export default function LicensePolicy() {
       <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} fullWidth maxWidth="sm">
         <DialogTitle>新增 / 覆盖许可证规则</DialogTitle>
         <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: 2 }}>
-          <TextField
-            size="small" label="许可证 ID（SPDX，如 MIT；* 为兜底）" value={draft.licenseId}
-            aria-label="license-form-id" onChange={(e) => setDraft({ ...draft, licenseId: e.target.value })}
+          <Autocomplete
+            freeSolo
+            size="small"
+            options={spdxOptions}
+            getOptionLabel={(option) => (typeof option === 'string' ? option : option.id)}
+            inputValue={draft.licenseId}
+            onInputChange={(_, value) => setDraft((prev) => ({ ...prev, licenseId: value }))}
+            onChange={(_, value) =>
+              setDraft((prev) => ({
+                ...prev,
+                licenseId: typeof value === 'string' ? value : (value && value.id) || '',
+              }))
+            }
+            renderOption={(props, option) => (
+              <li {...props} key={option.id}>
+                {option.id}
+                {option.deprecated ? '（SPDX 已废弃）' : ''} · {option.name}
+              </li>
+            )}
+            renderInput={(params) => (
+              <TextField
+                {...params}
+                label="许可证 ID（SPDX，如 MIT；* 为兜底）"
+                error={unknownId}
+                inputProps={{ ...params.inputProps, 'aria-label': 'license-form-id' }}
+                helperText={
+                  unknownId
+                    ? '该 ID 不在 SPDX 清单中：确认拼写；若确为自定义标识可继续保存（未命中规则的组件会判为需审查）'
+                    : '支持任意标识；与 SPDX 清单不一致时会提示，但不阻止保存'
+                }
+              />
+            )}
           />
           <TextField
             select size="small" label="动作" value={draft.action} aria-label="license-form-action"

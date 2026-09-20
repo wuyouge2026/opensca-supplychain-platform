@@ -102,6 +102,23 @@
     { "ecosystem": "npm", "component": "hiredis", "version": "1.1.0", "note": "原生绑定" },
     { "ecosystem": "npm", "component": "sqlite", "version": "5.1.1", "note": "原生绑定" },
     { "ecosystem": "npm", "component": "microtime", "version": "3.1.1", "note": "原生绑定" },
-    { "ecosystem": "npm", "component": "@napi-rs/canvas", "version": "0.1.51", "note": "平台预编译（预期 no_fingerprint_files）" }
+    { "ecosystem": "npm", "component": "@napi-rs/canvas", "version": "0.1.51", "note": "平台预编译（预期 no_fingerprint_files）" },
+
+    { "ecosystem": "npm", "component": "@esbuild/linux-x64", "version": "0.23.1", "note": "可选平台子包：主包 esbuild 内无二进制，二进制在这里" },
+    { "ecosystem": "npm", "component": "@swc/core-linux-x64-gnu", "version": "1.7.26", "note": "可选平台子包：SWC 的 .node 在这里" },
+    { "ecosystem": "npm", "component": "@parcel/watcher-linux-x64-glibc", "version": "2.4.1", "note": "可选平台子包：watcher 的 .node 在这里" },
+    { "ecosystem": "npm", "component": "@napi-rs/canvas-linux-x64-gnu", "version": "0.1.51", "note": "可选平台子包：canvas 的 .node 在这里" },
+    { "ecosystem": "npm", "component": "@rollup/rollup-linux-x64-gnu", "version": "4.21.3", "note": "可选平台子包：Rollup 的原生解析器" },
+    { "ecosystem": "npm", "component": "@biomejs/cli-linux-x64", "version": "1.9.0", "note": "可选平台子包：Rust 二进制 CLI" },
+    { "ecosystem": "npm", "component": "lightningcss-linux-x64-gnu", "version": "1.27.0", "note": "可选平台子包：Rust 原生解析器" },
+    { "ecosystem": "npm", "component": "@img/sharp-linux-x64", "version": "0.33.5", "note": "可选平台子包：sharp 的 .node 在这里" },
+    { "ecosystem": "npm", "component": "@img/sharp-libvips-linux-x64", "version": "1.0.4", "note": "可选平台子包：libvips 原生库" },
+    { "ecosystem": "npm", "component": "@node-rs/xxhash-linux-x64-gnu", "version": "1.7.6", "note": "可选平台子包：Rust 原生实现" },
+    { "ecosystem": "npm", "component": "@node-rs/bcrypt-linux-x64-gnu", "version": "1.10.7", "note": "可选平台子包：Rust 原生实现" },
+    { "ecosystem": "npm", "component": "@node-rs/argon2-linux-x64-gnu", "version": "2.0.2", "note": "可选平台子包：Rust 原生实现" },
+    { "ecosystem": "npm", "component": "@resvg/resvg-js-linux-x64-gnu", "version": "2.6.2", "note": "可选平台子包：Rust 原生实现" },
+    { "ecosystem": "npm", "component": "@ffmpeg-installer/linux-x64", "version": "4.1.0", "note": "可选平台子包：预编译 ffmpeg 可执行文件" },
+    { "ecosystem": "npm", "component": "@tailwindcss/oxide-linux-x64-gnu", "version": "4.0.0", "note": "可选平台子包：Rust 原生实现" },
+    { "ecosystem": "npm", "component": "sodium-native", "version": "4.2.1", "note": "主包内含 prebuilds 目录" }
   ]
 }

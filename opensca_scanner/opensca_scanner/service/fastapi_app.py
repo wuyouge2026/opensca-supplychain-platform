@@ -45,6 +45,7 @@ from opensca_scanner.service.crypto import router as crypto_router
 from opensca_scanner.service.db import ScanStorage, create_storage
 from opensca_scanner.service.firmware import router as firmware_router
 from opensca_scanner.service.binary import router as binary_router
+from opensca_scanner.service.license import router as license_router
 from opensca_scanner.service.registry import router as registry_router
 from opensca_scanner.service.routers.ai import router as ai_router
 from opensca_scanner.service.routers.auth import create_auth_router
@@ -131,6 +132,7 @@ _api_router.include_router(registry_router)
 _api_router.include_router(crypto_router)
 _api_router.include_router(firmware_router)
 _api_router.include_router(binary_router)
+_api_router.include_router(license_router)
 _api_router.include_router(enterprise_router)
 _api_router.include_router(runtime_deps_router)
 _api_router.include_router(scanner_router)

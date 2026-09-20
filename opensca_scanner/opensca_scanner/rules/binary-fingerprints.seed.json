@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0",
-  "generatedAt": "2026-09-20T09:15:51Z",
+  "generatedAt": "2026-09-20T09:33:14Z",
   "generator": "collect_binary_fingerprints.py",
   "sourceNote": "从公开发行渠道下载真实制品并逐文件计算 sha256；不含任何构造/随机数据",
   "limits": {
@@ -8,11 +8,11 @@
     "maxFilesPerRecord": 200
   },
   "stats": {
-    "targets": 97,
-    "records": 73,
+    "targets": 113,
+    "records": 89,
     "skipped": 24,
-    "files": 4967,
-    "archiveBytes": 201899339
+    "files": 5004,
+    "archiveBytes": 289317321
   },
   "records": [
     {
@@ -23,7 +23,7 @@
       "provenance": {
         "registry": "registry.npmjs.org",
         "sourceUrl": "https://registry.npmjs.org/argon2/-/argon2-0.41.1.tgz",
-        "fetchedAt": "2026-09-20T09:14:55Z",
+        "fetchedAt": "2026-09-20T09:32:12Z",
         "archiveSha256": "2e55dd4290220804fcc0519a6ea4d822ad28dc02760364705b09bbc5974d6f55",
         "archiveBytes": 322857,
         "license": "MIT"
@@ -81,7 +81,7 @@
       "provenance": {
         "registry": "registry.npmjs.org",
         "sourceUrl": "https://registry.npmjs.org/zeromq/-/zeromq-6.1.0.tgz",
-        "fetchedAt": "2026-09-20T09:14:57Z",
+        "fetchedAt": "2026-09-20T09:32:13Z",
         "archiveSha256": "1a8d23cded604c7f362dbffd23c7a095bad8464ff1cf0a556c4e019971567fe6",
         "archiveBytes": 4290531,
         "license": "MIT AND MPL-2.0"
@@ -149,7 +149,7 @@
       "provenance": {
         "registry": "registry.npmjs.org",
         "sourceUrl": "https://registry.npmjs.org/leveldown/-/leveldown-6.1.1.tgz",
-        "fetchedAt": "2026-09-20T09:14:58Z",
+        "fetchedAt": "2026-09-20T09:32:14Z",
         "archiveSha256": "fe534f13e475826331c9cd59f279f073c3238e4db2ff2c930e17a786ba0f4f01",
         "archiveBytes": 2215716,
         "license": "MIT"
@@ -217,7 +217,7 @@
       "provenance": {
         "registry": "registry.npmjs.org",
         "sourceUrl": "https://registry.npmjs.org/bufferutil/-/bufferutil-4.0.8.tgz",
-        "fetchedAt": "2026-09-20T09:14:59Z",
+        "fetchedAt": "2026-09-20T09:32:14Z",
         "archiveSha256": "5c2fd962b75fb890764a7ee2815a95691a70ece8d2ade67579a19e43b9e8e991",
         "archiveBytes": 162131,
         "license": "MIT"
@@ -255,7 +255,7 @@
       "provenance": {
         "registry": "registry.npmjs.org",
         "sourceUrl": "https://registry.npmjs.org/utf-8-validate/-/utf-8-validate-6.0.4.tgz",
-        "fetchedAt": "2026-09-20T09:15:00Z",
+        "fetchedAt": "2026-09-20T09:32:15Z",
         "archiveSha256": "9544be630c987e26bcc046cb8437af571cf1afa91ba7e74072b0e7c4e012bf71",
         "archiveBytes": 237709,
         "license": "MIT"
@@ -298,7 +298,7 @@
       "provenance": {
         "registry": "registry.npmjs.org",
         "sourceUrl": "https://registry.npmjs.org/usb/-/usb-2.13.0.tgz",
-        "fetchedAt": "2026-09-20T09:15:00Z",
+        "fetchedAt": "2026-09-20T09:32:15Z",
         "archiveSha256": "75640d2570c12d30043b154bdee897e5fb09cb2f94731d513995ae05c733e816",
         "archiveBytes": 2431610,
         "license": "MIT"
@@ -376,7 +376,7 @@
       "provenance": {
         "registry": "registry.npmjs.org",
         "sourceUrl": "https://registry.npmjs.org/fsevents/-/fsevents-2.3.3.tgz",
-        "fetchedAt": "2026-09-20T09:15:03Z",
+        "fetchedAt": "2026-09-20T09:32:17Z",
         "archiveSha256": "c77e7a5d5ff31dd7acea7c44d4a0455e0528cdacbd24a8cb6c82b66d239b587e",
         "archiveBytes": 22808,
         "license": "MIT"
@@ -399,7 +399,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/cb/22/2b840d297183916a95847c11f82ae11e248fa98113490b2357f774651e1d/numpy-2.1.1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:09Z",
+        "fetchedAt": "2026-09-20T09:32:22Z",
         "archiveSha256": "d2b9cd92c8f8e7b313b80e93cedc12c0112088541dcedd9197b5dee3738c1201",
         "archiveBytes": 16041649,
         "license": "BSD License"
@@ -537,7 +537,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/38/f8/d8fddee9ed0d0c0f4a2132c1dfcf0e3e53265055da8df952a53e7eaf178c/pandas-2.2.3-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:10Z",
+        "fetchedAt": "2026-09-20T09:32:23Z",
         "archiveSha256": "fffb8ae78d8af97f849404f21411c95062db1496aeb3e56f146f0355c9989319",
         "archiveBytes": 12739445,
         "license": "BSD License"
@@ -775,7 +775,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/5e/4b/39bb3c4c8cfb3e94e736b8d8859ce5c81536e91a1033b1d26770c4249000/cryptography-43.0.1-cp37-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:11Z",
+        "fetchedAt": "2026-09-20T09:32:24Z",
         "archiveSha256": "68aaecc4178e90719e95298515979814bda0cbada1256a4485414860bd7ab962",
         "archiveBytes": 3981827,
         "license": "Apache-2.0 OR BSD-3-Clause"
@@ -798,7 +798,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/3b/f3/a8c6c11fa84b59b9df0cd5694492da8c039a24cd159f0f6918690105c3be/pillow-10.4.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:12Z",
+        "fetchedAt": "2026-09-20T09:32:24Z",
         "archiveSha256": "bf2342ac639c4cf38799a44950bbc2dfcb685f052b9e262f446482afaf4bffca",
         "archiveBytes": 4459973,
         "license": "HPND"
@@ -931,7 +931,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/09/91/e6136f17459a11ce1757df864b213efbeab7adcb2efa63efb1b846ab6723/lxml-5.3.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:13Z",
+        "fetchedAt": "2026-09-20T09:32:25Z",
         "archiveSha256": "c24037349665434f375645fa9d1f5304800cec574d0310f618490c871fd902b3",
         "archiveBytes": 4923353,
         "license": "BSD-3-Clause"
@@ -979,7 +979,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/06/c8/7d4b708f8d05a5cbfda3243aad468052c6e99de7d0937c9146c24d9f12e9/pydantic_core-2.23.4-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:14Z",
+        "fetchedAt": "2026-09-20T09:32:26Z",
         "archiveSha256": "128585782e5bfa515c590ccee4b727fb76925dd04a98864182b22e89a4e6ed36",
         "archiveBytes": 2071831,
         "license": "MIT"
@@ -1002,7 +1002,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/29/52/84662b6636061277cb857f658518aa7db6672bc6d1a3f503ccd5aefc581e/regex-2024.9.11-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:14Z",
+        "fetchedAt": "2026-09-20T09:32:27Z",
         "archiveSha256": "85ab7824093d8f10d44330fe1e6493f756f252d145323dd17ab6b48733ff6c0a",
         "archiveBytes": 797037,
         "license": "Apache Software License"
@@ -1025,7 +1025,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/b9/2b/614b4752f2e127db5cc206abc23a8c19678e92b23c3db30fc86ab731d3bd/PyYAML-6.0.2-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:15Z",
+        "fetchedAt": "2026-09-20T09:32:28Z",
         "archiveSha256": "80bab7bfc629882493af4aa31a4cfa43a4c57c83813253626916b8c7ada83476",
         "archiveBytes": 767542,
         "license": "MIT"
@@ -1048,7 +1048,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/a0/6b/34e6904ac99df811a06e42d8461d47b6e0c9b86e2fe7ee84934df6e35f0d/orjson-3.10.7-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:16Z",
+        "fetchedAt": "2026-09-20T09:32:28Z",
         "archiveSha256": "a0c6a008e91d10a2564edbb6ee5069a9e66df3fbe11c9a005cb411f441fd2c09",
         "archiveBytes": 142035,
         "license": "Apache-2.0 OR MIT"
@@ -1071,7 +1071,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/0a/f8/5ceea6876154d926604f10c1dd896adf9bce6d55a55911364337b8a5ed8d/uvloop-0.20.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:16Z",
+        "fetchedAt": "2026-09-20T09:32:29Z",
         "archiveSha256": "649c33034979273fa71aa25d0fe120ad1777c551d8c4cd2c0c9851d88fcb13ab",
         "archiveBytes": 4173357,
         "license": "MIT License"
@@ -1094,7 +1094,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/1d/6c/a813a5b6d716cbc5cc3e496b186b6878816bf5f32aa7f7ae5f9d8dc5e669/grpcio-1.66.1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:17Z",
+        "fetchedAt": "2026-09-20T09:32:30Z",
         "archiveSha256": "84ca1be089fb4446490dd1135828bd42a7c7f8421e74fa581611f7afdf7ab761",
         "archiveBytes": 5672550,
         "license": "Apache License 2.0"
@@ -1117,7 +1117,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/19/57/9f172b900795ea37246c78b5f52e00f4779984370855b3e161600156906d/psycopg2_binary-2.9.9-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:18Z",
+        "fetchedAt": "2026-09-20T09:32:30Z",
         "archiveSha256": "6e6f98446430fdf41bd36d4faa6cb409f5140c1c2cf58ce0bbdaf16af7d3f119",
         "archiveBytes": 3020700,
         "license": "LGPL with exceptions"
@@ -1210,7 +1210,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/f1/54/65af8de681fa8255402c80eda2a501ba467921d5a7a028c9c22a2c2eedb5/msgpack-1.1.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:19Z",
+        "fetchedAt": "2026-09-20T09:32:31Z",
         "archiveSha256": "17fb65dd0bec285907f68b15734a993ad3fc94332b5bb21b0435846228de1f39",
         "archiveBytes": 401403,
         "license": "Apache 2.0"
@@ -1233,7 +1233,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/b2/d5/da47df7004cb17e4955df6a43d14b3b4ae77737dff8bf7f8f333196717bf/cffi-1.17.1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:20Z",
+        "fetchedAt": "2026-09-20T09:32:32Z",
         "archiveSha256": "b62ce867176a75d03a665bad002af8e6d54644fad99a3c70905c543130e39d93",
         "archiveBytes": 479424,
         "license": "MIT"
@@ -1256,7 +1256,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/75/4a/c612e5688dbbce6873763642195d9902e04de43914fe415661fe3c435e1e/greenlet-3.1.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:20Z",
+        "fetchedAt": "2026-09-20T09:32:32Z",
         "archiveSha256": "c9d86401550b09a55410f32ceb5fe7efcd998bd2dad9e82521713cb148a4a15f",
         "archiveBytes": 671632,
         "license": "MIT License"
@@ -1289,7 +1289,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/0a/0d/2454f072fae3b5a137c119abf15465d1771319dfe9e4acbb31722a0fff91/MarkupSafe-2.1.5-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:21Z",
+        "fetchedAt": "2026-09-20T09:32:33Z",
         "archiveSha256": "f5dfb42c4604dddc8e4305050aa6deb084540643ed5804d7455b5df8fe16f5e5",
         "archiveBytes": 28462,
         "license": "BSD-3-Clause"
@@ -1312,7 +1312,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/64/74/0f1ddaa5f0caba1d946f0dd0c31f5744116e4a029beec454ec3726d3311f/aiohttp-3.10.5-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:22Z",
+        "fetchedAt": "2026-09-20T09:32:34Z",
         "archiveSha256": "b1c43eb1ab7cbf411b8e387dc169acb31f0ca0d8c09ba63f9eac67829585b44f",
         "archiveBytes": 1328107,
         "license": "Apache 2"
@@ -1350,7 +1350,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/e3/96/7a654027638ad9b7589effb6db77eb63eba64319dfeaf9c0f4ca953e5f76/bcrypt-4.2.0-cp37-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:22Z",
+        "fetchedAt": "2026-09-20T09:32:35Z",
         "archiveSha256": "1d84cf6d877918620b687b8fd1bf7781d11e8a0998f576c7aa939776b512b98d",
         "archiveBytes": 273488,
         "license": "Apache-2.0"
@@ -1373,7 +1373,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/52/2f/44b7005f306ea8bfd24aa662b5d0ba6ea1daf29dbd0b6c7bbcd3606373ad/psutil-6.0.0-cp27-cp27m-manylinux2010_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:23Z",
+        "fetchedAt": "2026-09-20T09:32:36Z",
         "archiveSha256": "a9a3dbfb4de4f18174528d87cc352d1f788b7496991cca33c6996f40c9e3c92c",
         "archiveBytes": 317493,
         "license": "BSD-3-Clause"
@@ -1401,7 +1401,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/a2/9a/aa406864f3108e06f7320425a528ff8267124dead1fd72a3e9da2067f893/httptools-0.6.1-cp312-cp312-manylinux_2_5_x86_64.manylinux1_x86_64.manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:24Z",
+        "fetchedAt": "2026-09-20T09:32:36Z",
         "archiveSha256": "93ad80d7176aa5788902f207a4e79885f0576134695dfb0fefc15b7a4648d503",
         "archiveBytes": 344741,
         "license": "MIT"
@@ -1429,7 +1429,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/32/20/a8fe63317d4f3c015cbd5b6dec0ce08e2722685ca836ad4a44dec53d000f/tokenizers-0.20.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:25Z",
+        "fetchedAt": "2026-09-20T09:32:37Z",
         "archiveSha256": "e48afb75e50449848964e4a67b0da01261dd3aa8df8daecf10db8fd7f5b076eb",
         "archiveBytes": 2938786,
         "license": ""
@@ -1452,7 +1452,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/8a/5d/047cde25131eef3a38d03317fa7d25d6f60ce6e8ccfd24ac88b3e309fc00/scikit_learn-1.5.1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:26Z",
+        "fetchedAt": "2026-09-20T09:32:37Z",
         "archiveSha256": "97625f217c5c0c5d0505fa2af28ae424bd37949bb2f16ace3ff5f2f81fb4498b",
         "archiveBytes": 13079093,
         "license": "new BSD"
@@ -1810,7 +1810,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/21/e4/c0b6746fd2eb62fe702118b3ca0cb384ce95e1261cfada58ff693aeec08a/kiwisolver-1.4.7-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:26Z",
+        "fetchedAt": "2026-09-20T09:32:38Z",
         "archiveSha256": "693902d433cf585133699972b6d7c42a8b9f8f826ebcaf0132ff55200afc599e",
         "archiveBytes": 1464186,
         "license": "BSD License"
@@ -1833,7 +1833,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/37/e3/663a09542ee021d4131162f7a164cb2e7f04ef48433a67591738afbf12ea/simplejson-3.19.3-cp312-cp312-manylinux_2_5_x86_64.manylinux1_x86_64.manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:27Z",
+        "fetchedAt": "2026-09-20T09:32:39Z",
         "archiveSha256": "7017329ca8d4dca94ad5e59f496e5fc77630aecfc39df381ffc1d37fb6b25832",
         "archiveBytes": 152190,
         "license": "MIT License"
@@ -1856,7 +1856,7 @@
       "provenance": {
         "registry": "repo1.maven.org",
         "sourceUrl": "https://repo1.maven.org/maven2/org/apache/logging/log4j/log4j-core/2.23.1/log4j-core-2.23.1.jar",
-        "fetchedAt": "2026-09-20T09:15:29Z",
+        "fetchedAt": "2026-09-20T09:32:40Z",
         "archiveSha256": "7079368005fc34f56248f57f8a8a53361c3a53e9007d556dbc66fc669df081b5",
         "archiveBytes": 1901886,
         "license": ""
@@ -2874,7 +2874,7 @@
       "provenance": {
         "registry": "repo1.maven.org",
         "sourceUrl": "https://repo1.maven.org/maven2/com/google/guava/guava/33.2.1-jre/guava-33.2.1-jre.jar",
-        "fetchedAt": "2026-09-20T09:15:29Z",
+        "fetchedAt": "2026-09-20T09:32:40Z",
         "archiveSha256": "452b2d9787b7d366fa8cf5ed9a1c40404542d05effa7a598da03bbbbb76d9f31",
         "archiveBytes": 3051356,
         "license": ""
@@ -3892,7 +3892,7 @@
       "provenance": {
         "registry": "repo1.maven.org",
         "sourceUrl": "https://repo1.maven.org/maven2/com/fasterxml/jackson/core/jackson-databind/2.17.2/jackson-databind-2.17.2.jar",
-        "fetchedAt": "2026-09-20T09:15:30Z",
+        "fetchedAt": "2026-09-20T09:32:41Z",
         "archiveSha256": "c04993f33c0f845342653784f14f38373d005280e6359db5f808701cfae73c0c",
         "archiveBytes": 1649454,
         "license": ""
@@ -4910,7 +4910,7 @@
       "provenance": {
         "registry": "repo1.maven.org",
         "sourceUrl": "https://repo1.maven.org/maven2/org/apache/commons/commons-lang3/3.17.0/commons-lang3-3.17.0.jar",
-        "fetchedAt": "2026-09-20T09:15:30Z",
+        "fetchedAt": "2026-09-20T09:32:41Z",
         "archiveSha256": "6ee731df5c8e5a2976a1ca023b6bb320ea8d3539fbe64c8a1d5cb765127c33b4",
         "archiveBytes": 673587,
         "license": ""
@@ -5928,7 +5928,7 @@
       "provenance": {
         "registry": "repo1.maven.org",
         "sourceUrl": "https://repo1.maven.org/maven2/org/lz4/lz4-java/1.8.0/lz4-java-1.8.0.jar",
-        "fetchedAt": "2026-09-20T09:15:31Z",
+        "fetchedAt": "2026-09-20T09:32:41Z",
         "archiveSha256": "d74a3334fb35195009b338a951f918203d6bbca3d1d359033dc33edd1cadc9ef",
         "archiveBytes": 682804,
         "license": ""
@@ -6386,7 +6386,7 @@
       "provenance": {
         "registry": "repo1.maven.org",
         "sourceUrl": "https://repo1.maven.org/maven2/org/xerial/snappy/snappy-java/1.1.10.7/snappy-java-1.1.10.7.jar",
-        "fetchedAt": "2026-09-20T09:15:32Z",
+        "fetchedAt": "2026-09-20T09:32:42Z",
         "archiveSha256": "4c766cb3f855415ee734b2392949a0b6f12a60879334a74518deaf6270d32e36",
         "archiveBytes": 2338496,
         "license": ""
@@ -6734,7 +6734,7 @@
       "provenance": {
         "registry": "repo1.maven.org",
         "sourceUrl": "https://repo1.maven.org/maven2/org/xerial/sqlite-jdbc/3.46.1.0/sqlite-jdbc-3.46.1.0.jar",
-        "fetchedAt": "2026-09-20T09:15:32Z",
+        "fetchedAt": "2026-09-20T09:32:42Z",
         "archiveSha256": "6dc7464e3803648d3ff18a7359bab6adf079fcd8495b18991f6f5edcb8ac6e3b",
         "archiveBytes": 14123618,
         "license": ""
@@ -7497,7 +7497,7 @@
       "provenance": {
         "registry": "repo1.maven.org",
         "sourceUrl": "https://repo1.maven.org/maven2/net/java/dev/jna/jna/5.14.0/jna-5.14.0.jar",
-        "fetchedAt": "2026-09-20T09:15:33Z",
+        "fetchedAt": "2026-09-20T09:32:42Z",
         "archiveSha256": "34ed1e1f27fa896bca50dbc4e99cf3732967cec387a7a0d5e3486c09673fe8c6",
         "archiveBytes": 1878533,
         "license": ""
@@ -8119,6 +8119,16 @@
           "sha256": "309a92cecbdf0d0c9b33ad92902df449db23a6d6edf04c9571c1d4cd344cc82e"
         },
         {
+          "path": "com/sun/jna/darwin-aarch64/libjnidispatch.jnilib",
+          "bytes": 159800,
+          "sha256": "22139ef060538cccc0e654639ef36d53a96b4f5d8f0b5027116e430fed5e75df"
+        },
+        {
+          "path": "com/sun/jna/darwin-x86-64/libjnidispatch.jnilib",
+          "bytes": 107392,
+          "sha256": "12d88138ce3c0a20d4bb3cfbd091b7ccb1f6365a79ab07b2d786a52d104d418e"
+        },
+        {
           "path": "com/sun/jna/internal/Cleaner$Cleanable.class",
           "bytes": 225,
           "sha256": "b1d0ac4dad95e434a2516255598fef59d0e02466267f32e3696b1a6971d4c87d"
@@ -8260,7 +8270,7 @@
       "provenance": {
         "registry": "repo1.maven.org",
         "sourceUrl": "https://repo1.maven.org/maven2/org/bouncycastle/bcprov-jdk18on/1.78.1/bcprov-jdk18on-1.78.1.jar",
-        "fetchedAt": "2026-09-20T09:15:33Z",
+        "fetchedAt": "2026-09-20T09:32:42Z",
         "archiveSha256": "add5915e6acfc6ab5836e1fd8a5e21c6488536a8c1f21f386eeb3bf280b702d7",
         "archiveBytes": 8324412,
         "license": ""
@@ -9278,7 +9288,7 @@
       "provenance": {
         "registry": "repo1.maven.org",
         "sourceUrl": "https://repo1.maven.org/maven2/junit/junit/4.13.2/junit-4.13.2.jar",
-        "fetchedAt": "2026-09-20T09:15:34Z",
+        "fetchedAt": "2026-09-20T09:32:43Z",
         "archiveSha256": "8e495b634469d64fb8acfa3495a065cbacc8a0fff55ce1e31007be4c16dc57d3",
         "archiveBytes": 384581,
         "license": ""
@@ -10296,7 +10306,7 @@
       "provenance": {
         "registry": "repo1.maven.org",
         "sourceUrl": "https://repo1.maven.org/maven2/org/slf4j/slf4j-api/2.0.16/slf4j-api-2.0.16.jar",
-        "fetchedAt": "2026-09-20T09:15:34Z",
+        "fetchedAt": "2026-09-20T09:32:43Z",
         "archiveSha256": "a12578dde1ba00bd9b816d388a0b879928d00bab3c83c240f7013bf4196c579a",
         "archiveBytes": 69435,
         "license": ""
@@ -10594,7 +10604,7 @@
       "provenance": {
         "registry": "repo1.maven.org",
         "sourceUrl": "https://repo1.maven.org/maven2/com/zaxxer/HikariCP/5.1.0/HikariCP-5.1.0.jar",
-        "fetchedAt": "2026-09-20T09:15:34Z",
+        "fetchedAt": "2026-09-20T09:32:43Z",
         "archiveSha256": "a47a6ee62379694ee52c30036f0931b72f9aee2a801d590341ed82bd839e2134",
         "archiveBytes": 161840,
         "license": ""
@@ -10992,7 +11002,7 @@
       "provenance": {
         "registry": "repo1.maven.org",
         "sourceUrl": "https://repo1.maven.org/maven2/ch/qos/logback/logback-classic/1.5.8/logback-classic-1.5.8.jar",
-        "fetchedAt": "2026-09-20T09:15:35Z",
+        "fetchedAt": "2026-09-20T09:32:43Z",
         "archiveSha256": "89b0f7bec5fa8a9c9246acd1e99f0e84d6cb3bbadaa5b095a14c2cd0f4732d05",
         "archiveBytes": 304513,
         "license": ""
@@ -11955,7 +11965,7 @@
       "provenance": {
         "registry": "repo1.maven.org",
         "sourceUrl": "https://repo1.maven.org/maven2/org/apache/kafka/kafka-clients/3.8.0/kafka-clients-3.8.0.jar",
-        "fetchedAt": "2026-09-20T09:15:35Z",
+        "fetchedAt": "2026-09-20T09:32:44Z",
         "archiveSha256": "68877a34a19b5f7ef1c3e2ee0abf727e0be626556dc0dbbf20527380252f1745",
         "archiveBytes": 8283066,
         "license": ""
@@ -12973,7 +12983,7 @@
       "provenance": {
         "registry": "repo1.maven.org",
         "sourceUrl": "https://repo1.maven.org/maven2/com/squareup/okhttp3/okhttp/4.12.0/okhttp-4.12.0.jar",
-        "fetchedAt": "2026-09-20T09:15:36Z",
+        "fetchedAt": "2026-09-20T09:32:44Z",
         "archiveSha256": "b1050081b14bb7a3a7e55a4d3ef01b5dcfabc453b4573a4fc019767191d5f4e0",
         "archiveBytes": 789531,
         "license": ""
@@ -13991,7 +14001,7 @@
       "provenance": {
         "registry": "repo1.maven.org",
         "sourceUrl": "https://repo1.maven.org/maven2/org/ow2/asm/asm/9.7/asm-9.7.jar",
-        "fetchedAt": "2026-09-20T09:15:36Z",
+        "fetchedAt": "2026-09-20T09:32:44Z",
         "archiveSha256": "adf46d5e34940bdf148ecdd26a9ee8eea94496a72034ff7141066b3eea5c4e9d",
         "archiveBytes": 125428,
         "license": ""
@@ -14204,7 +14214,7 @@
       "provenance": {
         "registry": "repo1.maven.org",
         "sourceUrl": "https://repo1.maven.org/maven2/com/github/ben-manes/caffeine/caffeine/3.1.8/caffeine-3.1.8.jar",
-        "fetchedAt": "2026-09-20T09:15:36Z",
+        "fetchedAt": "2026-09-20T09:32:44Z",
         "archiveSha256": "7dd15f9df1be238ffaa367ce6f556737a88031de4294dad18eef57c474ddf1d3",
         "archiveBytes": 889211,
         "license": ""
@@ -15222,7 +15232,7 @@
       "provenance": {
         "registry": "repo1.maven.org",
         "sourceUrl": "https://repo1.maven.org/maven2/org/apache/httpcomponents/client5/httpclient5/5.3.1/httpclient5-5.3.1.jar",
-        "fetchedAt": "2026-09-20T09:15:36Z",
+        "fetchedAt": "2026-09-20T09:32:45Z",
         "archiveSha256": "08346a757c617f6ecc66af9f099260adde1f3a1351fa81cb22fc17482b31f823",
         "archiveBytes": 861741,
         "license": ""
@@ -16240,7 +16250,7 @@
       "provenance": {
         "registry": "repo1.maven.org",
         "sourceUrl": "https://repo1.maven.org/maven2/org/springframework/spring-core/6.1.12/spring-core-6.1.12.jar",
-        "fetchedAt": "2026-09-20T09:15:37Z",
+        "fetchedAt": "2026-09-20T09:32:45Z",
         "archiveSha256": "010d6398c7f65bc2da3c38bcd6c0ebb796f4fe3255800bc05e712f43d4fca7fb",
         "archiveBytes": 1882923,
         "license": ""
@@ -17258,7 +17268,7 @@
       "provenance": {
         "registry": "repo1.maven.org",
         "sourceUrl": "https://repo1.maven.org/maven2/org/apache/tomcat/embed/tomcat-embed-core/10.1.28/tomcat-embed-core-10.1.28.jar",
-        "fetchedAt": "2026-09-20T09:15:37Z",
+        "fetchedAt": "2026-09-20T09:32:45Z",
         "archiveSha256": "891877ec6780c57daf6961f232e019be2e984e22014f8a223d7c29a7ab116cac",
         "archiveBytes": 3553468,
         "license": ""
@@ -18276,7 +18286,7 @@
       "provenance": {
         "registry": "repo1.maven.org",
         "sourceUrl": "https://repo1.maven.org/maven2/com/github/luben/zstd-jni/1.5.6-4/zstd-jni-1.5.6-4.jar",
-        "fetchedAt": "2026-09-20T09:15:37Z",
+        "fetchedAt": "2026-09-20T09:32:45Z",
         "archiveSha256": "793ca8734aa15687e7e64564eab8b6ae9ee2720eae27aa663074682144b1c386",
         "archiveBytes": 6687870,
         "license": ""
@@ -18564,7 +18574,7 @@
       "provenance": {
         "registry": "repo1.maven.org",
         "sourceUrl": "https://repo1.maven.org/maven2/org/lmdbjava/lmdbjava/0.9.0/lmdbjava-0.9.0.jar",
-        "fetchedAt": "2026-09-20T09:15:38Z",
+        "fetchedAt": "2026-09-20T09:32:46Z",
         "archiveSha256": "09d9ef91e626ddf5aa7693af36c5e384dc37ed9504ac08ac63e08a9940373228",
         "archiveBytes": 726523,
         "license": ""
@@ -19032,7 +19042,7 @@
       "provenance": {
         "registry": "repo1.maven.org",
         "sourceUrl": "https://repo1.maven.org/maven2/org/fusesource/leveldbjni/leveldbjni-all/1.8/leveldbjni-all-1.8.jar",
-        "fetchedAt": "2026-09-20T09:15:38Z",
+        "fetchedAt": "2026-09-20T09:32:46Z",
         "archiveSha256": "c297213b0e6f9392305952753f3099a4c02e70b3656266fe01867e7b6c160ffe",
         "archiveBytes": 1045744,
         "license": ""
@@ -19057,6 +19067,11 @@
           "path": "META-INF/native/windows64/leveldbjni.dll",
           "bytes": 267264,
           "sha256": "7794f7bbc848d1a9ad98996f2c68a1cf12ac17562f646c6d7f5733404a7b5ef1"
+        },
+        {
+          "path": "META-INF/native/osx/libleveldbjni.jnilib",
+          "bytes": 480504,
+          "sha256": "77efbd847c5df87ee207a55cfe4687b39429e881e1a0f4595fb935ef73b09f63"
         },
         {
           "path": "org/fusesource/hawtjni/runtime/ArgFlag.class",
@@ -19445,7 +19460,7 @@
       "provenance": {
         "registry": "repo1.maven.org",
         "sourceUrl": "https://repo1.maven.org/maven2/org/bytedeco/javacpp/1.5.10/javacpp-1.5.10.jar",
-        "fetchedAt": "2026-09-20T09:15:38Z",
+        "fetchedAt": "2026-09-20T09:32:46Z",
         "archiveSha256": "7783dd969b51d9bbec02d1711ad5830785da88aad61f18eda93b7937d949dff1",
         "archiveBytes": 506608,
         "license": ""
@@ -20463,7 +20478,7 @@
       "provenance": {
         "registry": "repo1.maven.org",
         "sourceUrl": "https://repo1.maven.org/maven2/com/github/jnr/jnr-ffi/2.2.16/jnr-ffi-2.2.16.jar",
-        "fetchedAt": "2026-09-20T09:15:38Z",
+        "fetchedAt": "2026-09-20T09:32:46Z",
         "archiveSha256": "fdb7fae8c8be666734e236642e41e6434cf1519d4c8029d03c9a4e019f17ebc0",
         "archiveBytes": 730217,
         "license": ""
@@ -21481,7 +21496,7 @@
       "provenance": {
         "registry": "repo1.maven.org",
         "sourceUrl": "https://repo1.maven.org/maven2/org/eclipse/jetty/jetty-server/11.0.24/jetty-server-11.0.24.jar",
-        "fetchedAt": "2026-09-20T09:15:39Z",
+        "fetchedAt": "2026-09-20T09:32:46Z",
         "archiveSha256": "1021ca69a4cb56bda466ca9bbb0fcaff3df31629a2ecf7240595f65aebaba34b",
         "archiveBytes": 799760,
         "license": ""
@@ -22499,7 +22514,7 @@
       "provenance": {
         "registry": "repo1.maven.org",
         "sourceUrl": "https://repo1.maven.org/maven2/com/h2database/h2/2.3.232/h2-2.3.232.jar",
-        "fetchedAt": "2026-09-20T09:15:39Z",
+        "fetchedAt": "2026-09-20T09:32:47Z",
         "archiveSha256": "8dae62d22db8982c3dcb3826edb9c727c5d302063a67eef7d63d82de401f07d3",
         "archiveBytes": 2651157,
         "license": ""
@@ -23517,7 +23532,7 @@
       "provenance": {
         "registry": "repo1.maven.org",
         "sourceUrl": "https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.4/postgresql-42.7.4.jar",
-        "fetchedAt": "2026-09-20T09:15:39Z",
+        "fetchedAt": "2026-09-20T09:32:47Z",
         "archiveSha256": "188976721ead8e8627eb6d8389d500dccc0c9bebd885268a3047180274a6031e",
         "archiveBytes": 1086687,
         "license": ""
@@ -24535,7 +24550,7 @@
       "provenance": {
         "registry": "repo1.maven.org",
         "sourceUrl": "https://repo1.maven.org/maven2/com/mysql/mysql-connector-j/9.0.0/mysql-connector-j-9.0.0.jar",
-        "fetchedAt": "2026-09-20T09:15:39Z",
+        "fetchedAt": "2026-09-20T09:32:47Z",
         "archiveSha256": "a221c4106b7fe68a45912cdbf8351f1b43ad3c53a43c3bc966181cc14f86fa30",
         "archiveBytes": 2590119,
         "license": ""
@@ -25553,7 +25568,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/fc/79/edeb217c57fe1bf16d890aa91a1c2c96b28c07b46afed54a5dcf310c3f6f/zstandard-0.23.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:40Z",
+        "fetchedAt": "2026-09-20T09:32:47Z",
         "archiveSha256": "72c68dda124a1a138340fb62fa21b9bf4848437d9ca60bd35db36f2d3345f373",
         "archiveBytes": 5436510,
         "license": "BSD"
@@ -25581,7 +25596,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/d9/93/4a7e489156fa7ded03ba9cde4a8ca7f373672b5787cac9a0391befa752a1/lz4-4.3.3-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:41Z",
+        "fetchedAt": "2026-09-20T09:32:48Z",
         "archiveSha256": "bca8fccc15e3add173da91be8f34121578dc777711ffd98d399be35487c934bf",
         "archiveBytes": 1265014,
         "license": ""
@@ -25614,7 +25629,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/ab/fb/0517cea182219d6768113a38167ef6d4eb157a033178cc938033a552ed6d/Brotli-1.1.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:41Z",
+        "fetchedAt": "2026-09-20T09:32:49Z",
         "archiveSha256": "d0c5516f0aed654134a2fc936325cc2e642f8a0e096d075209672eb321cff408",
         "archiveBytes": 2919252,
         "license": "MIT"
@@ -25637,7 +25652,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/04/81/668707e5f2177791869b624be4c06fb2473bf97ee33296b18d1cf3092af7/ujson-5.10.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:42Z",
+        "fetchedAt": "2026-09-20T09:32:49Z",
         "archiveSha256": "f8ccb77b3e40b151e20519c6ae6d89bfe3f4c14e8e210d910287f778368bb3d1",
         "archiveBytes": 53686,
         "license": ""
@@ -25660,7 +25675,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/d3/c8/529101d7176fe7dfe1d99604e48d69c5dfdcadb4f06561f465c8ef12b4df/multidict-6.1.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:43Z",
+        "fetchedAt": "2026-09-20T09:32:50Z",
         "archiveSha256": "4b820514bfc0b98a30e3d85462084779900347e4d49267f747ff54060cc33925",
         "archiveBytes": 131049,
         "license": "Apache 2"
@@ -25683,7 +25698,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/ce/f2/b6cae0ad1afed6e95f82ab2cb9eb5b63e41f1463ece2a80c39d80cf6167a/yarl-1.11.1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:43Z",
+        "fetchedAt": "2026-09-20T09:32:51Z",
         "archiveSha256": "7e975a2211952a8a083d1b9d9ba26472981ae338e720b419eb50535de3c02870",
         "archiveBytes": 489068,
         "license": "Apache-2.0"
@@ -25711,7 +25726,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/0b/f2/b8158a0f06faefec33f4dff6345a575c18095a44e52d4f10c678c137d0e0/frozenlist-1.4.1-cp312-cp312-manylinux_2_5_x86_64.manylinux1_x86_64.manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:44Z",
+        "fetchedAt": "2026-09-20T09:32:52Z",
         "archiveSha256": "9acbb16f06fe7f52f441bb6f413ebae6c37baa6ef9edd49cdd567216da8600cd",
         "archiveBytes": 281530,
         "license": "Apache 2"
@@ -25734,7 +25749,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/aa/76/330fe16f12b7ddda0c664ba9869f3afbc8773dbe17ae750121d407dc0f37/duckdb-1.1.3-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:45Z",
+        "fetchedAt": "2026-09-20T09:32:52Z",
         "archiveSha256": "4ebf5f60ddbd65c13e77cddb85fe4af671d31b851f125a4d002a313696af43f1",
         "archiveBytes": 20150288,
         "license": "MIT"
@@ -25757,7 +25772,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/47/42/fc6d35ecefe1739a819afaf6f8e686f7f02a4dd241c78972d316f403474c/pyzmq-26.2.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:46Z",
+        "fetchedAt": "2026-09-20T09:32:53Z",
         "archiveSha256": "ea7f69de383cb47522c9c208aec6dd17697db7875a4674c4af3f8cfdac0bdeae",
         "archiveBytes": 860034,
         "license": "BSD License"
@@ -25790,7 +25805,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/ee/fb/14d30eb4956408ee3ae09ad34299131fb383c47df355ddb428a7331cfa1e/charset_normalizer-3.3.2-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:47Z",
+        "fetchedAt": "2026-09-20T09:32:54Z",
         "archiveSha256": "90d558489962fd4918143277a773316e56c72da56ec7aa3dc3dbbe20fdfed15b",
         "archiveBytes": 141869,
         "license": "MIT"
@@ -25818,7 +25833,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/dd/20/b4b6bd07bfb6f6826b147131dcea9fea99559077842ad7e304a7464353c5/pycryptodome-3.20.0-cp27-cp27m-manylinux2010_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:47Z",
+        "fetchedAt": "2026-09-20T09:32:55Z",
         "archiveSha256": "417a276aaa9cb3be91f9014e9d18d10e840a7a9b9a9be64a42f553c5b50b4d1d",
         "archiveBytes": 2309021,
         "license": "BSD, Public Domain"
@@ -26041,7 +26056,7 @@
       "provenance": {
         "registry": "pypi.org",
         "sourceUrl": "https://files.pythonhosted.org/packages/27/75/de5b9cd67648051cae40039da0c8cbc497a0d99acb1a1f3d087cd66d27b7/matplotlib-3.9.2-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        "fetchedAt": "2026-09-20T09:15:48Z",
+        "fetchedAt": "2026-09-20T09:32:56Z",
         "archiveSha256": "f6ee45bc4245533111ced13f1f2cace1e7f89d1c793390392a80c139d6cf0e6c",
         "archiveBytes": 8306310,
         "license": "Python Software Foundation License"
@@ -26104,7 +26119,7 @@
       "provenance": {
         "registry": "registry.npmjs.org",
         "sourceUrl": "https://registry.npmjs.org/microtime/-/microtime-3.1.1.tgz",
-        "fetchedAt": "2026-09-20T09:15:49Z",
+        "fetchedAt": "2026-09-20T09:32:57Z",
         "archiveSha256": "e4b883db44447b2597ca071c4baf0259dc58b33ad4803b9142dfe362304851d9",
         "archiveBytes": 847474,
         "license": "MIT"
@@ -26159,6 +26174,464 @@
           "path": "prebuilds/win32-x64/node.napi.node",
           "bytes": 670208,
           "sha256": "e55c46c719f410228728980137a3e65b49aaac62eb55344893720d337faabd70"
+        }
+      ],
+      "truncated": false,
+      "filesTruncated": 0
+    },
+    {
+      "ecosystem": "npm",
+      "component": "@esbuild/linux-x64",
+      "version": "0.23.1",
+      "purl": "pkg:npm/@esbuild/linux-x64@0.23.1",
+      "provenance": {
+        "registry": "registry.npmjs.org",
+        "sourceUrl": "https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-0.23.1.tgz",
+        "fetchedAt": "2026-09-20T09:32:58Z",
+        "archiveSha256": "2b59309c23de8066466519c8b1cdb2efb28b0869a2f6fce2fcd86f7f4e7ed9ba",
+        "archiveBytes": 4228040,
+        "license": "MIT"
+      },
+      "files": [
+        {
+          "path": "bin/esbuild",
+          "bytes": 9978008,
+          "sha256": "eff84696eb6f0eeef2964951767d290c222baa4a08c4ff9a48a94080325fef66"
+        }
+      ],
+      "truncated": false,
+      "filesTruncated": 0
+    },
+    {
+      "ecosystem": "npm",
+      "component": "@swc/core-linux-x64-gnu",
+      "version": "1.7.26",
+      "purl": "pkg:npm/@swc/core-linux-x64-gnu@1.7.26",
+      "provenance": {
+        "registry": "registry.npmjs.org",
+        "sourceUrl": "https://registry.npmjs.org/@swc/core-linux-x64-gnu/-/core-linux-x64-gnu-1.7.26.tgz",
+        "fetchedAt": "2026-09-20T09:32:59Z",
+        "archiveSha256": "f7adc8eb10eb543ab91143f294024d257dc650bbd389acd4b0897c6df7a617aa",
+        "archiveBytes": 17311721,
+        "license": "Apache-2.0 AND MIT"
+      },
+      "files": [
+        {
+          "path": "swc.linux-x64-gnu.node",
+          "bytes": 52031816,
+          "sha256": "de079cbe8df502f8c1fd7e3ae17e2e241457b1b60912f2f95e64e460bbd88a2b"
+        }
+      ],
+      "truncated": false,
+      "filesTruncated": 0
+    },
+    {
+      "ecosystem": "npm",
+      "component": "@parcel/watcher-linux-x64-glibc",
+      "version": "2.4.1",
+      "purl": "pkg:npm/@parcel/watcher-linux-x64-glibc@2.4.1",
+      "provenance": {
+        "registry": "registry.npmjs.org",
+        "sourceUrl": "https://registry.npmjs.org/@parcel/watcher-linux-x64-glibc/-/watcher-linux-x64-glibc-2.4.1.tgz",
+        "fetchedAt": "2026-09-20T09:33:01Z",
+        "archiveSha256": "6d5ce4552d55f6decf0b3b9c44f8162434c5ab05f3f4d2df03998c7461bdcf20",
+        "archiveBytes": 204516,
+        "license": "MIT"
+      },
+      "files": [
+        {
+          "path": "watcher.node",
+          "bytes": 544192,
+          "sha256": "e27c69923f28774a8789203104392064b19f8d38405a15ea8bc511aafa916211"
+        }
+      ],
+      "truncated": false,
+      "filesTruncated": 0
+    },
+    {
+      "ecosystem": "npm",
+      "component": "@napi-rs/canvas-linux-x64-gnu",
+      "version": "0.1.51",
+      "purl": "pkg:npm/@napi-rs/canvas-linux-x64-gnu@0.1.51",
+      "provenance": {
+        "registry": "registry.npmjs.org",
+        "sourceUrl": "https://registry.npmjs.org/@napi-rs/canvas-linux-x64-gnu/-/canvas-linux-x64-gnu-0.1.51.tgz",
+        "fetchedAt": "2026-09-20T09:33:01Z",
+        "archiveSha256": "0899b95171aa98bc77e2e42105b279fb4ad53e571611792786424e803abe129b",
+        "archiveBytes": 11899959,
+        "license": "MIT"
+      },
+      "files": [
+        {
+          "path": "skia.linux-x64-gnu.node",
+          "bytes": 29244816,
+          "sha256": "cfbe519a1045c7416a67cc098ed6954c72c2bb07fd4b72ea0f1bbc9ce778c769"
+        }
+      ],
+      "truncated": false,
+      "filesTruncated": 0
+    },
+    {
+      "ecosystem": "npm",
+      "component": "@rollup/rollup-linux-x64-gnu",
+      "version": "4.21.3",
+      "purl": "pkg:npm/@rollup/rollup-linux-x64-gnu@4.21.3",
+      "provenance": {
+        "registry": "registry.npmjs.org",
+        "sourceUrl": "https://registry.npmjs.org/@rollup/rollup-linux-x64-gnu/-/rollup-linux-x64-gnu-4.21.3.tgz",
+        "fetchedAt": "2026-09-20T09:33:03Z",
+        "archiveSha256": "3a75192b18cb42b50da87fe4b843d62a513fff2c5f7a0a94d7ff393f4fbf75e7",
+        "archiveBytes": 1043084,
+        "license": "MIT"
+      },
+      "files": [
+        {
+          "path": "rollup.linux-x64-gnu.node",
+          "bytes": 2473168,
+          "sha256": "bf384f1220e7d5e2521baf1f289887882c5c31381611974e236f5e9917794e88"
+        }
+      ],
+      "truncated": false,
+      "filesTruncated": 0
+    },
+    {
+      "ecosystem": "npm",
+      "component": "@biomejs/cli-linux-x64",
+      "version": "1.9.0",
+      "purl": "pkg:npm/@biomejs/cli-linux-x64@1.9.0",
+      "provenance": {
+        "registry": "registry.npmjs.org",
+        "sourceUrl": "https://registry.npmjs.org/@biomejs/cli-linux-x64/-/cli-linux-x64-1.9.0.tgz",
+        "fetchedAt": "2026-09-20T09:33:03Z",
+        "archiveSha256": "6a825d01b95ac3c55bbb96aa6312233d6072a4ca489036408c1e807f9463451b",
+        "archiveBytes": 10524911,
+        "license": "MIT OR Apache-2.0"
+      },
+      "files": [
+        {
+          "path": "biome",
+          "bytes": 27791656,
+          "sha256": "0c9ccc002375f1ce5f78efe062665cc97e8cfb676818271ca63ea4e238400939"
+        }
+      ],
+      "truncated": false,
+      "filesTruncated": 0
+    },
+    {
+      "ecosystem": "npm",
+      "component": "lightningcss-linux-x64-gnu",
+      "version": "1.27.0",
+      "purl": "pkg:npm/lightningcss-linux-x64-gnu@1.27.0",
+      "provenance": {
+        "registry": "registry.npmjs.org",
+        "sourceUrl": "https://registry.npmjs.org/lightningcss-linux-x64-gnu/-/lightningcss-linux-x64-gnu-1.27.0.tgz",
+        "fetchedAt": "2026-09-20T09:33:04Z",
+        "archiveSha256": "ec5382a22890f64b13f8ecbdbae719dba120fd4257986d3e338b7dab94a4d6a1",
+        "archiveBytes": 3442898,
+        "license": "MPL-2.0"
+      },
+      "files": [
+        {
+          "path": "lightningcss.linux-x64-gnu.node",
+          "bytes": 9526080,
+          "sha256": "17f1f5ee2f7a200d70d04ebc4e45e1b23ec69fa3a5cf6dfb1765e6ad67fb0a44"
+        }
+      ],
+      "truncated": false,
+      "filesTruncated": 0
+    },
+    {
+      "ecosystem": "npm",
+      "component": "@img/sharp-linux-x64",
+      "version": "0.33.5",
+      "purl": "pkg:npm/@img/sharp-linux-x64@0.33.5",
+      "provenance": {
+        "registry": "registry.npmjs.org",
+        "sourceUrl": "https://registry.npmjs.org/@img/sharp-linux-x64/-/sharp-linux-x64-0.33.5.tgz",
+        "fetchedAt": "2026-09-20T09:33:05Z",
+        "archiveSha256": "8c0b2bf8eacb82daafafb73c5937f021a9de137361ce2a60ad5c6470f7a2ea3e",
+        "archiveBytes": 113706,
+        "license": "Apache-2.0"
+      },
+      "files": [
+        {
+          "path": "lib/sharp-linux-x64.node",
+          "bytes": 269472,
+          "sha256": "66705073d2e8b139587833a75bb9205ba7b2cecec243657aa0e6a9d51b9b6285"
+        }
+      ],
+      "truncated": false,
+      "filesTruncated": 0
+    },
+    {
+      "ecosystem": "npm",
+      "component": "@img/sharp-libvips-linux-x64",
+      "version": "1.0.4",
+      "purl": "pkg:npm/@img/sharp-libvips-linux-x64@1.0.4",
+      "provenance": {
+        "registry": "registry.npmjs.org",
+        "sourceUrl": "https://registry.npmjs.org/@img/sharp-libvips-linux-x64/-/sharp-libvips-linux-x64-1.0.4.tgz",
+        "fetchedAt": "2026-09-20T09:33:06Z",
+        "archiveSha256": "0cff6e33fa8ff5e812666f08850d9f1535ecf6cc4fa48db188539bbedf98c589",
+        "archiveBytes": 7061492,
+        "license": "LGPL-3.0-or-later"
+      },
+      "files": [
+        {
+          "path": "lib/libvips-cpp.so.42",
+          "bytes": 16227056,
+          "sha256": "a329a365b07a2275f309b3648034d43c4923f03d6e5981cc2929539b96f5f828"
+        }
+      ],
+      "truncated": false,
+      "filesTruncated": 0
+    },
+    {
+      "ecosystem": "npm",
+      "component": "@node-rs/xxhash-linux-x64-gnu",
+      "version": "1.7.6",
+      "purl": "pkg:npm/@node-rs/xxhash-linux-x64-gnu@1.7.6",
+      "provenance": {
+        "registry": "registry.npmjs.org",
+        "sourceUrl": "https://registry.npmjs.org/@node-rs/xxhash-linux-x64-gnu/-/xxhash-linux-x64-gnu-1.7.6.tgz",
+        "fetchedAt": "2026-09-20T09:33:07Z",
+        "archiveSha256": "031ac1097116dea0f29533e8d9ba7e3e7f73af81238ed21ec99a7841f4115258",
+        "archiveBytes": 273384,
+        "license": "MIT"
+      },
+      "files": [
+        {
+          "path": "xxhash.linux-x64-gnu.node",
+          "bytes": 569640,
+          "sha256": "88f183eb8cbef68ec86fed89a3b36e18afd5a8d1632166c92db1aba7d295a5bc"
+        }
+      ],
+      "truncated": false,
+      "filesTruncated": 0
+    },
+    {
+      "ecosystem": "npm",
+      "component": "@node-rs/bcrypt-linux-x64-gnu",
+      "version": "1.10.7",
+      "purl": "pkg:npm/@node-rs/bcrypt-linux-x64-gnu@1.10.7",
+      "provenance": {
+        "registry": "registry.npmjs.org",
+        "sourceUrl": "https://registry.npmjs.org/@node-rs/bcrypt-linux-x64-gnu/-/bcrypt-linux-x64-gnu-1.10.7.tgz",
+        "fetchedAt": "2026-09-20T09:33:08Z",
+        "archiveSha256": "7de7f51a2d88531b8f820da3f6192e9255b295e49004da0a6c11504b2740a4a8",
+        "archiveBytes": 281813,
+        "license": "MIT"
+      },
+      "files": [
+        {
+          "path": "bcrypt.linux-x64-gnu.node",
+          "bytes": 581880,
+          "sha256": "0bf7973a8a9967e2a9cf8c7a62a0423f01a3f4b99878ff3886a45e372318555c"
+        }
+      ],
+      "truncated": false,
+      "filesTruncated": 0
+    },
+    {
+      "ecosystem": "npm",
+      "component": "@node-rs/argon2-linux-x64-gnu",
+      "version": "2.0.2",
+      "purl": "pkg:npm/@node-rs/argon2-linux-x64-gnu@2.0.2",
+      "provenance": {
+        "registry": "registry.npmjs.org",
+        "sourceUrl": "https://registry.npmjs.org/@node-rs/argon2-linux-x64-gnu/-/argon2-linux-x64-gnu-2.0.2.tgz",
+        "fetchedAt": "2026-09-20T09:33:09Z",
+        "archiveSha256": "0ec1b8ab17f6ea44a3d3458629a1e8af642f5e83fc60f8cfffda836d8822a9ea",
+        "archiveBytes": 299402,
+        "license": "MIT"
+      },
+      "files": [
+        {
+          "path": "argon2.linux-x64-gnu.node",
+          "bytes": 631032,
+          "sha256": "d63ed9772bfd7efe5407dd3748ad3429fd84add70f87e6d342a96d1daa082349"
+        }
+      ],
+      "truncated": false,
+      "filesTruncated": 0
+    },
+    {
+      "ecosystem": "npm",
+      "component": "@resvg/resvg-js-linux-x64-gnu",
+      "version": "2.6.2",
+      "purl": "pkg:npm/@resvg/resvg-js-linux-x64-gnu@2.6.2",
+      "provenance": {
+        "registry": "registry.npmjs.org",
+        "sourceUrl": "https://registry.npmjs.org/@resvg/resvg-js-linux-x64-gnu/-/resvg-js-linux-x64-gnu-2.6.2.tgz",
+        "fetchedAt": "2026-09-20T09:33:10Z",
+        "archiveSha256": "ead221101ab0c8f27821c6ad4e65259ff6796d49978831b2992abb0ecdbaf96a",
+        "archiveBytes": 2019767,
+        "license": "MPL-2.0"
+      },
+      "files": [
+        {
+          "path": "resvgjs.linux-x64-gnu.node",
+          "bytes": 4383216,
+          "sha256": "56c967fa1e26484021a1a32d5b4e6b75cfe789ce396d58ec1bb87f4d7e7d39b8"
+        }
+      ],
+      "truncated": false,
+      "filesTruncated": 0
+    },
+    {
+      "ecosystem": "npm",
+      "component": "@ffmpeg-installer/linux-x64",
+      "version": "4.1.0",
+      "purl": "pkg:npm/@ffmpeg-installer/linux-x64@4.1.0",
+      "provenance": {
+        "registry": "registry.npmjs.org",
+        "sourceUrl": "https://registry.npmjs.org/@ffmpeg-installer/linux-x64/-/linux-x64-4.1.0.tgz",
+        "fetchedAt": "2026-09-20T09:33:11Z",
+        "archiveSha256": "b836abe532912ae6c3388dbe713952af293a3d005fc9e4d34d52f14da99dda71",
+        "archiveBytes": 23070854,
+        "license": "GPLv3"
+      },
+      "files": [
+        {
+          "path": "ffmpeg",
+          "bytes": 68174760,
+          "sha256": "6d0c625dbd3f604ed2618981ba6fee7e29678855ab741d654cfc9effb0226624"
+        }
+      ],
+      "truncated": false,
+      "filesTruncated": 0
+    },
+    {
+      "ecosystem": "npm",
+      "component": "@tailwindcss/oxide-linux-x64-gnu",
+      "version": "4.0.0",
+      "purl": "pkg:npm/@tailwindcss/oxide-linux-x64-gnu@4.0.0",
+      "provenance": {
+        "registry": "registry.npmjs.org",
+        "sourceUrl": "https://registry.npmjs.org/@tailwindcss/oxide-linux-x64-gnu/-/oxide-linux-x64-gnu-4.0.0.tgz",
+        "fetchedAt": "2026-09-20T09:33:13Z",
+        "archiveSha256": "33a4de45eafbec657080311e24f2ef31f4817cff2639d92acfee30263cd17fd2",
+        "archiveBytes": 1005557,
+        "license": "MIT"
+      },
+      "files": [
+        {
+          "path": "tailwindcss-oxide.linux-x64-gnu.node",
+          "bytes": 2241584,
+          "sha256": "177f55d8a5408daebcd08019defab76230369d0efa5db84f0a2a1e2efa20ed81"
+        }
+      ],
+      "truncated": false,
+      "filesTruncated": 0
+    },
+    {
+      "ecosystem": "npm",
+      "component": "sodium-native",
+      "version": "4.2.1",
+      "purl": "pkg:npm/sodium-native@4.2.1",
+      "provenance": {
+        "registry": "registry.npmjs.org",
+        "sourceUrl": "https://registry.npmjs.org/sodium-native/-/sodium-native-4.2.1.tgz",
+        "fetchedAt": "2026-09-20T09:33:13Z",
+        "archiveSha256": "9534ada76bea9625b277f5b94f0ddb68ba43206603885ba82165b3f96583ec90",
+        "archiveBytes": 4636878,
+        "license": "MIT"
+      },
+      "files": [
+        {
+          "path": "prebuilds/darwin-arm64/sodium-native.node",
+          "bytes": 469504,
+          "sha256": "16494b75ee4a1acaf24d5a7cae45875da98a0c08374e68ad4bf907088bff14c9"
+        },
+        {
+          "path": "prebuilds/darwin-x64/sodium-native.node",
+          "bytes": 649464,
+          "sha256": "c74c275c971415df143865d415259b14f99536b3c35c5645238574f6c708ea9c"
+        },
+        {
+          "path": "prebuilds/linux-arm64/sodium-native.node",
+          "bytes": 527776,
+          "sha256": "1012da3f5585784a3c6e6d945f371dec67095e8f63ece6e79f37b920bc4c077f"
+        },
+        {
+          "path": "prebuilds/linux-x64/sodium-native.node",
+          "bytes": 611888,
+          "sha256": "3ee3e351fda649cba3febaf693140911942d671b07fd77a9ee813374821e24c9"
+        },
+        {
+          "path": "prebuilds/win32-arm64/sodium-native.node",
+          "bytes": 482816,
+          "sha256": "92694d2d18533ea06d7608fe1da9dc462753cd27283508f91a7276fedf23c771"
+        },
+        {
+          "path": "prebuilds/win32-x64/sodium-native.node",
+          "bytes": 619008,
+          "sha256": "a9167e3a0331df12efb5ccd4c1041a55e1081f84a9c48d11feea073273527810"
+        },
+        {
+          "path": "prebuilds/android-arm/sodium-native.bare",
+          "bytes": 431588,
+          "sha256": "9b72908137bb29c4e7eba4a32121d702ba38788d0363167aeb6209ab1908ee02"
+        },
+        {
+          "path": "prebuilds/android-arm64/sodium-native.bare",
+          "bytes": 525168,
+          "sha256": "9160eab4e237a3f8a7ae52a0854936830f0b8eccbc426f334b3a3a816b0b21dd"
+        },
+        {
+          "path": "prebuilds/android-ia32/sodium-native.bare",
+          "bytes": 603768,
+          "sha256": "b36d87c78f792a3c5037507062adc0bad48944a1d4d184d799e3472b73374cd1"
+        },
+        {
+          "path": "prebuilds/android-x64/sodium-native.bare",
+          "bytes": 590848,
+          "sha256": "45a3bf9c829984cc0be9710931f10b73e3543337882b3b33b92fe7f962f21821"
+        },
+        {
+          "path": "prebuilds/darwin-arm64/sodium-native.bare",
+          "bytes": 536464,
+          "sha256": "ad72efa96094dcad71c7af7161f6d87fd79f6dcba518c9ea83baa0f517b4550a"
+        },
+        {
+          "path": "prebuilds/darwin-x64/sodium-native.bare",
+          "bytes": 781648,
+          "sha256": "408d918d360598cdcd9b0a7d53cd691f36fbb59db2291c746ee74593b5bb42e2"
+        },
+        {
+          "path": "prebuilds/ios-arm64-simulator/sodium-native.bare",
+          "bytes": 536368,
+          "sha256": "92d11dea30dd048e7d8b2ddb0e78193b131a5473f420f5896b0bcec6724c4415"
+        },
+        {
+          "path": "prebuilds/ios-arm64/sodium-native.bare",
+          "bytes": 548512,
+          "sha256": "82ed8688c9e893d6fcb8f96b800ebbde999e59b80c43fa75840fd79948debf66"
+        },
+        {
+          "path": "prebuilds/ios-x64-simulator/sodium-native.bare",
+          "bytes": 613640,
+          "sha256": "f898583594b126a535d9d6ca3f56a9b9cb1c5514e2b1a4ecc6963e95aaf34f14"
+        },
+        {
+          "path": "prebuilds/linux-arm64/sodium-native.bare",
+          "bytes": 590024,
+          "sha256": "e619264f2136dfaabdd6f6ce7d3524389034404ba0f3ca5b7abb21429cb09a67"
+        },
+        {
+          "path": "prebuilds/linux-x64/sodium-native.bare",
+          "bytes": 678208,
+          "sha256": "fd98c859e0d3a3428b0586f2be2635b295f908bf4a20d23a51ee945d94024234"
+        },
+        {
+          "path": "prebuilds/win32-arm64/sodium-native.bare",
+          "bytes": 655872,
+          "sha256": "facb46626053421c4a510af9b9a5a93288015bb548eeeeec3cb766780feb5393"
+        },
+        {
+          "path": "prebuilds/win32-x64/sodium-native.bare",
+          "bytes": 849920,
+          "sha256": "2246532303efafc33413d7198bdb04643a7aa4cf2cc98d53c74c87f5f9175dc0"
         }
       ],
       "truncated": false,
