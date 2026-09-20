@@ -2,8 +2,12 @@ package com.opensca.api.finding;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -86,8 +90,30 @@ public class FindingController {
    * VEX 双口径统计（决策 D-6：必须同时给出含豁免与不含豁免两套数字）。
    */
   @GetMapping("/vex/summary")
-  public Map<String, Object> vexSummary(@RequestParam(required = false) Long projectId) {
-    return vexService.summary(projectId);
+  public Map<String, Object> vexSummary(
+      @RequestParam(required = false) Long projectId,
+      @RequestParam(required = false) Long scanTaskId) {
+    return vexService.summary(projectId, scanTaskId);
+  }
+
+  /**
+   * 生成 VEX 附录（HTML，含双口径与逐条声明；仅管理员）。
+   *
+   * <p>为什么是独立附录、不改扫描主报告：主报告在扫描时生成，VEX 是扫描之后判定的，
+   * 时间上不可能一致（详见 VexAppendix 注释）。
+   */
+  @GetMapping(value = "/vex/appendix", produces = "text/html;charset=UTF-8")
+  public ResponseEntity<byte[]> vexAppendix(
+      @RequestParam(required = false) Long projectId,
+      @RequestParam(required = false) Long scanTaskId) {
+    Map<String, Object> appendix = vexService.appendix(projectId, scanTaskId);
+    byte[] body = String.valueOf(appendix.get("html")).getBytes(StandardCharsets.UTF_8);
+    return ResponseEntity.ok()
+        .header(
+            HttpHeaders.CONTENT_DISPOSITION,
+            "attachment; filename=\"" + appendix.get("fileName") + "\"")
+        .contentType(MediaType.valueOf("text/html;charset=UTF-8"))
+        .body(body);
   }
 
   public record ReviewRequest(

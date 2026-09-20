@@ -54,25 +54,7 @@ public class VexService {
   @Transactional(readOnly = true)
   public Map<String, Object> exportOpenVex(Long projectId) {
     Long tenantId = tenantScope.requireTenantId();
-    StringBuilder sql =
-        new StringBuilder(
-            """
-            SELECT f.id, f.title, f.component_name, f.component_version,
-                   f.vex_status, f.vex_justification, f.vex_source,
-                   f.vex_updated_by, f.vex_updated_at
-            FROM finding f
-            WHERE f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
-              AND f.vex_status <> 'NOT_STARTED'
-            """);
-    List<Object> params = new ArrayList<>();
-    params.add(tenantId);
-    if (projectId != null) {
-      sql.append(" AND f.project_id = ?");
-      params.add(projectId);
-    }
-    sql.append(" ORDER BY f.id");
-
-    List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql.toString(), params.toArray());
+    List<Map<String, Object>> rows = judgedRows(projectId, null);
     List<Map<String, Object>> statements = new ArrayList<>();
     for (Map<String, Object> row : rows) {
       statements.add(toStatement(row));
@@ -301,7 +283,7 @@ public class VexService {
    * @return 同时包含：总数、已豁免数（NOT_AFFECTED）、**不含豁免的有效风险数**、按状态细分
    */
   @Transactional(readOnly = true)
-  public Map<String, Object> summary(Long projectId) {
+  public Map<String, Object> summary(Long projectId, Long scanTaskId) {
     Long tenantId = tenantScope.requireTenantId();
     StringBuilder sql =
         new StringBuilder(
@@ -315,6 +297,10 @@ public class VexService {
     if (projectId != null) {
       sql.append(" AND f.project_id = ?");
       params.add(projectId);
+    }
+    if (scanTaskId != null) {
+      sql.append(" AND f.scan_task_id = ?");
+      params.add(scanTaskId);
     }
     sql.append(" GROUP BY f.vex_status");
 
@@ -333,6 +319,64 @@ public class VexService {
     result.put("effective", total - exempted); // 不含豁免的有效风险
     result.put("byStatus", byStatus);
     return result;
+  }
+
+  // ── 附录 ────────────────────────────────────────────
+
+  /**
+   * 生成 VEX 附录（HTML 文本 + 建议文件名，仅当前租户、仅管理员）。
+   *
+   * <p>为什么由平台侧生成：主报告在扫描时产生，VEX 在扫描之后判定，时间上不可能一致；
+   * 硬塞回主报告要么把扫描耦合到平台，要么重写整套报告渲染。附录与主报告口径并列、可随交付一起发。
+   */
+  @Transactional(readOnly = true)
+  public Map<String, Object> appendix(Long projectId, Long scanTaskId) {
+    var actor = AdminGuard.requireAdmin();
+    Map<String, Object> summary = summary(projectId, scanTaskId);
+    List<Map<String, Object>> rows = judgedRows(projectId, scanTaskId);
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("fileName", VexAppendix.fileName());
+    result.put(
+        "html", VexAppendix.render(summary, rows, actor.username(), scopeLabel(projectId, scanTaskId)));
+    return result;
+  }
+
+  /** 已做 VEX 判定的明细（NOT_STARTED 不导出/不入附录：未判定不属于「声明」）。 */
+  private List<Map<String, Object>> judgedRows(Long projectId, Long scanTaskId) {
+    Long tenantId = tenantScope.requireTenantId();
+    StringBuilder sql =
+        new StringBuilder(
+            """
+            SELECT f.id, f.title, f.component_name, f.component_version,
+                   f.vex_status, f.vex_justification, f.vex_source,
+                   f.vex_updated_by, f.vex_updated_at
+            FROM finding f
+            WHERE f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
+              AND f.vex_status <> 'NOT_STARTED'
+            """);
+    List<Object> params = new ArrayList<>();
+    params.add(tenantId);
+    if (projectId != null) {
+      sql.append(" AND f.project_id = ?");
+      params.add(projectId);
+    }
+    if (scanTaskId != null) {
+      sql.append(" AND f.scan_task_id = ?");
+      params.add(scanTaskId);
+    }
+    sql.append(" ORDER BY f.id");
+    return jdbcTemplate.queryForList(sql.toString(), params.toArray());
+  }
+
+  /** 附录/导出里的范围说明（写清「这份文件覆盖了什么」，避免被当成全量结论）。 */
+  private String scopeLabel(Long projectId, Long scanTaskId) {
+    if (scanTaskId != null) {
+      return "扫描任务 #" + scanTaskId;
+    }
+    if (projectId != null) {
+      return "项目 #" + projectId;
+    }
+    return "当前租户全部项目";
   }
 
   // ── 小工具 ──────────────────────────────────────────────────────────

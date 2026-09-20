@@ -3,11 +3,19 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import RiskCenter, { BATCH_STATUS_OPTIONS, normalizeSeverity, findingCveId } from '../pages/RiskCenter'
-import { fetchFindings, bulkUpdateFindingStatus } from '../api/client'
+import {
+  fetchFindings, bulkUpdateFindingStatus, getVexSummary,
+  exportOpenVex, importOpenVex, getVexAppendixUrl, downloadWithAuth,
+} from '../api/client'
 
 vi.mock('../api/client', () => ({
   fetchFindings: vi.fn(),
   bulkUpdateFindingStatus: vi.fn(),
+  getVexSummary: vi.fn(),
+  exportOpenVex: vi.fn(),
+  importOpenVex: vi.fn(),
+  getVexAppendixUrl: vi.fn(() => '/api/findings/vex/appendix'),
+  downloadWithAuth: vi.fn(),
 }))
 
 // 风险中心的「批量处理」和「导出」原本都是死按钮。
@@ -32,6 +40,7 @@ describe('风险中心 · 批量处理 / 导出', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     fetchFindings.mockResolvedValue(FINDINGS)
+    getVexSummary.mockResolvedValue({ total: 2, exempted: 1, effective: 1, byStatus: { NOT_STARTED: 1, NOT_AFFECTED: 1 } })
     URL.createObjectURL = vi.fn(() => 'blob:mock')
     URL.revokeObjectURL = vi.fn()
   })
@@ -125,5 +134,32 @@ describe('风险中心 · 批量处理 / 导出', () => {
     renderPage()
 
     await waitFor(() => expect(screen.getByText('风险数据加载失败')).toBeTruthy())
+  })
+
+  it('页头按双口径展示 VEX：含豁免与不含豁免必须同时给出', async () => {
+    renderPage()
+
+    await waitFor(() => expect(screen.getByLabelText('vex-summary')).toBeTruthy())
+    const text = screen.getByLabelText('vex-summary').textContent
+    // 只给降噪后的数字等于藏风险：两套数字必须都在
+    expect(text).toContain('有效风险 1 条')
+    expect(text).toContain('已声明不受影响 1 条')
+  })
+
+  it('导出 OpenVEX 与生成附录：各自触发下载并如实回显结果', async () => {
+    exportOpenVex.mockResolvedValue({ statements: [{}, {}] })
+    downloadWithAuth.mockResolvedValue(undefined)
+    renderPage()
+    await waitFor(() => expect(screen.getByLabelText('vex-export')).toBeTruthy())
+
+    fireEvent.click(screen.getByLabelText('vex-export'))
+    await waitFor(() =>
+      expect(screen.getByLabelText('vex-notice').textContent).toContain('已导出 VEX 声明 2 条'),
+    )
+
+    fireEvent.click(screen.getByLabelText('vex-appendix'))
+    await waitFor(() => expect(downloadWithAuth).toHaveBeenCalledTimes(1))
+    // 下载地址走同一接口，令牌由 downloadWithAuth 放进 Authorization 头
+    expect(downloadWithAuth.mock.calls[0][0]).toBe('/api/findings/vex/appendix')
   })
 })

@@ -28,7 +28,7 @@ import DialogContent from '@mui/material/DialogContent'
 import DialogActions from '@mui/material/DialogActions'
 import SearchIcon from '@mui/icons-material/Search'
 import { RISK_COLORS, STATUS_COLORS, formatDateTime, exportCsv, severityLabel } from '../utils'
-import { fetchFindings, bulkUpdateFindingStatus } from '../api/client'
+import { fetchFindings, bulkUpdateFindingStatus, getVexSummary, exportOpenVex, importOpenVex, getVexAppendixUrl, downloadWithAuth } from '../api/client'
 
 /** 批量处理可选的目标状态：与后端 submitReview 能真正改状态的值对齐。 */
 export const BATCH_STATUS_OPTIONS = [
@@ -82,8 +82,25 @@ function normalizeFinding(finding) {
     component: finding.component || finding.component_name || '--',
     project: finding.project || finding.project_name || '--',
     status: statusAlias[finding.status] || finding.status || 'open',
+    vexStatus: finding.vexStatus || finding.vex_status || 'NOT_STARTED',
     createdAt: finding.created_at || finding.detected_at || finding.updated_at || '',
   }
+}
+
+// VEX 展示词表（与后端 FindingVex 对齐；“未判定”也是一个可筛选状态，不能省）
+const VEX_STATUS_LABEL = {
+  NOT_STARTED: '未判定',
+  NOT_AFFECTED: '不受影响',
+  AFFECTED: '受影响',
+  FIXED: '已修复',
+  UNDER_INVESTIGATION: '调查中',
+}
+const VEX_STATUS_COLOR = {
+  NOT_STARTED: { bg: '#f5f5f5', text: '#8c8c8c' },
+  NOT_AFFECTED: { bg: '#f6ffed', text: '#52C41A' },
+  AFFECTED: { bg: '#fff1f0', text: '#CF1322' },
+  FIXED: { bg: '#e6f7ff', text: '#1677FF' },
+  UNDER_INVESTIGATION: { bg: '#fff7e6', text: '#FA8C16' },
 }
 
 export default function RiskCenter() {
@@ -91,6 +108,9 @@ export default function RiskCenter() {
   const [search, setSearch] = useState('')
   const [severityFilter, setSeverityFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
+  const [vexFilter, setVexFilter] = useState('')
+  const [vexSummary, setVexSummary] = useState(null)
+  const [vexNotice, setVexNotice] = useState('')
   const [findings, setFindings] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -116,11 +136,86 @@ export default function RiskCenter() {
 
   useEffect(() => { loadFindings() }, [loadFindings])
 
+  /**
+   * 拉取 VEX 双口径统计（含豁免 / 不含豁免）。
+   *
+   * 失败不影响列表：页面主体是风险本身，统计只是口径提示；
+   * 但绝不在拿不到统计时自己“算出”一个降噪后的数字——那就是掩盖风险。
+   */
+  const loadVexSummary = useCallback(async () => {
+    try {
+      setVexSummary(await getVexSummary())
+    } catch {
+      setVexSummary(null)
+    }
+  }, [])
+
+  useEffect(() => { loadVexSummary() }, [loadVexSummary])
+
+  /**
+   * 导出 OpenVEX（当前租户范围内已做 VEX 判定的条目）。
+   *
+   * 前端落盘而不是后端直出：导出内容与页面口径一致（同一接口），也不需要为下载再开一个带令牌的 URL。
+   */
+  const handleExportOpenVex = async () => {
+    setVexNotice('')
+    try {
+      const doc = await exportOpenVex()
+      const blob = new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `openvex-${new Date().toISOString().slice(0, 10)}.json`
+      a.click()
+      URL.revokeObjectURL(url)
+      setVexNotice(`已导出 VEX 声明 ${Array.isArray(doc?.statements) ? doc.statements.length : 0} 条`)
+    } catch (err) {
+      setVexNotice(err.message || '导出 OpenVEX 失败')
+    }
+  }
+
+  /**
+   * 生成并下载 VEX 附录（含双口径 + 逐条声明）。
+   *
+   * 说明：主报告由扫描服务在扫描时生成，VEX 是扫描之后判定的，所以附录是平台侧独立产物；
+   * 交付时两者一起发，口径以附录里的两套数字为准。
+   */
+  const handleExportAppendix = async () => {
+    setVexNotice('')
+    try {
+      await downloadWithAuth(getVexAppendixUrl(), 'vex-appendix.html')
+      setVexNotice('VEX 附录已生成并开始下载（含双口径与逐条声明）')
+    } catch (err) {
+      setVexNotice(err.message || '生成 VEX 附录失败')
+    }
+  }
+
+  /** 导入 OpenVEX（仅管理员）：逐条容错，结果如实回显命中/未匹配/错误数。 */
+  const handleImportOpenVex = async (event) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    setVexNotice('导入中…')
+    try {
+      const text = await file.text()
+      const result = await importOpenVex(JSON.parse(text))
+      await loadFindings()
+      await loadVexSummary()
+      setVexNotice(
+        `导入完成：命中 ${result.matched} 条、更新 ${result.updated} 条、`
+          + `未匹配 ${(result.unmatched || []).length} 条、错误 ${(result.errors || []).length} 条`,
+      )
+    } catch (err) {
+      setVexNotice(err.message || '导入 OpenVEX 失败')
+    }
+  }
+
   const filtered = findings.filter(f => {
     const keyword = search.toLowerCase()
     if (search && !f.cveId.toLowerCase().includes(keyword) && !f.component.toLowerCase().includes(keyword)) return false
     if (severityFilter && f.severity !== severityFilter) return false
     if (statusFilter && f.status !== statusFilter) return false
+    if (vexFilter && f.vexStatus !== vexFilter) return false
     return true
   })
 
@@ -187,7 +282,7 @@ export default function RiskCenter() {
       <Card sx={{ borderRadius: 2, mb: 2 }}>
         <CardContent sx={{ py: 1.5, '&:last-child': { pb: 1.5 }, px: 2.5 }}>
           <Grid container spacing={2} alignItems="center">
-            <Grid item xs={12} sm={4}>
+            <Grid item xs={12} sm={3}>
               <TextField fullWidth size="small" placeholder="搜索 CVE ID / 组件名..." value={search} onChange={(e) => setSearch(e.target.value)}
                 InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: 18, color: '#8c8c8c' }} /></InputAdornment> }} />
             </Grid>
@@ -209,7 +304,16 @@ export default function RiskCenter() {
                 </Select>
               </FormControl>
             </Grid>
-            <Grid item xs={12} sm={4}>
+            <Grid item xs={6} sm={2}>
+              <FormControl fullWidth size="small">
+                <InputLabel id="risk-vex-label">VEX</InputLabel>
+                <Select labelId="risk-vex-label" id="risk-vex" value={vexFilter} label="VEX" onChange={(e) => setVexFilter(e.target.value)}>
+                  <MenuItem value="">全部</MenuItem>
+                  {Object.entries(VEX_STATUS_LABEL).map(([k, v]) => <MenuItem key={k} value={k}>{v}</MenuItem>)}
+                </Select>
+              </FormControl>
+            </Grid>
+            <Grid item xs={12} sm={3}>
               <Box sx={{ display: 'flex', gap: 1 }}>
                 <Button
                   variant="contained"
@@ -225,6 +329,22 @@ export default function RiskCenter() {
               </Box>
             </Grid>
           </Grid>
+          {/* 双口径：含豁免与不含豁免必须同时给出，禁止只显示降噪后的数字 */}
+          <Typography variant="caption" sx={{ color: 'text.secondary', mt: 1.5, display: 'block' }} aria-label="vex-summary">
+            {vexSummary
+              ? `VEX 双口径：有效风险 ${vexSummary.effective} 条（其中已声明不受影响 ${vexSummary.exempted} 条，含豁免合计 ${vexSummary.total} 条）`
+              : 'VEX 双口径：统计暂不可用（列表不受影响）'}
+          </Typography>
+          {/* VEX 交付物：导出/导入声明（OpenVEX）、生成附录（含双口径） */}
+          <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', mt: 1.5, flexWrap: 'wrap' }}>
+            <Button size="small" variant="outlined" aria-label="vex-export" onClick={handleExportOpenVex} sx={{ textTransform: 'none', borderRadius: 6 }}>导出 OpenVEX</Button>
+            <Button size="small" variant="outlined" aria-label="vex-appendix" onClick={handleExportAppendix} sx={{ textTransform: 'none', borderRadius: 6 }}>生成 VEX 附录</Button>
+            <Button size="small" variant="outlined" component="label" aria-label="vex-import" sx={{ textTransform: 'none', borderRadius: 6 }}>
+              导入 OpenVEX
+              <input type="file" accept=".json,application/json" hidden onChange={handleImportOpenVex} />
+            </Button>
+            {vexNotice && <Typography variant="caption" sx={{ color: 'text.secondary' }} aria-label="vex-notice">{vexNotice}</Typography>}
+          </Box>
         </CardContent>
       </Card>
       <Card sx={{ borderRadius: 2 }}>
@@ -246,6 +366,7 @@ export default function RiskCenter() {
                 <TableCell>组件</TableCell>
                 <TableCell>项目</TableCell>
                 <TableCell>状态</TableCell>
+                <TableCell>VEX</TableCell>
                 <TableCell>发现时间</TableCell>
                 <TableCell align="center">操作</TableCell>
               </TableRow>
@@ -253,21 +374,21 @@ export default function RiskCenter() {
             <TableBody>
               {loading && (
                 <TableRow>
-                  <TableCell colSpan={8} align="center" sx={{ py: 4 }}>
+                  <TableCell colSpan={9} align="center" sx={{ py: 4 }}>
                     <CircularProgress size={24} />
                   </TableCell>
                 </TableRow>
               )}
               {!loading && error && (
                 <TableRow>
-                  <TableCell colSpan={8}>
+                  <TableCell colSpan={9}>
                     <Alert severity="error">{error}</Alert>
                   </TableCell>
                 </TableRow>
               )}
               {!loading && !error && filtered.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={8} align="center" sx={{ py: 4, color: 'text.secondary' }}>
+                  <TableCell colSpan={9} align="center" sx={{ py: 4, color: 'text.secondary' }}>
                     暂无风险数据
                   </TableCell>
                 </TableRow>
@@ -291,6 +412,13 @@ export default function RiskCenter() {
                     <TableCell>{f.component}</TableCell>
                     <TableCell>{f.project}</TableCell>
                     <TableCell><Chip label={sc.label || f.status} size="small" sx={{ bgcolor: sc.bg, color: sc.text, fontSize: 11 }} /></TableCell>
+                    <TableCell>
+                      <Chip
+                        label={VEX_STATUS_LABEL[f.vexStatus] || f.vexStatus}
+                        size="small"
+                        sx={{ bgcolor: (VEX_STATUS_COLOR[f.vexStatus] || {}).bg, color: (VEX_STATUS_COLOR[f.vexStatus] || {}).text, fontSize: 11 }}
+                      />
+                    </TableCell>
                     <TableCell><Typography variant="caption">{formatDateTime(f.createdAt)}</Typography></TableCell>
                     <TableCell align="center">
                       <Button size="small" variant="outlined" sx={{ textTransform: 'none', fontSize: 12, borderRadius: 6 }}

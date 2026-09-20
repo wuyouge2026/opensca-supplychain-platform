@@ -417,6 +417,61 @@ export async function addFindingRetest(id, retest) {
 }
 
 // ============================================================
+// VEX（漏洞可利用性声明）
+// ============================================================
+
+/**
+ * PUT /findings/:id/vex — 写入 VEX 判定（仅管理员）。
+ *
+ * 词表与组合规则由服务端校验：NOT_AFFECTED 必须带 justification、其余状态不得带；
+ * 非法取值 400、非管理员 403。每次变更都写入审计（可追溯谁批的依据什么）。
+ */
+export async function updateFindingVex(id, status, justification = '') {
+  return request(`/findings/${encodeURIComponent(id)}/vex`, {
+    method: 'PUT',
+    body: { status, justification },
+  })
+}
+
+/**
+ * GET /findings/vex/summary — VEX 双口径统计。
+ *
+ * 为什么要两套数字一起用：exempted 是"依据 VEX 声明剔除"的数量，
+ * effective 是"不含豁免的有效风险"。只展示降噪后的数字，等于把风险藏起来。
+ */
+export async function getVexSummary(filters = {}) {
+  const params = new URLSearchParams()
+  if (filters.projectId) params.set('projectId', filters.projectId)
+  const qs = params.toString()
+  return request(`/findings/vex/summary${qs ? '?' + qs : ''}`)
+}
+
+/** GET /findings/vex/export — 导出 OpenVEX 文档（仅含已做判定的条目） */
+export async function exportOpenVex(filters = {}) {
+  const params = new URLSearchParams()
+  if (filters.projectId) params.set('projectId', filters.projectId)
+  const qs = params.toString()
+  return request(`/findings/vex/export${qs ? '?' + qs : ''}`)
+}
+
+/** POST /findings/vex/import — 导入 OpenVEX（仅管理员；逐条容错，返回命中/未匹配/错误统计） */
+export async function importOpenVex(document) {
+  return request('/findings/vex/import', { method: 'POST', body: document })
+}
+
+/**
+ * GET /findings/vex/appendix — VEX 附录（HTML）下载地址。
+ *
+ * 附录含双口径统计与逐条声明，是随交付一起发的独立文件；
+ * 令牌走 Authorization 头，因此用 downloadWithAuth 拉取，不把 token 拼进 URL。
+ */
+export function getVexAppendixUrl(filters = {}) {
+  const params = new URLSearchParams()
+  if (filters.projectId) params.set('projectId', filters.projectId)
+  if (filters.scanTaskId) params.set('scanTaskId', filters.scanTaskId)
+  const qs = params.toString()
+  return `${API_BASE}/findings/vex/appendix${qs ? '?' + qs : ''}`
+}// ============================================================
 // 策略配置 (Task 2)
 // ============================================================
 

@@ -167,4 +167,38 @@ class FindingVexTest {
     assertThat(VexService.nested(Map.of("vulnerability", "not-a-map"), "vulnerability", "name"))
         .isNull();
   }
+
+  @Test
+  void 附录必须同时给出两套口径并转义不可信文本() {
+    Map<String, Object> summary =
+        Map.of(
+            "total", 10,
+            "exempted", 3,
+            "effective", 7,
+            "byStatus", Map.of("NOT_STARTED", 6, "NOT_AFFECTED", 3));
+    Map<String, Object> row =
+        Map.of(
+            "id", 1L,
+            "title", "CVE-2021-44228 <script>alert(1)</script>",
+            "component_name", "log4j-core",
+            "component_version", "2.14.1",
+            "vex_status", "NOT_AFFECTED",
+            "vex_justification", "VULNERABLE_CODE_NOT_IN_EXECUTE_PATH",
+            "vex_source", "MANUAL",
+            "vex_updated_by", "admin",
+            "vex_updated_at", "2026-09-20");
+
+    String html = VexAppendix.render(summary, List.of(row), "admin", "当前租户全部项目");
+
+    // 决策 D-6：两套数字必须同时出现，否则附录就成了“风险已清”的证据
+    assertThat(html).contains("不含豁免的有效风险 <b>7</b>");
+    assertThat(html).contains("已声明不受影响（豁免） <b>3</b>");
+    assertThat(html).contains("VEX 声明不等于风险已消除");
+    // 逐条声明要带责任人与理由（事后能归因）
+    assertThat(html).contains("admin");
+    assertThat(html).contains("VULNERABLE_CODE_NOT_IN_EXECUTE_PATH");
+    // 标题来自扫描结果，属不可信文本：附录是浏览器可渲染文档，必须转义
+    assertThat(html).doesNotContain("<script>");
+    assertThat(html).contains("&lt;script&gt;");
+  }
 }

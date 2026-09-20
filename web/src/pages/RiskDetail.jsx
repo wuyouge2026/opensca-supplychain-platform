@@ -38,12 +38,28 @@ import RateReviewIcon from '@mui/icons-material/RateReview'
 import ReplayIcon from '@mui/icons-material/Replay'
 import AiSuggestionBadge from '../components/AiSuggestionBadge'
 // 误报判定是"是不是误报"，修复建议草稿是"该怎么修"：两个能力分开调用
-import { createRemediationDraft, getRemediationStatus } from '../api/client'
+import { createRemediationDraft, getRemediationStatus, updateFindingVex } from '../api/client'
 import { RISK_COLORS, formatDateTime } from '../utils'
 import request from '../sdk/request'
 
 const severityMap = { critical: '极危', high: '高危', medium: '中危', low: '低危', info: '信息' }
 const severityColor = { critical: '#F5222D', high: '#FA8C16', medium: '#1677FF', low: '#52C41A', info: '#8C8C8C' }
+
+// VEX 词表：与后端 FindingVex / OpenVEX 对齐，前端不自行发明取值
+const VEX_STATUS_OPTIONS = [
+  { value: 'NOT_STARTED', label: '未判定' },
+  { value: 'NOT_AFFECTED', label: '不受影响（依据 VEX 豁免）' },
+  { value: 'AFFECTED', label: '受影响（待修复）' },
+  { value: 'FIXED', label: '已修复' },
+  { value: 'UNDER_INVESTIGATION', label: '调查中' },
+]
+const VEX_JUSTIFICATION_OPTIONS = [
+  { value: 'COMPONENT_NOT_PRESENT', label: '组件不存在' },
+  { value: 'VULNERABLE_CODE_NOT_PRESENT', label: '不含受影响代码' },
+  { value: 'VULNERABLE_CODE_NOT_IN_EXECUTE_PATH', label: '受影响代码不在执行路径' },
+  { value: 'VULNERABLE_CODE_CANNOT_BE_CONTROLLED_BY_ADVERSARY', label: '攻击者无法控制该代码' },
+  { value: 'INLINE_MITIGATIONS_ALREADY_EXIST', label: '已有内联缓解措施' },
+]
 
 const mockFinding = {
   id: 'CVE-2024-1234', title: 'Apache Log4j 远程代码执行漏洞', severity: 'critical', cvss: 9.8,
@@ -86,12 +102,30 @@ export default function RiskDetail() {
   const [remediation, setRemediation] = useState({ checked: false, available: false })
   const [generatingDraft, setGeneratingDraft] = useState(false)
   const [draftNotice, setDraftNotice] = useState('')
+  const [vexStatus, setVexStatus] = useState('NOT_STARTED')
+  const [vexJustification, setVexJustification] = useState('')
+  const [vexSaving, setVexSaving] = useState(false)
+  const [vexNotice, setVexNotice] = useState(null)
+  // 仅管理员可改 VEX（服务端同样只放 ADMIN；前端不给误导性的可点控件）
+  const isAdmin = useMemo(() => {
+    try {
+      return JSON.parse(localStorage.getItem('user') || 'null')?.role === 'ADMIN'
+    } catch {
+      return false
+    }
+  }, [])
 
   useEffect(() => {
     let mounted = true
     setLoading(true)
     request.get('/findings/' + riskId)
-      .then(res => { if (mounted) setFinding(res.data) })
+      .then(res => {
+        if (!mounted) return
+        setFinding(res.data)
+        // 服务端是事实源：VEX 取值以返回值为准，不在前端猜默认
+        setVexStatus(res.data?.vexStatus || 'NOT_STARTED')
+        setVexJustification(res.data?.vexJustification || '')
+      })
       .catch(err => { if (mounted) setError(err.message || '加载风险详情失败') })
       .finally(() => { if (mounted) setLoading(false) })
     return () => { mounted = false }
@@ -134,6 +168,32 @@ export default function RiskDetail() {
       setFinding(res.data)
     } catch (err) {
       alert('复测发起失败: ' + (err.message || ''))
+    }
+  }
+
+  /**
+   * 保存 VEX 判定。
+   *
+   * 为什么理由只在 NOT_AFFECTED 时提交：服务端对「非豁免状态带理由」返回 400，
+   * 前端跟着置空可以少一次无意义的报错往返。
+   */
+  const handleSaveVex = async () => {
+    setVexSaving(true)
+    setVexNotice(null)
+    try {
+      const res = await updateFindingVex(
+        riskId,
+        vexStatus,
+        vexStatus === 'NOT_AFFECTED' ? vexJustification : '',
+      )
+      setFinding(res.data)
+      setVexStatus(res.data?.vexStatus || vexStatus)
+      setVexJustification(res.data?.vexJustification || '')
+      setVexNotice({ ok: true, text: 'VEX 判定已保存（已写入审计）' })
+    } catch (err) {
+      setVexNotice({ ok: false, text: err.message || 'VEX 判定保存失败' })
+    } finally {
+      setVexSaving(false)
     }
   }
 
@@ -260,6 +320,62 @@ export default function RiskDetail() {
                   ))}
                 </>
               )}
+            </CardContent>
+          </Card>
+
+          {/* VEX（漏洞可利用性）声明：与复核状态各自独立，仅管理员可改 */}
+          <Card sx={{ borderRadius: 2, mb: 2.5 }}>
+            <CardContent>
+              <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>VEX 可利用性声明</Typography>
+              <Alert severity="info" sx={{ mb: 2, fontSize: 12 }}>
+                用于声明「该漏洞在本产品中是否实际可利用」。判定为「不受影响」必须给出理由，
+                每次变更都会写入审计；报告与列表同时给出含豁免、不含豁免两套数字。
+              </Alert>
+              <Grid container spacing={2} sx={{ mb: 2 }}>
+                <Grid item xs={12} sm={4}>
+                  <TextField
+                    select fullWidth size="small" label="VEX 状态"
+                    value={vexStatus}
+                    disabled={!isAdmin || vexSaving}
+                    onChange={(e) => setVexStatus(e.target.value)}
+                    inputProps={{ 'aria-label': 'vex-status' }}
+                    helperText={isAdmin ? `当前生效：${vexStatus}` : '仅管理员可修改'}
+                  >
+                    {VEX_STATUS_OPTIONS.map((o) => (
+                      <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>
+                    ))}
+                  </TextField>
+                </Grid>
+                <Grid item xs={12} sm={8}>
+                  <TextField
+                    select fullWidth size="small" label="判定理由（仅 NOT_AFFECTED 需要）"
+                    value={vexJustification}
+                    disabled={!isAdmin || vexSaving || vexStatus !== 'NOT_AFFECTED'}
+                    onChange={(e) => setVexJustification(e.target.value)}
+                    inputProps={{ 'aria-label': 'vex-justification' }}
+                    helperText={vexStatus === 'NOT_AFFECTED' ? '必须选择理由，否则服务端会拒绝' : '仅「不受影响」需要理由'}
+                  >
+                    <MenuItem value="">（无）</MenuItem>
+                    {VEX_JUSTIFICATION_OPTIONS.map((o) => (
+                      <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>
+                    ))}
+                  </TextField>
+                </Grid>
+              </Grid>
+              {vexNotice && <Alert severity={vexNotice.ok ? 'success' : 'error'} sx={{ mb: 2 }}>{vexNotice.text}</Alert>}
+              <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mb: 1.5 }}>
+                来源：{f.vexSource || '--'}
+                {f.vexUpdatedBy ? ` · 由 ${f.vexUpdatedBy} 于 ${formatDateTime(f.vexUpdatedAt)} 更新` : ''}
+              </Typography>
+              <Button
+                variant="contained" size="small"
+                disabled={!isAdmin || vexSaving}
+                onClick={handleSaveVex}
+                aria-label="vex-save"
+                sx={{ textTransform: 'none', borderRadius: 6 }}
+              >
+                {vexSaving ? '保存中...' : '保存 VEX 判定'}
+              </Button>
             </CardContent>
           </Card>
 
