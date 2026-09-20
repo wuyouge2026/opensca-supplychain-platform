@@ -1,0 +1,97 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://opensca.local/schemas/binary-fingerprint.schema.json",
+  "title": "二进制指纹库（L1 文件级哈希指纹）",
+  "description": "契约见 .project/specs/binary-fingerprint-contract.md。红线：出处三件套(sourceUrl/fetchedAt/archiveSha256)缺一不可；跳过必须留痕；不猜许可证；禁止构造数据。",
+  "type": "object",
+  "required": ["schemaVersion", "generatedAt", "generator", "sourceNote", "limits", "stats", "records", "skipped"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "generatedAt": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" },
+    "generator": { "type": "string", "minLength": 1 },
+    "sourceNote": { "type": "string", "minLength": 1 },
+    "limits": {
+      "type": "object",
+      "required": ["maxArchiveBytes", "maxFilesPerRecord"],
+      "additionalProperties": false,
+      "properties": {
+        "maxArchiveBytes": { "type": "integer", "minimum": 1048576 },
+        "maxFilesPerRecord": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "stats": {
+      "type": "object",
+      "required": ["targets", "records", "skipped", "files", "archiveBytes"],
+      "additionalProperties": false,
+      "properties": {
+        "targets": { "type": "integer", "minimum": 0 },
+        "records": { "type": "integer", "minimum": 0 },
+        "skipped": { "type": "integer", "minimum": 0 },
+        "files": { "type": "integer", "minimum": 0 },
+        "archiveBytes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "records": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["ecosystem", "component", "version", "purl", "provenance", "files", "truncated", "filesTruncated"],
+        "additionalProperties": false,
+        "properties": {
+          "ecosystem": { "enum": ["npm", "pypi", "maven"] },
+          "component": { "type": "string", "minLength": 1 },
+          "version": { "type": "string", "minLength": 1 },
+          "purl": { "type": "string", "pattern": "^pkg:(npm|pypi|maven)/.+" },
+          "provenance": {
+            "type": "object",
+            "required": ["registry", "sourceUrl", "fetchedAt", "archiveSha256", "archiveBytes", "license"],
+            "additionalProperties": false,
+            "properties": {
+              "registry": { "type": "string", "minLength": 1 },
+              "sourceUrl": { "type": "string", "pattern": "^https://" },
+              "fetchedAt": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" },
+              "archiveSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+              "archiveBytes": { "type": "integer", "minimum": 1 },
+              "license": { "type": "string" }
+            }
+          },
+          "files": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["path", "bytes", "sha256"],
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^(?!/)(?!.*\\.\\.)[^\\\\]+$"
+                },
+                "bytes": { "type": "integer", "minimum": 0 },
+                "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+              }
+            }
+          },
+          "truncated": { "type": "boolean" },
+          "filesTruncated": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "skipped": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["ecosystem", "component", "version", "reason"],
+        "additionalProperties": false,
+        "properties": {
+          "ecosystem": { "type": "string", "minLength": 1 },
+          "component": { "type": "string", "minLength": 1 },
+          "version": { "type": "string", "minLength": 1 },
+          "reason": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}
