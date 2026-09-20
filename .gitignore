@@ -56,3 +56,6 @@ sdk_content.txt
 doc_content.txt
 doc_integration.txt
 doc_tools.txt
+
+# 备份产物（数据库转储 + 对象存储快照，含敏感数据，不入库）
+backups/

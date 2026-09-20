@@ -378,3 +378,85 @@ curl -s -H "Authorization: Bearer <管理员令牌>" \
 
 - 引擎只在**每次扫描时**读取规则/库，因此 apply 之后**不需要重启容器**（要强制刷新缓存可重启扫描容器）。
 - 联网/断网由 `OPENSCA_NETWORK_MODE` 决定：`online` 时 trivy/osv 仍走联网自更新，libpack 主要供 `platform/` 规则与许可证快照；`offline` 时四个取数口全部切到 libpack。
+---
+
+## 13. 数据备份与恢复（MySQL + MinIO）
+
+> 一句话：`bash scripts/backup.sh` 一次导出 MySQL 逻辑转储 + MinIO 对象快照；
+> 但**备份脚本「跑成功」≠「能恢复」**，交付前必须做一次恢复演练（见 §13.4）。
+
+### 13.1 备份什么、放哪
+
+| 内容 | 形式 | 说明 |
+|---|---|---|
+| MySQL（业务主库） | `backups/<时间戳>/mysql_<库名>.sql.gz` | `mysqldump --single-transaction --routines --triggers --no-tablespaces` |
+| MinIO 对象存储 | `backups/<时间戳>/minio_data.tar.gz` | 报告 / SBOM / 证据包 / 上传件 |
+| 执行日志 | `backups/backup.log` | 每次追加，含开始结束时间与**退出码** |
+
+不备份（可重新生成）：`trivy-cache` / `libpack` / `opensca-output` 卷、容器镜像。
+
+### 13.2 怎么跑
+
+```bash
+bash scripts/backup.sh              # 全部（默认）
+bash scripts/backup.sh mysql        # 只备份数据库
+bash scripts/backup.sh minio        # 只备份对象存储
+bash scripts/backup.sh prune        # 只按 KEEP_DAYS 清理旧备份
+```
+
+约定（这些都是踩过坑之后定的）：
+
+- **脚本不持任何口令**：库名/账号/口令由 mysql 容器自身环境提供，容器内用 `MYSQL_PWD` 传给 `mysqldump`，不进命令行、不进 `ps`、不进仓库。
+- **失败即非 0**：服务未运行、产物为空、缺 `CREATE TABLE`、压缩包损坏都以非 0 退出——否则定时任务里「备份失败」会被当成「备份成功」。
+- **保留周期**：`KEEP_DAYS`（默认 14 天），`all` 成功后再清理更早的时间戳目录。
+- 产物目录 `backups/` **已加入 `.gitignore`**：转储含 `sys_user.password_hash` 与全部业务数据，绝不能入库。
+- 不挂宿主机目录、不写死容器名：容器名由 compose 决定（`opensca-mysql`/`opensca-minio`），脚本按 service 名动态解析。
+
+### 13.3 每日定时备份
+
+**Windows + Docker Desktop（当前部署）**：计划任务 `OpenSCA-Daily-Backup`，每天 03:30 调用 `scripts/backup-daily.ps1`
+（包装器在运行时解析 Git Bash 路径、透传退出码、日志按 UTF-8 落盘）。
+
+```powershell
+Get-ScheduledTaskInfo -TaskName 'OpenSCA-Daily-Backup'   # 看上次结果 / 下次时间
+Start-ScheduledTask  -TaskName 'OpenSCA-Daily-Backup'    # 手动触发
+Unregister-ScheduledTask -TaskName 'OpenSCA-Daily-Backup' -Confirm:$false
+```
+
+注意：任务以**交互式登录**方式运行（Docker Desktop 引擎依赖用户会话）。到点若无人登录会由
+`StartWhenAvailable` 补跑，但补跑时引擎是否就绪取决于 Docker Desktop 是否已启动。
+
+**Linux / 信创服务器**：改用 cron（脚本本身与平台无关）：
+
+```cron
+30 3 * * * cd /opt/opensca && KEEP_DAYS=14 bash scripts/backup.sh >> backups/cron.log 2>&1
+```
+
+### 13.4 恢复与「交付检查单」
+
+```bash
+# MySQL：导入目标库（目标库需已存在）
+gzip -dc backups/<时间戳>/mysql_<库名>.sql.gz \
+  | docker compose exec -T mysql sh -c 'MYSQL_PWD=$MYSQL_PASSWORD mysql -u$MYSQL_USER $MYSQL_DATABASE'
+
+# MinIO：解回对象存储卷
+docker run --rm -i --volumes-from <minio容器ID> --entrypoint tar \
+  public.ecr.aws/docker/library/nginx:1.27-alpine xzf - -C /data \
+  < backups/<时间戳>/minio_data.tar.gz
+```
+
+**必做**：拿最新备份到一个**临时** MySQL 里真导一次，核对结构与数据量（不要只在生产库上"演练"）：
+
+```bash
+docker run -d --name restore-check -e MYSQL_ROOT_PASSWORD=restoretest \
+  -e MYSQL_DATABASE=opensca public.ecr.aws/docker/library/mysql:8.4
+gzip -dc backups/<时间戳>/mysql_<库名>.sql.gz \
+  | docker exec -i -e MYSQL_PWD=restoretest restore-check mysql -uroot opensca
+docker exec -e MYSQL_PWD=restoretest restore-check mysql -uroot -N opensca -e "
+  SELECT CONCAT('表数量=', COUNT(*)) FROM information_schema.tables WHERE table_schema = DATABASE();
+  SELECT CONCAT('finding=', COUNT(*)) FROM finding;"
+docker rm -f restore-check
+```
+
+判定标准：表数量与当前 Flyway 版本一致（V1–V7 共 22 张），`finding` 等关键表行数与线上一致 → 备份可用；
+不一致或导入报错 → 本次备份不可交付，先修备份再谈其他。
