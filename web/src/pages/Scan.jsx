@@ -47,6 +47,7 @@ export default function Scan() {
   const [aiThreshold, setAiThreshold] = useState(0.8)
   const [reportTemplate, setReportTemplate] = useState('default')
   const [enableLlm, setEnableLlm] = useState(false)
+  const [enableCicdCheck, setEnableCicdCheck] = useState(false)
   const [llmApiKey, setLlmApiKey] = useState('')
   const [selectedFile, setSelectedFile] = useState(null)
   const [scanning, setScanning] = useState(false)
@@ -73,6 +74,7 @@ export default function Scan() {
       aiModelPath,
       aiThreshold,
       reportTemplate,
+      enableCicdCheck,
       enableLlm,
       llmApiKey,
     }
@@ -85,6 +87,7 @@ export default function Scan() {
         upload.append('formats', Object.keys(formats).filter(f => formats[f]).map(f => f.toLowerCase()).join(','))
         upload.append('reportTemplate', reportTemplate)
         upload.append('enableAi', String(Boolean(rules.aiMalwareCheck)))
+        upload.append('enableCicdCheck', String(Boolean(enableCicdCheck)))
         const task = await submitScan(upload)
         setScanning(false)
         navigate(`/scans/${task.id}`)
@@ -247,6 +250,17 @@ export default function Scan() {
                   />
                 </Grid>
               </Grid>
+
+              <FormControlLabel
+                control={
+                  <Switch
+                    checked={enableCicdCheck}
+                    onChange={() => setEnableCicdCheck(!enableCicdCheck)}
+                    size="small"
+                  />
+                }
+                label={<Typography variant="body2">CI/CD 工作流安全检测（zizmor，需已安装二进制）</Typography>}
+              />
 
               <Divider sx={{ my: 2 }} />
               <Typography variant="body2" sx={{ fontWeight: 500, mb: 1 }}>

@@ -123,7 +123,8 @@ public class ScanService {
         sourceName,
         request.formats(),
         request.reportTemplate(),
-        request.enableAi());
+        request.enableAi(),
+        request.enableCicdCheck());
   }
 
   @Transactional
@@ -137,7 +138,8 @@ public class ScanService {
         request.sourceObjectName(),
         request.formats(),
         request.reportTemplate(),
-        request.enableAi());
+        request.enableAi(),
+        request.enableCicdCheck());
   }
 
   @Transactional
@@ -302,7 +304,8 @@ public class ScanService {
       String sourceObjectName,
       String formatsText,
       String reportTemplate,
-      boolean enableAi) {
+      boolean enableAi,
+      boolean enableCicdCheck) {
     List<String> formats = parseFormats(formatsText);
     String resolvedProjectName = resolveProjectName(projectId, projectName);
     String outputPrefix = "results/" + businessTaskId;
@@ -352,7 +355,8 @@ public class ScanService {
               "fs",
               blankToEmpty(properties.getScanner().getSemgrepPath()),
               "auto",
-              blankToEmpty(properties.getScanner().getOsvscannerPath())));
+              blankToEmpty(properties.getScanner().getOsvscannerPath()),
+              enableCicdCheck));
       jdbcTemplate.update(
           "UPDATE scan_task SET scanner_task_id = ?, status = 'QUEUED', progress = 5 WHERE id = ?",
           scannerResponse == null ? "" : scannerResponse.scanner_task_id(),

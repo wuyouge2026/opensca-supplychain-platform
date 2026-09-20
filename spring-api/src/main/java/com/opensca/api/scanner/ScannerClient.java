@@ -109,7 +109,8 @@ public class ScannerClient {
       String trivy_scan_type,
       String semgrep_path,
       String semgrep_config,
-      String osvscanner_path) {}
+      String osvscanner_path,
+      boolean enable_cicd_check) {}
 
   public record ScannerTaskResponse(
       String business_task_id,

@@ -726,6 +726,8 @@ def _run_scan_task(
             enable_provenance_check=req.enable_provenance_check,
             enable_code_clone=req.enable_code_clone,
             fingerprint_db_path=req.fingerprint_db_path,
+            enable_cicd_check=req.enable_cicd_check,
+            zizmor_path=req.zizmor_path,
         )
 
         report = engine.run(req.project_path, req.formats, req.output_dir)

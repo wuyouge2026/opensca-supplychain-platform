@@ -44,6 +44,7 @@ public class ScanController {
       @RequestParam(required = false, defaultValue = "json,html,cyclonedx") String formats,
       @RequestParam(required = false, defaultValue = "default") String reportTemplate,
       @RequestParam(required = false, defaultValue = "false") boolean enableAi,
+      @RequestParam(required = false, defaultValue = "false") boolean enableCicdCheck,
       @RequestPart("file") MultipartFile file) {
     return scanService.createTask(new CreateScanRequest(
         projectId,
@@ -51,6 +52,7 @@ public class ScanController {
         formats,
         reportTemplate,
         enableAi,
+        enableCicdCheck,
         file));
   }
 
@@ -65,6 +67,7 @@ public class ScanController {
       String formats,
       String reportTemplate,
       boolean enableAi,
+      boolean enableCicdCheck,
       MultipartFile file) {}
 
   public record CreateObjectScanRequest(
@@ -74,5 +77,6 @@ public class ScanController {
       String sourceObjectName,
       String formats,
       String reportTemplate,
-      boolean enableAi) {}
+      boolean enableAi,
+      boolean enableCicdCheck) {}
 }

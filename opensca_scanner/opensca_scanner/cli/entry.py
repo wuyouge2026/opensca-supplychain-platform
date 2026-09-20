@@ -233,6 +233,16 @@ def scan(
         "--fingerprint-db",
         help="已知开源组件 MinHash 指纹库路径（JSON 格式）",
     ),
+    enable_cicd_check: bool = typer.Option(
+        False,
+        "--enable-cicd-check/--no-cicd-check",
+        help="启用 CI/CD 工作流安全检测（zizmor；需本机有 zizmor 二进制，缺失则跳过）",
+    ),
+    zizmor_path: str = typer.Option(
+        "",
+        "--zizmor-path",
+        help="zizmor 可执行文件路径；留空则从 PATH 查找",
+    ),
 ) -> None:
     """扫描项目依赖并生成供应链安全评估报告。"""
     # 解析输出格式
@@ -310,6 +320,8 @@ def scan(
         enable_lifecycle_check=enable_lifecycle_check,
         enable_code_clone=enable_code_clone,
         fingerprint_db_path=fingerprint_db_path,
+        enable_cicd_check=enable_cicd_check,
+        zizmor_path=zizmor_path,
     )
 
     # 运行扫描

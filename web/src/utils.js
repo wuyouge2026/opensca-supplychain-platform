@@ -74,7 +74,9 @@ export const scanStatusColor = {
 export const ruleCategoryLabel = {
   vulnerability: '漏洞', malicious: '恶意包', source_risk: '来源风险',
   version_policy: '版本策略', license: '许可证', dast: 'DAST动态扫描',
-  compliance: '合规检查', lifecycle: '生命周期', code_quality: '代码质量'
+  compliance: '合规检查', lifecycle: '生命周期', code_quality: '代码质量',
+  // 引擎级类别（此前缺映射，页面会直接显示英文键）
+  secret: '敏感信息', provenance: '来源证明', cicd: 'CI/CD 工作流'
 }
 
 export const ruleCategoryColor = {

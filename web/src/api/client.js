@@ -171,6 +171,7 @@ export function buildScanRequest(formData) {
     fuzzing_corpus_path: formData.fuzzingCorpusPath || '',
     enable_secret_scan: formData.enableSecretScan || false,
     enable_provenance_check: formData.enableProvenanceCheck || false,
+    enable_cicd_check: formData.enableCicdCheck || false,
   }
 
   if (formData.trivyPath) payload['trivy_path'] = formData.trivyPath

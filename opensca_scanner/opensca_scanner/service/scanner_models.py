@@ -76,6 +76,8 @@ class ScannerTaskCreateRequest(BaseModel):
     enable_provenance_check: bool = False
     enable_code_clone: bool = False
     fingerprint_db_path: str = ""
+    enable_cicd_check: bool = False
+    zizmor_path: str = ""
 
 
 class ScannerTaskResponse(BaseModel):

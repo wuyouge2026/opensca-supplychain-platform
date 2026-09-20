@@ -168,6 +168,8 @@ class ScanEngine:
         enable_provenance_check: bool = False,
         enable_code_clone: bool = False,
         fingerprint_db_path: str = "",
+        enable_cicd_check: bool = False,
+        zizmor_path: str = "",
     ):
         """初始化扫描引擎。
 
@@ -237,6 +239,8 @@ class ScanEngine:
         self.enable_provenance_check = enable_provenance_check
         self.enable_code_clone = enable_code_clone
         self.fingerprint_db_path = fingerprint_db_path
+        self.enable_cicd_check = enable_cicd_check
+        self.zizmor_path = zizmor_path
 
     def run(
         self,
@@ -715,6 +719,29 @@ class ScanEngine:
             except Exception as e:
                 logger.warning(f"来源证明检查失败: {e}")
 
+        # CI/CD 工作流安全（zizmor，外部二进制，输出 SARIF）
+        if self.enable_cicd_check:
+            try:
+                from opensca_scanner.core.aggregator.result_merger import ResultMerger
+                from opensca_scanner.core.engines.zizmor_engine import ZizmorEngine
+
+                zizmor_engine = ZizmorEngine(zizmor_path=self.zizmor_path)
+                if zizmor_engine.is_available():
+                    logger.info("正在执行 CI/CD 工作流安全检测...")
+                    cicd_results = zizmor_engine.scan(project_path)
+                    if cicd_results:
+                        merger = ResultMerger()
+                        cicd_findings = merger.merge_to_findings_cicd(
+                            cicd_results,
+                            calculator,
+                        )
+                        all_findings.extend(cicd_findings)
+                        logger.info(f"CI/CD 工作流安全检测完成: {len(cicd_results)} 个发现")
+                else:
+                    logger.warning("zizmor 不可用，已跳过 CI/CD 工作流安全检测")
+            except Exception as e:
+                logger.warning(f"CI/CD 工作流安全检测失败: {e}")
+
         # 4a. Finding 级别去重（P1.1 / P1.3 — 受 dedup_strategy 控制）
         if self.dedup_strategy != "none":
             try:
@@ -1174,4 +1201,6 @@ class ScanEngine:
             engines.append("secret")
         if self.enable_provenance_check:
             engines.append("provenance")
+        if self.enable_cicd_check:
+            engines.append("cicd")
         return engines

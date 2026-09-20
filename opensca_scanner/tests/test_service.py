@@ -109,6 +109,8 @@ class TestServiceHealth:
             fuzzing_corpus_path="./corpus",
             enable_secret_scan=True,
             enable_provenance_check=True,
+            enable_cicd_check=True,
+            zizmor_path="/usr/local/bin/zizmor",
         )
         assert req.project_name == "demo"
         assert req.tenant_id == "tenant_a"
@@ -116,6 +118,9 @@ class TestServiceHealth:
         assert req.report_template == "evaluation"
         assert req.enable_container_check is True
         assert req.enable_secret_scan is True
+        # CI/CD 工作流安全：开关与二进制路径都要能透传到扫描引擎
+        assert req.enable_cicd_check is True
+        assert req.zizmor_path.endswith("zizmor")
 
     def test_finding_status_lifecycle_update(self):
         """风险发现支持状态流转并保留历史。"""

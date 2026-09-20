@@ -663,6 +663,20 @@ class ResultMerger:
             calculator=calculator,
         )
 
+    def merge_to_findings_cicd(
+        self,
+        cicd_findings: list[dict[str, Any]],
+        calculator,
+    ) -> list[Any]:
+        """将 CI/CD 工作流安全发现（zizmor 的 SARIF）转换为 Finding 对象。"""
+        return self.merge_external_findings(
+            cicd_findings,
+            source="zizmor",
+            category="cicd",
+            default_rule="CICD_UNKNOWN",
+            calculator=calculator,
+        )
+
     def merge_external_findings(
         self,
         raw_findings: list[dict[str, Any]],

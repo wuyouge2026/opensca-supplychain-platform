@@ -102,6 +102,8 @@ class ScannerRuntime:
             enable_provenance_check=req.enable_provenance_check,
             enable_code_clone=req.enable_code_clone,
             fingerprint_db_path=req.fingerprint_db_path,
+            enable_cicd_check=req.enable_cicd_check,
+            zizmor_path=req.zizmor_path,
         )
 
     def _download_input(self, object_key: str, work_dir: Path) -> Path:

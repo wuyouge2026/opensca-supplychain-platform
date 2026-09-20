@@ -414,7 +414,7 @@ bash scripts/backup.sh prune        # 只按 KEEP_DAYS 清理旧备份
 
 ### 13.3 每日定时备份
 
-**Windows + Docker Desktop（当前部署）**：计划任务 `OpenSCA-Daily-Backup`，每天 03:30 调用 `scripts/backup-daily.ps1`
+**Windows + Docker Desktop（当前部署）**：计划任务 `OpenSCA-Daily-Backup`，工作日（周一~周五）11:00 调用 `scripts/backup-daily.ps1`
 （包装器在运行时解析 Git Bash 路径、透传退出码、日志按 UTF-8 落盘）。
 
 ```powershell
