@@ -269,6 +269,31 @@ export async function deleteProject(id) {
   return request(`/projects/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
 
+/**
+ * GET /projects/:id/supply-chain-graph — 项目级供应链拓扑（依赖图 + 风险评分 + 关键路径）。
+ *
+ * 数据来自平台库里的节点/边（扫描回调时落库）；返回的 `notice` 非空表示图数据不完整，
+ * 页面必须原样展示，不能只画孤立节点。
+ */
+export async function fetchSupplyChainGraph(projectId, scanTaskId) {
+  const query = scanTaskId ? `?scanTaskId=${encodeURIComponent(scanTaskId)}` : ''
+  return request(`/projects/${encodeURIComponent(projectId)}/supply-chain-graph${query}`)
+}
+
+/**
+ * GET /projects/:id/supply-chain-graph/appendix — 供应链拓扑附录（HTML）下载地址。
+ *
+ * 与 VEX 附录同一取舍：主报告由扫描服务在扫描时生成，拓扑是扫描后按需计算的产物，
+ * 两者时间上不可能一致，因此单独出一份附录，口径与主报告并列。
+ * 接口仅管理员可调（对外交付物），令牌走 Authorization 头。
+ */
+export function getTopologyAppendixUrl(projectId, scanTaskId) {
+  const params = new URLSearchParams()
+  if (scanTaskId) params.set('scanTaskId', scanTaskId)
+  const qs = params.toString()
+  return `${API_BASE}/projects/${encodeURIComponent(projectId)}/supply-chain-graph/appendix${qs ? '?' + qs : ''}`
+}
+
 /** GET /projects/:id/members — 获取项目成员 */
 export async function fetchProjectMembers(id) {
   return request(`/projects/${encodeURIComponent(id)}/members`)

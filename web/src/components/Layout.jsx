@@ -31,6 +31,7 @@ import Inventory2Icon from '@mui/icons-material/Inventory2'
 import PeopleIcon from '@mui/icons-material/People'
 import DescriptionIcon from '@mui/icons-material/Description'
 import WarningAmberIcon from '@mui/icons-material/WarningAmber'
+import AccountTreeIcon from '@mui/icons-material/AccountTree'
 import RateReviewIcon from '@mui/icons-material/RateReview'
 import AssessmentIcon from '@mui/icons-material/Assessment'
 import FolderZipIcon from '@mui/icons-material/FolderZip'
@@ -77,6 +78,7 @@ const navGroups = [
     label: '安全',
     items: [
       { label: '风险中心', path: '/risks', icon: <WarningAmberIcon /> },
+      { label: '供应链拓扑', path: '/topology', icon: <AccountTreeIcon /> },
       { label: '复核与复测', path: '/reviews', icon: <RateReviewIcon /> },
       { label: '报告中心', path: '/reports', icon: <AssessmentIcon /> },
       { label: '证据中心', path: '/evidence', icon: <FolderZipIcon /> },

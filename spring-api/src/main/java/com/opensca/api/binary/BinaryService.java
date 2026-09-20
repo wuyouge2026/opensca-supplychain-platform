@@ -5,8 +5,6 @@ import com.opensca.api.common.NotFoundException;
 import com.opensca.api.config.AppProperties;
 import com.opensca.api.scanner.ScannerBusinessClient;
 import com.opensca.api.security.TenantScope;
-import java.nio.file.InvalidPathException;
-import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -125,20 +123,24 @@ public class BinaryService {
     }
   }
 
-  /** 去掉路径成分与首尾空白，避免把路径语义透传给上游。 */
+  /**
+   * 去掉路径成分与首尾空白，避免把路径语义透传给上游。
+   *
+   * <p>必须同时按 {@code /} 与 {@code \} 切分：{@code Path.of(x).getFileName()} 是**平台相关**的，
+   * 在 Linux 上 {@code \} 只是普通字符，形如 {@code ..\..\tmp\evil.jar} 的名字会被原样放行；
+   * 一旦下游把它拼进路径（Windows 部署、跨平台转发或落盘）就是目录穿越。
+   */
   private String sanitizeFilename(String original) {
     if (original == null || original.isBlank()) {
       throw new IllegalArgumentException("未提供文件名");
     }
-    try {
-      String name = Path.of(original.trim()).getFileName().toString().trim();
-      if (name.isEmpty() || ".".equals(name) || "..".equals(name)) {
-        throw new IllegalArgumentException("文件名不合法");
-      }
-      return name;
-    } catch (InvalidPathException ex) {
+    String trimmed = original.trim();
+    int cut = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+    String name = (cut >= 0 ? trimmed.substring(cut + 1) : trimmed).trim();
+    if (name.isEmpty() || ".".equals(name) || "..".equals(name)) {
       throw new IllegalArgumentException("文件名不合法");
     }
+    return name;
   }
 
   private String currentActor() {

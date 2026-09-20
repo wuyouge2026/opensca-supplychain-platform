@@ -1,6 +1,11 @@
 package com.opensca.api.graph;
 
+import com.opensca.api.security.AdminGuard;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -34,5 +39,30 @@ public class GraphController {
   public Map<String, Object> projectGraph(
       @PathVariable long id, @RequestParam(required = false) Long scanTaskId) {
     return graphService.projectGraph(id, scanTaskId);
+  }
+
+  /**
+   * 供应链拓扑附录（HTML，含关键路径 / Top 风险节点 / 边明细，仅管理员）。
+   *
+   * <p>为什么是独立附录而不是主报告里的一节：主报告由扫描服务在扫描时生成，依赖拓扑是
+   * 「回调落库 → 平台按需计算」的产物，两者时间上不可能一致；与 VEX 附录同一取舍。
+   * 数据不完整时（例如 SBOM 无依赖边）附录会原样写明原因，不让人把孤立节点读成"很干净"。
+   */
+  @GetMapping(value = "/{id}/supply-chain-graph/appendix", produces = "text/html;charset=UTF-8")
+  public ResponseEntity<byte[]> topologyAppendix(
+      @PathVariable long id, @RequestParam(required = false) Long scanTaskId) {
+    var actor = AdminGuard.requireAdmin();
+    Map<String, Object> graph = graphService.projectGraph(id, scanTaskId);
+    String username =
+        actor == null || actor.username() == null || actor.username().isBlank()
+            ? "anonymous"
+            : actor.username();
+    byte[] body = TopologyAppendix.render(graph, username).getBytes(StandardCharsets.UTF_8);
+    return ResponseEntity.ok()
+        .header(
+            HttpHeaders.CONTENT_DISPOSITION,
+            "attachment; filename=\"" + TopologyAppendix.fileName() + "\"")
+        .contentType(MediaType.valueOf("text/html;charset=UTF-8"))
+        .body(body);
   }
 }
