@@ -247,6 +247,21 @@ public class FindingService {
 
   // --- Scanner callback: batch insert findings from scanner result ---
 
+  /**
+   * finding 表定长列的宽度（见 V1__init_core_schema.sql），入库前用于夹取。
+   *
+   * <p>为什么必须夹：这些值直接来自扫描结果（外部输入），Semgrep 的规则描述可达 500+ 字符，
+   * 而 title 列是 VARCHAR(500)。一旦超长，MySQL 抛 Data truncation，异常会把这个
+   * {@code @Transactional} 批次标记为 rollback-only，**连同扫描回调事务一起回滚**——
+   * 结果是该项目一条漏洞都入不了库、scan_task 永远停在 QUEUED（自评扫描实测：53 条全被回滚）。
+   * 完整原文仍保留在 raw_json，这里只是把列表页的显示字段收到列宽内。
+   */
+  private static final int TITLE_MAX = 500;
+
+  private static final int SEVERITY_MAX = 32;
+  private static final int COMPONENT_NAME_MAX = 200;
+  private static final int COMPONENT_VERSION_MAX = 120;
+
   @Transactional
   public void ingestFindings(long scanTaskId, Long projectId, Map<String, Object> resultJson) {
     @SuppressWarnings("unchecked")
@@ -256,18 +271,29 @@ public class FindingService {
     }
     int inserted = 0;
     int skipped = 0;
+    int clamped = 0;
     for (Map<String, Object> f : findings) {
       String title = stringOr(f.get("description"), f.get("title"), "");
       String severity = stringOr(f.get("severity"), f.get("severity"), "medium");
       String compName = stringOr(f.get("component_name"), f.get("componentName"), "");
       String compVersion = stringOr(f.get("component_version"), f.get("componentVersion"), "");
+      String titleCol = clamp(title, TITLE_MAX);
+      String severityCol = clamp(severity, SEVERITY_MAX);
+      String compNameCol = clamp(compName, COMPONENT_NAME_MAX);
+      String compVersionCol = clamp(compVersion, COMPONENT_VERSION_MAX);
+      if (!titleCol.equals(title)
+          || !severityCol.equals(severity)
+          || !compNameCol.equals(compName)
+          || !compVersionCol.equals(compVersion)) {
+        clamped++;
+      }
       // 去重：同一项目下 (组件, 版本, 标题) 视为同一条风险，重复扇描只算「重新确认」。
       // 为什么不用 raw_json.rule_id：它存在 JSON 列里，做条件要逐行 JSON_EXTRACT；
       // trivy/osv 的标题本身已含漏洞编号（如 CVE-2021-44228），三列组合与 rule_id 等价。
       Integer exists = jdbcTemplate.queryForObject("""
           SELECT COUNT(*) FROM finding
           WHERE project_id <=> ? AND component_name = ? AND component_version = ? AND title = ?
-          """, Integer.class, projectId, compName, compVersion, title);
+          """, Integer.class, projectId, compNameCol, compVersionCol, titleCol);
       if (exists != null && exists > 0) {
         skipped++;
         continue;
@@ -279,16 +305,26 @@ public class FindingService {
           INSERT INTO finding (scan_task_id, project_id, title, severity, component_name, component_version, status, raw_json)
           VALUES (?, ?, ?, ?, ?, ?, 'OPEN', CAST(? AS JSON))
           """,
-          scanTaskId, projectId, title, severity, compName, compVersion, raw);
+          scanTaskId, projectId, titleCol, severityCol, compNameCol, compVersionCol, raw);
       inserted++;
     }
-    // 不做静默丢弃：跳过多少条要能看到，便于核对去重口径
-    if (skipped > 0 || inserted > 0) {
-      log.info("风险入库：新增 {} 条，去重跳过 {} 条（projectId={}）", inserted, skipped, projectId);
+    // 不做静默丢弃：跳过多少条、夹取了多少条都要能看到，便于核对口径
+    if (skipped > 0 || inserted > 0 || clamped > 0) {
+      log.info(
+          "风险入库：新增 {} 条，去重跳过 {} 条，字段超长按列宽截断 {} 条（projectId={}，原文保留在 raw_json）",
+          inserted, skipped, clamped, projectId);
     }
   }
 
   // --- helpers ---
+
+  /** 按列宽截断；未超长时原样返回。 */
+  private static String clamp(String value, int maxLength) {
+    if (value == null || value.length() <= maxLength) {
+      return value;
+    }
+    return value.substring(0, maxLength);
+  }
 
   private String stringOr(Object first, Object second, String fallback) {
     if (first != null && !String.valueOf(first).isBlank()) return String.valueOf(first);

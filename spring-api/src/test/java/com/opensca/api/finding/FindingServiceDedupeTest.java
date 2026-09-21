@@ -10,6 +10,8 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import org.mockito.ArgumentCaptor;
+
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.config.JsonSupport;
 import com.opensca.api.security.TenantScope;
@@ -29,13 +31,15 @@ import org.springframework.jdbc.core.JdbcTemplate;
 class FindingServiceDedupeTest {
 
   private JdbcTemplate jdbcTemplate;
+  private JsonSupport jsonSupport;
   private FindingService findingService;
 
   @BeforeEach
   void setUp() {
     jdbcTemplate = mock(JdbcTemplate.class);
-    findingService = new FindingService(
-        jdbcTemplate, mock(JsonSupport.class), mock(AuditService.class), mock(TenantScope.class));
+    jsonSupport = mock(JsonSupport.class);
+    findingService =
+        new FindingService(jdbcTemplate, jsonSupport, mock(AuditService.class), mock(TenantScope.class));
   }
 
   private Map<String, Object> finding(String title, String component, String version) {
@@ -109,5 +113,49 @@ class FindingServiceDedupeTest {
 
     assertThat(true).isTrue();
     verify(jdbcTemplate, times(2)).update(anyString(), any(Object[].class));
+  }
+
+  /**
+   * 超长标题必须被夹到列宽内再入库。
+   *
+   * <p>回归背景：Semgrep 的 description 可达 500+ 字符，直接入 VARCHAR(500) 会触发
+   * MySQL Data truncation，把整个回调事务标记为 rollback-only——结果是一条超长描述
+   * 让该项目 53 条漏洞全部回滚、scan_task 永远停在 QUEUED。
+   */
+  @Test
+  void ingest_标题超过列宽_截断后入库而不是让整批回滚() {
+    when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), any(), any(), any(), any()))
+        .thenReturn(0);
+    String longDescription = "[Semgrep] Avoiding SQL string concatenation: " + "x".repeat(600);
+
+    findingService.ingestFindings(
+        5L, 7L, Map.of("findings", List.of(finding(longDescription, "pkg-a", "1.0.0"))));
+
+    ArgumentCaptor<Object[]> args = ArgumentCaptor.forClass(Object[].class);
+    verify(jdbcTemplate, times(1)).update(anyString(), args.capture());
+    String storedTitle = (String) args.getValue()[2];
+    assertThat(storedTitle).hasSize(500);
+    assertThat(storedTitle).isEqualTo(longDescription.substring(0, 500));
+    // 原文不丢：看准交给 raw_json 的就是完整原文（只有列值被截断）
+    ArgumentCaptor<Object> rawArg = ArgumentCaptor.forClass(Object.class);
+    verify(jsonSupport).write(rawArg.capture());
+    @SuppressWarnings("unchecked")
+    Map<String, Object> rawWritten = (Map<String, Object>) rawArg.getValue();
+    assertThat(rawWritten).containsEntry("description", longDescription);
+  }
+
+  /** 组件名/版本同属定长列，超长时一并夹取（同一批里不能只保护 title）。 */
+  @Test
+  void ingest_组件名与版本超长_按各自列宽截断() {
+    when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), any(), any(), any(), any()))
+        .thenReturn(0);
+
+    findingService.ingestFindings(
+        5L, 7L, Map.of("findings", List.of(finding("t", "n".repeat(300), "v".repeat(200)))));
+
+    ArgumentCaptor<Object[]> args = ArgumentCaptor.forClass(Object[].class);
+    verify(jdbcTemplate, times(1)).update(anyString(), args.capture());
+    assertThat((String) args.getValue()[4]).hasSize(200);
+    assertThat((String) args.getValue()[5]).hasSize(120);
   }
 }
