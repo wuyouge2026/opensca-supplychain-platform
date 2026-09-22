@@ -96,6 +96,8 @@ const navGroups = [
     label: '合规与审计',
     items: [
           { label: '合规中心', path: '/compliance', icon: <VerifiedIcon /> },
+        { label: '检查表评估', path: '/checklist', icon: <AssessmentIcon /> },
+        { label: '评估作业', path: '/checklist/assessments', icon: <AssessmentIcon /> },
           { label: '许可证策略', path: '/license-policy', icon: <GavelIcon /> },      { label: '审计中心', path: '/audit', icon: <HistoryIcon /> },
     ],
   },

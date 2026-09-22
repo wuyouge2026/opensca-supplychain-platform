@@ -40,6 +40,19 @@ public class FindingService {
   }
 
   public List<FindingDto> listFindings(Long projectId, String severity, String status) {
+    return listFindings(projectId, severity, status, null);
+  }
+
+  /**
+   * 同上，并可按**扫描任务**过滤。
+   *
+   * <p>为什么要这一维：扫描结果页要按"本次扫描"分块展示各检测组件的产出，
+   * 只按项目过滤会把同一项目其他次扫描的发现也拉进来（分块计数就错了）。
+   *
+   * @param scanTaskId 扫描任务 ID（可空）
+   */
+  public List<FindingDto> listFindings(Long projectId, String severity, String status,
+                                       Long scanTaskId) {
     var sql = new StringBuilder("""
         SELECT f.id, f.scan_task_id, f.project_id, f.title, f.severity, f.component_name,
                f.component_version, f.status,
@@ -54,6 +67,10 @@ public class FindingService {
     if (projectId != null) {
       sql.append(" AND f.project_id = ?");
       params.add(projectId);
+    }
+    if (scanTaskId != null) {
+      sql.append(" AND f.scan_task_id = ?");
+      params.add(scanTaskId);
     }
     if (severity != null && !severity.isBlank()) {
       sql.append(" AND f.severity = ?");

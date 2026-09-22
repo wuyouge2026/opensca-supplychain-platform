@@ -29,6 +29,7 @@ import DialogActions from '@mui/material/DialogActions'
 import SearchIcon from '@mui/icons-material/Search'
 import { RISK_COLORS, STATUS_COLORS, formatDateTime, exportCsv, severityLabel } from '../utils'
 import { fetchFindings, bulkUpdateFindingStatus, getVexSummary, exportOpenVex, importOpenVex, getVexAppendixUrl, downloadWithAuth } from '../api/client'
+import EnginePanels, { findingSource } from '../components/EnginePanels'
 
 /** 批量处理可选的目标状态：与后端 submitReview 能真正改状态的值对齐。 */
 export const BATCH_STATUS_OPTIONS = [
@@ -109,6 +110,8 @@ export default function RiskCenter() {
   const [severityFilter, setSeverityFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [vexFilter, setVexFilter] = useState('')
+  // 引擎筛选：null = 不筛；由下方 EnginePanels 面板点击设置
+  const [engineFilter, setEngineFilter] = useState(null)
   const [vexSummary, setVexSummary] = useState(null)
   const [vexNotice, setVexNotice] = useState('')
   const [findings, setFindings] = useState([])
@@ -211,6 +214,8 @@ export default function RiskCenter() {
   }
 
   const filtered = findings.filter(f => {
+    // 引擎维度筛选：来源取自 rawJson.extra_data.source（与扫描服务侧同一口径）
+    if (engineFilter && findingSource(f) !== engineFilter) return false
     const keyword = search.toLowerCase()
     if (search && !f.cveId.toLowerCase().includes(keyword) && !f.component.toLowerCase().includes(keyword)) return false
     if (severityFilter && f.severity !== severityFilter) return false
@@ -347,6 +352,13 @@ export default function RiskCenter() {
           </Box>
         </CardContent>
       </Card>
+      {/* 按引擎分块：每个检测组件一块，点一下按该引擎筛选（0 条也是一种信息：未开启或未命中） */}
+      <EnginePanels
+        findings={findings}
+        activeSource={engineFilter}
+        onSelectSource={setEngineFilter}
+      />
+
       <Card sx={{ borderRadius: 2 }}>
         <TableContainer>
           <Table size="small">

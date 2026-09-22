@@ -390,6 +390,147 @@ export async function compareSbom(base, target) {
 // ============================================================
 
 /** GET /findings — 获取风险发现列表 */
+/**
+ * POST /checklist/templates/import/preview — 解析检查表 docx（**不落库**）。
+ *
+ * @param file 检查表 docx（File）
+ * @returns 解析结果：{itemCount, sections, items, substitutions, warnings,
+ *          autoRulesStatus, autoBound, unboundRules, bindingProblems, objectKey, checksum}
+ */
+export async function previewChecklistTemplate(file) {
+  const form = new FormData()
+  // 字段名必须是 file：后端是 @RequestPart("file")
+  form.append('file', file)
+  return request('/checklist/templates/import/preview', { method: 'POST', body: form })
+}
+
+/**
+ * POST /checklist/templates/import/commit — 模板入库（载荷来自 preview 的返回）。
+ *
+ * 幂等：同 templateCode + checksum 重复提交会返回既有版本（idempotent=true）。
+ *
+ * @param payload {templateCode, templateName, domainLabel, objectKey, checksum,
+ *                 versionNote, sections, items}
+ */
+export async function commitChecklistTemplate(payload) {
+  return request('/checklist/templates/import/commit', { method: 'POST', body: payload })
+}
+
+/**
+ * POST /checklist/templates/versions/{id}/release — 发布模板版本（ADMIN）。
+ *
+ * 发布是通过检查表建作业的前置条件（只有 RELEASED 版本能建作业）。
+ *
+ * @param versionId 版本 ID
+ */
+export async function releaseChecklistVersion(versionId) {
+  return request(`/checklist/templates/versions/${versionId}/release`, { method: 'POST' })
+}
+
+/**
+ * GET /checklist/assessments — 评估作业列表（含进度与冲突数）。
+ *
+ * @param projectId 可选项目过滤
+ */
+export async function fetchChecklistAssessments(projectId) {
+  const params = new URLSearchParams()
+  if (projectId) params.set('projectId', projectId)
+  const qs = params.toString()
+  return request(`/checklist/assessments${qs ? '?' + qs : ''}`)
+}
+
+/**
+ * POST /checklist/assessments — 建评估作业（版本必须是已发布的）。
+ *
+ * @param payload {projectId, templateVersionId, name, assessorOrg}
+ */
+export async function createChecklistAssessment(payload) {
+  return request('/checklist/assessments', { method: 'POST', body: payload })
+}
+
+/** GET /checklist/assessments/{id} — 作业详情（含绑定的扫描任务） */
+export async function fetchChecklistAssessment(id) {
+  return request(`/checklist/assessments/${id}`)
+}
+
+/** POST /checklist/assessments/{id}/scans — 绑定扫描任务（技术事实基准） */
+export async function bindChecklistScan(id, scanTaskId, isPrimary = true) {
+  return request(`/checklist/assessments/${id}/scans`, {
+    method: 'POST',
+    body: { scanTaskId, isPrimary },
+  })
+}
+
+/** GET /checklist/assessments/{id}/responses — 逐条应答（含条款与判定） */
+export async function fetchChecklistResponses(id) {
+  return request(`/checklist/assessments/${id}/responses`)
+}
+
+/** PUT /checklist/assessments/{id}/responses/{itemNo} — 保存单条人工判定 */
+export async function saveChecklistResponse(id, itemNo, payload) {
+  return request(`/checklist/assessments/${id}/responses/${itemNo}`, { method: 'PUT', body: payload })
+}
+
+/** POST /checklist/assessments/{id}/responses:batch — 批量保存（部分成功） */
+export async function saveChecklistResponsesBatch(id, items) {
+  return request(`/checklist/assessments/${id}/responses:batch`, { method: 'POST', body: { items } })
+}
+
+/** POST /checklist/assessments/{id}/autofill — 自动回填（只写机器判定与生效值） */
+export async function autofillChecklistAssessment(id) {
+  return request(`/checklist/assessments/${id}/autofill`, { method: 'POST' })
+}
+
+/** GET /checklist/assessments/{id}/manual-facts — 人工确认事实 */
+export async function fetchChecklistManualFacts(id) {
+  return request(`/checklist/assessments/${id}/manual-facts`)
+}
+
+/** PUT /checklist/assessments/{id}/manual-facts — 确认/清除人工事实（值传 null 表示清除） */
+export async function putChecklistManualFacts(id, facts) {
+  return request(`/checklist/assessments/${id}/manual-facts`, { method: 'PUT', body: facts })
+}
+
+/** POST /checklist/assessments/{id}/summary:recompute — 重算合成并落快照 */
+export async function recomputeChecklistSummary(id) {
+  return request(`/checklist/assessments/${id}/summary:recompute`, { method: 'POST' })
+}
+
+/** GET /checklist/assessments/{id}/summary — 读快照（未合成时后端返回 400） */
+export async function fetchChecklistSummary(id) {
+  return request(`/checklist/assessments/${id}/summary`)
+}
+
+/** GET /checklist/assessments/{id}/report-blocks — 已保存的报告章节数据（12 张无事实源的表） */
+export async function fetchChecklistReportBlocks(id) {
+  return request(`/checklist/assessments/${id}/report-blocks`)
+}
+
+/** PUT /checklist/assessments/{id}/report-blocks — 保存报告章节数据（整体覆盖） */
+export async function saveChecklistReportBlocks(id, blocks) {
+  return request(`/checklist/assessments/${id}/report-blocks`, { method: 'PUT', body: blocks })
+}
+
+/** GET /checklist/assessments/{id}/missing-materials — 材料缺口 */
+export async function fetchChecklistMissingMaterials(id) {
+  return request(`/checklist/assessments/${id}/missing-materials`)
+}
+
+/** POST /checklist/assessments/{id}/report — 生成报告（缺章节数据时后端 400 并列出缺哪些根键） */
+export async function generateChecklistReport(id, payload = {}) {
+  return request(`/checklist/assessments/${id}/report`, { method: 'POST', body: payload })
+}
+
+/** GET /checklist/assessments/{id}/report/download — 下载报告（走 blob） */
+export async function downloadChecklistReport(id) {
+  return request(`/checklist/assessments/${id}/report/download`, { responseType: 'blob' })
+}
+
+/** GET /checklist/templates — 模板列表（含最新版本）；建作业时选版本用 */
+export async function fetchChecklistTemplates() {
+  return request('/checklist/templates')
+}
+
 export async function fetchFindings(filters = {}) {
   const params = new URLSearchParams()
   if (filters.severity) params.set('severity', filters.severity)
@@ -397,6 +538,9 @@ export async function fetchFindings(filters = {}) {
   if (filters.project) params.set('project', filters.project)
   if (filters.component) params.set('component', filters.component)
   if (filters.search) params.set('search', filters.search)
+  // 按扫描任务过滤：扫描结果页要按"本次扫描"分块展示各检测组件的产出，
+  // 只按项目过滤会把同项目其他次扫描的发现也拉进来（分块计数就错了）
+  if (filters.scanTaskId) params.set('scanTaskId', filters.scanTaskId)
   const qs = params.toString()
   const url = `/findings${qs ? '?' + qs : ''}`
   const data = await request(url)

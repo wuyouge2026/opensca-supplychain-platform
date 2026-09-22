@@ -16,7 +16,8 @@ import { PieChart, BarChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, LegendComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
-import { fetchReports, fetchScanTask, getReportDownloadUrl, downloadWithAuth, fetchSbomByScanTask } from '../api/client'
+import { fetchReports, fetchScanTask, getReportDownloadUrl, downloadWithAuth, fetchSbomByScanTask, fetchFindings } from '../api/client'
+import EnginePanels from '../components/EnginePanels'
 
 echarts.use([PieChart, BarChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer])
 
@@ -25,6 +26,7 @@ export default function ScanResult() {
   const navigate = useNavigate()
   const [scan, setScan] = useState(null)
   const [reports, setReports] = useState([])
+  const [findings, setFindings] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -56,6 +58,8 @@ export default function ScanResult() {
         const task = await fetchScanTask(scanId)
         setScan(task)
         setReports(await fetchReports({ scanTaskId: task.id }))
+        // 本次扫描的发现：按引擎分块用它（只按项目过滤会混入同项目其他次扫描的发现）
+        setFindings(await fetchFindings({ scanTaskId: task.id }))
       } catch (err) {
         setError(err.message || '加载扫描结果失败')
       } finally {
@@ -154,6 +158,8 @@ export default function ScanResult() {
             <CardContent>
               <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>引擎发现数</Typography>
               <ReactEChartsCore echarts={echarts} option={engineBarOption} style={{ height: 240 }} />
+              {/* 按引擎分块：每个检测组件一块（0 条也显示，“没开”与“0 条”分得清） */}
+              <EnginePanels findings={findings} />
             </CardContent>
           </Card>
         </Grid>

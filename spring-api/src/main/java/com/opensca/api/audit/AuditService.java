@@ -25,6 +25,38 @@ public class AuditService {
    */
   public static final String ACTION_UPDATE_SYSTEM_CONFIG = "UPDATE_SYSTEM_CONFIG";
 
+  /** 检查表模板导入/发布（设计文档 §4.5）：动作名集中在这里，与既有约定一致。 */
+  public static final String ACTION_CHECKLIST_TEMPLATE_IMPORT = "CHECKLIST_TEMPLATE_IMPORT";
+
+  /** 检查表版本发布（设计文档 §4.2，仅 ADMIN）。 */
+  public static final String ACTION_CHECKLIST_VERSION_RELEASE = "CHECKLIST_VERSION_RELEASE";
+
+  /** 检查表作业创建（设计文档 §4.5）。 */
+  public static final String ACTION_CHECKLIST_ASSESSMENT_CREATE = "CHECKLIST_ASSESSMENT_CREATE";
+
+  /** 作业绑定扫描任务（技术事实的基准）。 */
+  public static final String ACTION_CHECKLIST_SCAN_BIND = "CHECKLIST_SCAN_BIND";
+
+  /** 自动回填执行（只写 machine_* 与生效值，不动人工判定）。 */
+  public static final String ACTION_CHECKLIST_AUTOFILL_RUN = "CHECKLIST_AUTOFILL_RUN";
+
+  /** 人工确认事实的写入/清除（评估人确认平台查不到的那几项）。 */
+  public static final String ACTION_CHECKLIST_MANUAL_FACT_SET = "CHECKLIST_MANUAL_FACT_SET";
+
+  /** 保存单条人工应答（填写）。 */
+  public static final String ACTION_CHECKLIST_RESPONSE_SAVE = "CHECKLIST_RESPONSE_SAVE";
+
+  /** 批量保存人工应答（部分成功，detail 记 saved/failed）。 */
+  public static final String ACTION_CHECKLIST_RESPONSE_BATCH = "CHECKLIST_RESPONSE_BATCH";
+
+  /** 合成结果重算并落快照。 */
+  public static final String ACTION_CHECKLIST_SUMMARY_RECOMPUTE = "CHECKLIST_SUMMARY_RECOMPUTE";
+
+  /** 检查表报告导出。 */
+  public static final String ACTION_CHECKLIST_REPORT_EXPORT = "CHECKLIST_REPORT_EXPORT";
+
+  /** 报告章节数据（12 张无事实源的表）的保存。 */
+  public static final String ACTION_CHECKLIST_REPORT_BLOCKS_SAVE = "CHECKLIST_REPORT_BLOCKS_SAVE";
   private final JdbcTemplate jdbcTemplate;
   private final JsonSupport json;
   private final SystemSettingsService settingsService;

@@ -54,6 +54,9 @@ const SBOMDetail = lazyPage(() => import('./pages/SBOMDetail'))
 const SBOMCompare = lazyPage(() => import('./pages/SBOMCompare'))
 const RiskCenter = lazyPage(() => import('./pages/RiskCenter'))
 const RiskDetail = lazyPage(() => import('./pages/RiskDetail'))
+const ChecklistTemplateCenter = lazyPage(() => import('./pages/ChecklistTemplateCenter'))
+const AssessmentCenter = lazyPage(() => import('./pages/AssessmentCenter'))
+const AssessmentDetail = lazyPage(() => import('./pages/AssessmentDetail'))
 const SupplyChainGraph = lazyPage(() => import('./pages/SupplyChainGraph'))
 const LicensePolicy = lazyPage(() => import('./pages/LicensePolicy'))
 const ReviewCenter = lazyPage(() => import('./pages/ReviewCenter'))
@@ -226,6 +229,9 @@ export default function App() {
           <Route path="/" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
           <Route path="/projects" element={<ProtectedRoute><ProjectCenter /></ProtectedRoute>} />
           <Route path="/projects/:projectId" element={<ProtectedRoute><ProjectDetail /></ProtectedRoute>} />
+          <Route path="/checklist" element={<ProtectedRoute><ChecklistTemplateCenter /></ProtectedRoute>} />
+          <Route path="/checklist/assessments" element={<ProtectedRoute><AssessmentCenter /></ProtectedRoute>} />
+          <Route path="/checklist/assessments/:assessmentId" element={<ProtectedRoute><AssessmentDetail /></ProtectedRoute>} />
           <Route path="/scans" element={<ProtectedRoute><Scan /></ProtectedRoute>} />
           <Route path="/scans/batch" element={<ProtectedRoute><BatchScan /></ProtectedRoute>} />
           <Route path="/scans/history" element={<ProtectedRoute><ScanHistory /></ProtectedRoute>} />

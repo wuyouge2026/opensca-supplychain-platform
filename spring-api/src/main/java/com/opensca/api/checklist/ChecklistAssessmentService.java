@@ -1,0 +1,1643 @@
+package com.opensca.api.checklist;
+
+import com.opensca.api.audit.AuditService;
+import com.opensca.api.common.NotFoundException;
+import com.opensca.api.config.AppProperties;
+import com.opensca.api.config.JsonSupport;
+import com.opensca.api.security.TenantScope;
+import io.minio.BucketExistsArgs;
+import io.minio.MakeBucketArgs;
+import io.minio.MinioClient;
+import io.minio.PutObjectArgs;
+import java.io.ByteArrayInputStream;
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 检查表评估作业：创建、绑定扫描、自动回填落库、应答查询（设计 §4.3 的 P0 部分）。
+ *
+ * <p>职责切分（§D.9）：<b>口径</b>（规则判据、冲突消解、得分）在扫描服务，
+ * 本类只做"取数 → 调引擎 → 落库 → 审计"。
+ *
+ * <p>两条硬约束：
+ * <ul>
+ *   <li><b>自动回填只写 machine_* 与生效值</b>，**永不写 {@code verdict}**（人工判定）；
+ *       人工没填过时保持 {@code NOT_ASSESSED}，不会因为跑了一次回填就变成"已评估"；</li>
+ *   <li><b>冲突消解与得分不由本类计算</b>：由扫描服务返回 {@code effectiveVerdict /
+ *       conflictType / score}，本类原样落库——否则就是两份口径。</li>
+ * </ul>
+ */
+@Service
+public class ChecklistAssessmentService {
+
+  private static final Logger log = LoggerFactory.getLogger(ChecklistAssessmentService.class);
+
+  /** 作业默认状态（状态机在后续切片实现 submit/review/lock）。 */
+  static final String STATUS_DRAFT = "DRAFT";
+
+  /** 与 V12 的 {@code machine_reason}/{@code conflict_reason} 列宽一致；超长夹取而不是让整批回滚。 */
+  static final int REASON_MAX = 500;
+
+  private final JdbcTemplate jdbcTemplate;
+  private final TenantScope tenantScope;
+  private final AuditService auditService;
+  private final ChecklistFactAssembler factAssembler;
+  private final ChecklistEngineClient engineClient;
+  private final JsonSupport json;
+  private final MinioClient minioClient;
+  private final AppProperties properties;
+
+  public ChecklistAssessmentService(
+      JdbcTemplate jdbcTemplate,
+      TenantScope tenantScope,
+      AuditService auditService,
+      ChecklistFactAssembler factAssembler,
+      ChecklistEngineClient engineClient,
+      JsonSupport json,
+      MinioClient minioClient,
+      AppProperties properties) {
+    this.jdbcTemplate = jdbcTemplate;
+    this.tenantScope = tenantScope;
+    this.auditService = auditService;
+    this.factAssembler = factAssembler;
+    this.engineClient = engineClient;
+    this.json = json;
+    this.minioClient = minioClient;
+    this.properties = properties;
+  }
+
+  /**
+   * 创建作业。
+   *
+   * @param projectId 项目 ID（必须是当前租户的项目）
+   * @param templateVersionId 模板版本（必须是本租户且已发布）
+   * @param name 作业名
+   * @param assessorOrg 被评估方
+   * @return {@code {assessmentId, status, itemTotal}}
+   * @throws NotFoundException 项目或版本不存在/不属于本租户
+   * @throws IllegalArgumentException 版本未发布
+   */
+  @Transactional
+  public Map<String, Object> create(long projectId, long templateVersionId, String name, String assessorOrg) {
+    Long tenantId = tenantScope.requireTenantId();
+    requireProject(tenantId, projectId);
+
+    Map<String, Object> version = jdbcTemplate.query(
+        """
+        SELECT v.status, v.item_count
+        FROM checklist_template_version v
+        JOIN checklist_template t ON t.id = v.template_id
+        WHERE v.id = ? AND t.tenant_id = ?
+        """,
+        rs -> rs.next()
+            ? Map.of("status", rs.getString("status"), "itemCount", rs.getInt("item_count"))
+            : null,
+        templateVersionId, tenantId);
+    if (version == null) {
+      throw new NotFoundException("模板版本不存在");
+    }
+    if (!"RELEASED".equals(String.valueOf(version.get("status")))) {
+      throw new IllegalArgumentException(
+          "只能基于已发布的模板版本建作业，当前状态：" + version.get("status"));
+    }
+
+    KeyHolder keyHolder = new GeneratedKeyHolder();
+    jdbcTemplate.update(con -> {
+      var ps = con.prepareStatement(
+          """
+          INSERT INTO checklist_assessment
+            (tenant_id, project_id, template_version_id, name, assessor_org, status, created_by)
+          VALUES (?, ?, ?, ?, ?, 'DRAFT', ?)
+          """,
+          new String[] {"id"});
+      ps.setLong(1, tenantId);
+      ps.setLong(2, projectId);
+      ps.setLong(3, templateVersionId);
+      ps.setString(4, name);
+      ps.setString(5, assessorOrg == null ? "" : assessorOrg);
+      ps.setString(6, tenantScope.currentUsername());
+      return ps;
+    }, keyHolder);
+    long assessmentId = keyHolder.getKey().longValue();
+
+    auditService.record(null, AuditService.ACTION_CHECKLIST_ASSESSMENT_CREATE,
+        "checklist_assessment", String.valueOf(assessmentId),
+        Map.of("projectId", projectId, "templateVersionId", templateVersionId, "name", name));
+    log.info("检查表作业已创建：id={} project={} version={}", assessmentId, projectId, templateVersionId);
+    return Map.of("assessmentId", assessmentId, "status", STATUS_DRAFT,
+        "itemTotal", ((Number) version.get("itemCount")).intValue());
+  }
+
+  /**
+   * 作业列表（含进度与冲突数）。
+   *
+   * @param projectId 可选项目过滤
+   * @return 作业行列表
+   */
+  public List<Map<String, Object>> list(Long projectId) {
+    Long tenantId = tenantScope.requireTenantId();
+    return jdbcTemplate.query(
+        """
+        SELECT a.id, a.project_id, p.name AS project_name, a.template_version_id, a.name,
+               a.assessor_org, a.status, a.created_at,
+               (SELECT COUNT(*) FROM checklist_item i WHERE i.version_id = a.template_version_id)
+                 AS item_total,
+               (SELECT COUNT(*) FROM checklist_response r
+                 WHERE r.assessment_id = a.id AND r.verdict <> 'NOT_ASSESSED') AS assessed,
+               (SELECT COUNT(*) FROM checklist_response r
+                 WHERE r.assessment_id = a.id AND r.conflict_flag = 1) AS conflict_count
+        FROM checklist_assessment a
+        JOIN project p ON p.id = a.project_id
+        WHERE a.tenant_id = ? AND (? IS NULL OR a.project_id = ?)
+        ORDER BY a.id DESC
+        """,
+        (rs, rowNum) -> {
+          Map<String, Object> row = new LinkedHashMap<>();
+          row.put("assessmentId", rs.getLong("id"));
+          row.put("projectId", rs.getLong("project_id"));
+          row.put("projectName", rs.getString("project_name"));
+          row.put("templateVersionId", rs.getLong("template_version_id"));
+          row.put("name", rs.getString("name"));
+          row.put("assessorOrg", rs.getString("assessor_org"));
+          row.put("status", rs.getString("status"));
+          row.put("progress", Map.of("assessed", rs.getInt("assessed"),
+              "total", rs.getInt("item_total")));
+          row.put("conflictCount", rs.getInt("conflict_count"));
+          return row;
+        },
+        tenantId, projectId, projectId);
+  }
+
+  /**
+   * 作业详情（含绑定的扫描任务）。
+   *
+   * @param assessmentId 作业 ID
+   * @return 作业头 + 绑定扫描
+   * @throws NotFoundException 不属于当前租户或不存在
+   */
+  public Map<String, Object> get(long assessmentId) {
+    Long tenantId = tenantScope.requireTenantId();
+    AssessmentRow assessment = requireAssessment(tenantId, assessmentId);
+
+    List<Map<String, Object>> scans = jdbcTemplate.query(
+        """
+        SELECT s.scan_task_id, s.is_primary, t.status
+        FROM checklist_assessment_scan s
+        JOIN scan_task t ON t.id = s.scan_task_id
+        WHERE s.assessment_id = ?
+        ORDER BY s.is_primary DESC, s.id
+        """,
+        (rs, rowNum) -> Map.<String, Object>of(
+            "scanTaskId", rs.getLong("scan_task_id"),
+            "isPrimary", rs.getInt("is_primary") == 1,
+            "status", String.valueOf(rs.getString("status"))),
+        assessmentId);
+
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("assessmentId", assessment.id());
+    body.put("projectId", assessment.projectId());
+    body.put("templateVersionId", assessment.templateVersionId());
+    body.put("name", assessment.name());
+    body.put("assessorOrg", assessment.assessorOrg());
+    body.put("status", assessment.status());
+    body.put("scans", scans);
+    return body;
+  }
+
+  /**
+   * 绑定扫描任务（技术事实的基准）。
+   *
+   * @param assessmentId 作业 ID
+   * @param scanTaskId 扫描任务 ID（必须属于本租户且属于该作业的项目）
+   * @param isPrimary 是否设为主扫描（多扫描时取主扫描为事实基准）
+   * @return {@code {assessmentId, scanTaskId, isPrimary}}
+   * @throws NotFoundException 作业或扫描任务不存在/越权
+   */
+  @Transactional
+  public Map<String, Object> bindScan(long assessmentId, long scanTaskId, boolean isPrimary) {
+    Long tenantId = tenantScope.requireTenantId();
+    AssessmentRow assessment = requireAssessment(tenantId, assessmentId);
+
+    Integer found = jdbcTemplate.queryForObject(
+        "SELECT COUNT(*) FROM scan_task WHERE id = ? AND tenant_id = ? AND project_id = ?",
+        Integer.class, scanTaskId, tenantId, assessment.projectId());
+    if (found == null || found == 0) {
+      throw new NotFoundException("扫描任务不存在");
+    }
+
+    if (isPrimary) {
+      jdbcTemplate.update(
+          "UPDATE checklist_assessment_scan SET is_primary = 0 WHERE assessment_id = ?", assessmentId);
+    }
+    jdbcTemplate.update(
+        """
+        INSERT INTO checklist_assessment_scan (assessment_id, scan_task_id, is_primary, bound_by)
+        VALUES (?, ?, ?, ?)
+        ON DUPLICATE KEY UPDATE is_primary = VALUES(is_primary), bound_by = VALUES(bound_by)
+        """,
+        assessmentId, scanTaskId, isPrimary ? 1 : 0, tenantScope.currentUsername());
+
+    auditService.record(null, AuditService.ACTION_CHECKLIST_SCAN_BIND,
+        "checklist_assessment", String.valueOf(assessmentId),
+        Map.of("scanTaskId", scanTaskId, "isPrimary", isPrimary));
+    log.info("作业绑定扫描：assessment={} scanTask={} primary={}", assessmentId, scanTaskId, isPrimary);
+    return Map.of("assessmentId", assessmentId, "scanTaskId", scanTaskId, "isPrimary", isPrimary);
+  }
+
+  /**
+   * 执行自动回填并落库（**只写 machine_* 与生效值**）。
+   *
+   * <p>事实来源：作业已绑定的**主扫描**（没有则取该项目最近一次成功扫描）；没绑定任何扫描时
+   * 仍然调用引擎——引擎会按事实（全为 0/None）判定为"无数据不预填"，这正是我们要的语义。
+   *
+   * @param assessmentId 作业 ID
+   * @return {@code {filled, skippedCount, skippedSample[], effectiveChanges, autoRulesStatus}}
+   * @throws NotFoundException 作业不存在/越权
+   */
+  @Transactional
+  public Map<String, Object> autofill(long assessmentId) {
+    Long tenantId = tenantScope.requireTenantId();
+    AssessmentRow assessment = requireAssessment(tenantId, assessmentId);
+
+    Long scanTaskId = primaryScanTask(assessmentId);
+    // 叠加评估人已确认的事实：R7/R9/R10/R11 的判据平台查不到，没确认就不预填
+    ChecklistFacts facts = factAssembler.assemble(tenantId, assessment.projectId(), scanTaskId,
+        readManualFacts(assessmentId));
+
+    // 逐条请求：条款号 + 绑定规则 + 现有人工判定（冲突消解要用到人工值，由引擎算）
+    List<Map<String, Object>> payloadItems = new ArrayList<>();
+    Map<String, Long> itemIds = new LinkedHashMap<>();
+    Map<String, String> humanVerdicts = new LinkedHashMap<>();
+    jdbcTemplate.query(
+        """
+        SELECT i.id, i.item_no, i.auto_rule_code, r.verdict
+        FROM checklist_item i
+        LEFT JOIN checklist_response r ON r.assessment_id = ? AND r.item_id = i.id
+        WHERE i.version_id = ? AND i.auto_rule_code IS NOT NULL
+        ORDER BY i.sort_order
+        """,
+        rs -> {
+          long itemId = rs.getLong("id");
+          String itemNo = rs.getString("item_no");
+          itemIds.put(itemNo, itemId);
+          String human = rs.getString("verdict");
+          humanVerdicts.put(itemNo, human);
+          Map<String, Object> row = new LinkedHashMap<>();
+          row.put("itemNo", itemNo);
+          row.put("autoRuleCode", rs.getString("auto_rule_code"));
+          if (human != null && !"NOT_ASSESSED".equals(human)) {
+            row.put("manualVerdict", human);
+          }
+          payloadItems.add(row);
+        },
+        assessmentId, assessment.templateVersionId());
+
+    if (payloadItems.isEmpty()) {
+      return Map.of("filled", 0, "skippedCount", 0, "skippedSample", List.of(),
+          "effectiveChanges", 0, "autoRulesStatus", "");
+    }
+
+    Map<String, Object> result = engineClient.autofill(assessment.projectId(), facts, payloadItems);
+    List<Map<String, Object>> responses = mapList(result.get("responses"));
+    int prefilled = 0;
+    int changed = 0;
+    int cleared = 0;
+    for (Map<String, Object> row : responses) {
+      String itemNo = str(row.get("itemNo"));
+      Long itemId = itemIds.get(itemNo);
+      if (itemId == null) {
+        continue;
+      }
+      String effective = str(row.get("effectiveVerdict"));
+      // 注意不能用 getOrDefault：键存在但值为 null（条款还没有应答行）时它返回 null 而不是默认值，
+      // 下面那个 .equals 会 NPE（这是真机验证时才逮到的，单测不容易碰到）
+      String human = orDefault(humanVerdicts.get(itemNo), "NOT_ASSESSED");
+      if (!human.equals(effective)) {
+        changed++;
+      }
+      Double score = row.get("score") instanceof Number number ? number.doubleValue() : null;
+
+      if (!Boolean.TRUE.equals(row.get("prefilled"))) {
+        // 规则这次没命中（例如评估人撑销了某项确认）→ **清空上次写入的机器判定**。
+        // 不清会残留一份“依据已不存在”的结论，而报告是读库生成的（设计 §D.14）。
+        // 生效值/得分仍用引擎按人工判定算出的值 —— Java 不重写口径。
+        cleared += jdbcTemplate.update(
+            """
+            UPDATE checklist_response
+            SET machine_verdict = NULL, machine_rule_code = NULL, machine_reason = NULL,
+                machine_evidence_json = NULL, effective_verdict = ?,
+                conflict_flag = 0, conflict_type = NULL, conflict_reason = NULL,
+                score = ?, updated_by = ?
+            WHERE assessment_id = ? AND item_id = ?
+            """,
+            effective, score, tenantScope.currentUsername(), assessmentId, itemId);
+        // 没有行就不建：本来就没有“已知信息”可写
+        continue;
+      }
+      prefilled++;
+      jdbcTemplate.update(
+          """
+          INSERT INTO checklist_response
+            (assessment_id, item_id, machine_verdict, machine_rule_code, machine_reason,
+             machine_evidence_json, effective_verdict, conflict_flag, conflict_type,
+             conflict_reason, score, updated_by)
+          VALUES (?, ?, ?, ?, ?, CAST(? AS JSON), ?, ?, ?, ?, ?, ?)
+          ON DUPLICATE KEY UPDATE
+            machine_verdict = VALUES(machine_verdict),
+            machine_rule_code = VALUES(machine_rule_code),
+            machine_reason = VALUES(machine_reason),
+            machine_evidence_json = VALUES(machine_evidence_json),
+            effective_verdict = VALUES(effective_verdict),
+            conflict_flag = VALUES(conflict_flag),
+            conflict_type = VALUES(conflict_type),
+            conflict_reason = VALUES(conflict_reason),
+            score = VALUES(score),
+            updated_by = VALUES(updated_by)
+          """,
+          assessmentId, itemId, str(row.get("verdict")), str(row.get("ruleCode")),
+          clamp(str(row.get("machineReason"))), json.write(row.get("machineEvidence")),
+          effective, Boolean.TRUE.equals(row.get("conflict")) ? 1 : 0,
+          nullable(row.get("conflictType")), conflictReason(row),
+          score,
+          tenantScope.currentUsername());
+    }
+
+    List<Map<String, Object>> skipped = mapList(result.get("skipped"));
+    auditService.record(null, AuditService.ACTION_CHECKLIST_AUTOFILL_RUN,
+        "checklist_assessment", String.valueOf(assessmentId),
+        Map.of("filled", responses.size(), "skipped", skipped.size(),
+            "scanTaskId", scanTaskId == null ? "" : scanTaskId));
+
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("filled", prefilled);
+    body.put("cleared", cleared);
+    body.put("skippedCount", skipped.size());
+    body.put("skippedSample", skipped.size() > 5 ? skipped.subList(0, 5) : skipped);
+    body.put("effectiveChanges", changed);
+    body.put("autoRulesStatus", str(result.get("autoRulesStatus")));
+    log.info("自动回填完成：assessment={} 预填 {} 条、跳过 {} 条、生效值变化 {} 条",
+        assessmentId, responses.size(), skipped.size(), changed);
+    return body;
+  }
+
+  /** 合法的人工判定取值（与 Python 侧 Verdict 枚举同名）。 */
+  static final List<String> VERDICT_NAMES =
+      List.of("CONFORM", "PARTIAL", "NON_CONFORM", "NOT_ASSESSED", "NOT_APPLICABLE");
+
+  /** 单次批量写入上限（设计 §4.1：≤ 200）。 */
+  static final int MAX_BATCH = 200;
+
+  /**
+   * 保存单条人工应答，并**当场重算生效判定与冲突**。
+   *
+   * <p>两条硬要求：
+   * <ol>
+   *   <li><b>留空 = 未评估</b>：{@code verdict} 为空时落 {@code NOT_ASSESSED}，
+   *       <b>绝不写成“不符合”</b>——那是替被评估方下结论；</li>
+   *   <li><b>生效值与冲突由扫描服务算</b>（{@code /resolve}）：本类只读写与审计，
+   *       不在 Java 里实现第二份口径（设计 §D.9）。</li>
+   * </ol>
+   *
+   * @param assessmentId 作业 ID
+   * @param itemNo 条款号（必须在作业所用版本内）
+   * @param verdict 人工判定枚举名（空 = 未评估）
+   * @param situationNote 情况说明
+   * @param responder 应答人
+   * @return 该条的完整判定（含 machine/effective/conflict/score）
+   * @throws NotFoundException 作业或条款不存在/越权
+   * @throws IllegalArgumentException 判定取值不合法
+   */
+  @Transactional
+  public Map<String, Object> saveResponse(long assessmentId, String itemNo, String verdict,
+                                          String situationNote, String responder) {
+    Long tenantId = tenantScope.requireTenantId();
+    AssessmentRow assessment = requireAssessment(tenantId, assessmentId);
+    long itemId = requireItemId(assessment.templateVersionId(), itemNo);
+    String manual = parseVerdict(verdict);
+
+    // 只动人工列：machine_* 与 effective_* 不在这里碰（由随后的 /resolve 写）
+    jdbcTemplate.update(
+        """
+        INSERT INTO checklist_response
+          (assessment_id, item_id, verdict, situation_note, responder, responded_at, updated_by)
+        VALUES (?, ?, ?, ?, ?, NOW(), ?)
+        ON DUPLICATE KEY UPDATE
+          verdict = VALUES(verdict), situation_note = VALUES(situation_note),
+          responder = VALUES(responder), responded_at = NOW(),
+          updated_by = VALUES(updated_by)
+        """,
+        assessmentId, itemId, manual, situationNote, responder, tenantScope.currentUsername());
+
+    Map<String, Object> resolved = resolveOne(assessmentId, itemId, itemNo);
+    auditService.record(null, AuditService.ACTION_CHECKLIST_RESPONSE_SAVE,
+        "checklist_assessment", String.valueOf(assessmentId),
+        Map.of("itemNo", itemNo, "verdict", manual));
+    return resolved;
+  }
+
+  /**
+   * 批量保存人工应答（**部分成功**语义）。
+   *
+   * <p>为什么不一了百了地整批回滚：批量置“不适用”时若被个别条款挡住，
+   * 不该让其余 199 条白做。失败原因逐条回给调用方，由界面提示。
+   *
+   * @param assessmentId 作业 ID
+   * @param items {@code [{itemNo, verdict?, situationNote?, responder?}]}
+   * @return {@code {saved, failed:[{itemNo, reason}]}}
+   */
+  @Transactional
+  public Map<String, Object> saveResponses(long assessmentId, List<Map<String, Object>> items) {
+    if (items == null || items.isEmpty()) {
+      throw new IllegalArgumentException("items 不能为空");
+    }
+    if (items.size() > MAX_BATCH) {
+      throw new IllegalArgumentException("单次批量上限 " + MAX_BATCH + " 条，当前 " + items.size());
+    }
+    Long tenantId = tenantScope.requireTenantId();
+    requireAssessment(tenantId, assessmentId);
+
+    List<Map<String, Object>> failed = new ArrayList<>();
+    int saved = 0;
+    for (Map<String, Object> row : items) {
+      String itemNo = str(row.get("itemNo"));
+      try {
+        saveResponse(assessmentId, itemNo, nullable(row.get("verdict")),
+            nullable(row.get("situationNote")), nullable(row.get("responder")));
+        saved++;
+      } catch (RuntimeException ex) {
+        failed.add(Map.of("itemNo", itemNo,
+            "reason", ex.getMessage() == null ? "保存失败" : ex.getMessage()));
+      }
+    }
+    auditService.record(null, AuditService.ACTION_CHECKLIST_RESPONSE_BATCH,
+        "checklist_assessment", String.valueOf(assessmentId),
+        Map.of("saved", saved, "failed", failed.size()));
+    log.info("批量填写完成：assessment={} 成功 {} 条 / 失败 {} 条",
+        assessmentId, saved, failed.size());
+    return Map.of("saved", saved, "failed", failed);
+  }
+
+  /** 校验条款号属于该版本并返回主键。 */
+  private long requireItemId(long versionId, String itemNo) {
+    List<Long> ids = jdbcTemplate.query(
+        "SELECT id FROM checklist_item WHERE version_id = ? AND item_no = ?",
+        (rs, rowNum) -> rs.getLong(1), versionId, itemNo);
+    if (ids.isEmpty()) {
+      throw new NotFoundException("条款不存在：" + itemNo);
+    }
+    return ids.get(0);
+  }
+
+  /**
+   * 解析人工判定（只收**枚举名**：接口是机器调的，模糊输入宁可 400 不猜）。
+   *
+   * @return 枚举名；空值一律 {@code NOT_ASSESSED}（＝未评估，**不是“不符合”**）
+   */
+  static String parseVerdict(String verdict) {
+    if (verdict == null || verdict.isBlank()) {
+      return "NOT_ASSESSED";
+    }
+    String cleaned = verdict.trim().toUpperCase();
+    if (!VERDICT_NAMES.contains(cleaned)) {
+      throw new IllegalArgumentException("判定取值不合法：" + verdict
+          + "（允许：" + String.join("/", VERDICT_NAMES) + "）");
+    }
+    return cleaned;
+  }
+
+  /** 调引擎重算某一条的生效值与冲突（机器判定从库里带过去，不重算规则）。 */
+  private Map<String, Object> resolveOne(long assessmentId, long itemId, String itemNo) {
+    Map<String, Object> current = jdbcTemplate.query(
+        "SELECT verdict, machine_verdict FROM checklist_response "
+            + "WHERE assessment_id = ? AND item_id = ?",
+        rs -> rs.next() ? Map.of(
+            "verdict", String.valueOf(rs.getString("verdict")),
+            "machine", String.valueOf(rs.getString("machine_verdict"))) : Map.of(),
+        assessmentId, itemId);
+
+    Map<String, Object> request = new LinkedHashMap<>();
+    request.put("itemNo", itemNo);
+    request.put("manualVerdict", current.get("verdict"));
+    Object machine = current.get("machine");
+    if (machine != null && !"null".equals(machine) && !"".equals(machine)) {
+      request.put("machineVerdict", machine);
+    }
+
+    List<Map<String, Object>> rows = mapList(engineClient.resolve(List.of(request)).get("responses"));
+    if (rows.isEmpty()) {
+      throw new IllegalStateException("引擎未返回生效判定：" + itemNo);
+    }
+    Map<String, Object> row = rows.get(0);
+    jdbcTemplate.update(
+        """
+        UPDATE checklist_response
+        SET effective_verdict = ?, conflict_flag = ?, conflict_type = ?, conflict_reason = ?,
+            score = ?, updated_by = ?
+        WHERE assessment_id = ? AND item_id = ?
+        """,
+        str(row.get("effectiveVerdict")),
+        Boolean.TRUE.equals(row.get("conflict")) ? 1 : 0,
+        nullable(row.get("conflictType")),
+        conflictReason(row),
+        row.get("score") instanceof Number number ? number.doubleValue() : null,
+        tenantScope.currentUsername(), assessmentId, itemId);
+    return row;
+  }
+
+  /**
+   * 逐条应答查询（供填写界面）。
+   *
+   * @param assessmentId 作业 ID
+   * @return 条款 + 人工/机器/生效判定 + 冲突标记（按检查表顺序）
+   * @throws NotFoundException 作业不存在/越权
+   */
+  public List<Map<String, Object>> listResponses(long assessmentId) {
+    Long tenantId = tenantScope.requireTenantId();
+    AssessmentRow assessment = requireAssessment(tenantId, assessmentId);
+    return jdbcTemplate.query(
+        """
+        SELECT i.item_no, i.sort_order, i.category, i.is_key, i.auto_rule_code, i.content,
+               r.verdict, r.situation_note, r.responder,
+               r.machine_verdict, r.machine_rule_code, r.machine_reason, r.effective_verdict,
+               r.conflict_flag, r.conflict_type, r.score
+        FROM checklist_item i
+        LEFT JOIN checklist_response r ON r.assessment_id = ? AND r.item_id = i.id
+        WHERE i.version_id = ?
+        ORDER BY i.sort_order
+        """,
+        (rs, rowNum) -> {
+          Map<String, Object> row = new LinkedHashMap<>();
+          row.put("itemNo", rs.getString("item_no"));
+          row.put("sortOrder", rs.getInt("sort_order"));
+          row.put("category", rs.getString("category"));
+          row.put("isKey", rs.getInt("is_key") == 1);
+          row.put("autoRuleCode", rs.getString("auto_rule_code"));
+          row.put("content", rs.getString("content"));
+          row.put("verdict", orDefault(rs.getString("verdict"), "NOT_ASSESSED"));
+          row.put("situationNote", rs.getString("situation_note"));
+          row.put("responder", rs.getString("responder"));
+          row.put("machineVerdict", rs.getString("machine_verdict"));
+          row.put("machineRuleCode", rs.getString("machine_rule_code"));
+          row.put("machineReason", rs.getString("machine_reason"));
+          row.put("effectiveVerdict", orDefault(rs.getString("effective_verdict"), "NOT_ASSESSED"));
+          row.put("conflict", rs.getInt("conflict_flag") == 1);
+          row.put("conflictType", rs.getString("conflict_type"));
+          row.put("score", rs.getObject("score"));
+          return row;
+        },
+        assessmentId, assessment.templateVersionId());
+  }
+
+  // ── 合成与报告（③） ────────────────────────────────────────────────
+
+  /**
+   * 重算合成并**落快照**（口径在扫描服务；本方法只装配输入、落库、审计）。
+   *
+   * @param assessmentId 作业 ID
+   * @return 引擎返回的完整摘要
+   * @throws NotFoundException 作业不存在/越权
+   */
+  @Transactional
+  public Map<String, Object> recomputeSummary(long assessmentId) {
+    Long tenantId = tenantScope.requireTenantId();
+    AssessmentRow assessment = requireAssessment(tenantId, assessmentId);
+    ChecklistFacts facts = factAssembler.assemble(tenantId, assessment.projectId(),
+        primaryScanTask(assessmentId), readManualFacts(assessmentId));
+    Map<String, Object> summary = engineClient.summarize(
+        engineItems(assessmentId, assessment.templateVersionId()), facts);
+    persistSummary(assessmentId, assessment.templateVersionId(), summary);
+    auditService.record(null, AuditService.ACTION_CHECKLIST_SUMMARY_RECOMPUTE,
+        "checklist_assessment", String.valueOf(assessmentId),
+        Map.of("conclusion", str(summary.get("conclusion")),
+               "coverage", str(summary.get("coverage"))));
+    log.info("合成已落快照：assessment={} 结论={} 覆盖率={}",
+        assessmentId, summary.get("conclusion"), summary.get("coverage"));
+    return summary;
+  }
+
+  /**
+   * 读合成快照（**不实时算**）。
+   *
+   * <p>为什么不做“没快照就实时算”：那会让调用方分不清“报告口径”与“此刻的临时数”。
+   * 明说“尚未合成，请先重算”更安全（也是 §D.9 降级策略的一部分：宁可报缺，不给旧值）。
+   *
+   * @param assessmentId 作业 ID
+   * @return 快照（标量列 + persisted=true）
+   * @throws IllegalArgumentException 尚无快照
+   */
+  public Map<String, Object> summarySnapshot(long assessmentId) {
+    Long tenantId = tenantScope.requireTenantId();
+    requireAssessment(tenantId, assessmentId);
+    List<Map<String, Object>> rows = jdbcTemplate.query(
+        """
+        SELECT computed_at, engine_version, item_total, applicable_total, assessed_total,
+               not_assessed_total, not_applicable_total, earned_score, full_score, score_rate,
+               coverage_rate, conclusion, veto_passed, conflict_count, waived_count, payload_hash
+        FROM checklist_assessment_summary WHERE assessment_id = ?
+        """,
+        (rs, rowNum) -> {
+          Map<String, Object> row = new LinkedHashMap<>();
+          row.put("engineVersion", rs.getString("engine_version"));
+          row.put("itemTotal", rs.getInt("item_total"));
+          row.put("applicableTotal", rs.getInt("applicable_total"));
+          row.put("assessedTotal", rs.getInt("assessed_total"));
+          row.put("notAssessedTotal", rs.getInt("not_assessed_total"));
+          row.put("notApplicableTotal", rs.getInt("not_applicable_total"));
+          row.put("earnedScore", rs.getBigDecimal("earned_score"));
+          row.put("fullScore", rs.getBigDecimal("full_score"));
+          row.put("scoreRate", rs.getBigDecimal("score_rate"));
+          row.put("coverageRate", rs.getBigDecimal("coverage_rate"));
+          row.put("conclusion", rs.getString("conclusion"));
+          row.put("vetoPassed", rs.getInt("veto_passed") == 1);
+          row.put("conflictCount", rs.getInt("conflict_count"));
+          row.put("waivedCount", rs.getInt("waived_count"));
+          row.put("payloadHash", rs.getString("payload_hash"));
+          row.put("computedAt", String.valueOf(rs.getTimestamp("computed_at")));
+          return row;
+        },
+        assessmentId);
+    if (rows.isEmpty()) {
+      throw new IllegalArgumentException("尚未合成：请先调用 POST /summary:recompute");
+    }
+    Map<String, Object> body = new LinkedHashMap<>(rows.get(0));
+    body.put("assessmentId", assessmentId);
+    body.put("persisted", true);
+    return body;
+  }
+
+  /**
+   * 材料缺口清单（**实时算**：它随填写进度变化，且只是提示清单，不承担报告口径）。
+   *
+   * @param assessmentId 作业 ID
+   * @return 未评估/未提供材料的条款分组
+   */
+  public List<Map<String, Object>> missingMaterials(long assessmentId) {
+    Long tenantId = tenantScope.requireTenantId();
+    AssessmentRow assessment = requireAssessment(tenantId, assessmentId);
+    ChecklistFacts facts = factAssembler.assemble(tenantId, assessment.projectId(),
+        primaryScanTask(assessmentId), readManualFacts(assessmentId));
+    Map<String, Object> summary = engineClient.summarize(
+        engineItems(assessmentId, assessment.templateVersionId()), facts);
+    return mapList(summary.get("missingMaterials"));
+  }
+
+  /**
+   * 生成检查表报告：调扫描服务渲染 docx → 落 MinIO → 登记 {@code report} 行。
+   *
+   * <p>{@code business_task_id} 写 {@code chk:{assessmentId}}（该列 NOT NULL，检查表报告用它标识归属，
+   * 见附录 D.6 的约束）；报告行通过 {@code assessment_id} 与作业关联，租户归属由作业校验保证。
+   *
+   * @param assessmentId 作业 ID
+   * @param blocks 引擎无法推导的章节数据（缺省则渲染会被引擎拒回 400，并列出缺哪些根键）
+   * @param params 报告参数（编号/密级/日期/签署栏）
+   * @return {@code {reportId, objectKey, sizeBytes}}
+   * @throws IllegalArgumentException 渲染校验未通过（如缺章节数据）
+   */
+  @Transactional
+  public Map<String, Object> generateReport(long assessmentId, Map<String, Object> blocks,
+                                            Map<String, Object> params) {
+    Long tenantId = tenantScope.requireTenantId();
+    AssessmentRow assessment = requireAssessment(tenantId, assessmentId);
+    Long scanTaskId = primaryScanTask(assessmentId);
+    ChecklistFacts facts = factAssembler.assemble(tenantId, assessment.projectId(), scanTaskId,
+        readManualFacts(assessmentId));
+
+    // 把“本次启用了哪些检测组件、各检出多少”并入第六章（t6 工具链）：
+    // 报告要说清“凭什么这么判”，而检测组件与检出数是最直接的证据面
+    // 章节装配（第一批）：漏洞与风险三张表由 findings 生成；第六章工具链由检出统计生成。
+    // 调用方在 blocks 里给了同名字段时以其为准（不覆盖人工编写的章节）。
+    // 章节装配：第一批（漏洞与风险，来自 findings）+ 第二批（证据与说明，来自库/参数）。
+    // 调用方在 blocks 里给了同名字段时以其为准（不覆盖人工编写的章节）。
+    // 章节装配：自动填充与兜底
+    //  ① 第一批：漏洞与风险（findings）② 第二批：证据与说明（库/参数）
+    //  ③ t7/t36：构成图谱与风险统计（SBOM/拓扑/发现状态）
+    //  ④ 兜底：无事实源的 5 张章节补“存在但未填写”占位（让报告能出去，而不是整份生不出来）
+    // 合并优先级：调用方传入 > 作业上已保存的章节数据 > 自动装配 > “未填写”占位
+    Map<String, Object> stored = readReportBlocks(assessmentId);
+    if (blocks != null && !blocks.isEmpty()) {
+      stored.putAll(blocks);
+    }
+    Map<String, Object> assembled = fillMissingRoots(mergeEngineCoverage(assessmentId, scanTaskId,
+        buildNarrativeBlocks(assessmentId, assessment.templateVersionId(), scanTaskId,
+            buildStructureBlocks(assessmentId, scanTaskId,
+                buildRiskBlocks(assessmentId, scanTaskId, stored), facts),
+            params, facts),
+        facts));
+    byte[] docx = engineClient.render(engineItems(assessmentId, assessment.templateVersionId()),
+        facts, assembled, params);
+
+    String objectKey = "checklist-reports/" + tenantId + "/" + assessmentId + "/"
+        + System.currentTimeMillis() + ".docx";
+    putObject(objectKey, docx);
+
+    String name = "软件供应链安全风险评估报告-" + assessmentId + ".docx";
+    KeyHolder keyHolder = new GeneratedKeyHolder();
+    jdbcTemplate.update(con -> {
+      var ps = con.prepareStatement(
+          """
+          INSERT INTO report (scan_task_id, business_task_id, name, format, object_key, assessment_id)
+          VALUES (?, ?, ?, 'docx', ?, ?)
+          """, new String[] {"id"});
+      if (scanTaskId == null) {
+        ps.setNull(1, java.sql.Types.BIGINT);
+      } else {
+        ps.setLong(1, scanTaskId);
+      }
+      ps.setString(2, "chk:" + assessmentId);
+      ps.setString(3, name);
+      ps.setString(4, objectKey);
+      ps.setLong(5, assessmentId);
+      return ps;
+    }, keyHolder);
+    long reportId = keyHolder.getKey().longValue();
+
+    auditService.record(null, AuditService.ACTION_CHECKLIST_REPORT_EXPORT,
+        "checklist_assessment", String.valueOf(assessmentId),
+        Map.of("reportId", reportId, "objectKey", objectKey, "sizeBytes", docx.length));
+    log.info("检查表报告已生成：assessment={} report={} {} 字节", assessmentId, reportId, docx.length);
+
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("reportId", reportId);
+    body.put("objectKey", objectKey);
+    body.put("sizeBytes", docx.length);
+    return body;
+  }
+
+  /**
+   * 该作业最近一次报告行的 id（供下载；没有则 404）。
+   *
+   * @param assessmentId 作业 ID
+   * @return report 表主键
+   * @throws NotFoundException 作业不存在/越权，或还没有报告
+   */
+  public long latestReportId(long assessmentId) {
+    Long tenantId = tenantScope.requireTenantId();
+    requireAssessment(tenantId, assessmentId);
+    List<Long> ids = jdbcTemplate.query(
+        "SELECT id FROM report WHERE assessment_id = ? ORDER BY id DESC LIMIT 1",
+        (rs, rowNum) -> rs.getLong(1), assessmentId);
+    if (ids.isEmpty()) {
+      throw new NotFoundException("该作业还没有报告，请先生成");
+    }
+    return ids.get(0);
+  }
+
+  // ── ③ 的内部工具 ──────────────────────────────────────────────
+
+  /**
+   * 装配引擎输入：条款 + 人工/机器判定（一次 JOIN 取齐）。
+   *
+   * <p>分组字段由 {@code checklist_section.path}（物化路径，段内已转义）拆出，
+   * 不用递归查父节点。
+   */
+  private List<Map<String, Object>> engineItems(long assessmentId, long versionId) {
+    return jdbcTemplate.query(
+        """
+        SELECT i.item_no, i.auto_rule_code, i.content, i.is_key, s.path AS section_path,
+               r.verdict, r.machine_verdict, r.machine_rule_code, r.machine_reason
+        FROM checklist_item i
+        JOIN checklist_section s ON s.id = i.section_id
+        LEFT JOIN checklist_response r ON r.assessment_id = ? AND r.item_id = i.id
+        WHERE i.version_id = ?
+        ORDER BY i.sort_order
+        """,
+        (rs, rowNum) -> {
+          String[] parts = str(rs.getString("section_path")).split("/");
+          Map<String, Object> row = new LinkedHashMap<>();
+          row.put("itemNo", rs.getString("item_no"));
+          row.put("section", parts.length > 0 ? parts[0] : "");
+          row.put("l1", parts.length > 1 ? parts[1] : "");
+          row.put("l2", parts.length > 2 ? parts[2] : "");
+          row.put("content", rs.getString("content"));
+          row.put("autoRuleCode", rs.getString("auto_rule_code"));
+          row.put("isKey", rs.getInt("is_key") == 1);
+          row.put("manualVerdict", rs.getString("verdict"));
+          row.put("machineVerdict", rs.getString("machine_verdict"));
+          row.put("machineReason", rs.getString("machine_reason"));
+          return row;
+        },
+        assessmentId, versionId);
+  }
+
+  /** 快照落库（一作业一行，靠 uk_summary_assessment upsert）。 */
+  private void persistSummary(long assessmentId, long versionId, Map<String, Object> summary) {
+    Map<String, Object> overall = map(summary.get("overall"));
+    Map<String, Object> counts = map(summary.get("counts"));
+    int total = intOf(overall.get("total"));
+    int notApplicable = intOf(counts.get("不适用"));
+    jdbcTemplate.update(
+        """
+        INSERT INTO checklist_assessment_summary
+          (assessment_id, template_version_id, engine_version, item_total, applicable_total,
+           assessed_total, not_assessed_total, not_applicable_total, earned_score, full_score,
+           score_rate, coverage_rate, conclusion, veto_passed, veto_json, maturity_level,
+           missing_material_json, conflict_count, waived_count, section_scores_json, payload_hash)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS JSON), '未评估',
+                CAST(? AS JSON), ?, ?, CAST(? AS JSON), ?)
+        ON DUPLICATE KEY UPDATE
+          template_version_id = VALUES(template_version_id),
+          engine_version = VALUES(engine_version), item_total = VALUES(item_total),
+          applicable_total = VALUES(applicable_total), assessed_total = VALUES(assessed_total),
+          not_assessed_total = VALUES(not_assessed_total),
+          not_applicable_total = VALUES(not_applicable_total),
+          earned_score = VALUES(earned_score), full_score = VALUES(full_score),
+          score_rate = VALUES(score_rate), coverage_rate = VALUES(coverage_rate),
+          conclusion = VALUES(conclusion), veto_passed = VALUES(veto_passed),
+          veto_json = VALUES(veto_json), maturity_level = VALUES(maturity_level),
+          missing_material_json = VALUES(missing_material_json),
+          conflict_count = VALUES(conflict_count), waived_count = VALUES(waived_count),
+          section_scores_json = VALUES(section_scores_json), payload_hash = VALUES(payload_hash),
+          computed_at = NOW()
+        """,
+        assessmentId, versionId, str(summary.get("engineVersion")), total, total - notApplicable,
+        intOf(overall.get("judged")), intOf(counts.get("未评估")), notApplicable,
+        decimalOf(overall.get("earned")), decimalOf(overall.get("full")),
+        decimalOf(overall.get("rate")), decimalOf(summary.get("coverage")),
+        str(summary.get("conclusion")),
+        Boolean.TRUE.equals(summary.get("vetoPassed")) ? 1 : 0,
+        json.write(summary.get("gates")),
+        json.write(summary.get("missingMaterials")),
+        intOf(summary.get("conflictCount")), intOf(summary.get("exemptionCount")),
+        json.write(summary.get("groups")), str(summary.get("payloadHash")));
+  }
+
+  /**
+   * 把“本次启用了哪些检测组件、各检出多少”并入报告章节数据（第六章 t6 工具链/检测手段）。
+   *
+   * <p>**只列确实产出发现的组件**（按 {@code finding.raw_json.extra_data.source} 聚合）：
+   * 平台侧没有“本次扫描开了哪些开关”的落库记录，列全清单就等于臆造。
+   * 因此“没出现的组件”既可能是没开、也可能是开了没命中——报告不替它下结论。
+   *
+   * <p>调用方在 {@code blocks} 里已经给了同名字段时**以其为准**（putIfAbsent），
+   * 便于以后接人工编写的工具链说明。
+   *
+   * @param assessmentId 作业 ID
+   * @param scanTaskId 主扫描任务（为空则统计该项目全部扫描的发现）
+   * @param blocks 调用方给的章节数据
+   * @param facts 事实快照（严重度分布用）
+   * @return 合并后的章节数据
+   */
+  private Map<String, Object> mergeEngineCoverage(long assessmentId, Long scanTaskId,
+                                                  Map<String, Object> blocks,
+                                                  ChecklistFacts facts) {
+    Map<String, Object> merged = new LinkedHashMap<>(blocks == null ? Map.of() : blocks);
+    Map<String, Object> t6 = new LinkedHashMap<>(map(merged.get("t6")));
+
+    List<Map<String, Object>> rows = jdbcTemplate.query(
+        """
+        SELECT COALESCE(JSON_UNQUOTE(JSON_EXTRACT(raw_json, '$.extra_data.source')), '未标注') AS source,
+               COUNT(*) AS n
+        FROM finding
+        WHERE project_id = (SELECT project_id FROM checklist_assessment WHERE id = ?)
+          AND (? IS NULL OR scan_task_id = ?)
+        GROUP BY source
+        ORDER BY n DESC
+        """,
+        (rs, rowNum) -> Map.<String, Object>of(
+            "source", rs.getString("source"), "count", rs.getInt("n")),
+        assessmentId, scanTaskId, scanTaskId);
+
+    if (!rows.isEmpty()) {
+      String toolchain = rows.stream()
+          .map(row -> row.get("source") + " " + row.get("count") + " 条")
+          .collect(java.util.stream.Collectors.joining("、"));
+      t6.putIfAbsent("toolchain", "已产出发现的检测组件：" + toolchain);
+      t6.putIfAbsent("detection", facts.findingTotal() + " 条发现（严重 "
+          + facts.severity("critical") + " / 高 " + facts.severity("high")
+          + " / 中 " + facts.severity("medium") + " / 低 " + facts.severity("low") + "）");
+    }
+    if (!t6.isEmpty()) {
+      merged.put("t6", t6);
+    }
+    return merged;
+  }
+
+  /** 漏洞清单取前多少条（报告篇幅与可读性的取舍）；每张表的取数上限都在这里集中。 */
+  static final int VULN_ROW_LIMIT = 50;
+
+  /** 主要风险取前多少条 */
+  static final int TOP_RISK_LIMIT = 5;
+
+  private static final List<String> SEVERITY_ORDER = List.of("critical", "high", "medium", "low");
+  private static final Map<String, String> SEVERITY_LABELS = Map.of(
+      "critical", "严重", "high", "高", "medium", "中", "low", "低");
+
+  /**
+   * 从发现（finding）装配“漏洞与风险”章节数据（批次 1）。
+   *
+   * <p><b>只填 findings 支撑得住的</b>：
+   * <ul>
+   *   <li>{@code vulns}：漏洞清单（按严重度排序，取前 {@value #VULN_ROW_LIMIT} 条）；</li>
+   *   <li>{@code risk_distribution}：按检出严重度的分布（列名是 stage，值域写清楚是“严重/高/中/低”）；</li>
+   *   <li>{@code top_risks}：前 {@value #TOP_RISK_LIMIT} 条高/严重发现（等级取严重度）；</li>
+   * </ul>
+   *
+   * <p><b>刻意不生成的</b>：{@code risks}（风险登记需可能性/影响/责任人/期限）与
+   * {@code treatments}（处置策略/责任人/期限）——finding 里根本没有这些字段，
+   * 凭空编就是替评估人下结论。这两张留给人工填，报告页签会提示。
+   *
+   * <p>调用方在 {@code blocks} 里给了同名字段时以其为准（不覆盖人工编写的章节）。
+   */
+  private Map<String, Object> buildRiskBlocks(long assessmentId, Long scanTaskId,
+                                              Map<String, Object> blocks) {
+    Map<String, Object> merged = new LinkedHashMap<>(blocks == null ? Map.of() : blocks);
+    List<Map<String, Object>> findings = jdbcTemplate.query(
+        """
+        SELECT f.title, f.component_name, f.component_version, f.severity,
+               COALESCE(JSON_UNQUOTE(JSON_EXTRACT(f.raw_json, '$.cve_id')),
+                        JSON_UNQUOTE(JSON_EXTRACT(f.raw_json, '$.cveId')),
+                        JSON_UNQUOTE(JSON_EXTRACT(f.raw_json, '$.rule_id')),
+                        JSON_UNQUOTE(JSON_EXTRACT(f.raw_json, '$.ruleId')),
+                        CONCAT('#', f.id)) AS vuln_id,
+               COALESCE(JSON_UNQUOTE(JSON_EXTRACT(f.raw_json, '$.extra_data.fixed_version')), '')
+                 AS fixed_version,
+               COALESCE(JSON_UNQUOTE(JSON_EXTRACT(f.raw_json, '$.recommendation')), '')
+                 AS recommendation
+        FROM finding f
+        WHERE f.project_id = (SELECT project_id FROM checklist_assessment WHERE id = ?)
+          AND (? IS NULL OR f.scan_task_id = ?)
+        ORDER BY CASE LOWER(f.severity)
+                   WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END,
+                 f.id
+        """,
+        (rs, rowNum) -> {
+          Map<String, Object> row = new LinkedHashMap<>();
+          row.put("id", rs.getString("vuln_id"));
+          row.put("title", rs.getString("title"));
+          row.put("component", rs.getString("component_name"));
+          row.put("version", rs.getString("component_version"));
+          row.put("level", normalizeSeverity(rs.getString("severity")));
+          row.put("fixedVersion", rs.getString("fixed_version"));
+          row.put("recommendation", rs.getString("recommendation"));
+          return row;
+        },
+        assessmentId, scanTaskId, scanTaskId);
+
+    if (findings.isEmpty()) {
+      return merged;
+    }
+
+    if (!merged.containsKey("vulns")) {
+      List<Map<String, Object>> vulns = new ArrayList<>();
+      int index = 1;
+      for (Map<String, Object> finding : findings) {
+        if (index > VULN_ROW_LIMIT) {
+          break;
+        }
+        vulns.add(Map.of(
+            "i", String.valueOf(index++),
+            "id", str(finding.get("id")),
+            "component", str(finding.get("component")),
+            "version", orDefault(str(finding.get("version")), "—"),
+            "severity", severityMarks(str(finding.get("level"))),
+            "publicity", "□ 已公开 □ 未公开",
+            "fix", fixText(finding),
+            "advice", truncate(str(finding.get("recommendation")), 40)));
+      }
+      merged.put("vulns", vulns);
+    }
+
+    Map<String, Long> counts = new LinkedHashMap<>();
+    for (Map<String, Object> finding : findings) {
+      String level = str(finding.get("level"));
+      if (!level.isBlank()) {
+        counts.merge(level, 1L, Long::sum);
+      }
+    }
+    if (!merged.containsKey("risk_distribution") && !counts.isEmpty()) {
+      long total = counts.values().stream().mapToLong(Long::longValue).sum();
+      List<Map<String, Object>> distribution = new ArrayList<>();
+      for (String level : SEVERITY_ORDER) {
+        long count = counts.getOrDefault(level, 0L);
+        if (count == 0) {
+          continue;
+        }
+        distribution.add(Map.of(
+            "stage", SEVERITY_LABELS.get(level) + "（按检出严重度）",
+            "item_count", String.valueOf(count),
+            "risky", String.valueOf(count),
+            "ratio", Math.round(count * 100.0 / total) + "%"));
+      }
+      merged.put("risk_distribution", distribution);
+    }
+
+    if (!merged.containsKey("top_risks")) {
+      List<Map<String, Object>> top = new ArrayList<>();
+      int index = 1;
+      for (Map<String, Object> finding : findings) {
+        String level = str(finding.get("level"));
+        if (!"critical".equals(level) && !"high".equals(level)) {
+          continue;
+        }
+        if (index > TOP_RISK_LIMIT) {
+          break;
+        }
+        top.add(Map.of(
+            "no", String.format("R-%02d", index++),
+            "desc", truncate(str(finding.get("title")), 60),
+            "level", "■ " + SEVERITY_LABELS.getOrDefault(level, level),
+            "module", "—",
+            "clause", "—"));
+      }
+      if (!top.isEmpty()) {
+        merged.put("top_risks", top);
+      }
+    }
+    return merged;
+  }
+
+  /**
+   * 装配“证据与说明”章节数据（批次 2）：{@code evidence / revisions / improve / bibliography / signers}。
+   *
+   * <p>数据全来自**库里已有的**，不编造：
+   * <ul>
+   *   <li>{@code evidence}：绑定扫描任务 + {@code checklist_evidence} 记录 + 人工确认事实；</li>
+   *   <li>{@code revisions}：本报告的版本/日期/生成人（即这条记录本身）；</li>
+   *   <li>{@code improve}：由事实**复述**出的待办（不写建议性措辞，不替评估人下结论）；</li>
+   *   <li>{@code bibliography}：检查表模板与版本、本次扫描任务；</li>
+   *   <li>{@code signers}：参数未提供签署栏时给一个**待签空骨架**（有值时由 apply_params 盖）。</li>
+   * </ul>
+   */
+  private Map<String, Object> buildNarrativeBlocks(long assessmentId, long versionId, Long scanTaskId,
+                                                   Map<String, Object> blocks,
+                                                   Map<String, Object> params,
+                                                   ChecklistFacts facts) {
+    Map<String, Object> merged = new LinkedHashMap<>(blocks == null ? Map.of() : blocks);
+
+    if (!merged.containsKey("evidence")) {
+      List<Map<String, Object>> evidence = new ArrayList<>();
+      jdbcTemplate.query(
+          """
+          SELECT s.scan_task_id, t.status, t.updated_at
+          FROM checklist_assessment_scan s
+          JOIN scan_task t ON t.id = s.scan_task_id
+          WHERE s.assessment_id = ?
+          ORDER BY s.is_primary DESC, s.id
+          """,
+          rs -> {
+            String date = String.valueOf(rs.getTimestamp("updated_at"));
+            evidence.add(Map.of(
+                "i", String.valueOf(evidence.size() + 1),
+                "name", "扫描任务 #" + rs.getLong("scan_task_id") + "（" + rs.getString("status") + "）",
+                "type", "■ 扫描结果",
+                "clause", "A/B/C 全条款（技术事实基准）",
+                "owner", "本平台",
+                "date", date.substring(0, Math.min(10, date.length()))));
+          },
+          assessmentId);
+      jdbcTemplate.query(
+          """
+          SELECT evidence_type, ref_type, ref_id, file_name, note, uploaded_by, created_at
+          FROM checklist_evidence WHERE assessment_id = ? ORDER BY id LIMIT 20
+          """,
+          rs -> {
+            String name = orDefault(orDefault(rs.getString("file_name"), rs.getString("note")),
+                "引用 " + str(rs.getString("ref_type")) + " #" + rs.getLong("ref_id"));
+            String created = String.valueOf(rs.getTimestamp("created_at"));
+            evidence.add(Map.of(
+                "i", String.valueOf(evidence.size() + 1),
+                "name", truncate(name, 40),
+                "type", "■ " + str(rs.getString("evidence_type")),
+                "clause", "—",
+                "owner", orDefault(rs.getString("uploaded_by"), "—"),
+                "date", created.substring(0, Math.min(10, created.length()))));
+          },
+          assessmentId);
+      int manualFacts = readManualFacts(assessmentId).size();
+      if (manualFacts > 0) {
+        evidence.add(Map.of(
+            "i", String.valueOf(evidence.size() + 1),
+            "name", "评估人确认事实 " + manualFacts + " 项（内网源 / 替代品 / 审计报告 / 配置基线 / root 运行）",
+            "type", "■ 人工确认",
+            "clause", "依赖人工事实的条款（R7/R9/R10/R11）",
+            "owner", tenantScope.currentUsername(),
+            "date", java.time.LocalDate.now().toString()));
+      }
+      if (!evidence.isEmpty()) {
+        merged.put("evidence", evidence);
+      }
+    }
+
+    if (!merged.containsKey("revisions")) {
+      String version = params == null ? "" : str(params.get("版本"));
+      merged.put("revisions", List.of(Map.of(
+          "version", version.isBlank() ? "v1.0" : version,
+          "date", java.time.LocalDate.now().toString(),
+          "editor", tenantScope.currentUsername(),
+          "note", "由平台按评估作业 #" + assessmentId + " 生成",
+          "scope", "全文")));
+    }
+
+    if (!merged.containsKey("improve")) {
+      List<String> improve = new ArrayList<>();
+      if (facts.aboveMedium() > 0) {
+        improve.add("处置 " + facts.aboveMedium() + " 条中危及以上发现（严重 "
+            + facts.severity("critical") + " / 高 " + facts.severity("high")
+            + " / 中 " + facts.severity("medium") + "）后复评");
+      }
+      if (facts.fixVersionAvailable() > 0) {
+        improve.add(facts.fixVersionAvailable() + " 条发现已有修复版本，需升级并验证");
+      }
+      if (facts.licenseUndeclared() > 0) {
+        improve.add("补充 " + facts.licenseUndeclared() + " 个组件的许可证声明");
+      }
+      if (!improve.isEmpty()) {
+        merged.put("improve", improve);
+      }
+    }
+
+    if (!merged.containsKey("bibliography")) {
+      List<Map<String, Object>> bibliography = new ArrayList<>();
+      jdbcTemplate.query(
+          """
+          SELECT t.name, v.version_no, v.source_checksum
+          FROM checklist_template_version v JOIN checklist_template t ON t.id = v.template_id
+          WHERE v.id = ?
+          """,
+          rs -> {
+            String checksum = str(rs.getString("source_checksum"));
+            bibliography.add(Map.of("no", "1", "name", rs.getString("name") + "（v"
+                + rs.getInt("version_no") + "，checksum "
+                + checksum.substring(0, Math.min(8, checksum.length())) + "）"));
+          },
+          versionId);
+      if (scanTaskId != null) {
+        bibliography.add(Map.of("no", "2",
+            "name", "扫描任务 #" + scanTaskId + "（SBOM / 漏洞库 / 许可证策略等检测结果）"));
+      }
+      if (!bibliography.isEmpty()) {
+        merged.put("bibliography", bibliography);
+      }
+    }
+
+    if (!merged.containsKey("signers")) {
+      Map<String, Object> provided = params == null ? Map.of() : map(params.get("签署栏"));
+      if (provided.isEmpty()) {
+        merged.put("signers", List.of(
+            Map.of("role", "编制", "name", "", "duty", "", "sign", "", "date", ""),
+            Map.of("role", "审核", "name", "", "duty", "", "sign", "", "date", ""),
+            Map.of("role", "批准", "name", "", "duty", "", "sign", "", "date", "")));
+      }
+    }
+    return merged;
+  }
+
+  /**
+   * 装配“结构与风险统计”两张表（t7 构成图谱 / t36 风险统计）——能自动的都自动。
+   *
+   * <p>{@code t7}：图谱节点/边、组件数来自扫描与拓扑（SBOM 格式取最新一条记录）；
+   * 图谱深度与直接/间接组件数**本平台未计算**，因此写“—（未评估）”而不是编个数。
+   *
+   * <p>{@code t36}：四列口径来自 {@code finding.status}，并且在值里写清口径：
+   * “未标误报/未关闭”“未复测通过”“已复测/已关闭”——不写“残余风险 7”这种没口径的数字。
+   */
+  private Map<String, Object> buildStructureBlocks(long assessmentId, Long scanTaskId,
+                                                   Map<String, Object> blocks,
+                                                   ChecklistFacts facts) {
+    Map<String, Object> merged = new LinkedHashMap<>(blocks == null ? Map.of() : blocks);
+
+    if (!merged.containsKey("t7")) {
+      Map<String, Object> t7 = new LinkedHashMap<>();
+      t7.put("graph", facts.topologyNodes() > 0
+          ? "■ 有（" + facts.topologyNodes() + " 节点 / " + facts.topologyEdges() + " 边）"
+          : "□ 无");
+      t7.put("graph_level", "—（图谱深度未评估）");
+      t7.put("graph_updated", latestScanUpdatedAt(assessmentId));
+      t7.put("sbom_format", sbomFormat(assessmentId, scanTaskId));
+      t7.put("components", String.valueOf(facts.componentsTotal()));
+      t7.put("direct", "—");
+      t7.put("indirect", "—");
+      merged.put("t7", t7);
+    }
+
+    if (!merged.containsKey("t36")) {
+      Map<String, Object> counts = jdbcTemplate.queryForMap(
+          """
+          SELECT COUNT(*) AS total,
+                 SUM(CASE WHEN LOWER(status) NOT IN ('false_positive','closed')
+                          THEN 1 ELSE 0 END) AS risky,
+                 SUM(CASE WHEN LOWER(status) NOT IN ('retested','closed')
+                          THEN 1 ELSE 0 END) AS residual,
+                 SUM(CASE WHEN LOWER(status) IN ('retested','closed')
+                          THEN 1 ELSE 0 END) AS effective
+          FROM finding
+          WHERE project_id = (SELECT project_id FROM checklist_assessment WHERE id = ?)
+            AND (? IS NULL OR scan_task_id = ?)
+          """,
+          assessmentId, scanTaskId, scanTaskId);
+      merged.put("t36", Map.of(
+          "total", "发现总数 " + intOf(counts.get("total")),
+          "risky", "未标误报/未关闭 " + intOf(counts.get("risky")),
+          "residual", "未复测通过 " + intOf(counts.get("residual")),
+          "effective", "已复测/已关闭 " + intOf(counts.get("effective"))));
+    }
+    return merged;
+  }
+
+  /** 作业绑定扫描里最近一次的更新时间（供 t7.graph_updated）。 */
+  private String latestScanUpdatedAt(long assessmentId) {
+    List<String> values = jdbcTemplate.query(
+        """
+        SELECT t.updated_at FROM checklist_assessment_scan s
+        JOIN scan_task t ON t.id = s.scan_task_id
+        WHERE s.assessment_id = ? ORDER BY t.updated_at DESC LIMIT 1
+        """,
+        (rs, rowNum) -> String.valueOf(rs.getTimestamp(1)), assessmentId);
+    if (values.isEmpty()) {
+      return "—";
+    }
+    String value = values.get(0);
+    return value.length() >= 10 ? value.substring(0, 10) : value;
+  }
+
+  /** 该项目/该次扫描最新的 SBOM 格式（供 t7.sbom_format）。 */
+  private String sbomFormat(long assessmentId, Long scanTaskId) {
+    List<String> values = jdbcTemplate.query(
+        """
+        SELECT sb.format FROM sbom_record sb
+        WHERE sb.project_id = (SELECT project_id FROM checklist_assessment WHERE id = ?)
+          AND (? IS NULL OR sb.scan_task_id = ?)
+        ORDER BY sb.id DESC LIMIT 1
+        """,
+        (rs, rowNum) -> String.valueOf(rs.getString(1)), assessmentId, scanTaskId, scanTaskId);
+    return values.isEmpty() ? "—" : values.get(0);
+  }
+
+  /**
+   * 兜底：给**没有事实源、需人工填**的章节补“存在但标注未填写”的占位。
+   *
+   * <p>为什么这么做：渲染校验要求根键存在（宁可拒回也不产半成品），但评估依据/产品清单/
+   * 测评方法/优势短板/跟踪安排这五张没有事实源。补占位让**报告能出去、缺什么一目了然**，
+   * 比“整份报告生不出来”更可用；调用方给了真值时以其为准（putIfAbsent）。
+   */
+  private static Map<String, Object> fillMissingRoots(Map<String, Object> blocks) {
+    Map<String, Object> merged = new LinkedHashMap<>(blocks == null ? Map.of() : blocks);
+    merged.putIfAbsent("standards",
+        List.of(Map.of("no", "—", "name", "未填写", "version", "")));
+    merged.putIfAbsent("products",
+        List.of(Map.of("i", "—", "name", "未填写", "version", "",
+            "role", "□ 供方 □ 需方", "clauses", "")));
+    merged.putIfAbsent("methods",
+        List.of(Map.of("method", "未填写", "done", "□ 是 □ 否", "target", "")));
+    merged.putIfAbsent("t28",
+        Map.of("strength", "未填写", "improve", "未填写", "weak", "未填写"));
+    merged.putIfAbsent("t46",
+        Map.of("next_date", "未填写", "review_mode", "□ 材料复核 □ 现场复核", "cycle", ""));
+    // 以下几张同样无事实源：风险登记/处置计划需要可能性·影响·责任人·期限，
+    // 周期任务与成熟度阶段需要评估结论——都不编，补“未填写”占位（第 3 档兜底）
+    merged.putIfAbsent("t5",
+        Map.of("name", "未填写", "version", "", "type", "", "lang", "", "deploy", "",
+            "usage", "", "users", "", "level", ""));
+    merged.putIfAbsent("risks", List.of(placeholder(
+        "no", "R-01", "stage", "", "desc", "未填写", "p", "", "s", "", "level", "",
+        "exists", "", "basis", "", "action", "", "vp", "", "vs", "", "vlevel", "",
+        "note", "")));
+    merged.putIfAbsent("treatments", List.of(Map.of(
+        "no", "R-01", "strategy", "未填写", "action", "", "owner", "", "due", "")));
+    merged.putIfAbsent("cycle_tasks", List.of(Map.of(
+        "code", "T01", "task", "未填写", "interval", "", "actual", "", "status", "— 未评估",
+        "last", "—")));
+    merged.putIfAbsent("maturity_stages", List.of(Map.of(
+        "stage", "未填写", "org", "未评估", "system", "未评估", "risk", "未评估",
+        "level", "未评估")));
+    merged.putIfAbsent("priorities", List.of(Map.of("level", "P0", "item", "未填写", "due", "")));
+    merged.putIfAbsent("distribution", List.of(Map.of("name", "未填写", "value", "□ 是 □ 否")));
+    return merged;
+  }
+
+  /**
+   * 构造一行占位数据：{@code placeholder("no", "R-01", "desc", "未填写", ...)}。
+   *
+   * <p>为什么不用 {@code Map.of}：它最多支持 10 对键值，而风险登记那张表有 13 列
+   * （编译期就会报“找不到合适的方法”）。
+   */
+  private static Map<String, Object> placeholder(String... keyValues) {
+    Map<String, Object> row = new LinkedHashMap<>();
+    for (int index = 0; index + 1 < keyValues.length; index += 2) {
+      row.put(keyValues[index], keyValues[index + 1]);
+    }
+    return row;
+  }
+
+  private static String fixText(Map<String, Object> finding) {
+    String fixed = str(finding.get("fixedVersion"));
+    return fixed.isBlank() ? "■ 未修复" : "■ 有修复版本（" + fixed + "）";
+  }
+
+  private static String severityMarks(String level) {
+    return SEVERITY_ORDER.stream()
+        .map(item -> (item.equals(level) ? "■ " : "□ ") + SEVERITY_LABELS.get(item))
+        .collect(java.util.stream.Collectors.joining(" "));
+  }
+
+  private static String normalizeSeverity(String severity) {
+    String text = severity == null ? "" : severity.toLowerCase();
+    if (text.contains("crit")) {
+      return "critical";
+    }
+    if (text.contains("high")) {
+      return "high";
+    }
+    if (text.contains("med")) {
+      return "medium";
+    }
+    if (text.contains("low")) {
+      return "low";
+    }
+    return "";
+  }
+
+  private static String truncate(String text, int limit) {
+    String value = text == null ? "" : text.replaceAll("\\s+", " ").trim();
+    return value.length() <= limit ? value : value.substring(0, limit) + "…";
+  }
+
+  /**
+   * 读该作业已保存的报告章节数据（人工提供的“无事实源章节”）。
+   *
+   * @param assessmentId 作业 ID
+   * @return 根键 → 章节数据；没存过返回空 map
+   * @throws NotFoundException 作业不存在/越权
+   */
+  public Map<String, Object> reportBlocks(long assessmentId) {
+    Long tenantId = tenantScope.requireTenantId();
+    requireAssessment(tenantId, assessmentId);
+    return readReportBlocks(assessmentId);
+  }
+
+  /**
+   * 保存报告章节数据（整体覆盖：前端提交的就是完整的一份）。
+   *
+   * <p>为什么要落库而不是每次生成时现传：这 12 张表是评估人**一次填写、多次复用**的内容，
+   * 现传的话刷新就没了（原来就是这个状态）。合并优先级：调用方传入 &gt; 本处存储 &gt; 自动装配 &gt; 占位。
+   *
+   * @param assessmentId 作业 ID
+   * @param blocks 根键 → 章节数据（传空对象 = 清空已存的）
+   * @return 保存后的内容
+   */
+  @Transactional
+  public Map<String, Object> putReportBlocks(long assessmentId, Map<String, Object> blocks) {
+    Long tenantId = tenantScope.requireTenantId();
+    requireAssessment(tenantId, assessmentId);
+    Map<String, Object> payload = blocks == null ? Map.of() : blocks;
+    jdbcTemplate.update(
+        "UPDATE checklist_assessment SET report_blocks_json = CAST(? AS JSON) WHERE id = ?",
+        json.write(payload), assessmentId);
+    auditService.record(null, AuditService.ACTION_CHECKLIST_REPORT_BLOCKS_SAVE,
+        "checklist_assessment", String.valueOf(assessmentId),
+        Map.of("roots", payload.keySet()));
+    log.info("报告章节数据已保存：assessment={} 根键 {} 个", assessmentId, payload.size());
+    return payload;
+  }
+
+  /** 读库（调用方已完成租户校验）。 */
+  private Map<String, Object> readReportBlocks(long assessmentId) {
+    List<String> rows = jdbcTemplate.query(
+        "SELECT report_blocks_json FROM checklist_assessment WHERE id = ?",
+        (rs, rowNum) -> rs.getString(1), assessmentId);
+    if (rows.isEmpty() || rows.get(0) == null || rows.get(0).isBlank()) {
+      return new LinkedHashMap<>();
+    }
+    return new LinkedHashMap<>(json.readMap(rows.get(0)));
+  }
+
+  /** 报告 docx 落对象存储（与原件同桶；键按租户/作业分层，便于归档清理）。 */
+  private void putObject(String objectKey, byte[] content) {
+    try {
+      String bucket = properties.getMinio().getBucket();
+      if (!minioClient.bucketExists(BucketExistsArgs.builder().bucket(bucket).build())) {
+        minioClient.makeBucket(MakeBucketArgs.builder().bucket(bucket).build());
+      }
+      minioClient.putObject(PutObjectArgs.builder()
+          .bucket(bucket)
+          .object(objectKey)
+          .stream(new ByteArrayInputStream(content), content.length, -1)
+          .contentType("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+          .build());
+    } catch (Exception ex) {
+      throw new IllegalStateException("报告写入对象存储失败：" + ex.getMessage(), ex);
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> map(Object value) {
+    return value instanceof Map<?, ?> row ? (Map<String, Object>) row : Map.of();
+  }
+
+  private static int intOf(Object value) {
+    return value instanceof Number number ? number.intValue() : 0;
+  }
+
+  private static BigDecimal decimalOf(Object value) {
+    return value instanceof Number number ? BigDecimal.valueOf(number.doubleValue()) : null;
+  }
+
+  // ── 内部 ────────────────────────────────────────────────────────────
+
+  /**
+   * 读取该作业已确认的人工事实（键 → 值）。
+   *
+   * <p>值已解码：布尔是 {@code Boolean}，{@code eol_components} 是 {@code List<String>}。
+   * **未确认的键根本不出现**（不是 false）——界面据此显示“未确认”。
+   *
+   * @param assessmentId 作业 ID
+   * @return 已确认事实；可能为空 map
+   * @throws NotFoundException 作业不存在/越权
+   */
+  public Map<String, Object> manualFacts(long assessmentId) {
+    Long tenantId = tenantScope.requireTenantId();
+    requireAssessment(tenantId, assessmentId);
+    return readManualFacts(assessmentId);
+  }
+
+  /**
+   * 写入（或清除）人工确认事实。
+   *
+   * <p><b>语义（关键）</b>：值为 {@code null} = **清除该确认 → 回到“未确认”**，而不是存成 false；
+   * 键不存在 = 不动该项。这样评估人能撤销一个填错的确认，而不至于把它变成“确认过的不是”。
+   *
+   * @param assessmentId 作业 ID
+   * @param body 键必须落在 {@link ChecklistFactAssembler#MANUAL_FACT_KEYS} 或
+   *     {@link ChecklistFactAssembler#EOL_COMPONENTS_KEY} 内（白名单，防脏键静默入库）
+   * @return 更新后的完整确认集合
+   * @throws NotFoundException 作业不存在/越权
+   * @throws IllegalArgumentException 键不在白名单，或值类型不对
+   */
+  @Transactional
+  public Map<String, Object> putManualFacts(long assessmentId, Map<String, Object> body) {
+    Long tenantId = tenantScope.requireTenantId();
+    requireAssessment(tenantId, assessmentId);
+    if (body == null || body.isEmpty()) {
+      throw new IllegalArgumentException("请求体不能为空");
+    }
+
+    List<String> allowed = new ArrayList<>(ChecklistFactAssembler.MANUAL_FACT_KEYS);
+    allowed.add(ChecklistFactAssembler.EOL_COMPONENTS_KEY);
+    List<String> unknown = body.keySet().stream()
+        .filter(key -> !allowed.contains(key))
+        .sorted()
+        .toList();
+    if (!unknown.isEmpty()) {
+      throw new IllegalArgumentException("不认识的事实键：" + String.join("、", unknown)
+          + "（允许：" + String.join("、", allowed) + "）");
+    }
+
+    for (Map.Entry<String, Object> entry : body.entrySet()) {
+      String encoded = encodeFactValue(entry.getKey(), entry.getValue());
+      if (encoded == null) {
+        jdbcTemplate.update(
+            "DELETE FROM checklist_manual_fact WHERE assessment_id = ? AND fact_key = ?",
+            assessmentId, entry.getKey());
+        continue;
+      }
+      jdbcTemplate.update(
+          """
+          INSERT INTO checklist_manual_fact (assessment_id, fact_key, fact_value, confirmed_by)
+          VALUES (?, ?, ?, ?)
+          ON DUPLICATE KEY UPDATE fact_value = VALUES(fact_value),
+                                  confirmed_by = VALUES(confirmed_by)
+          """,
+          assessmentId, entry.getKey(), encoded, tenantScope.currentUsername());
+    }
+
+    Map<String, Object> updated = readManualFacts(assessmentId);
+    auditService.record(null, AuditService.ACTION_CHECKLIST_MANUAL_FACT_SET,
+        "checklist_assessment", String.valueOf(assessmentId),
+        Map.of("keys", body.keySet(), "confirmed", updated.size()));
+    log.info("人工确认事实已更新：assessment={} 现有 {} 项", assessmentId, updated.size());
+    return updated;
+  }
+
+  /** 读库（调用方已完成租户校验；值解码成 Boolean / List&lt;String&gt;）。 */
+  private Map<String, Object> readManualFacts(long assessmentId) {
+    Map<String, Object> facts = new LinkedHashMap<>();
+    jdbcTemplate.query(
+        "SELECT fact_key, fact_value FROM checklist_manual_fact "
+            + "WHERE assessment_id = ? ORDER BY fact_key",
+        rs -> {
+          String key = rs.getString("fact_key");
+          String value = rs.getString("fact_value");
+          if (ChecklistFactAssembler.EOL_COMPONENTS_KEY.equals(key)) {
+            facts.put(key, json.readStringList(value));
+          } else if ("true".equalsIgnoreCase(value)) {
+            facts.put(key, Boolean.TRUE);
+          } else if ("false".equalsIgnoreCase(value)) {
+            facts.put(key, Boolean.FALSE);
+          } else {
+            facts.put(key, value);
+          }
+        },
+        assessmentId);
+    return facts;
+  }
+
+  /**
+   * 编码事实值。
+   *
+   * @return 落库文本；{@code null} 表示“清除该确认”
+   * @throws IllegalArgumentException 值类型不对（宁可 400，也不静默存个怪值）
+   */
+  private String encodeFactValue(String key, Object value) {
+    if (value == null) {
+      return null;
+    }
+    if (ChecklistFactAssembler.EOL_COMPONENTS_KEY.equals(key)) {
+      if (!(value instanceof List<?> list)) {
+        throw new IllegalArgumentException(key + " 需要字符串数组");
+      }
+      return json.write(list.stream().map(String::valueOf).toList());
+    }
+    if (value instanceof Boolean bool) {
+      return bool ? "true" : "false";
+    }
+    if (value instanceof String text
+        && ("true".equalsIgnoreCase(text) || "false".equalsIgnoreCase(text))) {
+      return text.toLowerCase();
+    }
+    throw new IllegalArgumentException(key + " 需要布尔值（true/false）或 null（清除）");
+  }
+
+  /** 作业行（租户校验通过后才有值）。 */
+  private record AssessmentRow(long id, long projectId, long templateVersionId,
+                               String name, String assessorOrg, String status) {}
+
+  private AssessmentRow requireAssessment(long tenantId, long assessmentId) {
+    List<AssessmentRow> rows = jdbcTemplate.query(
+        """
+        SELECT id, project_id, template_version_id, name, assessor_org, status
+        FROM checklist_assessment WHERE id = ? AND tenant_id = ?
+        """,
+        (rs, rowNum) -> new AssessmentRow(rs.getLong("id"), rs.getLong("project_id"),
+            rs.getLong("template_version_id"), rs.getString("name"),
+            rs.getString("assessor_org"), rs.getString("status")),
+        assessmentId, tenantId);
+    if (rows.isEmpty()) {
+      throw new NotFoundException("作业不存在");
+    }
+    return rows.get(0);
+  }
+
+  private void requireProject(long tenantId, long projectId) {
+    Integer found = jdbcTemplate.queryForObject(
+        "SELECT COUNT(*) FROM project WHERE id = ? AND tenant_id = ?",
+        Integer.class, projectId, tenantId);
+    if (found == null || found == 0) {
+      throw new NotFoundException("项目不存在");
+    }
+  }
+
+  /** 主扫描任务（多扫描时取 is_primary；没标主则取最早绑定的）。 */
+  private Long primaryScanTask(long assessmentId) {
+    List<Long> ids = jdbcTemplate.query(
+        "SELECT scan_task_id FROM checklist_assessment_scan WHERE assessment_id = ? "
+            + "ORDER BY is_primary DESC, id LIMIT 1",
+        (rs, rowNum) -> rs.getLong(1), assessmentId);
+    return ids.isEmpty() ? null : ids.get(0);
+  }
+
+  /** 冲突说明（报告/界面显示"为什么这条取更严"）。 */
+  private String conflictReason(Map<String, Object> row) {
+    if (!Boolean.TRUE.equals(row.get("conflict"))) {
+      return null;
+    }
+    return clamp("机器判定 " + str(row.get("verdictLabel")) + "，人工判定 "
+        + str(row.get("manualVerdict")) + "，二者冲突，以更严者为准（"
+        + str(row.get("conflictType")) + "）");
+  }
+
+  /** 按列宽夹取（V12 的 machine_reason/conflict_reason 是 VARCHAR(500)）。 */
+  static String clamp(String text) {
+    if (text == null) {
+      return null;
+    }
+    return text.length() <= REASON_MAX ? text : text.substring(0, REASON_MAX);
+  }
+
+  private static String str(Object value) {
+    return value == null ? "" : String.valueOf(value);
+  }
+
+  private static String nullable(Object value) {
+    return value == null || "".equals(value) ? null : String.valueOf(value);
+  }
+
+  private static String orDefault(String value, String fallback) {
+    return value == null || value.isBlank() ? fallback : value;
+  }
+
+  @SuppressWarnings("unchecked")
+  private static List<Map<String, Object>> mapList(Object value) {
+    return value instanceof List<?> list ? (List<Map<String, Object>>) list : List.of();
+  }
+}

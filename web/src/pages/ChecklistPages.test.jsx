@@ -1,0 +1,162 @@
+import React from 'react'
+import { MemoryRouter } from 'react-router-dom'
+import { render, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+/**
+ * 检查表模块三个新页面的渲染冒烟测试。
+ *
+ * 目的：**在没有浏览器的环境里，盖住"白屏 / 关键元素没渲染出来"这类失败**。
+ * 它不能替代视觉验收（排版、密度、配色看不到），但能证明：
+ * 组件能挂载、数据接得上、关键区块与按钮真的出现在 DOM 里。
+ *
+ * 数据全部来自 mock，不依赖后端。
+ */
+const api = {
+  fetchChecklistAssessments: vi.fn(),
+  createChecklistAssessment: vi.fn(),
+  fetchChecklistTemplates: vi.fn(),
+  fetchProjects: vi.fn(),
+  fetchChecklistAssessment: vi.fn(),
+  autofillChecklistAssessment: vi.fn(),
+  fetchChecklistResponses: vi.fn(),
+  saveChecklistResponse: vi.fn(),
+  saveChecklistResponsesBatch: vi.fn(),
+  fetchChecklistSummary: vi.fn(),
+  fetchChecklistMissingMaterials: vi.fn(),
+  fetchChecklistReportBlocks: vi.fn(),
+  saveChecklistReportBlocks: vi.fn(),
+  recomputeChecklistSummary: vi.fn(),
+  generateChecklistReport: vi.fn(),
+  downloadChecklistReport: vi.fn(),
+  previewChecklistTemplate: vi.fn(),
+  commitChecklistTemplate: vi.fn(),
+  releaseChecklistVersion: vi.fn(),
+}
+
+vi.mock('../api/client', () => api)
+
+const AssessmentCenter = (await import('./AssessmentCenter')).default
+const AssessmentDetail = (await import('./AssessmentDetail')).default
+const ChecklistTemplateCenter = (await import('./ChecklistTemplateCenter')).default
+
+const ASSESSMENT = {
+  assessmentId: 7,
+  projectId: 50,
+  templateVersionId: 9,
+  name: 'OpenSCA 平台自评',
+  assessorOrg: '本平台',
+  status: 'DRAFT',
+  scans: [{ scanTaskId: 38, isPrimary: true, status: 'COMPLETED' }],
+}
+
+const ROW = {
+  itemNo: 'C2-1',
+  sortOrder: 91,
+  category: 'TECHNICAL',
+  isKey: false,
+  autoRuleCode: 'R1',
+  content: '是否对涉及的第三方组件开展安全风险评估和漏洞扫描',
+  verdict: 'CONFORM',
+  situationNote: '',
+  responder: '',
+  machineVerdict: 'NON_CONFORM',
+  machineRuleCode: 'R1',
+  machineReason: '实测 51/53 条为中危及以上',
+  effectiveVerdict: 'NON_CONFORM',
+  conflict: true,
+  conflictType: 'MACHINE_STRICTER',
+  score: 0,
+}
+
+beforeEach(() => {
+  Object.values(api).forEach((fn) => fn.mockReset())
+  api.fetchProjects.mockResolvedValue([{ id: 50, name: 'OpenSCA 平台自身（自评）' }])
+  api.fetchChecklistTemplates.mockResolvedValue([
+    { templateId: 9, name: '供应链安全检查表（民航领域版）', status: 'ACTIVE',
+      latestVersion: { versionId: 9, versionNo: 1, status: 'RELEASED', itemCount: 105 } },
+  ])
+  api.fetchChecklistAssessments.mockResolvedValue([
+    { assessmentId: 7, projectId: 50, projectName: 'OpenSCA 平台自身（自评）', templateVersionId: 9,
+      name: 'OpenSCA 平台自评', assessorOrg: '本平台', status: 'DRAFT',
+      progress: { assessed: 105, total: 105 }, conflictCount: 1 },
+  ])
+  api.fetchChecklistAssessment.mockResolvedValue(ASSESSMENT)
+  api.fetchChecklistResponses.mockResolvedValue([ROW])
+  api.fetchChecklistMissingMaterials.mockResolvedValue([])
+  api.fetchChecklistReportBlocks.mockResolvedValue({})
+  api.saveChecklistReportBlocks.mockResolvedValue({})
+})
+
+describe('作业中心', () => {
+  it('渲染作业行、进度与冲突数，并提供新建入口', async () => {
+    render(<MemoryRouter><AssessmentCenter /></MemoryRouter>)
+    expect(await screen.findByText('检查表评估作业')).toBeTruthy()
+    expect(await screen.findByText('OpenSCA 平台自评')).toBeTruthy()
+    expect(screen.getByText(/已判定 105\/105 项/)).toBeTruthy()
+    expect(screen.getByText('新建作业')).toBeTruthy()
+  })
+})
+
+describe('作业详情', () => {
+  it('渲染作业头、绑定扫描、自动回填按钮与填写表', async () => {
+    render(<MemoryRouter initialEntries={['/checklist/assessments/7']}><AssessmentDetail /></MemoryRouter>)
+    expect(await screen.findByText('#38 · COMPLETED · 主扫描')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /执行自动回填/ })).toBeTruthy()
+    // 填写表：条款号 + 冲突高亮 + 生效判定
+    expect(await screen.findByText('C2-1')).toBeTruthy()
+    expect(screen.getAllByText('冲突').length).toBeGreaterThan(0)
+    expect(screen.getByText(/留空 = 未评估/)).toBeTruthy()
+  })
+
+  it('未合成时给出友好提示而不是报错', async () => {
+    api.fetchChecklistSummary.mockRejectedValue({ response: { data: { message: '尚未合成：请先调用 POST /summary:recompute' } } })
+    render(<MemoryRouter initialEntries={['/checklist/assessments/7']}><AssessmentDetail /></MemoryRouter>)
+    expect(await screen.findByText(/还没有合成快照/)).toBeTruthy()
+  })
+
+  it('缺章节数据时把"缺哪些根键"当成待补齐清单展示', async () => {
+    api.fetchChecklistSummary.mockRejectedValue({ response: { data: { message: '尚未合成：请先调用 POST /summary:recompute' } } })
+    api.generateChecklistReport.mockRejectedValue({
+      response: { data: { message: '报告渲染被拒绝（400 BAD_REQUEST）：报告渲染未通过：缺少根键: standards；缺少根键: products' } },
+    })
+    render(<MemoryRouter initialEntries={['/checklist/assessments/7']}><AssessmentDetail /></MemoryRouter>)
+    const button = await screen.findByRole('button', { name: /生成报告/ })
+    button.click()
+    await waitFor(() => expect(screen.getByText(/报告还缺这些章节数据/)).toBeTruthy())
+    expect(screen.getByText('standards')).toBeTruthy()
+    expect(screen.getByText('products')).toBeTruthy()
+  })
+})
+
+describe('模板中心', () => {
+  it('渲染三步流程与上传入口', async () => {
+    render(<MemoryRouter><ChecklistTemplateCenter /></MemoryRouter>)
+    expect(await screen.findByText('检查表模板中心')).toBeTruthy()
+    expect(screen.getByText('上传检查表')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /选择检查表/ })).toBeTruthy()
+  })
+})
+
+
+describe('报告页签：章节数据持久化与未绑扫描的拦截', () => {
+  it('未绑定扫描时禁用“生成报告”并说明原因', async () => {
+    api.fetchChecklistAssessment.mockResolvedValue({ ...ASSESSMENT, scans: [] })
+    render(<MemoryRouter initialEntries={['/checklist/assessments/7']}><AssessmentDetail /></MemoryRouter>)
+    const button = await screen.findByRole('button', { name: /生成报告/ })
+    expect(button.disabled).toBe(true)
+    expect(screen.getAllByText(/还没有绑定扫描任务/).length).toBeGreaterThan(0)
+  })
+
+  it('已保存的章节数据会铺进编辑框并标“已保存”', async () => {
+    api.fetchChecklistReportBlocks.mockResolvedValue({
+      standards: [{ no: '1', name: 'GB/T 43698—2024', version: '2024' }],
+    })
+    api.fetchChecklistSummary.mockRejectedValue({ response: { data: { message: '尚未合成：请先调用 POST /summary:recompute' } } })
+    render(<MemoryRouter initialEntries={['/checklist/assessments/7']}><AssessmentDetail /></MemoryRouter>)
+    expect(await screen.findByText(/已保存到作业/)).toBeTruthy()
+    // 展开面板能看到读回来的内容
+    screen.getByRole('button', { name: /填写章节数据/ }).click()
+    expect(await screen.findByDisplayValue(/GB\/T 43698/)).toBeTruthy()
+  })
+})

@@ -7,6 +7,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -34,6 +35,25 @@ public class AuthInterceptor implements HandlerInterceptor {
       "/api/workspaces", "ADMIN",
       "/api/users", "ADMIN"
   );
+
+  /**
+   * 逐动作的管理员规则：{@code (HTTP 方法, 路径前缀) -> ADMIN}。
+   *
+   * <p>与 {@link #ADMIN_ENDPOINTS} 并存、不互相取代：前者管"整个前缀只给管理员"（粗粒度，
+   * 既有 5 条不动），本表管"同一前缀下只有某些方法或子路径限管理员"——检查表模块就是这种形状：
+   * {@code GET /api/checklist/templates} 对登录用户开放，而 {@code POST .../import/**} 限管理员。
+   *
+   * <p>这是**第二道**：检查表服务层另有 {@code TenantScope.isAdmin()} 校验。两者都在，
+   * 是因为拦截器可能被后人放宽（改动集中在一处风险高），而服务层校验跟着业务代码走。
+   */
+  private static final List<AdminAction> ADMIN_ACTIONS = List.of(
+      new AdminAction("POST", "/api/checklist/templates/import", "检查表模板导入（解析入库）"),
+      new AdminAction("POST", "/api/checklist/templates/versions", "检查表版本发布/归档")
+      // 仍要补：作业复核/锁定/重开/冲突豁免（随③一起做）
+  );
+
+  /** 逐动作管理员规则。 */
+  private record AdminAction(String method, String pathPrefix, String description) {}
 
   private final AuthService authService;
   private final AppProperties properties;
@@ -106,6 +126,14 @@ public class AuthInterceptor implements HandlerInterceptor {
       }
     }
 
+    // 逐动作管理员限权：与上面的整前缀规则效果相同，但粒度更细（同前缀下按方法/子路径区分）。
+    // 被拒时记 WARN：普通用户尝试管理员动作属安全事件，不能只回 403 而不留痕。
+    if (isAdminAction(request.getMethod(), path) && !"ADMIN".equals(role)) {
+      log.warn("管理员动作被拒: method={} path={} role={}", request.getMethod(), path, role);
+      writeError(response, 403, "权限不足，需要 ADMIN 角色");
+      return false;
+    }
+
     // Store user info for downstream use
     request.setAttribute("currentUser", user);
     // 写入租户上下文：服务层据此做资源归属过滤
@@ -119,6 +147,25 @@ public class AuthInterceptor implements HandlerInterceptor {
       HttpServletRequest request, HttpServletResponse response, Object handler, Exception ex) {
     // 必须清理：容器线程会复用，否则可能把上一个请求的身份带给下一个请求
     TenantContext.clear();
+  }
+
+  /**
+   * 是否为"逐动作限管理员"的请求。
+   *
+   * <p>抽成静态包级方法是为了能单测：构造本拦截器需要 AuthService/AppProperties/ObjectMapper
+   * 三个依赖，而规则匹配与它们无关。
+   *
+   * @param method HTTP 方法（大小写不敏感）
+   * @param path 请求路径
+   * @return 命中则 true；任一参数为 {@code null} 返回 false（不因脏输入 NPE）
+   */
+  static boolean isAdminAction(String method, String path) {
+    if (method == null || path == null) {
+      return false;
+    }
+    return ADMIN_ACTIONS.stream()
+        .anyMatch(action -> action.method().equalsIgnoreCase(method)
+            && path.startsWith(action.pathPrefix()));
   }
 
   private boolean constantTimeEquals(String a, String b) {

@@ -1,0 +1,337 @@
+package com.opensca.api.checklist;
+
+import com.opensca.api.common.NotFoundException;
+import com.opensca.api.license.LicensePolicyService;
+import com.opensca.api.security.TenantScope;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
+import org.springframework.stereotype.Component;
+
+/**
+ * 从 MySQL 聚合「技术事实快照」（设计文档 §D.8 的 IO #1、§D.9 的 Java 侧职责）。
+ *
+ * <p>为什么事实聚合在 Java：事实全在 MySQL，跨服务逐个取数会 N 次调用且要复制租户过滤逻辑；
+ * 而<b>规则判据</b>留在扫描服务，保证口径只有一份实现（§D.9）。
+ * 本类只做"数得出来的数"，不做任何推断：取不到就留 {@code null}，与 0（查了没有）严格区分。
+ *
+ * <p>取数范围（全部为既有表，只读）：
+ * <ul>
+ *   <li>{@code finding}（按 {@code project_id}）：严重级别分布、可修复数、代码类发现数、含漏洞组件数；</li>
+ *   <li>{@code scan_task}（按 {@code project_id + tenant_id}）：扫描总次数 / 已完成次数；</li>
+ *   <li>{@code sbom_record}（按 {@code project_id}）：SBOM 份数；</li>
+ *   <li>{@code component_node} / {@code component_edge}（按 {@code project_id + tenant_id}）：拓扑规模；</li>
+ *   <li>{@link LicensePolicyService#evaluate(Long)}：组件数与许可证放行/审查/拒绝/未声明。</li>
+ * </ul>
+ *
+ * <p>组件口径刻意走许可证评估（按项目的组件集合），不用 {@code /api/assets}：后者忽略
+ * {@code projectId} 过滤、返回的是全库资产，拿来做项目级口径会串项目（历史缺陷）。
+ */
+@Component
+public class ChecklistFactAssembler {
+
+  private static final Logger log = LoggerFactory.getLogger(ChecklistFactAssembler.class);
+
+  /**
+   * 代码类扫描来源标记：其 {@code component_name} 是文件路径而非组件，不计入"含漏洞组件数"。
+   *
+   * <p><b>必须与扫描服务侧 {@code core/checklist/facts_source.py} 的 {@code CODE_SCAN_SOURCES}
+   * 保持一致</b>：两边不一致会让 R2 规则的理由文案与实际口径对不上。
+   */
+  private static final List<String> CODE_SCAN_SOURCES =
+      List.of("semgrep", "secret", "gitleaks", "trufflehog", "bandit");
+
+  /** 已完成扫描的状态取值（与 {@code scan_task.status} 的既有写入值一致）。 */
+  private static final List<String> COMPLETED_STATUS = List.of("COMPLETED", "SUCCESS");
+
+  /**
+   * 需**评估人确认**的事实键：平台查不到，只能人工确认。
+   *
+   * <p>必须与扫描服务 {@code core/checklist/facts_source.py} 的 {@code MANUAL_FACT_KEYS} 一致。
+   */
+  public static final List<String> MANUAL_FACT_KEYS = List.of(
+      "external_registry_only", "has_alternative_analysis", "audit_report_present",
+      "config_baseline_present", "container_runs_as_root");
+
+  /** 已停止维护组件清单的键（值类型是字符串数组，与上面五个布尔项分开列）。 */
+  public static final String EOL_COMPONENTS_KEY = "eol_components";
+  private final JdbcTemplate jdbcTemplate;
+  private final LicensePolicyService licensePolicyService;
+  private final TenantScope tenantScope;
+
+  public ChecklistFactAssembler(
+      JdbcTemplate jdbcTemplate, LicensePolicyService licensePolicyService, TenantScope tenantScope) {
+    this.jdbcTemplate = jdbcTemplate;
+    this.licensePolicyService = licensePolicyService;
+    this.tenantScope = tenantScope;
+  }
+
+  /**
+   * 聚合当前租户下某个项目的事实快照；未指定扫描任务时取该项目最近一次成功扫描。
+   *
+   * @param projectId 项目 ID
+   * @param scanTaskId 本次评估绑定的扫描任务 ID（可空）
+   * @return 事实快照
+   * @throws com.opensca.api.common.ForbiddenException 未登录/未绑定租户
+   * @throws NotFoundException 项目不存在或不属于当前租户（越权与不存在同一错误）
+   */
+  public ChecklistFacts assemble(long projectId, Long scanTaskId) {
+    Long tenantId = tenantScope.requireTenantId();
+    Long taskId = scanTaskId != null ? scanTaskId : latestCompletedScanTask(tenantId, projectId);
+    return assemble(tenantId, projectId, taskId, Map.of());
+  }
+
+  /**
+   * 聚合指定租户下某个项目的事实快照（不依赖请求上下文，便于单测与后台任务）。
+   *
+   * @param tenantId 租户 ID
+   * @param projectId 项目 ID
+   * @param scanTaskId 绑定的扫描任务 ID（可空）
+   * @return 事实快照
+   * @throws NotFoundException 项目不存在或不属于该租户
+   */
+  public ChecklistFacts assemble(long tenantId, long projectId, Long scanTaskId) {
+    return assemble(tenantId, projectId, scanTaskId, Map.of());
+  }
+
+  /**
+   * 同上，并叠加**评估人已确认的事实**。
+   *
+   * <p>为什么要叠加：这五项平台查不到（是否仅用内网源、是否做过替代品分析、是否有审计报告、
+   * 是否有配置基线、容器是否 root 运行），只有评估人确认后规则才能判。没确认的保持 {@code null}，
+   * 规则据此不预填——这是“取不到 ≠ 查了没有”的落库形式。
+   *
+   * @param manualFacts 已确认事实；值可为 {@code Boolean}、库里的文本（{@code "true"}/{@code "false"}）
+   *     或 {@code List<String>}（{@link #EOL_COMPONENTS_KEY}）；**缺键 = 未确认**
+   */
+  public ChecklistFacts assemble(long tenantId, long projectId, Long scanTaskId,
+                                 Map<String, Object> manualFacts) {
+    requireProjectInTenant(tenantId, projectId);
+
+    FindingTally tally = new FindingTally();
+    // 显式写 RowCallbackHandler：query 的 ResultSetExtractor 与 RowCallbackHandler 都是
+    // (ResultSet) 的函数式接口，不写清楚编译器无法在两者之间选（重载解析不认 void 返回值）
+    jdbcTemplate.query(FINDINGS_SQL, (RowCallbackHandler) rs -> tally.add(rs), projectId);
+
+    ScanCounts scans = jdbcTemplate.queryForObject(
+        """
+        SELECT COUNT(*) AS total,
+               COALESCE(SUM(CASE WHEN UPPER(status) IN ('COMPLETED', 'SUCCESS') THEN 1 ELSE 0 END), 0)
+                 AS completed
+        FROM scan_task
+        WHERE project_id = ? AND tenant_id = ?
+        """,
+        (rs, rowNum) -> new ScanCounts(rs.getInt("total"), rs.getInt("completed")),
+        projectId, tenantId);
+
+    int sbomCount = count(
+        "SELECT COUNT(*) FROM sbom_record WHERE project_id = ?", projectId);
+    int topologyNodes = count(
+        "SELECT COUNT(*) FROM component_node WHERE project_id = ? AND tenant_id = ?", projectId, tenantId);
+    int topologyEdges = count(
+        "SELECT COUNT(*) FROM component_edge WHERE project_id = ? AND tenant_id = ?", projectId, tenantId);
+
+    LicenseTally license = licenseTally(projectId);
+
+    ChecklistFacts facts = new ChecklistFacts(
+        Map.copyOf(tally.severity),
+        tally.total,
+        tally.fixVersionAvailable,
+        license.componentsTotal,
+        tally.vulnComponents.size(),
+        sbomCount,
+        topologyNodes,
+        topologyEdges,
+        license.componentsTotal,
+        license.allow,
+        license.review,
+        license.deny,
+        license.undeclared,
+        license.assetCount,
+        tally.sastFindings,
+        tally.secretFindings,
+        scans == null ? 0 : scans.total(),
+        scans == null ? 0 : scans.completed(),
+        // 平台查不到、需评估人确认的字段：只取“已确认”的值，缺键仍是 null（绝不猜成 false）
+        eolComponents(manualFacts),
+        scanTaskId,
+        manualBoolean(manualFacts, "external_registry_only"),
+        manualBoolean(manualFacts, "has_alternative_analysis"),
+        manualBoolean(manualFacts, "audit_report_present"),
+        manualBoolean(manualFacts, "config_baseline_present"),
+        manualBoolean(manualFacts, "container_runs_as_root"));
+    log.info(
+        "检查表事实聚合完成：project={} 发现 {} 条（中危以上 {}）、组件 {} 个、SBOM {} 份、扫描 {}/{}",
+        projectId, facts.findingTotal(), facts.aboveMedium(), facts.componentsTotal(),
+        facts.sbomCount(), facts.scansCompleted(), facts.scansTotal());
+    return facts;
+  }
+
+  /**
+   * 该项目最近一次成功扫描的任务 ID。
+   *
+   * @param tenantId 租户 ID
+   * @param projectId 项目 ID
+   * @return 任务 ID；没有成功扫描时返回 {@code null}
+   */
+  public Long latestCompletedScanTask(long tenantId, long projectId) {
+    List<Long> ids = jdbcTemplate.query(
+        """
+        SELECT id FROM scan_task
+        WHERE project_id = ? AND tenant_id = ? AND UPPER(status) IN ('COMPLETED', 'SUCCESS')
+        ORDER BY updated_at DESC, id DESC
+        LIMIT 1
+        """,
+        (rs, rowNum) -> rs.getLong(1),
+        projectId, tenantId);
+    return ids.isEmpty() ? null : ids.get(0);
+  }
+
+  /** 校验项目归属；越权与不存在返回同一错误，不给探测留口子。 */
+  private void requireProjectInTenant(long tenantId, long projectId) {
+    Integer found = jdbcTemplate.queryForObject(
+        "SELECT COUNT(*) FROM project WHERE id = ? AND tenant_id = ?",
+        Integer.class, projectId, tenantId);
+    if (found == null || found == 0) {
+      throw new NotFoundException("项目不存在");
+    }
+  }
+
+  private int count(String sql, Object... args) {
+    Integer value = jdbcTemplate.queryForObject(sql, Integer.class, args);
+    return value == null ? 0 : value;
+  }
+
+  /** 许可证口径的组件集合与判定结果。 */
+  private LicenseTally licenseTally(long projectId) {
+    Map<String, Object> evaluation = licensePolicyService.evaluate(projectId);
+    Map<String, Object> summary = asMap(evaluation == null ? null : evaluation.get("summary"));
+    List<Map<String, Object>> components = asMapList(evaluation == null ? null : evaluation.get("components"));
+
+    LicenseTally tally = new LicenseTally();
+    tally.componentsTotal = intOrZero(summary.get("total"));
+    tally.allow = intOrZero(summary.get("allow"));
+    tally.review = intOrZero(summary.get("review"));
+    tally.deny = intOrZero(summary.get("deny"));
+    tally.undeclared = intOrZero(summary.get("undeclared"));
+    int distinctAssets = (int) components.stream()
+        .map(row -> row.get("assetId"))
+        .filter(Objects::nonNull)
+        .distinct()
+        .count();
+    tally.assetCount = distinctAssets > 0 ? distinctAssets : tally.componentsTotal;
+    return tally;
+  }
+
+  @SuppressWarnings("unchecked")
+  private static List<String> eolComponents(Map<String, Object> manualFacts) {
+    Object value = manualFacts.get(EOL_COMPONENTS_KEY);
+    return value instanceof List<?> list ? list.stream().map(String::valueOf).toList() : List.of();
+  }
+
+  /**
+   * 读一个人工确认的布尔事实。
+   *
+   * @return 已确认为 {@code true}/{@code false}；**未确认（缺键或值不可解析）返回 {@code null}**——
+   *     不默认 false（默认成 false 等于替被评估方下结论）
+   */
+  private static Boolean manualBoolean(Map<String, Object> manualFacts, String key) {
+    Object value = manualFacts.get(key);
+    if (value instanceof Boolean bool) {
+      return bool;
+    }
+    if (value instanceof String text) {
+      if ("true".equalsIgnoreCase(text)) {
+        return Boolean.TRUE;
+      }
+      if ("false".equalsIgnoreCase(text)) {
+        return Boolean.FALSE;
+      }
+    }
+    return null;
+  }
+
+  /** 发现表的一次扫描即完成全部计数（避免按级别各查一遍）。 */
+  static final String FINDINGS_SQL = """
+      SELECT LOWER(severity) AS level,
+             COALESCE(component_name, '') AS component_name,
+             COALESCE(JSON_UNQUOTE(JSON_EXTRACT(raw_json, '$.extra_data.source')),
+                      JSON_UNQUOTE(JSON_EXTRACT(raw_json, '$.extra_data.scanner')), '') AS source,
+             JSON_EXTRACT(raw_json, '$.extra_data.fixed_version') IS NOT NULL AS has_fix
+      FROM finding
+      WHERE project_id = ?
+      """;
+
+  /** 发现计数的累加器（包级可见，便于单测直接喂假 ResultSet）。 */
+  static final class FindingTally {
+    final Map<String, Integer> severity = new LinkedHashMap<>();
+    final Set<String> vulnComponents = new HashSet<>();
+    int total;
+    int fixVersionAvailable;
+    int sastFindings;
+    int secretFindings;
+
+    /** 累加一行发现记录（口径与 Python 侧 {@code facts_from_platform} 逐条对应）。 */
+    void add(ResultSet rs) throws SQLException {
+      total++;
+      String level = rs.getString("level");
+      severity.merge(level == null || level.isBlank() ? "unknown" : level, 1, Integer::sum);
+
+      if (rs.getBoolean("has_fix")) {
+        fixVersionAvailable++;
+      }
+
+      String source = rs.getString("source");
+      source = source == null ? "" : source.toLowerCase();
+      boolean codeScan = CODE_SCAN_SOURCES.stream().anyMatch(source::contains);
+      if (codeScan) {
+        if (source.contains("secret") || source.contains("gitleaks") || source.contains("trufflehog")) {
+          secretFindings++;
+        } else {
+          sastFindings++;
+        }
+      } else {
+        String component = rs.getString("component_name");
+        if (component != null && !component.isBlank()) {
+          vulnComponents.add(component);
+        }
+      }
+    }
+  }
+
+  /** 扫描次数。 */
+  private record ScanCounts(int total, int completed) {}
+
+  /** 许可证口径。 */
+  private static final class LicenseTally {
+    int componentsTotal;
+    int allow;
+    int review;
+    int deny;
+    int undeclared;
+    int assetCount;
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> asMap(Object value) {
+    return value instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
+  }
+
+  @SuppressWarnings("unchecked")
+  private static List<Map<String, Object>> asMapList(Object value) {
+    return value instanceof List<?> list ? (List<Map<String, Object>>) list : List.of();
+  }
+
+  private static int intOrZero(Object value) {
+    return value instanceof Number number ? number.intValue() : 0;
+  }
+}
