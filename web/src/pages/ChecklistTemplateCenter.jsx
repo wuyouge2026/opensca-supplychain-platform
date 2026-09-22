@@ -61,7 +61,8 @@ export default function ChecklistTemplateCenter() {
   const [templatesError, setTemplatesError] = useState('')
   const [templateCode, setTemplateCode] = useState('SUPPLY-CHAIN-CHECKLIST')
   const [templateName, setTemplateName] = useState('供应链安全检查表')
-  const [domainLabel, setDomainLabel] = useState('民航')
+  // 这张检查表本身是通用的，不预设任何领域；只有确实要按行业分版时才填（仅展示用，不参与判定）
+  const [domainLabel, setDomainLabel] = useState('')
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
 
@@ -420,6 +421,7 @@ export default function ChecklistTemplateCenter() {
                   fullWidth
                   size="small"
                   label="领域标签"
+                  placeholder="通用（可留空）"
                   value={domainLabel}
                   onChange={(event) => setDomainLabel(event.target.value)}
                 />

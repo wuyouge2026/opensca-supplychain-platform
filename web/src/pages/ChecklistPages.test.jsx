@@ -74,8 +74,8 @@ beforeEach(() => {
   Object.values(api).forEach((fn) => fn.mockReset())
   api.fetchProjects.mockResolvedValue([{ id: 50, name: 'OpenSCA 平台自身（自评）' }])
   api.fetchChecklistTemplates.mockResolvedValue([
-    { templateId: 9, code: 'SUPPLY-CHAIN-CHECKLIST', name: '供应链安全检查表（民航领域版）',
-      domainLabel: '民航', status: 'ACTIVE',
+    { templateId: 9, code: 'SUPPLY-CHAIN-CHECKLIST', name: '供应链安全检查表',
+      domainLabel: '', status: 'ACTIVE',
       latestVersion: { versionId: 9, versionNo: 1, status: 'RELEASED', itemCount: 105, releasedBy: 'admin' } },
   ])
   api.fetchChecklistAssessments.mockResolvedValue([
