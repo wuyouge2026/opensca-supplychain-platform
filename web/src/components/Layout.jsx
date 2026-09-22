@@ -75,6 +75,7 @@ const navGroups = [
       { label: '供应商中心', path: '/suppliers', icon: <PeopleIcon /> },
       { label: 'SBOM 中心', path: '/sbom', icon: <DescriptionIcon /> },
       { label: '二进制制品', path: '/binary', icon: <Inventory2Icon /> },
+      { label: '引擎与工具总览', path: '/tools', icon: <BuildCircleIcon /> },
       {
         label: '供应链安全工具',
         path: '/supply-tools',

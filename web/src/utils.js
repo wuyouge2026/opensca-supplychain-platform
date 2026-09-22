@@ -85,16 +85,11 @@ export const ruleCategoryColor = {
   compliance: '#eb2f96', lifecycle: '#faad14', code_quality: '#8c8c8c'
 }
 
-// ---- Engine info ----
-export const engineInfo = {
-  trivy: { name: 'Trivy', type: 'Go 二进制', desc: '依赖漏洞扫描，支持多语言生态 CVE 匹配', color: '#1677FF' },
-  semgrep: { name: 'Semgrep', type: 'Python CLI', desc: 'SAST 代码静态分析，内置安全/质量规则集', color: '#722ed1' },
-  depreach: { name: 'DepReach', type: 'Python 模块', desc: 'SCA + 可达性分析，判断漏洞函数是否被实际调用', color: '#13C2C2' },
-  osvscanner: { name: 'OSV-Scanner', type: 'Go 二进制', desc: 'OSV 开源漏洞数据库扫描 + 调用分析', color: '#52C41A' },
-  jelly: { name: 'Jelly', type: 'Node.js 二进制', desc: 'JS/TS 调用图构建 + 漏洞模式匹配定位', color: '#FA8C16' },
-  nuclei: { name: 'Nuclei', type: 'Docker', desc: 'DAST 动态应用安全测试，基于模板的漏洞扫描', color: '#F5222D' },
-  zap: { name: 'OWASP ZAP', type: 'Docker', desc: 'DAST 动态应用安全测试，OWASP 标准工具', color: '#eb2f96' },
-}
+// 引擎清单已统一到 constants/toolInventory.js
+//
+// 原来这里有一份 engineInfo（7 项），只被已废弃的 pages/Engines.jsx 用：它多出 Nuclei / ZAP，
+// 又缺 guarddog / provenance / iast 等，与后端 supported_engines 及结果分块都对不上，
+// 属第四份“各写一份”的清单，已随旧页一并删除。
 
 export const reportTemplateLabel = {
   default: '通用模板', evaluation: '评估专用（含可达性/合规/SBOM）'

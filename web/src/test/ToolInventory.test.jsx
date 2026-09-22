@@ -1,0 +1,49 @@
+import React from 'react'
+import { MemoryRouter } from 'react-router-dom'
+import { render, screen } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import ToolInventory from '../pages/ToolInventory'
+import {
+  BACKEND_ENGINES,
+  RESULT_PANELS,
+  TOOL_INVENTORY,
+  inventoryIssues,
+} from '../constants/toolInventory'
+
+/**
+ * 引擎与工具总览页。
+ *
+ * 两个要点：
+ *   1. 四处清单的对照列真的渲染出来（后端引擎 / 结果分块 / 独立正文 / 导航）；
+ *   2. **对不上的地方必须被列出来**——这类"四处各写一份"的问题最怕被静默吞掉，
+ *      页面显式列出来，才会有人去修。
+ */
+describe('引擎与工具总览', () => {
+  it('渲染清单表与四处对照列', () => {
+    render(<MemoryRouter><ToolInventory /></MemoryRouter>)
+    expect(screen.getByText('引擎与工具总览')).toBeTruthy()
+    expect(screen.getByText(`清单（${TOOL_INVENTORY.length} 项）`)).toBeTruthy()
+    expect(screen.getByText('后端引擎')).toBeTruthy()
+    expect(screen.getByText('结果分块')).toBeTruthy()
+    expect(screen.getByText('独立正文')).toBeTruthy()
+    expect(screen.getByText('DepReach 可达性分析')).toBeTruthy()
+  })
+
+  it('把四处对不上的地方列出来而不是静默吞掉', () => {
+    const issues = inventoryIssues()
+    expect(issues.length).toBeGreaterThan(0)
+    render(<MemoryRouter><ToolInventory /></MemoryRouter>)
+    expect(screen.getByText(`四处对不上的地方（${issues.length} 条待办）`)).toBeTruthy()
+    // 至少要把"产出串没有对应分块"这类显示不一致点出来
+    expect(issues.some((issue) => issue.level === 'warn')).toBe(true)
+  })
+
+  it('清单自身自洽：key 不重复、后端引擎都有对应条目', () => {
+    const keys = TOOL_INVENTORY.map((item) => item.key)
+    expect(new Set(keys).size).toBe(keys.length)
+    BACKEND_ENGINES.forEach((engine) => {
+      expect(TOOL_INVENTORY.some((item) => item.backendEngine === engine)).toBe(true)
+    })
+    expect(RESULT_PANELS.length).toBe(15)
+  })
+})

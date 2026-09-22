@@ -75,6 +75,7 @@ const BinaryCenter = lazyPage(() => import('./pages/BinaryCenter'))
 const EnterpriseDashboard = lazyPage(() => import('./pages/EnterpriseDashboard'))
 const RemediationDrafts = lazyPage(() => import('./pages/RemediationDrafts'))
 const SupplyChainTools = lazyPage(() => import('./pages/SupplyChainTools'))
+const ToolInventory = lazyPage(() => import('./pages/ToolInventory'))
 
 export default function App() {
   const [mode, setMode] = useState('light')
@@ -264,6 +265,7 @@ export default function App() {
           <Route path="/enterprise" element={<ProtectedRoute><EnterpriseDashboard /></ProtectedRoute>} />
           <Route path="/supply-tools" element={<ProtectedRoute><SupplyChainTools /></ProtectedRoute>} />
           <Route path="/supply-tools/:toolKey" element={<ProtectedRoute><SupplyChainTools /></ProtectedRoute>} />
+          <Route path="/tools" element={<ProtectedRoute><ToolInventory /></ProtectedRoute>} />
           <Route path="/settings" element={<ProtectedRoute><SystemSetting /></ProtectedRoute>} />
 
           {/* ===== Legacy redirects ===== */}
@@ -275,7 +277,7 @@ export default function App() {
           <Route path="/findings/:cveId" element={<ProtectedRoute><RiskDetail /></ProtectedRoute>} />
           <Route path="/policy" element={<Navigate to="/compliance" replace />} />
           <Route path="/rules" element={<Navigate to="/settings" replace />} />
-          <Route path="/engines" element={<Navigate to="/settings" replace />} />
+          <Route path="/engines" element={<Navigate to="/tools" replace />} />
           {/* AI 大模型配置已独立成一个功能（功能栏「AI 能力」分组），旧链接保留兼容 */}
           <Route path="/ai-detection" element={<Navigate to="/ai-config" replace />} />
           <Route path="/ai-config" element={<ProtectedRoute><AiDetection /></ProtectedRoute>} />
