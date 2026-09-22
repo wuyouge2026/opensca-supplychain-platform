@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
+import { SUPPLY_TOOLS, supplyToolPath } from '../constants/supplyTools'
 import AppBar from '@mui/material/AppBar'
 import Toolbar from '@mui/material/Toolbar'
 import Avatar from '@mui/material/Avatar'
@@ -74,6 +75,16 @@ const navGroups = [
       { label: '供应商中心', path: '/suppliers', icon: <PeopleIcon /> },
       { label: 'SBOM 中心', path: '/sbom', icon: <DescriptionIcon /> },
       { label: '二进制制品', path: '/binary', icon: <Inventory2Icon /> },
+      {
+        label: '供应链安全工具',
+        path: '/supply-tools',
+        icon: <BuildCircleIcon />,
+        // 5 项能力各占一个入口：点哪项进哪项，不必在一页里翻卡片找
+        children: SUPPLY_TOOLS.map((tool) => ({
+          label: tool.navLabel,
+          path: supplyToolPath(tool.key),
+        })),
+      },
     ],
   },
   {
@@ -104,8 +115,8 @@ const navGroups = [
   },
 ]
 
+// 供应链安全工具已挪到「供应链」分组下（含 5 项能力的独立入口），此处不再重复挂一遍
 const secondaryItems = [
-  { label: '供应链安全工具', path: '/supply-tools', icon: <BuildCircleIcon /> },
   { label: '系统设置', path: '/settings', icon: <SettingsIcon /> },
 ]
 
@@ -259,7 +270,12 @@ export default function Layout({ children, mode, onToggleTheme }) {
               {group.label}
             </Typography>
             <List dense disablePadding>
-              {group.items.map(item => renderNavItem(item))}
+              {group.items.map(item => (
+                <React.Fragment key={item.path}>
+                  {renderNavItem(item)}
+                  {(item.children || []).map(child => renderNavItem(child, 1))}
+                </React.Fragment>
+              ))}
             </List>
           </Box>
         ))}

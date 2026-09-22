@@ -263,6 +263,7 @@ export default function App() {
           <Route path="/binary" element={<ProtectedRoute><BinaryCenter /></ProtectedRoute>} />
           <Route path="/enterprise" element={<ProtectedRoute><EnterpriseDashboard /></ProtectedRoute>} />
           <Route path="/supply-tools" element={<ProtectedRoute><SupplyChainTools /></ProtectedRoute>} />
+          <Route path="/supply-tools/:toolKey" element={<ProtectedRoute><SupplyChainTools /></ProtectedRoute>} />
           <Route path="/settings" element={<ProtectedRoute><SystemSetting /></ProtectedRoute>} />
 
           {/* ===== Legacy redirects ===== */}

@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
 import Box from '@mui/material/Box'
 import Card from '@mui/material/Card'
 import CardContent from '@mui/material/CardContent'
@@ -22,6 +23,8 @@ import VerifiedIcon from '@mui/icons-material/Verified'
 import ArrowForwardIosIcon from '@mui/icons-material/ArrowForwardIos'
 import CircleIcon from '@mui/icons-material/Circle'
 import BuildCircleIcon from '@mui/icons-material/BuildCircle'
+import ArrowBackIcon from '@mui/icons-material/ArrowBack'
+import { SUPPLY_TOOLS_OVERVIEW, supplyToolPath } from '../constants/supplyTools'
 
 // ============================================================
 // 供应链安全增强工具链
@@ -138,7 +141,16 @@ const tools = [
 const flowSteps = ['源码/制品输入', '引擎扫描', '依赖图谱 + 可达性', 'SBOM 清单', '风险报告', '修复与溯源']
 
 export default function SupplyChainTools() {
+  // toolKey 由路由 /supply-tools/:toolKey 提供（导航里 5 项能力各一个入口）；不带 key 就是总览页
+  const { toolKey } = useParams()
+  const navigate = useNavigate()
   const [toast, setToast] = useState('')
+
+  /** 总览列出 5 张；带 key 时只留命中的那张（key 来自共用清单，写歪了这里会空） */
+  const visibleTools = toolKey ? tools.filter((tool) => tool.key === toolKey) : tools
+  const unknownTool = Boolean(toolKey) && visibleTools.length === 0
+  // 单工具视图把卡片放大到一屏；总览仍保持三列
+  const cardGrid = toolKey ? { xs: 12, md: 8, xl: 6 } : { xs: 12, md: 6, xl: 4 }
 
   const showToast = (msg) => {
     setToast(msg)
@@ -155,6 +167,52 @@ export default function SupplyChainTools() {
 
   return (
     <Box>
+      {/* 单工具视图：先给“回到总览”与同级切换，避免陷在一张卡里出不去 */}
+      {toolKey ? (
+        <Box sx={{ mb: 2 }}>
+          <Button
+            size="small"
+            startIcon={<ArrowBackIcon sx={{ fontSize: 16 }} />}
+            onClick={() => navigate(SUPPLY_TOOLS_OVERVIEW)}
+            sx={{ textTransform: 'none', mb: 1 }}
+          >
+            返回工具总览
+          </Button>
+          <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap' }}>
+            {tools.map(t => (
+              <Chip
+                key={t.key}
+                size="small"
+                icon={t.icon}
+                label={t.category}
+                variant={t.key === toolKey ? 'filled' : 'outlined'}
+                onClick={() => navigate(supplyToolPath(t.key))}
+                sx={{
+                  cursor: 'pointer',
+                  bgcolor: t.key === toolKey ? t.color : 'transparent',
+                  color: t.key === toolKey ? '#fff' : t.color,
+                  borderColor: t.color,
+                  fontWeight: 500,
+                }}
+              />
+            ))}
+          </Box>
+        </Box>
+      ) : null}
+
+      {unknownTool ? (
+        <Alert severity="warning" sx={{ mb: 3 }}>
+          没有名为「{toolKey}」的能力（链接可能已过期）。请从左侧「供应链安全工具」下重新选择，或
+          <Button
+            size="small"
+            onClick={() => navigate(SUPPLY_TOOLS_OVERVIEW)}
+            sx={{ textTransform: 'none', ml: 0.5 }}
+          >
+            返回工具总览
+          </Button>
+        </Alert>
+      ) : null}
+
       {/* 页头 */}
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 3, flexWrap: 'wrap', gap: 1 }}>
         <Box>
@@ -196,11 +254,11 @@ export default function SupplyChainTools() {
 
       {/* 能力卡片 */}
       <Grid container spacing={2.5}>
-        {tools.map(tool => {
+        {visibleTools.map(tool => {
           const st = STATUS[tool.status]
           const StIcon = st.icon
           return (
-            <Grid item xs={12} md={6} xl={4} key={tool.key}>
+            <Grid item {...cardGrid} key={tool.key}>
               <Card
                 sx={{
                   borderRadius: 2,
