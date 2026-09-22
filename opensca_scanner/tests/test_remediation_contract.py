@@ -215,3 +215,32 @@ def test_remediation_page_never_injects_html():
     assert "dangerouslySetInnerHTML" not in source
     # 审核语义必须在界面上说清：审核不改变风险发现
     assert "不会把内容写入风险发现" in source
+
+def test_修复建议提示词_v2_要求依据平台口径() -> None:
+    """提示词 v2：优先依据 platform_context（引擎来源/可达性/VEX/缺失字段）。
+
+    为什么要断言这些字符串：字段名是 Java 侧上下文与提示词之间的契约，
+    改坏了两边就对不上，而模型不会报错——只会悄悄开始瞎猜。
+    """
+    from opensca_scanner.service.routers.internal_remediation import (
+        REMEDIATION_PROMPT_VERSION,
+        REMEDIATION_SYSTEM_PROMPT,
+    )
+
+    assert REMEDIATION_PROMPT_VERSION == "v2", "改提示词必须递增版本（草稿按版本归因）"
+    assert "platform_context" in REMEDIATION_SYSTEM_PROMPT
+    assert "missing_fields" in REMEDIATION_SYSTEM_PROMPT
+    assert "UNREACHABLE" in REMEDIATION_SYSTEM_PROMPT, "可达性口径必须写进提示词"
+
+
+def test_修复建议提示词_禁止邀请编造() -> None:
+    """历史教训：旧版 fix_suggestion.py 曾写「无法获取代码上下文时可以基于通用知识生成」。
+
+    那等于请模型编造代码，与本项目"数据不足要说不确定"的底线相反。这里锁死：
+    生产提示词不得出现这类邀请编造的措辞。
+    """
+    from opensca_scanner.service.routers.internal_remediation import REMEDIATION_SYSTEM_PROMPT
+
+    for banned in ("基于通用知识生成", "可以编造", "自行假设编", "可自行编造"):
+        assert banned not in REMEDIATION_SYSTEM_PROMPT, f"提示词不得出现：{banned}"
+    assert "禁止推测" in REMEDIATION_SYSTEM_PROMPT, "反编造规则不能被删掉"

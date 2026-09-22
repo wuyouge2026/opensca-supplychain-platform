@@ -3,7 +3,9 @@ package com.opensca.api.ai;
 import com.opensca.api.finding.FindingDto;
 import com.opensca.api.finding.FindingService;
 import com.opensca.api.scanner.ScannerBusinessClient;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
 
@@ -57,8 +59,10 @@ public class AiService {
    * @return 负载字典
    */
   static Map<String, Object> buildPayload(FindingDto finding) {
+    Map<String, Object> raw = new LinkedHashMap<>();
     Map<String, Object> payload = new LinkedHashMap<>();
     if (finding.rawJson() != null) {
+      raw.putAll(finding.rawJson());
       payload.putAll(finding.rawJson());
     }
     payload.put("finding_id", String.valueOf(finding.id()));
@@ -78,6 +82,116 @@ public class AiService {
     if (finding.status() != null) {
       payload.put("status", finding.status());
     }
+    payload.put("platform_context", buildPlatformContext(finding, raw));
     return payload;
+  }
+
+  /**
+   * 组装「平台口径」上下文块。
+   *
+   * <p>为什么需要它：{@code raw_json} 里是检测器的内部字段名（例如
+   * {@code extra_data.reachability.<url>.is_reachable}），大模型只能靠猜——很容易把
+   * “漏洞函数未被任何代码调用”误读成“不用修”。这里把平台自己的判读口径显式写出来，
+   * 并把**确实缺失**的事实列成 {@code missing_fields}：让模型不必分辨“没有”与“没给它”。
+   *
+   * <p>字段名固定（提示词按名引用），改动等同于改提示词契约，需与提示词版本一并评审。
+   *
+   * @param finding 已通过租户校验的发现
+   * @param raw     raw_json 解出的原始负载（可为空）
+   * @return 平台口径块
+   */
+  static Map<String, Object> buildPlatformContext(FindingDto finding, Map<String, Object> raw) {
+    Map<String, Object> context = new LinkedHashMap<>();
+    Map<String, Object> extra = asMap(raw.get("extra_data"));
+    List<String> missing = new ArrayList<>();
+
+    // 引擎来源：多引擎命中时扫描侧用 “a+b” 表示（与 EnginePanels 同口径）
+    List<String> engines = new ArrayList<>();
+    Object source = extra.get("source");
+    if (source != null) {
+      for (String part : String.valueOf(source).split("\\+")) {
+        String token = part.trim();
+        if (!token.isEmpty()) {
+          engines.add(token);
+        }
+      }
+    }
+    if (engines.isEmpty()) {
+      missing.add("engine_source");
+    }
+    context.put("engine_sources", engines);
+    context.put("multi_engine", engines.size() > 1);
+
+    // 可达性：depreach 写 reachability.{url}.is_reachable，osv-scanner 写 is_called
+    String verdict = reachabilityVerdict(extra);
+    context.put("reachability", verdict);
+    if ("UNKNOWN".equals(verdict)) {
+      missing.add("reachability");
+    } else if ("UNREACHABLE".equals(verdict)) {
+      context.put("reachability_note",
+          "扫描服务未发现该漏洞函数被调用：可利用性受限、优先级可下调；"
+              + "但可达性分析存在假阴性，仍应按流程处置，不得因此判为无需修复。");
+    } else {
+      context.put("reachability_note", "扫描服务确认漏洞函数被项目代码调用：应优先修复。");
+    }
+
+    String fixed = str(extra.get("fixed_version"));
+    if (fixed.isEmpty()) {
+      missing.add("fixed_version");
+    } else {
+      context.put("fixed_version", fixed);
+    }
+
+    String path = str(extra.get("pkg_path"));
+    if (path.isEmpty()) {
+      missing.add("dependency_path");
+    } else {
+      context.put("dependency_path", path);
+    }
+
+    // VEX 是人工/上游给出的权威判定，与机器结论冲突时以它为准
+    if (finding.vexStatus() != null && !finding.vexStatus().isBlank()) {
+      context.put("vex_status", finding.vexStatus());
+      if (finding.vexJustification() != null && !finding.vexJustification().isBlank()) {
+        context.put("vex_justification", finding.vexJustification());
+      }
+      context.put("vex_note", "VEX 是权威判定，与机器结论冲突时以 VEX 为准。");
+    } else {
+      missing.add("vex");
+    }
+
+    context.put("severity_platform", finding.severity() == null ? "" : finding.severity());
+    context.put("missing_fields", missing);
+    context.put("missing_fields_note", missing.isEmpty()
+        ? "平台侧事实齐备。"
+        : "以上字段是平台里确实没有（不是没传给你）：⑤ 节需逐条写明缺少它们，并据此降低结论强度。");
+    return context;
+  }
+
+  /** 可达性归一：REACHABLE / UNREACHABLE / UNKNOWN（UNKNOWN = 平台没给出结论）。 */
+  private static String reachabilityVerdict(Map<String, Object> extra) {
+    Object reach = extra.get("reachability");
+    if (reach instanceof Map<?, ?> map && !map.isEmpty()) {
+      for (Object value : map.values()) {
+        if (value instanceof Map<?, ?> entry && Boolean.TRUE.equals(entry.get("is_reachable"))) {
+          return "REACHABLE";
+        }
+      }
+      return "UNREACHABLE";
+    }
+    Object called = extra.get("is_called");
+    if (called instanceof Boolean flag) {
+      return flag ? "REACHABLE" : "UNREACHABLE";
+    }
+    return "UNKNOWN";
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> asMap(Object value) {
+    return value instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
+  }
+
+  private static String str(Object value) {
+    return value == null ? "" : String.valueOf(value).trim();
   }
 }
