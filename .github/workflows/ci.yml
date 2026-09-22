@@ -158,6 +158,7 @@ jobs:
             type=sha,prefix=
 
       - name: Build and push
+        id: push
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -168,3 +169,10 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
           provenance: false  # 兼容 ARM64 构建
+
+      # GitHub 原生 Artifact Attestation（SLSA v1.0 Build L2 溯源，Sigstore 签名）
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          subject-digest: sha256:${{ steps.push.outputs.digest }}

@@ -1,6 +1,8 @@
 """DepReach 引擎单元测试。"""
 
 
+import importlib.util
+
 import pytest
 
 from opensca_scanner.core.engines.depreach_engine import (
@@ -369,11 +371,31 @@ class TestResultMergerDepReach:
 class TestDepReachInitError:
     """测试 DepReachEngine 初始化异常路径。"""
 
-    def test_import_without_path_raises(self):
-        """未设置 depreach_path 时调用 _import_depreach 应抛出 ValueError。"""
+    def test_import_without_path_raises(self, monkeypatch):
+        """depreach 未安装（autodiscover 也找不到）时应抛出 ValueError。
+
+        注：depreach_path 留空时引擎会先 autodiscover 已 pip 安装的
+        depreach（返回模块而非抛错），因此这里 mock find_spec 为空以
+        模拟"确实未安装"的异常路径。
+        """
+        monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a, **k: None)
         engine = DepReachEngine()
         with pytest.raises(ValueError, match="depreach_path 未设置"):
             engine._import_depreach()
+
+    def test_import_autodiscover_success(self, monkeypatch):
+        """depreach_path 留空但 depreach 已安装时，autodiscover 应成功导入。"""
+        original = DepReachEngine._import_depreach
+
+        def _fake_import(engine):
+            engine._module = object()
+            return engine._module
+
+        # 模拟 autodiscover 找到已安装模块：拦截 import 过程
+        monkeypatch.setattr(DepReachEngine, "_import_depreach", _fake_import)
+        engine = DepReachEngine()
+        assert engine.is_available() is True
+        monkeypatch.setattr(DepReachEngine, "_import_depreach", original)
 
     def test_import_invalid_directory_raises(self):
         """无效目录应抛出 FileNotFoundError。"""

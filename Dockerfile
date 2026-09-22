@@ -24,7 +24,7 @@
 
 # ──── 第一阶段：构建前端 ──────────────────────────────────
 # 全局构建参数：必须在第一个 FROM 之前声明，否则 FROM 里引用不到（会直接报 invalid reference format）
-ARG TRIVY_VERSION=0.63.0
+ARG TRIVY_VERSION=0.74.0
 
 FROM --platform=$BUILDPLATFORM public.ecr.aws/docker/library/node:22-alpine AS web-builder
 WORKDIR /app
@@ -140,8 +140,8 @@ RUN set -eux; \
 
 # ── 安装常用外部扫描 CLI（可通过 Compose 环境变量覆盖路径） ──
 ARG TARGETARCH
-ARG TRIVY_VERSION=0.63.0
-ARG OSV_SCANNER_VERSION=2.0.1
+ARG TRIVY_VERSION=0.74.0
+ARG OSV_SCANNER_VERSION=2.6.0
 ARG INSTALL_SCANNER_TOOLS=false
 # trivy 二进制来自 trivy-bin 阶段（见上方说明）；关掉开关时会在下面的 RUN 里删掉
 COPY --from=trivy-bin /usr/local/bin/trivy /opt/opensca/trivy-bin/trivy
@@ -158,13 +158,28 @@ RUN set -eux; \
       arm64) osv_arch="arm64" ;; \
       *) echo "Unsupported TARGETARCH=${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
-    pip install --no-cache-dir ${PIP_INDEX_URL:+-i "${PIP_INDEX_URL}"} semgrep; \
+    pip install --no-cache-dir ${PIP_INDEX_URL:+-i "${PIP_INDEX_URL}"} semgrep \
+      zizmor depreach "appthreat-vulnerability-db>=6.0,<7.0" guarddog; \
     curl -fsSL -o /usr/local/bin/osv-scanner \
       "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_${osv_arch}"; \
-    chmod +x /usr/local/bin/trivy /usr/local/bin/osv-scanner; \
+    # Zizmor pip 包的 console_script 装在 user site，需要放到 PATH
+    cp /app/.local/bin/zizmor /usr/local/bin/zizmor 2>/dev/null || true; \
+    chmod +x /usr/local/bin/trivy /usr/local/bin/osv-scanner /usr/local/bin/zizmor; \
+    # GuardDog 运行时需要可写的 top-packages cache 目录（运行时用户是 opensca）；
+    # 并把 TOP-PACKAGES 缓存时间戳设为远期，避免离线/内网环境启动时联网刷新失败
+    chmod -R a+rwX /usr/local/lib/python3.13/site-packages/guarddog/analyzer/metadata/resources/; \
+    python3 -c "import glob,json; [json.dump({**json.load(open(f)), 'downloaded_timestamp': 2**31}, open(f,'w')) for f in glob.glob('/usr/local/lib/python3.13/site-packages/guarddog/analyzer/metadata/resources/top_*.json')]"; \
+    # DepReach 运行时需要可写的 vdb/cache 目录（容器运行时用户是 opensca）
+    mkdir -p /app/.cache /app/.vdb; \
     trivy --version; \
     semgrep --version; \
-    osv-scanner --version
+    osv-scanner --version; \
+    zizmor --version; \
+    guarddog --version; \
+    python3 -c "import depreach; print('depreach module OK')"
+# Jelly CLI 包装器（pip jelly 是向量库，与 JS/TS 扫描无关，自建薄壳）
+COPY docker/cli/jelly-wrapper.py /usr/local/bin/jelly
+RUN chmod +x /usr/local/bin/jelly && jelly --version
 
 # ── 复制构建产物 ──
 COPY --from=python-builder /app/deps /usr/local/lib/python3.13/site-packages/

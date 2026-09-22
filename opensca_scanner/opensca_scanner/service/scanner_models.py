@@ -19,6 +19,7 @@ class ScannerCapabilitiesResponse(BaseModel):
             "depreach",
             "osvscanner",
             "jelly",
+            "guarddog",
             "ai_malicious",
         ]
     )

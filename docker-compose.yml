@@ -44,6 +44,7 @@ volumes:
     driver: local
   trivy-cache:
   osv-cache:
+  appthreat-data:
   libpack:
     driver: local
   opensca-mysql:
@@ -137,6 +138,8 @@ services:
       # 引擎离线库缓存 + 离线升级包根目录（断网时可整目录替换）
       - trivy-cache:/app/.cache/trivy
       - osv-cache:/app/.cache/osv-scanner
+      # DepReach/AppThreat vdb 漏洞数据（user_data_dir=/app/.local/share，重建不丢）
+      - appthreat-data:/app/.local/share
       - libpack:/opt/opensca/libpack
       - opensca-output:/app/output
       - ./opensca_scanner/opensca_scanner:/app/opensca_scanner:ro
@@ -269,6 +272,8 @@ services:
       # 引擎离线库缓存 + 离线升级包根目录（断网时可整目录替换）
       - trivy-cache:/app/.cache/trivy
       - osv-cache:/app/.cache/osv-scanner
+      # DepReach/AppThreat vdb 漏洞数据（user_data_dir=/app/.local/share，重建不丢）
+      - appthreat-data:/app/.local/share
       - libpack:/opt/opensca/libpack
       - opensca-output:/app/output
       - ./opensca_scanner/opensca_scanner:/app/opensca_scanner:ro
@@ -356,6 +361,8 @@ services:
       # 引擎离线库缓存 + 离线升级包根目录（断网时可整目录替换）
       - trivy-cache:/app/.cache/trivy
       - osv-cache:/app/.cache/osv-scanner
+      # DepReach/AppThreat vdb 漏洞数据（user_data_dir=/app/.local/share，重建不丢）
+      - appthreat-data:/app/.local/share
       - libpack:/opt/opensca/libpack
       - opensca-output:/app/output
       - ./opensca_scanner/opensca_scanner:/app/opensca_scanner:ro
