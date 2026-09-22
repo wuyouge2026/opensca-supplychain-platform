@@ -77,9 +77,14 @@ public class CopilotService {
   private final AiConfigService aiConfigService;
   private final JsonSupport json;
   private final CopilotConversationService conversationService;
-
+  private final CopilotKnowledge knowledge;
   /** 每用户的滑动窗口计数（单实例内存；多副本场景需换集中式限流）。 */
   private final Map<String, Deque<Long>> rateWindows = new ConcurrentHashMap<>();
+
+  /** 知识库文本（平台口径 + 界面地图）：与固定系统提示一并作为 system 消息发出。 */
+  private String systemContent() {
+    return SYSTEM_PROMPT + "\n\n" + knowledge.text();
+  }
 
   public CopilotService(
       ScannerBusinessClient scanner,
@@ -89,7 +94,8 @@ public class CopilotService {
       AuditService auditService,
       AiConfigService aiConfigService,
       JsonSupport json,
-      CopilotConversationService conversationService) {
+      CopilotConversationService conversationService,
+      CopilotKnowledge knowledge) {
     this.scanner = scanner;
     this.findingService = findingService;
     this.projectService = projectService;
@@ -98,6 +104,7 @@ public class CopilotService {
     this.aiConfigService = aiConfigService;
     this.json = json;
     this.conversationService = conversationService;
+    this.knowledge = knowledge;
   }
 
   /**
@@ -120,6 +127,7 @@ public class CopilotService {
     status.put("historyEnabled", conversationService.historyEnabled());
     status.put("retentionDays", conversationService.retentionDays());
     status.put("maxMessagesPerConversation", conversationService.maxMessagesPerConversation());
+    status.put("knowledgeVersion", knowledge.version());
     return status;
   }
 
@@ -185,7 +193,7 @@ public class CopilotService {
             : conversationService.recentMessages(conversation, MAX_HISTORY_MESSAGES);
 
     List<Map<String, String>> messages = new ArrayList<>();
-    messages.add(Map.of("role", "system", "content", SYSTEM_PROMPT));
+    messages.add(Map.of("role", "system", "content", systemContent()));
     for (Map<String, String> item : history) {
       String role = item.get("role") == null ? "" : item.get("role").trim().toLowerCase(Locale.ROOT);
       String content = item.get("content") == null ? "" : item.get("content").trim();

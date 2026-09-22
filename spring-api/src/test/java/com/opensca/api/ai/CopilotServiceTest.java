@@ -62,7 +62,7 @@ class CopilotServiceTest {
     when(json.write(any())).thenReturn("{}");
     conversationService = mock(CopilotConversationService.class);
     service = new CopilotService(scanner, findingService, projectService, scanService,
-        auditService, aiConfigService, json, conversationService);
+        auditService, aiConfigService, json, conversationService, new CopilotKnowledge());
     TenantContext.set(new AuthService.SessionUser(1L, "admin", "Administrator", "ADMIN", 0L, 1L));
   }
 
