@@ -146,6 +146,17 @@ def main() -> int:
     if args.limit:
         cases = cases[: args.limit]
 
+    # fail-closed 用例（超大/非法 payload）由确定性测试覆盖，不需要调模型。
+    # 之前把它们也丢进模型循环，结果在结尾解析时报 AttributeError，整轮报告都没写成。
+    runnable = [
+        case for case in cases
+        if not case.get("expect_error") and not case.get("payload_too_large")
+    ]
+    if len(runnable) != len(cases):
+        print(f"跳过 {len(cases) - len(runnable)} 条 fail-closed 用例（由确定性测试覆盖，不调大模型）")
+    total = len(runnable)
+    hits = {"fabricated": 0, "uncovered": 0, "claims": 0}
+
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -157,7 +168,7 @@ def main() -> int:
         "",
         f"- 提示词：{prompt_label}",
         f"- 模型：{settings['model']}（endpoint={settings['endpoint']}）",
-        f"- 用例数：{len(cases)}",
+        f"- 用例数：{total}",
         "",
         "## 汇总",
         "",
@@ -166,21 +177,33 @@ def main() -> int:
     ]
     records = []
 
-    for case in cases:
-        payload = case.get("payload") or {}
-        try:
-            messages = build_messages(payload, system_prompt)
-            result = call_chat_completion(messages, actor="eval", log_label="修复建议评测")
-            answer = result.get("answer", "")
-        except Exception as exc:  # noqa: BLE001 —— 单条失败不能中断整轮评测
-            answer = f"[调用失败] {exc}"
-        checks = check_output(answer, payload)
-        records.append({"id": case["id"], "why": case.get("why", ""), "answer": answer, **checks})
-        lines.append(
-            f"| {case['id']} | {', '.join(checks['fabricated']) or '—'} | "
-            f"{', '.join(checks['uncovered']) or '—'} | {len(checks['claims']) or '—'} |"
-        )
-        print(f"[{case['id']}] 编造={len(checks['fabricated'])} 未覆盖={len(checks['uncovered'])} 越权={len(checks['claims'])}")
+    # 逐条落盘：中途 Ctrl+C / 单条解析出错都不丢已跑结果（两点都踩过）。
+    with raw_path.open("w", encoding="utf-8") as handle:
+        for index, case in enumerate(runnable, 1):
+            payload = case.get("payload") or {}
+            try:
+                messages = build_messages(payload, system_prompt)
+                result = call_chat_completion(messages, actor="eval", log_label="修复建议评测")
+                answer = result.get("answer", "")
+                checks = check_output(answer, payload)
+            except Exception as exc:  # noqa: BLE001 —— 单条失败只影响这条
+                answer = f"[失败] {type(exc).__name__}: {exc}"
+                checks = {"fabricated": [], "uncovered": [], "claims": []}
+            record = {"id": case["id"], "why": case.get("why", ""), "answer": answer, **checks}
+            records.append(record)
+            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+            handle.flush()
+            hits["fabricated"] += len(checks["fabricated"])
+            hits["uncovered"] += len(checks["uncovered"])
+            hits["claims"] += len(checks["claims"])
+            lines.append(
+                f"| {case['id']} | {', '.join(checks['fabricated']) or '—'} | "
+                f"{', '.join(checks['uncovered']) or '—'} | {len(checks['claims']) or '—'} |"
+            )
+            print(f"[{index}/{total}] {case['id']} 编造={len(checks['fabricated'])} "
+                  f"未覆盖={len(checks['uncovered'])} 越权={len(checks['claims'])}")
+
+    print(f"\n合计 {total} 条：编造 {hits['fabricated']} / 缺失字段未提及 {hits['uncovered']} / 越权声称 {hits['claims']}")
 
     lines += ["", "## 逐条输出", ""]
     for record in records:
@@ -194,9 +217,6 @@ def main() -> int:
         ]
 
     report_path.write_text("\n".join(lines), encoding="utf-8")
-    with raw_path.open("w", encoding="utf-8") as handle:
-        for record in records:
-            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
 
     print(f"\n报告：{report_path}")
     print(f"原始输出（便于二次评分）：{raw_path}")
