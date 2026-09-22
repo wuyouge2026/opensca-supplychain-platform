@@ -4,6 +4,14 @@
 # 事实标准：OWASP Dependency-Track 是 SBOM 漏洞管理平台，
 # 与 OpenSCA 已有的 Trivy(cyclonedx) SBOM 输出可直接对接。
 #
+# ⚠️ 首启很重（实测会把 Docker Desktop 拖垮）：DT 内置「全量 NVD 镜像」，首次启动会自动
+#    拉取数 GB 并解压处理。本次就因此把引擎拉到 API 全部 500、平台 web/api 一起不可用，
+#    最后靠重启 Docker Desktop + 立刻停 DT 才恢复。日常建议：
+#      ① 机器空闲时单独跑，别和平台任务重叠；
+#      ② 先配 NVD API Key（Vulnerability Sources → NVD，免费申请
+#         https://nvd.nist.gov/developers/request-an-api-key）走增量 REST 镜像，比无 key 快得多；
+#      ③ 全程 docker logs -f opensca-dtrack 观察；
+#      ④ 吃不住就先 docker stop opensca-dtrack（手停不会被 unless-stopped 拉起来，卷与数据仍在）。
 # 启动:
 #   docker compose -f docker-compose.dtrack.yml up -d
 #

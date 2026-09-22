@@ -67,7 +67,7 @@ export const RULE_UPDATE_INFO = [
       version: 'DT 4.14.4（bundled）',
       scale: '空库（0 组件 / 0 漏洞 / 0 项目）',
       updatedAt: '2026-09-22',
-      note: '容器已重建并健康（数据卷此前丢失，等于全新首启）：原 79 万条漏洞记录与已上传项目不在库内，需在控制台启用 NVD/EPSS 数据源同步、并重新上传 SBOM',
+      note: '容器已重建，但当前默认停着：首启会拉全量 NVD 镜像（数 GB），实测把 Docker Desktop 拖到 API 全部 500、平台 web/api 一起不可用；要用时单独跑 docker compose -f docker-compose.dtrack.yml up -d，并留足资源。数据卷已重置：原 79 万条漏洞记录与已上传项目不在库内，需重新同步数据源并上传 SBOM',
     },
     online: {
       mechanism: '内置调度自动增量同步：NVD 每 2 小时、GitHub advisories 每 4 小时；组件协调实时访问 NPM/PYPI 等 registry',

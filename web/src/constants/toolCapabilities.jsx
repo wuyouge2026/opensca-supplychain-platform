@@ -72,12 +72,13 @@ export const CAPABILITY_TOOLS = [
     color: '#722ed1',
     desc: '事实标准的 SBOM 漏洞管理平台（v4.14.4 bundled）。与 OpenSCA 已有的 Trivy CycloneDX SBOM 输出直接对接：上传后自动解析组件清单，结合 NVD/GitHub 等漏洞数据源持续跟踪。',
     points: [
-      '独立容器 opensca-dtrack 运行中（健康检查通过；控制台 http://localhost:8083）',
+      '独立容器 opensca-dtrack 已部署；默认停着——首启会拉全量 NVD 镜像（数 GB），实测会把 Docker Desktop 拖垮，要用时再启',
       '首启空库：需在控制台启用 NVD / EPSS 数据源同步，并重新上传 SBOM（上一轮的 126 组件随数据卷一并丢失）',
       '首次登录强制改密流程已打通（初始 admin/admin，已按 scripts/dtrack-sbom-demo.sh 的默认密码改密）',
       '离线环境仅组件清单入库；联网后自动同步 NVD 漏洞数据',
     ],
     actions: [
+      { label: '启动 DT（命令）', command: 'docker compose -f docker-compose.dtrack.yml up -d', note: '首启会拉全量 NVD 镜像（数 GB），建议机器空闲时跑，并用 docker logs -f opensca-dtrack 观察；扛不住就先 docker stop opensca-dtrack（手停不会被自动拉起，数据不丢）' },
       { label: '打开控制台', href: 'http://localhost:8083', external: true },
       { label: 'SBOM 上传命令', command: 'bash scripts/dtrack-sbom-demo.sh', note: '按仓库 scripts/dtrack-sbom-demo.sh 走：把 CycloneDX SBOM POST 到 Dependency-Track 的 /api/v1/bom（需先配 DT_API_KEY）' },
     ],
