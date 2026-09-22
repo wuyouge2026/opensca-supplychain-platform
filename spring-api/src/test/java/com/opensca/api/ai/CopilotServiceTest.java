@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -48,6 +49,8 @@ class CopilotServiceTest {
   private AuditService auditService;
   private AiConfigService aiConfigService;
   private CopilotConversationService conversationService;
+  private JsonSupport json;
+  private CopilotTools tools;
   private CopilotService service;
 
   @BeforeEach
@@ -58,11 +61,12 @@ class CopilotServiceTest {
     ScanService scanService = mock(ScanService.class);
     auditService = mock(AuditService.class);
     aiConfigService = mock(AiConfigService.class);
-    JsonSupport json = mock(JsonSupport.class);
+    json = mock(JsonSupport.class);
     when(json.write(any())).thenReturn("{}");
+    tools = mock(CopilotTools.class);
     conversationService = mock(CopilotConversationService.class);
     service = new CopilotService(scanner, findingService, projectService, scanService,
-        auditService, aiConfigService, json, conversationService, new CopilotKnowledge());
+        auditService, aiConfigService, json, conversationService, new CopilotKnowledge(), tools);
     TenantContext.set(new AuthService.SessionUser(1L, "admin", "Administrator", "ADMIN", 0L, 1L));
   }
 
@@ -274,5 +278,46 @@ class CopilotServiceTest {
 
     assertTrue(ex.getMessage().contains("上限"));
     verify(scanner, never()).postMap(anyString(), any());
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void chatExecutesToolThenAnswersAndReportsTrace() {
+    llmConfigured(true);
+    when(json.readMap(anyString()))
+        .thenReturn(Map.of("tool", "findings.stats", "args", Map.of("projectId", 3)));
+    when(tools.execute(eq("findings.stats"), any()))
+        .thenReturn(Map.of("ok", true, "tool", "findings.stats", "data", Map.of("total", 7)));
+    when(scanner.postMap(eq("/internal/copilot/chat"), any()))
+        .thenReturn(
+            Map.of("answer", "{\"tool\":\"findings.stats\",\"args\":{\"projectId\":3}}", "model", "test-model"),
+            Map.of("answer", "该项目共 7 条风险。", "model", "test-model"));
+
+    Map<String, Object> result = service.chat("/", "none", "", null, "有几个风险");
+
+    assertEquals("该项目共 7 条风险。", result.get("answer"));
+    verify(tools).execute(eq("findings.stats"), any());
+    List<Map<String, Object>> calls = (List<Map<String, Object>>) result.get("toolCalls");
+    assertEquals(1, calls.size(), "工具调用轨迹要回给前端（用户可见）");
+    assertEquals("findings.stats", calls.get(0).get("tool"));
+    assertEquals(7, calls.get(0).get("rows"));
+  }
+
+  @Test
+  void chatStopsAfterToolRoundCapAndStillAnswers() {
+    llmConfigured(true);
+    // 模型一直要工具：轮数必须封顶（3 轮工具 + 最后一轮强制出答案）
+    when(json.readMap(anyString()))
+        .thenReturn(Map.of("tool", "findings.stats", "args", Map.of("projectId", 1)));
+    when(tools.execute(anyString(), any()))
+        .thenReturn(Map.of("ok", true, "tool", "findings.stats", "data", Map.of("total", 1)));
+    when(scanner.postMap(anyString(), any()))
+        .thenReturn(Map.of("answer", "{\"tool\":\"findings.stats\",\"args\":{\"projectId\":1}}"));
+
+    Map<String, Object> result = service.chat("/", "none", "", null, "一直要数据");
+
+    verify(scanner, times(4)).postMap(eq("/internal/copilot/chat"), any());
+    List<Map<String, Object>> calls = (List<Map<String, Object>>) result.get("toolCalls");
+    assertEquals(3, calls.size(), "最多执行 3 次工具，之后强制出最终答案");
   }
 }

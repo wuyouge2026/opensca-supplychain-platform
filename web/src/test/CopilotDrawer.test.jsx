@@ -69,6 +69,29 @@ describe('AI Copilot 浮层', () => {
     await waitFor(() => expect(screen.getByText(/该风险为低危/)).toBeTruthy())
   })
 
+  it('回答里带工具调用轨迹时，用户能看见“查了什么”', async () => {
+    getCopilotStatus.mockResolvedValue({ available: true, model: 'test-model' })
+    copilotChat.mockResolvedValue({
+      answer: '该项目共 7 条风险，其中 2 条可达。',
+      toolCalls: [
+        { tool: 'findings.stats', args: '{projectId=3}', ok: true, rows: 7 },
+        { tool: 'checklist.summary', ok: false, error: '作业不存在' },
+      ],
+    })
+
+    render(<CopilotDrawer />)
+    fireEvent.click(screen.getByLabelText('copilot-open'))
+    await waitFor(() => expect(getCopilotStatus).toHaveBeenCalled())
+
+    const input = screen.getByPlaceholderText(/输入问题/)
+    fireEvent.change(input, { target: { value: '有几个风险？' } })
+    fireEvent.click(screen.getByLabelText('copilot-send'))
+
+    // 工具调用必须对用户可见（便于信任与排错），失败也要如实展示
+    await waitFor(() => expect(screen.getByText(/已查询 findings\.stats（7 条）/)).toBeTruthy())
+    expect(screen.getByText(/checklist\.summary：查询失败（作业不存在）/)).toBeTruthy()
+  })
+
   it('接口失败时展示可读错误', async () => {
     getCopilotStatus.mockResolvedValue({ available: true })
     copilotChat.mockRejectedValue(new Error('AI 大模型未启用或未配置'))

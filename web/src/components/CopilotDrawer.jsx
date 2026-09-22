@@ -103,6 +103,16 @@ export function formatConversationTime(value, now = Date.now()) {
  * 视觉规格（2026-09 改版）：正文 15.5/1.8、副标题 13、标签 12.5、快捷问题 13；
  * 宽度 640（md）/ 560（sm）/ 全宽（xs）。统一走 theme 色板，深浅色主题都成立。
  */
+/** 工具调用轨迹的展示文案：让用户看见“这次回答查了什么”。 */
+function toolCallLabel(call) {
+  if (!call) return ''
+  const name = call.tool || '工具'
+  if (call.ok === false) {
+    return `${name}：查询失败（${call.error || '原因未知'}）`
+  }
+  return `已查询 ${name}${call.rows == null ? '' : `（${call.rows} 条）`}`
+}
+
 export default function CopilotDrawer() {
   const [open, setOpen] = useState(false)
   const [status, setStatus] = useState({ available: false, checked: false })
@@ -226,7 +236,8 @@ export default function CopilotDrawer() {
         conversationId,
         question,
       }))
-      setMessages([...nextMessages, { role: 'assistant', content: String(data?.answer || '') }])
+      setMessages([...nextMessages, { role: 'assistant', content: String(data?.answer || ''),
+        toolCalls: Array.isArray(data?.toolCalls) ? data.toolCalls : [] }])
       if (data?.conversationId) setConversationId(data.conversationId)
     } catch (err) {
       setError(err.message || 'AI 助手暂时不可用')
@@ -489,6 +500,18 @@ export default function CopilotDrawer() {
                           }}
                         >
                           {item.content}
+                          {Array.isArray(item.toolCalls) && item.toolCalls.length > 0 ? (
+                            <Box sx={{ mt: 1, pt: 1, borderTop: '1px dashed', borderColor: 'divider' }}>
+                              {item.toolCalls.map((call, callIndex) => (
+                                <Typography
+                                  key={`${call?.tool || 'tool'}-${callIndex}`}
+                                  sx={{ fontSize: 11.5, color: call?.ok === false ? 'warning.main' : 'text.secondary' }}
+                                >
+                                  {toolCallLabel(call)}
+                                </Typography>
+                              ))}
+                            </Box>
+                          ) : null}
                         </Paper>
                       </ListItem>
                     )
