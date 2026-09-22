@@ -63,11 +63,11 @@ export const RULE_UPDATE_INFO = [
     name: 'OWASP Dependency-Track',
     target: 'NVD / GitHub 漏洞数据源 + 组件 registry',
     result: {
-      status: 'updated',
-      version: 'DT 4.14.4（NVD mirror + EPSS）',
-      scale: '漏洞记录 791,402 条',
+      status: 'pending',
+      version: 'DT 4.14.4（bundled）',
+      scale: '空库（0 组件 / 0 漏洞 / 0 项目）',
       updatedAt: '2026-09-22',
-      note: 'NVD/EPSS 镜像任务完成；CPE 数据已入库（此前"CPE 为空"为查询字段误判）',
+      note: '容器已重建并健康（数据卷此前丢失，等于全新首启）：原 79 万条漏洞记录与已上传项目不在库内，需在控制台启用 NVD/EPSS 数据源同步、并重新上传 SBOM',
     },
     online: {
       mechanism: '内置调度自动增量同步：NVD 每 2 小时、GitHub advisories 每 4 小时；组件协调实时访问 NPM/PYPI 等 registry',
