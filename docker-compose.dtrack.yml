@@ -6,6 +6,12 @@
 #
 # 启动:
 #   docker compose -f docker-compose.dtrack.yml up -d
+#
+# 拉不到镜像时（本机直连 registry-1.docker.io 超时；平台其它镜像走 public.ecr.aws / quay.io
+# 就是为了绕开它）：从可用镜像站拉下后重打成规范名即可，compose 不用改——
+#   docker pull docker.1ms.run/dependencytrack/bundled:latest
+#   docker tag  docker.1ms.run/dependencytrack/bundled:latest dependencytrack/bundled:latest
+#
 # 访问:
 #   http://localhost:8083   （端口由 .env 的 DTRACK_PORT 控制，默认 8083；8081 常被其它服务占用）
 #   初始账号 admin / admin（首次登录强制改密；scripts/dtrack-sbom-demo.sh
