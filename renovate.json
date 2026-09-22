@@ -1,6 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:recommended", ":dependencyDashboard", ":semanticCommits"],
+  "description": "自托管 Renovate 策略。依赖看板（:dependencyDashboard）需要 PAT 的 Issues:Read/Write；当前 token 只授了 Contents + Pull requests，故未启用看板；补上该权限后把 \":dependencyDashboard\" 加回 extends 即可。",
+  "extends": ["config:recommended", ":semanticCommits"],
   "timezone": "Asia/Shanghai",
   "schedule": ["before 6am on monday"],
   "prHourlyLimit": 2,

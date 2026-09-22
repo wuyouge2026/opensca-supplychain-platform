@@ -20,7 +20,9 @@
 services:
   renovate:
     # -full 镜像自带各语言工具链，扫描自托管仓库无需运行时联网装工具
-    image: ghcr.io/renovatebot/renovate:latest-full
+    # 注意：GHCR 上只有版本化的 -full（如 43-full），没有 latest-full —— 写错第一次跑就报
+    # 「failed to resolve reference ... not found」。这里固定到主版本，既能自动跟上补丁，也不会漂得无法复现。
+    image: ghcr.io/renovatebot/renovate:43-full
     container_name: opensca-renovate
     restart: "no"
     profiles: ["renovate"]
