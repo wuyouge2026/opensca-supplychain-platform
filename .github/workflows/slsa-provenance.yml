@@ -1,0 +1,59 @@
+# ============================================================
+# SLSA 构建溯源（Level 3）— slsa-github-generator
+# ============================================================
+# 在打 tag（v*）时：
+#   1. build job 打包发布产物并计算 sha256 digests
+#   2. generator-generic-slsa3 生成 SLSA v1.0 Build L3 溯源
+#   3. 自动上传 provenance 到 GitHub Release（contents: write）
+#   （仓库已联网时也可由 gh attestation verify 校验）
+#
+# 该 workflow 仅在真实 GitHub Actions 环境运行；本地离线不生效。
+# ============================================================
+name: SLSA provenance
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      digests: ${{ steps.build.outputs.digests }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build release artifact
+        id: build
+        run: |
+          tar --dereference --hard-dereference -cvf artifact.tar \
+            opensca_scanner/opensca_scanner \
+            opensca_scanner/pyproject.toml \
+            scripts config.json VERSION Dockerfile docker
+          sha256sum artifact.tar > artifact.tar.sha256
+          echo "digests=$(
+            base64 -w0 artifact.tar.sha256
+          )" >> "$GITHUB_OUTPUT"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: artifact
+          path: artifact.tar*
+
+  provenance:
+    needs: [build]
+    permissions:
+      actions: read
+      id-token: write
+      contents: write
+    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.1.0
+    with:
+      base64-subjects: "${{ needs.build.outputs.digests }}"
+      upload-assets: true
+      provenance-name: "opensca-scanner.intoto.jsonl"

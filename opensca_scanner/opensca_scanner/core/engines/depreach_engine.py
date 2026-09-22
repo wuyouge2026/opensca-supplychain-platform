@@ -10,6 +10,7 @@ DepReach 是 SCA+可达性分析工具，通过 Python 模块直接调用。
 """
 
 import importlib
+import importlib.util
 import logging
 import os
 import sys
@@ -130,24 +131,34 @@ class DepReachEngine:
         self._module = None  # 延迟加载
 
     def _import_depreach(self):
-        """动态导入 depreach 模块。"""
+        """动态导入 depreach 模块。
+
+        depreach_path 为空时自动从 sys.path 发现已安装的 depreach
+        包（pip 安装场景），发现不到才视为未配置。
+        """
         if self._module is not None:
             return self._module
 
-        if not self.depreach_path:
-            raise ValueError("depreach_path 未设置")
+        if self.depreach_path:
+            depreach_dir = os.path.abspath(self.depreach_path)
+            if not os.path.isdir(depreach_dir):
+                raise FileNotFoundError(f"DepReach 目录不存在: {depreach_dir}")
+            # 确保 depreach 所在目录在 sys.path
+            if depreach_dir not in sys.path:
+                sys.path.insert(0, depreach_dir)
+            spec = importlib.util.find_spec("depreach")
+        else:
+            # 自动发现：已通过 pip 安装到 site-packages 的情况
+            spec = importlib.util.find_spec("depreach")
 
-        depreach_dir = os.path.abspath(self.depreach_path)
-        if not os.path.isdir(depreach_dir):
-            raise FileNotFoundError(f"DepReach 目录不存在: {depreach_dir}")
-
-        # 确保 depreach 所在目录在 sys.path
-        if depreach_dir not in sys.path:
-            sys.path.insert(0, depreach_dir)
+        if spec is None:
+            raise ValueError(
+                "depreach_path 未设置且 autodiscover 未找到 depreach 模块"
+            )
 
         try:
             self._module = importlib.import_module("depreach")
-            logger.info(f"成功导入 DepReach 模块: {depreach_dir}")
+            logger.info(f"成功导入 DepReach 模块: {spec.origin}")
         except ImportError as e:
             logger.error(f"导入 DepReach 模块失败: {e}")
             raise

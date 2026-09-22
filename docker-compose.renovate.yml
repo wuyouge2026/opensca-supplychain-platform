@@ -1,0 +1,44 @@
+# ═══════════════════════════════════════════════════════════
+# Renovate Bot — 依赖自动升级/自动修复（自托管）
+# ═══════════════════════════════════════════════════════════
+# 功能最完整的依赖更新机器人，社区活跃度高。通过 PR 自动升级
+# 依赖并可直接修复已知漏洞版本（securityUpdates + stabilityDays）。
+#
+# 前置条件（网络/平台凭据）:
+#   - GITHUB_TOKEN: 需在 .env 提供（至少 repo:read + PR 权限）
+#   - 配好后每周定期运行；本 compose 用 profile=renovate 避免默认启动
+#
+# 一次性手动运行（对仓库做 dry-run/实际更新）:
+#   docker compose --profile renovate -f docker-compose.renovate.yml run --rm renovate
+#
+# 定时运行（示例，放入宿主 crontab）:
+#   docker compose --profile renovate -f docker-compose.renovate.yml up renovate
+# ═══════════════════════════════════════════════════════════
+
+services:
+  renovate:
+    # -full 镜像自带各语言工具链，扫描自托管仓库无需运行时联网装工具
+    image: ghcr.io/renovatebot/renovate:latest-full
+    container_name: opensca-renovate
+    restart: "no"
+    profiles: ["renovate"]
+    environment:
+      RENOVATE_PLATFORM: ${RENOVATE_PLATFORM:-github}
+      RENOVATE_TOKEN: "${RENOVATE_TOKEN:-}"
+      RENOVATE_ENDPOINT: ${RENOVATE_ENDPOINT:-https://api.github.com/}
+      RENOVATE_AUTODISCOVERY: ${RENOVATE_AUTODISCOVERY:-false}
+      RENOVATE_REPOSITORIES: ${RENOVATE_REPOSITORIES:-}
+      RENOVATE_ONBOARDING: "false"
+      RENOVATE_GIT_AUTHOR: "Renovate Bot <bot@renovateapp.com>"
+      RENOVATE_PR_HOURLY_LIMIT: "2"
+      RENOVATE_LOG_LEVEL: ${RENOVATE_LOG_LEVEL:-info}
+      LOG_LEVEL: ${RENOVATE_LOG_LEVEL:-info}
+      # 修复型更新（涉及安全漏洞的 major 升级也允许）
+      RENOVATE_SECURITY_UPDATES: "true"
+      RENOVATE_STABILITY_DAYS: "0"
+    volumes:
+      - renovate-cache:/tmp/renovate
+
+volumes:
+  renovate-cache:
+    driver: local
