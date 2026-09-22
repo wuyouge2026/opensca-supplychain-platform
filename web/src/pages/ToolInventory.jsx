@@ -2,7 +2,6 @@ import React, { useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
-import Button from '@mui/material/Button'
 import Card from '@mui/material/Card'
 import CardContent from '@mui/material/CardContent'
 import Chip from '@mui/material/Chip'
@@ -50,6 +49,9 @@ const STATUS_LABEL = {
   pending: '待配置',
 }
 
+/** 供应链安全闭环的环节（从原「供应链安全工具」总览页搬来，高亮位置沿用原排版）。 */
+const FLOW_STEPS = ['源码/制品输入', '引擎扫描', '依赖图谱 + 可达性', 'SBOM 清单', '风险报告', '修复与溯源']
+
 /** 某一格是否有值；没有就显示一个浅色破折号，避免空白看起来像没加载。 */
 function cell(value) {
   if (Array.isArray(value)) {
@@ -65,6 +67,9 @@ export default function ToolInventory() {
   const issues = useMemo(() => inventoryIssues(), [])
   const withDoc = TOOL_INVENTORY.filter((item) => (item.docs || []).length).length
   const withNav = TOOL_INVENTORY.filter((item) => item.nav).length
+  // 有正文的工具（挂 /tools/<key> 的）；状态行按数据算，不写死“全部部署完成”
+  const navigable = TOOL_INVENTORY.filter((item) => (item.nav || '').startsWith('/tools/'))
+  const notReady = navigable.filter((item) => item.status === 'pending')
 
   return (
     <Box>
@@ -76,13 +81,16 @@ export default function ToolInventory() {
         并把四处对不上的地方列在最后——那些不是报错，是待办。
       </Typography>
 
-      <Button
-        size="small"
-        onClick={() => navigate('/supply-tools')}
-        sx={{ textTransform: 'none', mb: 2 }}
-      >
-        查看 5 项平台能力总览（能力卡 + 闭环流程图）→
-      </Button>
+      <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: 2 }}>
+        <Chip size="small" color="primary" variant="outlined" label={`${navigable.length} 个工具已有独立正文`} />
+        <Chip size="small" variant="outlined" label={`引擎编排 ${BACKEND_ENGINES.length} 个 · 结果分块 ${RESULT_PANELS.length} 个`} />
+        <Chip
+          size="small"
+          color={notReady.length ? 'warning' : 'success'}
+          variant="outlined"
+          label={notReady.length ? `待配置：${notReady.map((item) => item.navLabel).join('、')}` : '全部已就绪'}
+        />
+      </Box>
 
       <Grid container spacing={2} sx={{ mb: 2 }}>
         {[
@@ -213,6 +221,40 @@ export default function ToolInventory() {
               </TableBody>
             </Table>
           )}
+        </CardContent>
+      </Card>
+
+      {/* 供应链安全闭环：从原「供应链安全工具」总览页搬来（那一页已并入本页） */}
+      <Card sx={{ borderRadius: 2, mt: 2 }}>
+        <CardContent>
+          <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 2 }}>
+            供应链安全闭环
+          </Typography>
+          <Box
+            sx={{
+              display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1,
+              p: 2, bgcolor: '#f8fafc', borderRadius: 2,
+            }}
+          >
+            {FLOW_STEPS.map((step, index) => (
+              <React.Fragment key={step}>
+                {index > 0 ? (
+                  <Chip label="→" sx={{ bgcolor: 'transparent', minWidth: 0, fontWeight: 700, color: '#94a3b8' }} />
+                ) : null}
+                <Chip
+                  label={step}
+                  variant={index === 2 || index === 4 ? 'filled' : 'outlined'}
+                  sx={{
+                    bgcolor: index === 2 ? '#13C2C2' : index === 4 ? '#16a34a' : 'transparent',
+                    color: index === 2 || index === 4 ? '#fff' : '#475569',
+                    borderColor: index === 2 || index === 4 ? 'transparent' : '#cbd5e1',
+                    fontWeight: index === 2 || index === 4 ? 600 : 400,
+                  }}
+                />
+              </React.Fragment>
+            ))}
+            <Chip label="SLSA 溯源留证" variant="filled" sx={{ bgcolor: '#1677FF', color: '#fff', fontWeight: 600 }} />
+          </Box>
         </CardContent>
       </Card>
     </Box>

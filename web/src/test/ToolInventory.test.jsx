@@ -27,6 +27,9 @@ describe('引擎与工具总览', () => {
     expect(screen.getByText('结果分块')).toBeTruthy()
     expect(screen.getByText('独立正文')).toBeTruthy()
     expect(screen.getByText('DepReach 可达性分析')).toBeTruthy()
+    // L3：原「供应链安全工具」总览页已并入本页，闭环流程图也搬过来了
+    expect(screen.getByText('供应链安全闭环')).toBeTruthy()
+    expect(screen.getByText('SLSA 溯源留证')).toBeTruthy()
   })
 
   it('把四处对不上的地方列出来而不是静默吞掉', () => {

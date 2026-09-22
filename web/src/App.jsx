@@ -74,7 +74,6 @@ const AiDetection = lazyPage(() => import('./pages/AiDetection'))
 const BinaryCenter = lazyPage(() => import('./pages/BinaryCenter'))
 const EnterpriseDashboard = lazyPage(() => import('./pages/EnterpriseDashboard'))
 const RemediationDrafts = lazyPage(() => import('./pages/RemediationDrafts'))
-const SupplyChainTools = lazyPage(() => import('./pages/SupplyChainTools'))
 const ToolInventory = lazyPage(() => import('./pages/ToolInventory'))
 const ToolDetail = lazyPage(() => import('./pages/ToolDetail'))
 
@@ -270,7 +269,7 @@ export default function App() {
           <Route path="/audit" element={<ProtectedRoute><AuditCenter /></ProtectedRoute>} />
           <Route path="/binary" element={<ProtectedRoute><BinaryCenter /></ProtectedRoute>} />
           <Route path="/enterprise" element={<ProtectedRoute><EnterpriseDashboard /></ProtectedRoute>} />
-          <Route path="/supply-tools" element={<ProtectedRoute><SupplyChainTools /></ProtectedRoute>} />
+          <Route path="/supply-tools" element={<Navigate to="/tools" replace />} />
           <Route path="/supply-tools/:toolKey" element={<LegacyToolRedirect />} />
           <Route path="/tools" element={<ProtectedRoute><ToolInventory /></ProtectedRoute>} />
           <Route path="/tools/:toolKey" element={<ProtectedRoute><ToolDetail /></ProtectedRoute>} />

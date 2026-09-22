@@ -59,7 +59,7 @@ export const RESULT_PANELS = [
  * emits：实际产出的 finding 来源串（**已核对源码**；空数组=未产出该口径的来源）
  * panels：对应的结果分块 key（EnginePanels 的 source）
  * expectsPanel：是否**应该**有结果分块。false 表示"设计如此/已声明不覆盖"，总览页不再当成问题
- * docs：独立正文出处（'settings'=系统设置的工具条目，'supply-tools'=供应链安全工具页卡片）
+ * docs：独立正文出处（'settings'=系统设置的工具条目；能力卡正文已内置在统一工具页里，不再单列）
  * nav：导航入口（本期只有 5 项平台能力挂了）
  */
 export const TOOL_INVENTORY = [
@@ -94,7 +94,7 @@ export const TOOL_INVENTORY = [
     backendEngine: 'depreach',
     emits: ['depreach'],
     panels: ['depreach'],
-    docs: ['settings', 'supply-tools'],
+    docs: ['settings'],
     navLabel: '可达性分析',
     nav: '/tools/depreach',
     status: 'ready',
@@ -128,7 +128,7 @@ export const TOOL_INVENTORY = [
     backendEngine: 'guarddog',
     emits: ['guarddog'],
     panels: ['guarddog'],
-    docs: ['settings', 'supply-tools'],
+    docs: ['settings'],
     navLabel: '恶意包检测',
     nav: '/tools/guarddog',
     status: 'ready',
@@ -175,7 +175,7 @@ export const TOOL_INVENTORY = [
     backendEngine: null,
     emits: ['provenance'],
     panels: ['provenance'],
-    docs: ['settings', 'supply-tools'],
+    docs: ['settings'],
     navLabel: '构建溯源',
     nav: '/tools/provenance',
     status: 'configured',
@@ -333,7 +333,7 @@ export const TOOL_INVENTORY = [
     emits: [],
     panels: [],
     expectsPanel: false,
-    docs: ['settings', 'supply-tools'],
+    docs: ['settings'],
     navLabel: 'SBOM 管理',
     nav: '/tools/dtrack',
     status: 'deployed',
@@ -347,7 +347,7 @@ export const TOOL_INVENTORY = [
     emits: [],
     panels: [],
     expectsPanel: false,
-    docs: ['settings', 'supply-tools'],
+    docs: ['settings'],
     navLabel: '自动修复',
     nav: '/tools/renovate',
     status: 'pending',
