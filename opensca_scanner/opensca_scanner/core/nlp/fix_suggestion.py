@@ -46,7 +46,7 @@ FIX_SUGGESTION_PROMPT = """你是一个安全修复专家。请根据以下漏�
 }}
 ```
 
-只返回 JSON，不要其他文字。如果无法获取代码上下文，code_example 的 before/after 可以基于通用知识生成。"""
+只返回 JSON，不要其他文字。若没有代码上下文，code_example 的 before/after 留空字符串，并在 summary/steps 里说明"缺少代码上下文，无法给出代码片段"；禁止凭通用知识编造具体代码。"""
 
 
 class FixSuggestionGenerator:
