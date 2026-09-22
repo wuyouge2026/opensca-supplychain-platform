@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import re
 import unittest
 from pathlib import Path
 
@@ -355,10 +356,15 @@ class TestJavaHardening(unittest.TestCase):
 
     def test_scanner_client_sends_internal_token(self):
         text = read_repo("spring-api/src/main/java/com/opensca/api/scanner/ScannerClient.java")
-        self.assertEqual(text.count('X-Internal-Token'), 3)
+        # 结构性断言：出站调用有几处，带内部凭据的 header 就必须有几处。
+        # 原先写死 == 3；后来新增出站调用（supplyChainGraph / cancelTask）时忘了同步，
+        # 于是测试变红 —— 它断言的是"过期的数字"，而不是"每个出站调用都带凭据"这个真正要守的性质。
+        outbound = len(re.findall(r"restClient\s*\.?\s*(?:get|post|put|delete)\s*\(", text))
+        headers = text.count('header("X-Internal-Token", internalToken())')
+        self.assertGreater(outbound, 0, "至少应有一处出站调用")
+        self.assertEqual(headers, outbound, "每个出站调用都必须带内部凭据")
         self.assertIn("private String internalToken()", text)
         self.assertIn("IllegalStateException", text)
-
     def test_application_yml_has_no_plaintext_defaults(self):
         text = read_repo("spring-api/src/main/resources/application.yml")
         self.assertNotIn("admin123", text)

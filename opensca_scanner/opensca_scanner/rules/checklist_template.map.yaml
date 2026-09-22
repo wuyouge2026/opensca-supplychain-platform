@@ -1,0 +1,117 @@
+# checklist_template.map.yaml
+# 报告模板的伴生契约：模板负责版式，本清单负责「版式 ↔ 数据」的绑定与取值口径。
+# 生成器/服务只依赖本清单，不依赖模板内的表格位置序号。
+template: checklist_template.docx
+template_version: "2026-09-21"
+engine: docxtpl
+# ── 清单声明的必需根键（渲染前用它做"缺键"校验） ─────────────
+required_roots: [report, s1, s3, concl, sub, cmt, signers, standards, products, methods,
+                 t0, t5, t6, t7, t28, t36, t46,
+                 t10_rows, t11_rows, t12_rows, t13_rows, t14_rows, t15_rows, t16_rows,
+                 t17_rows, t18_rows, t19_rows, t20_rows, t21_rows, t22_rows, t23_rows,
+                 t24_rows, t25_rows, t26_rows, t27_rows,
+                 c5_indicators, c5_groups, veto, veto_gates, vulns, risks, risk_distribution,
+                 cycle, cycle_tasks, maturity, maturity_stages, top_risks, treatments,
+                 priorities, evidence, distribution, revisions, improve, bibliography]
+
+# ── 单值字段上的枚举（渲染前校验"命中且只命中一个"） ──────────
+scalar_enums:
+  maturity.overall: { enum: maturity_level }
+  t0.clause_score: { enum: grade, after: "等级：" }
+document_root_note: 本文件与模板成对版本化；模板改版必须同步改本清单并跑回归。
+
+# ── 单值字段（模板中的 {{ key }}） ────────────────────────────
+fields:
+  report.no:      { bookmark: 评估结论速览, hint: 报告编号 }
+  report.target:  { hint: 评估对象（产品/系统名称 + 版本） }
+  report.owner:   { hint: 评估主体（被评估单位/供方） }
+  report.assessor:{ hint: 评估方 }
+  report.class:   { hint: 密级, enum: report_class }
+  report.version: { hint: 报告版本 }
+  report.date:    { hint: 评估日期 }
+  s1.purpose:     { hint: 1.1 评估目的（整段文本） }
+  s1.coverage:    { hint: 1.3 评估覆盖环节（整段文本） }
+  s3.basis:       { hint: 3.1 评估基准说明（整段文本） }
+  s3.scoring:     { hint: 3.1 计分与权重说明（整段文本） }
+  sub.{a1..c5}:   { hint: 14 条子模块小计，每项含 got/full/rate }
+  cmt.{a|b|c}.{strong|weak}: { hint: 模块评语（模板已带「X 模块主要…」前缀） }
+  cycle.rate:     { hint: 周期符合率（整句） }
+  maturity.overall: { hint: 整体成熟度等级（整句）, enum: maturity_level }
+  concl.attain / concl.basic / concl.fail: { hint: 10.1 三档结论，单值，含『不予评级』 }
+  concl.priority: { hint: 10.1 改进优先级建议（整句） }
+  t0.clause_score … t0.conclusion: { hint: 结论速览 7 行；评分行须含『等级：』且取值为 grade 枚举 }
+  t5.* / t6.* / t7.*: { hint: 第二章概况表逐行字段 }
+  t28.{strength|improve|weak}: { hint: 短板象限 }
+  t36.{total|risky|residual|effective}: { hint: 风险概要 4 项计数 }
+  t46.{next_date|review_mode|cycle}: { hint: 跟踪与复核 }
+
+# ── 表格行循环（模板中的 {%tr for x in key %}） ───────────────
+tables:
+  signers:            { bookmark: tbl-t1-签署栏, columns: [role, name, duty, sign, date] }
+  standards:          { bookmark: tbl-t2-评估依据, columns: [no, name, version] }
+  products:           { bookmark: tbl-t3-产品清单, columns: [i, name, version, role, clauses] }
+  methods:            { bookmark: tbl-t4-评估方法, columns: [method, done, target] }
+  t10_rows … t13_rows: { bookmark: tbl-t1x, columns: [i, clause, key, verdict, score, evidence] }
+  t15_rows … t19_rows: { bookmark: tbl-t1x, columns: [i, clause, key, verdict, score, evidence] }
+  t21_rows … t25_rows: { bookmark: tbl-t2x, columns: [i, clause, verdict, score, evidence] }
+  t14_rows / t20_rows / t26_rows: { columns: [name, got, full, rate] }
+  t27_rows:          { bookmark: tbl-t27-汇总, columns: [dim, module, got, full, rate] }
+  c5_indicators:      { bookmark: tbl-t29-二级指标, columns: [l1, l2, type, threshold, actual, score], score_enum: indicator_score }
+  c5_groups:          { bookmark: tbl-t30-一级指标, columns: [name, rate], rate_allows_reason: true }
+  veto_gates:         { bookmark: tbl-t31-否决门, columns: [no, item, result, detail], result_enum: gate_result }
+  vulns:              { bookmark: tbl-t32-漏洞清单, columns: [i, id, component, version, severity, publicity, fix, advice] }
+  risks:              { bookmark: tbl-t34-风险矩阵, columns: [no, stage, desc, p, s, level, exists, basis, action, vp, vs, vlevel, note] }
+  risk_distribution:  { bookmark: tbl-t37-环节分布, columns: [stage, item_count, risky, ratio] }
+  cycle_tasks:        { bookmark: tbl-t38-周期任务, columns: [code, task, interval, actual, status, last], status_enum: cycle_status }
+  maturity_stages:    { bookmark: tbl-t39-成熟度, columns: [stage, org, system, risk, level], level_enum: maturity_level }
+  top_risks:          { bookmark: tbl-t41-主要风险, columns: [no, desc, level, module, clause] }
+  treatments:         { bookmark: tbl-t42-处置建议, columns: [no, strategy, action, owner, due] }
+  priorities:         { bookmark: tbl-t45-优先级, columns: [level, item, due] }
+  evidence:           { bookmark: tbl-t47-证据清单, columns: [i, name, type, clause, owner, date] }
+  distribution:       { bookmark: tbl-t50-分发范围, columns: [name, value] }
+  revisions:          { bookmark: 报告修订记录, columns: [version, date, editor, note, scope] }
+  improve:            { mode: paragraph_loop, hint: 10.2 关键改进建议，段落数不限 }
+
+# ── 取值枚举（R4：可能取「未评估/不予计算/不予评级」的列必须显式声明） ──
+enums:
+  grade:           [优秀, 合格, 不合格, 不予评级]
+  verdict:         [符合, 部分符合, 不符合, 未评估, 不适用]
+  indicator_score: [符合, 部分符合, 不符合, 未评估, 不予计算]
+  gate_result:     [通过, 不通过, 部分通过, 未评估]
+  cycle_status:    [达标, 未达标, 未评估]
+  maturity_level:  [基础级（1 级）, 增强级（2 级）, 先进级（3 级）, 未评估]
+  report_class:    [内部公开, 受控, 保密]
+  strategy:        [降低, 规避, 转移, 保留]
+  risk_level:      [高, 中, 低]
+  publicity:       [已公开, 未公开（内部检出）]
+  fix_state:       [已修复, 未修复, 未修复（修复版本可得）]
+  yes_no:          [是, 否]
+
+# ── 判定与计分口径（Q1–Q7，按建议默认值） ─────────────────────
+rules:
+  scoring:      每条满分 2 分（符合 2 / 部分符合 1 / 不符合 0）；【K】仅标注关键程度，不额外加权
+  denominator:  「未评估」「不适用」不计入分母
+  conflict:     实测优先（effective_verdict = 实测）；人工判定不一致时标记 conflict_flag，可 ADMIN 豁免并并列展示
+  pass:
+    veto_gate_failed: FAIL          # 否决门未全部通过 → 一律不达标
+    rate_lt_60: 不合格
+    coverage_threshold: 0.9         # 覆盖率 < 0.9 → 只给「不予评级 / 有条件」
+    grade_bands: { excellent_min: 91.0, qualified_min: 60.0 }   # 对齐模板 T9：91~100 优秀 / 61~90 合格 / <60 不合格
+  maturity:
+    model: 3 级（依模板 T40 / T/CESA 1258—2023）
+    thresholds: { advanced: 0.85, enhanced: 0.60 }   # ≥0.85→先进级；≥0.60→增强级；其余→基础级
+    note: 附录 C.4 Q4 原建议 5 级，与模板既有 3 级模型冲突，本次取模板既有模型；如需 5 级须同步改造 T40
+  exemption:
+    allowed_by: ADMIN
+    max_ratio_for_pass: 0.20        # 冲突豁免率 > 20% 不得 PASS
+  not_applicable:
+    who: 评估人可改，提交时由 ADMIN 复核不适用清单
+  signature:
+    source: report-params.json（签署栏按客户填写，模板无人名）
+    default_roles: [报告编制人, 审核人, 批准人, 被评估方确认]
+
+# ── 第五章评分规则（Q2；该章是全表唯一没有事实源的部分） ────────
+chapter5:
+  quantitative: 分母统一为「组件数」（平台内可数）
+  qualitative:  取值为 indicator_score 枚举
+  overall_score: 存在未采集项时不拼凑总分（写「不予计算 + 原因」）

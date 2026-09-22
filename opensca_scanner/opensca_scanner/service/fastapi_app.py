@@ -56,6 +56,7 @@ from opensca_scanner.service.routers.internal_ai import router as internal_ai_ro
 from opensca_scanner.service.routers.internal_models import router as internal_models_router
 from opensca_scanner.service.routers.internal_copilot import router as internal_copilot_router
 from opensca_scanner.service.routers.internal_graph import router as internal_graph_router
+from opensca_scanner.service.routers.internal_checklist import router as internal_checklist_router
 from opensca_scanner.service.routers.internal_remediation import router as internal_remediation_router
 from opensca_scanner.service.routers.webhooks import router as webhook_router
 from opensca_scanner.service.routers.enterprise import router as enterprise_router
@@ -147,6 +148,8 @@ _api_router.include_router(internal_graph_router)
 # AI 修复建议草稿（LLM 网关）：同样仅服务间凭据可达
 _api_router.include_router(internal_remediation_router)
 
+# 检查表口径（模板解析/自动回填/合成/渲染）：同样仅服务间凭据可达
+_api_router.include_router(internal_checklist_router)
 
 
 def _now() -> str:
