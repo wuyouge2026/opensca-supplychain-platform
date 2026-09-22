@@ -96,14 +96,16 @@ export const CAPABILITY_TOOLS = [
     setup: {
       needs: 'RENOVATE_TOKEN（GitHub PAT）——其余项已在 .env 就绪（RENOVATE_REPOSITORIES 已指向 changyuchao/opensca-supplychain-platform）',
       steps: [
-        '申请 PAT：fine-grained 勾目标仓库 Contents:Read/Write + Pull requests:Read/Write；或 Classic PAT 勾 repo（含 read:org）',
-        '填入 .env：RENOVATE_TOKEN=<你的 token>',
+        '建 fine-grained PAT（github.com/settings/personal-access-tokens/new）：Repository access 选 Only select repositories → changyuchao/opensca-supplychain-platform',
+        'Permissions 勾 Contents: Read and write、Pull requests: Read and write，以及 Issues: Read and write（依赖看板要开 issue）',
+        '用脚本写入（不回显、不进 shell 历史，只改 .env 那一行）：pwsh -File scripts/set-renovate-token.ps1',
         '策略在仓库根 renovate.json：安全告警随时提 PR，补丁/次版本合并成一个 PR，major 单独成 PR；PR 限流 2 条/小时',
       ],
       commands: [
-        '# 先空跑（lookup 只查不建 PR），确认 token 与策略无误',
-        'docker compose --profile renovate -f docker-compose.renovate.yml run --rm renovate --dry-run=lookup',
-        '# 实际执行（会创建升级 PR）',
+        '# 写入 token（交互式，不回显）',
+        'pwsh -File scripts/set-renovate-token.ps1',
+        '# 空跑（lookup：只查不建 PR），通过后再实跑',
+        'pwsh -File scripts/set-renovate-token.ps1 -DryRun',
         'docker compose --profile renovate -f docker-compose.renovate.yml run --rm renovate',
       ],
     },

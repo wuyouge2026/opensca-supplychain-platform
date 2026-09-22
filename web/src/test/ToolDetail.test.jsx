@@ -61,6 +61,6 @@ describe('单工具页', () => {
     // 按钮与卡片同名：确认两者都在（点按钮滞到卡片）
     expect(screen.getAllByText('配置说明').length).toBeGreaterThan(0)
     expect(screen.getByText(/还差：RENOVATE_TOKEN/)).toBeTruthy()
-    expect(screen.getByText(/--dry-run=lookup/)).toBeTruthy()
+    expect(screen.getByText(/set-renovate-token.ps1 -DryRun/)).toBeTruthy()
   })
 })
