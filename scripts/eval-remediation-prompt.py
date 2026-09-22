@@ -18,7 +18,7 @@
     docker exec opensca-api python /tmp/eval-remediation-prompt.py --limit 5
 
     # 与旧版提示词对比：把旧版本从 git 历史取出来喂进去
-    git show 1178ae4f:opensca_scanner/opensca_scanner/service/routers/internal_remediation.py > /tmp/old.py
+    git show 1178ac4f:opensca_scanner/opensca_scanner/service/routers/internal_remediation.py > /tmp/old.py
     docker cp /tmp/old.py opensca-api:/tmp/
     docker exec opensca-api python /tmp/eval-remediation-prompt.py --system-prompt-file /tmp/old.py
 
