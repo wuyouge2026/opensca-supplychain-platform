@@ -105,6 +105,11 @@ def main() -> int:
     parser.add_argument("--out", default="./eval-out", help="报告输出目录")
     parser.add_argument("--limit", type=int, default=0, help="只跑前 N 条（0=全部）")
     parser.add_argument("--system-prompt-file", default="", help="用该文件的全文替换系统提示（跑旧版本对比）")
+    parser.add_argument(
+        "--strip-platform-context",
+        action="store_true",
+        help="剥掉 payload 里的 platform_context（隔离实验：量化『平台口径』到底值多少）",
+    )
     args = parser.parse_args()
 
     try:
@@ -167,6 +172,7 @@ def main() -> int:
         f"# 修复建议提示词实跑评测（{stamp}）",
         "",
         f"- 提示词：{prompt_label}",
+        f"- 隔离实验：{'已剥离 platform_context' if args.strip_platform_context else '完整上下文'}",
         f"- 模型：{settings['model']}（endpoint={settings['endpoint']}）",
         f"- 用例数：{total}",
         "",
@@ -180,7 +186,9 @@ def main() -> int:
     # 逐条落盘：中途 Ctrl+C / 单条解析出错都不丢已跑结果（两点都踩过）。
     with raw_path.open("w", encoding="utf-8") as handle:
         for index, case in enumerate(runnable, 1):
-            payload = case.get("payload") or {}
+            payload = dict(case.get("payload") or {})
+            if args.strip_platform_context:
+                payload.pop("platform_context", None)
             try:
                 messages = build_messages(payload, system_prompt)
                 result = call_chat_completion(messages, actor="eval", log_label="修复建议评测")
