@@ -145,6 +145,9 @@ ARG OSV_SCANNER_VERSION=2.6.0
 ARG INSTALL_SCANNER_TOOLS=false
 # trivy 二进制来自 trivy-bin 阶段（见上方说明）；关掉开关时会在下面的 RUN 里删掉
 COPY --from=trivy-bin /usr/local/bin/trivy /opt/opensca/trivy-bin/trivy
+# 可选本地预置 osv-scanner：网络受限环境（如构建机直连 GitHub 被 reset）可把
+# osv-scanner_linux_${TARGETARCH} 放进构建上下文根目录，构建时优先 COPY、跳过下载。
+COPY osv-scanner_linux_amd64 /opt/opensca/osv-scanner-prebuilt
 RUN set -eux; \
     if [ "${INSTALL_SCANNER_TOOLS}" != "true" ]; then \
       echo "Skipping bundled scanner tools; set INSTALL_SCANNER_TOOLS=true for production scanner image builds."; \
@@ -160,8 +163,15 @@ RUN set -eux; \
     esac; \
     pip install --no-cache-dir ${PIP_INDEX_URL:+-i "${PIP_INDEX_URL}"} semgrep \
       zizmor depreach "appthreat-vulnerability-db>=6.0,<7.0" guarddog; \
-    curl -fsSL -o /usr/local/bin/osv-scanner \
-      "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_${osv_arch}"; \
+    if [ -f "/opt/opensca/osv-scanner-prebuilt" ]; then \
+      echo "Using prebuilt osv-scanner from build context"; \
+      mv /opt/opensca/osv-scanner-prebuilt /usr/local/bin/osv-scanner; \
+      chmod +x /usr/local/bin/osv-scanner; \
+    else \
+      curl -fsSL --retry 3 --retry-delay 2 -o /usr/local/bin/osv-scanner \
+        "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_${osv_arch}"; \
+      chmod +x /usr/local/bin/osv-scanner; \
+    fi; \
     # Zizmor pip 包的 console_script 装在 user site，需要放到 PATH
     cp /app/.local/bin/zizmor /usr/local/bin/zizmor 2>/dev/null || true; \
     chmod +x /usr/local/bin/trivy /usr/local/bin/osv-scanner /usr/local/bin/zizmor; \

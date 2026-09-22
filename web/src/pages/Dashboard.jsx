@@ -14,6 +14,7 @@ import {
 import { CanvasRenderer } from 'echarts/renderers'
 import { checkBackendStatus } from '../api/client'
 import request from '../sdk/request'
+import { BACKEND_ENGINES } from '../constants/toolInventory'
 import Grid from '@mui/material/Grid'
 import Card from '@mui/material/Card'
 import CardContent from '@mui/material/CardContent'
@@ -181,15 +182,29 @@ const getSbomGrowthOption = () => ({
   }],
 })
 
+// 引擎显示名映射（key 对应 toolInventory.js 的 BACKEND_ENGINES）
+const ENGINE_LABELS = {
+  opensca: 'OpenSCA',
+  trivy: 'Trivy',
+  semgrep: 'Semgrep',
+  depreach: 'DepReach',
+  osvscanner: 'OSV',
+  jelly: 'Jelly',
+  guarddog: 'GuardDog',
+  ai_malicious: 'AI 恶意包',
+}
+
+// 与 BACKEND_ENGINES 顺序一致的演示值（真实成功率数据暂未接入后端统计接口）
+const ENGINE_SUCCESS_RATES = [98, 95, 88, 92, 96, 85, 90, 93]
+
 const getScanSuccessOption = () => ({
   tooltip: { trigger: 'axis' },
-  radar: { indicator: [
-    { name: 'Trivy', max: 100 }, { name: 'Semgrep', max: 100 },
-    { name: 'DepReach', max: 100 }, { name: 'OSV', max: 100 },
-    { name: 'Nuclei', max: 100 }, { name: 'Jelly', max: 100 },
-  ]},
+  radar: {
+    indicator: BACKEND_ENGINES.map((key) => ({ name: ENGINE_LABELS[key] || key, max: 100 })),
+    axisName: { fontSize: 10 },
+  },
   series: [{
-    type: 'radar', data: [{ value: [95, 88, 92, 96, 78, 85], name: '扫描成功率' }],
+    type: 'radar', data: [{ value: ENGINE_SUCCESS_RATES, name: '扫描成功率' }],
     areaStyle: { color: 'rgba(22,119,255,0.2)' },
     lineStyle: { color: '#1677FF', width: 2 },
     itemStyle: { color: '#1677FF' },
