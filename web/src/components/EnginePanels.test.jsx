@@ -78,7 +78,7 @@ describe('groupByEngine', () => {
   })
 
   it('默认清单覆盖 15 个引擎且键唯一', () => {
-    expect(ENGINE_SOURCES).toHaveLength(15)
-    expect(new Set(ENGINE_SOURCES.map((item) => item.source)).size).toBe(15)
+    expect(ENGINE_SOURCES).toHaveLength(19)
+    expect(new Set(ENGINE_SOURCES.map((item) => item.source)).size).toBe(19)
   })
 })

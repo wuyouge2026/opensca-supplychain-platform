@@ -37,7 +37,7 @@ class ProvenanceEngine:
                     "description": "未发现 SLSA provenance、in-toto attestations 或 cosign bundle。",
                     "severity": "medium",
                     "file_path": "",
-                    "source": "provenance-builtin",
+                    "source": "provenance",
                 }
             )
             return findings
@@ -54,7 +54,7 @@ class ProvenanceEngine:
                             "description": f"{path} 不是合法 JSON，无法用于交付审计。",
                             "severity": "low",
                             "file_path": str(path),
-                            "source": "provenance-builtin",
+                            "source": "provenance",
                         }
                     )
                     continue
@@ -66,7 +66,7 @@ class ProvenanceEngine:
                             "description": f"{path} 未包含 subject/材料摘要，无法绑定构建产物。",
                             "severity": "low",
                             "file_path": str(path),
-                            "source": "provenance-builtin",
+                            "source": "provenance",
                         }
                     )
         return findings

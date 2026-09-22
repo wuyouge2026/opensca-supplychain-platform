@@ -66,7 +66,7 @@ class FuzzingEngine:
                     "target": fuzz_targets[0],
                     "crash_path": "",
                     "reproducer": "",
-                    "source": "fuzzing-builtin",
+                    "source": "fuzzing",
                 }
             )
         if not fuzz_targets:
@@ -86,7 +86,7 @@ class FuzzingEngine:
                         "target": "",
                         "crash_path": "",
                         "reproducer": "",
-                        "source": "fuzzing-builtin",
+                        "source": "fuzzing",
                     }
                 )
         return findings

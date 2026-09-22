@@ -69,7 +69,7 @@ class IASTEngine:
                         "category": "runtime_security",
                         "file_path": rel,
                         "evidence": {"pattern": "debug=true"},
-                        "source": "iast-builtin",
+                        "source": "iast",
                     }
                 )
             if "flask_debug" in lower or "werkzeug_debug_pin" in lower:
@@ -82,7 +82,7 @@ class IASTEngine:
                         "category": "runtime_security",
                         "file_path": rel,
                         "evidence": {"pattern": "flask debug"},
-                        "source": "iast-builtin",
+                        "source": "iast",
                     }
                 )
         return findings

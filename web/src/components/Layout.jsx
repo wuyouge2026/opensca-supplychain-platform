@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { SUPPLY_TOOLS, supplyToolPath } from '../constants/supplyTools'
+import { TOOL_INVENTORY } from '../constants/toolInventory'
 import AppBar from '@mui/material/AppBar'
 import Toolbar from '@mui/material/Toolbar'
 import Avatar from '@mui/material/Avatar'
@@ -75,7 +76,16 @@ const navGroups = [
       { label: '供应商中心', path: '/suppliers', icon: <PeopleIcon /> },
       { label: 'SBOM 中心', path: '/sbom', icon: <DescriptionIcon /> },
       { label: '二进制制品', path: '/binary', icon: <Inventory2Icon /> },
-      { label: '引擎与工具总览', path: '/tools', icon: <BuildCircleIcon /> },
+      {
+        label: '引擎与工具总览',
+        path: '/tools',
+        icon: <BuildCircleIcon />,
+        // 有运维正文的工具（来源 / 在线更新 / 离线包）各自一个入口；其余工具只在总览里列出
+        children: TOOL_INVENTORY.filter((item) => (item.nav || '').startsWith('/tools/')).map((item) => ({
+          label: item.navLabel || item.name,
+          path: item.nav,
+        })),
+      },
       {
         label: '供应链安全工具',
         path: '/supply-tools',

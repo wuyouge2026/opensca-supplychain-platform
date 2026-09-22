@@ -4,6 +4,7 @@ import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import Layout from '../components/Layout'
 import { SUPPLY_TOOLS } from '../constants/supplyTools'
+import { TOOL_INVENTORY } from '../constants/toolInventory'
 
 /**
  * 左侧导航：供应链分组下的 5 项供应链安全能力。
@@ -35,5 +36,21 @@ describe('左侧导航 · 供应链分组', () => {
     )
     // 只应有一处（供应链分组里的那个总览入口），管理分组下不再重复挂一遍
     expect(screen.getAllByText('供应链安全工具').length).toBe(1)
+  })
+})
+
+describe('左侧导航 · 引擎与工具总览', () => {
+  it('有运维正文的工具各自一个入口', async () => {
+    const navigable = TOOL_INVENTORY.filter((item) => (item.nav || '').startsWith('/tools/'))
+    expect(navigable.length).toBeGreaterThan(0)
+    render(
+      <MemoryRouter initialEntries={['/tools']}>
+        <Layout mode="light">内容</Layout>
+      </MemoryRouter>
+    )
+    // 清单里挂了 /tools/<key> 的，导航里必须都能看见（挂了却没渲染 = 白挂）
+    navigable.forEach((item) => {
+      expect(screen.getAllByText(item.navLabel).length).toBeGreaterThan(0)
+    })
   })
 })

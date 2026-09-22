@@ -76,6 +76,7 @@ const EnterpriseDashboard = lazyPage(() => import('./pages/EnterpriseDashboard')
 const RemediationDrafts = lazyPage(() => import('./pages/RemediationDrafts'))
 const SupplyChainTools = lazyPage(() => import('./pages/SupplyChainTools'))
 const ToolInventory = lazyPage(() => import('./pages/ToolInventory'))
+const ToolOpsDetail = lazyPage(() => import('./pages/ToolOpsDetail'))
 
 export default function App() {
   const [mode, setMode] = useState('light')
@@ -266,6 +267,7 @@ export default function App() {
           <Route path="/supply-tools" element={<ProtectedRoute><SupplyChainTools /></ProtectedRoute>} />
           <Route path="/supply-tools/:toolKey" element={<ProtectedRoute><SupplyChainTools /></ProtectedRoute>} />
           <Route path="/tools" element={<ProtectedRoute><ToolInventory /></ProtectedRoute>} />
+          <Route path="/tools/:toolKey" element={<ProtectedRoute><ToolOpsDetail /></ProtectedRoute>} />
           <Route path="/settings" element={<ProtectedRoute><SystemSetting /></ProtectedRoute>} />
 
           {/* ===== Legacy redirects ===== */}

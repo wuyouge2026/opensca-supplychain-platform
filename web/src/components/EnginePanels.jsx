@@ -14,6 +14,10 @@ import { RISK_COLORS } from '../utils'
  *
  * 为什么要显式列出来（而不是只统计出现过的来源）：**"开了但 0 条"与"没开"必须分得清**。
  * 只展示出现过的来源，会把"这个引擎没打开"误读成"平台不支持"；列全之后 0 条也是一种信息。
+ *
+ * 这里的 source 必须与各引擎写进 finding.extra_data.source 的串**逐字一致**：
+ * 写不一致时（如 code_clone vs code-clone、fuzzing-builtin vs fuzzing），该面板会显示
+ * 0 条，而结果里会多出一个"裸块"（标签就是原始 key）——差异清单见 constants/toolInventory.js。
  */
 export const ENGINE_SOURCES = [
   { source: 'osv-scanner', label: 'OSV 漏洞库' },
@@ -22,6 +26,8 @@ export const ENGINE_SOURCES = [
   { source: 'secret-builtin', label: '密钥/凭据泄露' },
   { source: 'depreach', label: '可达性分析 depeReach' },
   { source: 'jelly', label: 'Jelly 静态分析' },
+  { source: 'guarddog', label: 'GuardDog 恶意包检测' },
+  { source: 'ai_malicious', label: 'AI 恶意包判定' },
   { source: 'provenance', label: '来源证明 SLSA/in-toto' },
   { source: 'code-clone', label: '代码克隆检测' },
   { source: 'container', label: '容器配置检查' },
@@ -31,6 +37,8 @@ export const ENGINE_SOURCES = [
   { source: 'iast', label: 'IAST 运行时' },
   { source: 'fuzzing', label: '模糊测试' },
   { source: 'dast', label: 'DAST 动态扫描' },
+  { source: 'nuclei', label: 'DAST · Nuclei' },
+  { source: 'zap', label: 'DAST · OWASP ZAP' },
 ]
 
 /** 严重级别归一到四个桶（历史数据可能是英文、也可能带中文标签）。 */

@@ -142,6 +142,9 @@ class AIMaliciousRule(BaseRule):
                         "请立即检查并替换。"
                     ),
                     extra_data={
+                        # 显式写 source：不写的话结果侧会按 rule_id 前缀兜底成 "ai"（AI_MALICIOUS
+                        # 在下划线处被切断），于是引擎面板对不上、结果里多一个叫 ai 的裸块。
+                        "source": "ai_malicious",
                         "ai_malicious_prob": malicious_prob,
                         "ai_benign_prob": result["benign_prob"],
                         "model_path": self._model_path,

@@ -784,7 +784,7 @@ class ResultMerger:
                     component_name, component_version, match_type
                 ),
                 extra_data={
-                    "source": "code_clone",
+                    "source": "code-clone",
                     "match_type": match_type,
                     "confidence": confidence,
                     "file_path": file_path,

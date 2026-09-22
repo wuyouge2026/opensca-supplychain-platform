@@ -194,7 +194,7 @@ class TestResultMergerCodeClone:
         assert finding.severity == "medium"  # license_header → medium
         assert finding.rule_id == "CODE_CLONE_APACHE_2_0"
         assert "apache-2.0" in finding.description
-        assert finding.extra_data["source"] == "code_clone"
+        assert finding.extra_data["source"] == "code-clone"
         assert finding.extra_data["match_type"] == "license_header"
         assert finding.extra_data["confidence"] == 0.85
 

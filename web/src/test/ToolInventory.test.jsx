@@ -34,8 +34,10 @@ describe('引擎与工具总览', () => {
     expect(issues.length).toBeGreaterThan(0)
     render(<MemoryRouter><ToolInventory /></MemoryRouter>)
     expect(screen.getByText(`四处对不上的地方（${issues.length} 条待办）`)).toBeTruthy()
-    // 至少要把"产出串没有对应分块"这类显示不一致点出来
-    expect(issues.some((issue) => issue.level === 'warn')).toBe(true)
+    // 本轮已把"产出串与分块 key 对不上"这类显示不一致全部修掉，这里锁住不许回退
+    expect(issues.filter((issue) => issue.level === 'warn')).toEqual([])
+    // 剩下的应该只是"待补导航入口"这类 info
+    expect(issues.some((issue) => issue.level === 'info')).toBe(true)
   })
 
   it('清单自身自洽：key 不重复、后端引擎都有对应条目', () => {
@@ -44,6 +46,6 @@ describe('引擎与工具总览', () => {
     BACKEND_ENGINES.forEach((engine) => {
       expect(TOOL_INVENTORY.some((item) => item.backendEngine === engine)).toBe(true)
     })
-    expect(RESULT_PANELS.length).toBe(15)
+    expect(RESULT_PANELS.length).toBe(19)
   })
 })
