@@ -56,4 +56,11 @@ describe('单工具页', () => {
     renderAt('/tools/not-a-tool')
     expect(screen.getByText(/没有名为/)).toBeTruthy()
   })
+  it('待配置的工具渲染配置说明（还差什么 + 步骤 + 命令）', () => {
+    renderAt('/tools/renovate')
+    // 按钮与卡片同名：确认两者都在（点按钮滞到卡片）
+    expect(screen.getAllByText('配置说明').length).toBeGreaterThan(0)
+    expect(screen.getByText(/还差：RENOVATE_TOKEN/)).toBeTruthy()
+    expect(screen.getByText(/--dry-run=lookup/)).toBeTruthy()
+  })
 })

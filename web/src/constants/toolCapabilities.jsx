@@ -88,11 +88,25 @@ export const CAPABILITY_TOOLS = [
       '自托管部署：docker-compose.renovate.yml（profile=renovate 隔离）',
       'RENOVATE_SECURITY_UPDATES 开启：漏洞版本升级不受 major 限制',
       'PR 频率限流 2 条/小时，避免刷屏',
-      '待配置 GITHUB_TOKEN 后即可运行（见 .env.example）',
+      '需在 .env 填 RENOVATE_TOKEN（GitHub PAT）后即可运行；策略见仓库根 renovate.json',
     ],
     actions: [
-      { label: '配置说明', href: '/api/supply-tools/renovate', external: false },
+      { label: '配置说明', kind: 'setup' },
     ],
+    setup: {
+      needs: 'RENOVATE_TOKEN（GitHub PAT）——其余项已在 .env 就绪（RENOVATE_REPOSITORIES 已指向 changyuchao/opensca-supplychain-platform）',
+      steps: [
+        '申请 PAT：fine-grained 勾目标仓库 Contents:Read/Write + Pull requests:Read/Write；或 Classic PAT 勾 repo（含 read:org）',
+        '填入 .env：RENOVATE_TOKEN=<你的 token>',
+        '策略在仓库根 renovate.json：安全告警随时提 PR，补丁/次版本合并成一个 PR，major 单独成 PR；PR 限流 2 条/小时',
+      ],
+      commands: [
+        '# 先空跑（lookup 只查不建 PR），确认 token 与策略无误',
+        'docker compose --profile renovate -f docker-compose.renovate.yml run --rm renovate --dry-run=lookup',
+        '# 实际执行（会创建升级 PR）',
+        'docker compose --profile renovate -f docker-compose.renovate.yml run --rm renovate',
+      ],
+    },
   },
   {
     key: 'slsa',

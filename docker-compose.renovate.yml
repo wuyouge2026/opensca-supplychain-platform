@@ -5,7 +5,9 @@
 # 依赖并可直接修复已知漏洞版本（securityUpdates + stabilityDays）。
 #
 # 前置条件（网络/平台凭据）:
-#   - GITHUB_TOKEN: 需在 .env 提供（至少 repo:read + PR 权限）
+#   - RENOVATE_TOKEN: 需在 .env 提供（GitHub PAT：fine-grained 勾目标仓库 Contents:Read/Write +
+#     Pull requests:Read/Write，或 Classic PAT 勾 repo + read:org）
+#   - 升级策略在仓库根 renovate.json（安全更新随时提、补丁/次版本合并成一个 PR）
 #   - 配好后每周定期运行；本 compose 用 profile=renovate 避免默认启动
 #
 # 一次性手动运行（对仓库做 dry-run/实际更新）:

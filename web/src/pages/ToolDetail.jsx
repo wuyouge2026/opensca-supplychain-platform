@@ -81,6 +81,12 @@ export default function ToolDetail() {
   const docStatus = DOC_STATUS[ops?.result?.status]
 
   const handleAction = (action) => {
+    // “配置说明”不是外链也不是演示占位：滚到下面那张配置说明卡（真实步骤 + 命令）
+    if (action.kind === 'setup') {
+      const node = typeof document !== 'undefined' ? document.getElementById('tool-setup') : null
+      if (node && node.scrollIntoView) node.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      return
+    }
     if (action.external) {
       window.open(action.href, '_blank', 'noopener')
       return
@@ -185,6 +191,49 @@ export default function ToolDetail() {
                     </Button>
                   ))}
                 </Box>
+              </CardContent>
+            </Card>
+          ) : null}
+
+          {capability?.setup ? (
+            <Card
+              id="tool-setup"
+              sx={{ borderRadius: 2, mb: 2, border: '1px dashed', borderColor: 'warning.main' }}
+            >
+              <CardContent>
+                <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
+                  <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                    配置说明
+                  </Typography>
+                  {capability.status === 'pending' ? (
+                    <Chip size="small" color="warning" variant="outlined" label="尚未就绪" />
+                  ) : null}
+                </Stack>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                  还差：{capability.setup.needs}
+                </Typography>
+                <List dense disablePadding sx={{ mb: 1.5 }}>
+                  {capability.setup.steps.map((step, index) => (
+                    <ListItem key={step} disableGutters sx={{ py: 0.4 }}>
+                      <ListItemIcon sx={{ minWidth: 24 }}>
+                        <CircleIcon sx={{ fontSize: 6, color: capability.color }} />
+                      </ListItemIcon>
+                      <ListItemText
+                        primary={`${index + 1}. ${step}`}
+                        primaryTypographyProps={{ fontSize: 12.5, lineHeight: 1.5 }}
+                      />
+                    </ListItem>
+                  ))}
+                </List>
+                {capability.setup.commands.map((command) => (
+                  <Typography
+                    key={command}
+                    variant="body2"
+                    sx={{ fontFamily: 'monospace', fontSize: 12.5, wordBreak: 'break-all', mb: 0.3 }}
+                  >
+                    {command}
+                  </Typography>
+                ))}
               </CardContent>
             </Card>
           ) : null}

@@ -1,0 +1,41 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", ":dependencyDashboard", ":semanticCommits"],
+  "timezone": "Asia/Shanghai",
+  "schedule": ["before 6am on monday"],
+  "prHourlyLimit": 2,
+  "prConcurrentLimit": 5,
+  "vulnerabilityAlerts": {
+    "description": "安全告警不参与每周排程，随时提 PR（漏洞版本优先修）",
+    "enabled": true,
+    "labels": ["security"],
+    "prPriority": 10,
+    "schedule": ["at any time"]
+  },
+  "packageRules": [
+    {
+      "description": "补丁与次版本合并成一个 PR，减少评审噪音",
+      "matchUpdateTypes": ["patch", "minor"],
+      "groupName": "非破坏性依赖更新"
+    },
+    {
+      "description": "major 升级单独成 PR，逐个评审（安全更新由 vulnerabilityAlerts 走随时通道）",
+      "matchUpdateTypes": ["major"],
+      "groupName": "破坏性升级（逐个评审）"
+    },
+    {
+      "description": "前端依赖锁由 npm ci 校验，升级后需重跑构建；标出来提醒",
+      "matchManagers": ["npm"],
+      "addLabels": ["frontend"]
+    }
+  ],
+  "lockFileMaintenance": {
+    "description": "每月维护一次锁文件（跑 npm ci 前的锁漂移先在这里收敛）",
+    "enabled": true,
+    "schedule": ["before 6am on the first day of the month"]
+  },
+  "docker": {
+    "description": "镜像固定到 digest 的候选不自动改，避免影响离线包",
+    "pinDigests": false
+  }
+}
