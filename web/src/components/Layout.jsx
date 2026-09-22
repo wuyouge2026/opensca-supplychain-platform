@@ -51,6 +51,7 @@ import ScienceIcon from '@mui/icons-material/Science'
 import RuleIcon from '@mui/icons-material/Rule'
 import SmartToyIcon from '@mui/icons-material/SmartToy'
 import PrecisionManufacturingIcon from '@mui/icons-material/PrecisionManufacturing'
+import BuildCircleIcon from '@mui/icons-material/BuildCircle'
 
 const drawerWidth = 240
 
@@ -102,6 +103,7 @@ const navGroups = [
 ]
 
 const secondaryItems = [
+  { label: '供应链安全工具', path: '/supply-tools', icon: <BuildCircleIcon /> },
   { label: '系统设置', path: '/settings', icon: <SettingsIcon /> },
 ]
 

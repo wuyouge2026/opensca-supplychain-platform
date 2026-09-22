@@ -71,6 +71,7 @@ const AiDetection = lazyPage(() => import('./pages/AiDetection'))
 const BinaryCenter = lazyPage(() => import('./pages/BinaryCenter'))
 const EnterpriseDashboard = lazyPage(() => import('./pages/EnterpriseDashboard'))
 const RemediationDrafts = lazyPage(() => import('./pages/RemediationDrafts'))
+const SupplyChainTools = lazyPage(() => import('./pages/SupplyChainTools'))
 
 export default function App() {
   const [mode, setMode] = useState('light')
@@ -255,6 +256,7 @@ export default function App() {
           <Route path="/audit" element={<ProtectedRoute><AuditCenter /></ProtectedRoute>} />
           <Route path="/binary" element={<ProtectedRoute><BinaryCenter /></ProtectedRoute>} />
           <Route path="/enterprise" element={<ProtectedRoute><EnterpriseDashboard /></ProtectedRoute>} />
+          <Route path="/supply-tools" element={<ProtectedRoute><SupplyChainTools /></ProtectedRoute>} />
           <Route path="/settings" element={<ProtectedRoute><SystemSetting /></ProtectedRoute>} />
 
           {/* ===== Legacy redirects ===== */}
