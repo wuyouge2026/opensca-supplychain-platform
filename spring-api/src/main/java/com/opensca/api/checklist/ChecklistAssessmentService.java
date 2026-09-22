@@ -143,13 +143,14 @@ public class ChecklistAssessmentService {
    * 作业列表（含进度与冲突数）。
    *
    * @param projectId 可选项目过滤
-   * @return 作业行列表
+   * @return 作业行列表（{@code templateVersionNo} 为版本号，供界面直接显示 vN；0 表示版本行缺失，不编造）
    */
   public List<Map<String, Object>> list(Long projectId) {
     Long tenantId = tenantScope.requireTenantId();
     return jdbcTemplate.query(
         """
-        SELECT a.id, a.project_id, p.name AS project_name, a.template_version_id, a.name,
+        SELECT a.id, a.project_id, p.name AS project_name, a.template_version_id,
+               v.version_no AS template_version_no, a.name,
                a.assessor_org, a.status, a.created_at,
                (SELECT COUNT(*) FROM checklist_item i WHERE i.version_id = a.template_version_id)
                  AS item_total,
@@ -159,6 +160,7 @@ public class ChecklistAssessmentService {
                  WHERE r.assessment_id = a.id AND r.conflict_flag = 1) AS conflict_count
         FROM checklist_assessment a
         JOIN project p ON p.id = a.project_id
+        LEFT JOIN checklist_template_version v ON v.id = a.template_version_id
         WHERE a.tenant_id = ? AND (? IS NULL OR a.project_id = ?)
         ORDER BY a.id DESC
         """,
@@ -168,6 +170,7 @@ public class ChecklistAssessmentService {
           row.put("projectId", rs.getLong("project_id"));
           row.put("projectName", rs.getString("project_name"));
           row.put("templateVersionId", rs.getLong("template_version_id"));
+          row.put("templateVersionNo", rs.getInt("template_version_no"));
           row.put("name", rs.getString("name"));
           row.put("assessorOrg", rs.getString("assessor_org"));
           row.put("status", rs.getString("status"));
@@ -208,6 +211,7 @@ public class ChecklistAssessmentService {
     body.put("assessmentId", assessment.id());
     body.put("projectId", assessment.projectId());
     body.put("templateVersionId", assessment.templateVersionId());
+    body.put("templateVersionNo", assessment.templateVersionNo());
     body.put("name", assessment.name());
     body.put("assessorOrg", assessment.assessorOrg());
     body.put("status", assessment.status());
@@ -1568,20 +1572,26 @@ public class ChecklistAssessmentService {
     throw new IllegalArgumentException(key + " 需要布尔值（true/false）或 null（清除）");
   }
 
-  /** 作业行（租户校验通过后才有值）。 */
-  private record AssessmentRow(long id, long projectId, long templateVersionId,
+  /** 作业行（租户校验通过后才有值）。
+   *
+   * <p>{@code templateVersionNo} 是版本号（界面显示 vN 用），0 表示版本行缺失——不编造一个号。
+   */
+  private record AssessmentRow(long id, long projectId, long templateVersionId, int templateVersionNo,
                                String name, String assessorOrg, String status) {}
 
   private AssessmentRow requireAssessment(long tenantId, long assessmentId) {
     List<AssessmentRow> rows = jdbcTemplate.query(
         """
-        SELECT id, project_id, template_version_id, name, assessor_org, status
-        FROM checklist_assessment WHERE id = ? AND tenant_id = ?
-        """,
-        (rs, rowNum) -> new AssessmentRow(rs.getLong("id"), rs.getLong("project_id"),
-            rs.getLong("template_version_id"), rs.getString("name"),
-            rs.getString("assessor_org"), rs.getString("status")),
-        assessmentId, tenantId);
+         SELECT a.id, a.project_id, a.template_version_id, v.version_no AS template_version_no,
+                a.name, a.assessor_org, a.status
+         FROM checklist_assessment a
+         LEFT JOIN checklist_template_version v ON v.id = a.template_version_id
+         WHERE a.id = ? AND a.tenant_id = ?
+         """,
+         (rs, rowNum) -> new AssessmentRow(rs.getLong("id"), rs.getLong("project_id"),
+             rs.getLong("template_version_id"), rs.getInt("template_version_no"),
+             rs.getString("name"),
+             rs.getString("assessor_org"), rs.getString("status")),        assessmentId, tenantId);
     if (rows.isEmpty()) {
       throw new NotFoundException("作业不存在");
     }

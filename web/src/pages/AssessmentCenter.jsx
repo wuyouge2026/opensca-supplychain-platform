@@ -204,6 +204,10 @@ export default function AssessmentCenter() {
                 const assessed = row.progress?.assessed || 0
                 const total = row.progress?.total || 0
                 const percent = total ? Math.round((assessed / total) * 100) : 0
+                // 仅当后端给出模板版本号时显示 vN；缺失则退回裸版本 ID（不编造版本号）
+                const versionLabel = row.templateVersionNo
+                  ? `v${row.templateVersionNo}`
+                  : `#${row.templateVersionId}`
                 return (
                   <TableRow key={row.assessmentId} hover>
                     <TableCell>
@@ -216,7 +220,7 @@ export default function AssessmentCenter() {
                     </TableCell>
                     <TableCell>{row.projectName}</TableCell>
                     <TableCell>{row.assessorOrg || '—'}</TableCell>
-                    <TableCell>#{row.templateVersionId}</TableCell>
+                    <TableCell>{versionLabel}</TableCell>
                     <TableCell>
                       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                         <LinearProgress

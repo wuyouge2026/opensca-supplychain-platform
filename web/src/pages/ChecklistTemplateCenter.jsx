@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Alert from '@mui/material/Alert'
 import AlertTitle from '@mui/material/AlertTitle'
 import Box from '@mui/material/Box'
@@ -23,6 +23,7 @@ import TextField from '@mui/material/TextField'
 import Typography from '@mui/material/Typography'
 import {
   commitChecklistTemplate,
+  fetchChecklistTemplates,
   previewChecklistTemplate,
   releaseChecklistVersion,
 } from '../api/client'
@@ -56,6 +57,8 @@ export default function ChecklistTemplateCenter() {
   const [preview, setPreview] = useState(null)
   const [committed, setCommitted] = useState(null)
   const [released, setReleased] = useState(null)
+  const [templates, setTemplates] = useState([])
+  const [templatesError, setTemplatesError] = useState('')
   const [templateCode, setTemplateCode] = useState('SUPPLY-CHAIN-CHECKLIST')
   const [templateName, setTemplateName] = useState('供应链安全检查表')
   const [domainLabel, setDomainLabel] = useState('民航')
@@ -64,6 +67,23 @@ export default function ChecklistTemplateCenter() {
 
   const modules = useMemo(() => moduleRows(preview?.moduleCounts), [preview])
   const bound = useMemo(() => Object.entries(preview?.autoBound || {}), [preview])
+
+  /** 已有模板与最新版本（列表接口已带 latestVersion，不必再去拉详情）。 */
+  const loadTemplates = useCallback(async () => {
+    try {
+      const data = await fetchChecklistTemplates()
+      setTemplates(Array.isArray(data) ? data : [])
+      setTemplatesError('')
+    } catch (err) {
+      setTemplates([])
+      setTemplatesError(err?.response?.data?.message || err?.message || '模板列表加载失败')
+    }
+  }, [])
+
+  // 进页就拉一次；入库/发布后也重拉（见 doCommit / doRelease），保证看到的是最新版本
+  useEffect(() => {
+    loadTemplates()
+  }, [loadTemplates])
 
   const onPick = useCallback((event) => {
     const picked = event.target.files && event.target.files[0]
@@ -116,12 +136,13 @@ export default function ChecklistTemplateCenter() {
       })
       setCommitted(data)
       setActive(2)
+      loadTemplates()
     } catch (err) {
       setError(err?.response?.data?.message || err?.message || '入库失败')
     } finally {
       setBusy('')
     }
-  }, [preview, templateCode, templateName, domainLabel, file])
+  }, [preview, templateCode, templateName, domainLabel, file, loadTemplates])
 
   /** 第 3 步：发布版本（发布后才能建评估作业）。 */
   const doRelease = useCallback(async () => {
@@ -133,12 +154,13 @@ export default function ChecklistTemplateCenter() {
     setError('')
     try {
       setReleased(await releaseChecklistVersion(committed.versionId))
+      loadTemplates()
     } catch (err) {
       setError(err?.response?.data?.message || err?.message || '发布失败')
     } finally {
       setBusy('')
     }
-  }, [committed])
+  }, [committed, loadTemplates])
 
   return (
     <Box>
@@ -148,6 +170,84 @@ export default function ChecklistTemplateCenter() {
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
         上传检查表 → 核对条款/术语替换/自动回填绑定 → 入库 → 发布版本。发布后才能基于该版本建评估作业。
       </Typography>
+
+      <Card sx={{ borderRadius: 2, mb: 2 }}>
+        <CardContent>
+          <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
+            <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+              已有模板与版本
+            </Typography>
+            <Button size="small" onClick={loadTemplates}>
+              刷新
+            </Button>
+          </Stack>
+          {templatesError ? (
+            <Alert severity="warning" sx={{ mb: 1 }}>
+              {templatesError}
+            </Alert>
+          ) : null}
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell>模板</TableCell>
+                <TableCell>领域</TableCell>
+                <TableCell>最新版本</TableCell>
+                <TableCell>条款</TableCell>
+                <TableCell>版本状态</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {templates.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={5}>
+                    <Typography variant="body2" color="text.secondary">
+                      暂无模板——用下面的向导导入一份检查表。
+                    </Typography>
+                  </TableCell>
+                </TableRow>
+              ) : (
+                templates.map((template) => {
+                  const version = template.latestVersion
+                  return (
+                    <TableRow key={template.templateId} hover>
+                      <TableCell>
+                        <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                          {template.name}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary">
+                          {template.code}
+                        </Typography>
+                      </TableCell>
+                      <TableCell>{template.domainLabel || '—'}</TableCell>
+                      <TableCell>
+                        {version ? `v${version.versionNo}（版本 #${version.versionId}）` : '未建版本'}
+                      </TableCell>
+                      <TableCell>{version ? `${version.itemCount} 条` : '—'}</TableCell>
+                      <TableCell>
+                        {version ? (
+                          <Chip
+                            size="small"
+                            variant="outlined"
+                            color={version.status === 'RELEASED' ? 'success' : 'default'}
+                            label={version.status}
+                          />
+                        ) : (
+                          '—'
+                        )}
+                        {version?.releasedBy ? (
+                          <Typography variant="caption" color="text.secondary" sx={{ ml: 1 }}>
+                            发布人 {version.releasedBy}
+                          </Typography>
+                        ) : null}
+                      </TableCell>
+                    </TableRow>
+                  )
+                })
+              )}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
 
       <Card sx={{ borderRadius: 2, mb: 2 }}>
         <CardContent>

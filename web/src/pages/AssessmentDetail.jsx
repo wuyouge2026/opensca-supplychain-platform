@@ -60,6 +60,11 @@ export default function AssessmentDetail() {
     }
   }, [assessmentId, load])
 
+  // 后端未给出模板版本号时退回裸版本 ID（不编造）；版本号才能真正让人对上是哪版检查表
+  const versionLabel = assessment?.templateVersionNo
+    ? `v${assessment.templateVersionNo}`
+    : `#${assessment?.templateVersionId ?? '—'}`
+
   return (
     <Box>
       <Button size="small" onClick={() => navigate('/checklist/assessments')} sx={{ mb: 1 }}>
@@ -84,7 +89,7 @@ export default function AssessmentDetail() {
               <Stack direction="row" spacing={1} flexWrap="wrap">
                 <Chip size="small" label={`作业 #${assessment?.assessmentId}`} />
                 <Chip size="small" label={`项目 #${assessment?.projectId}`} />
-                <Chip size="small" label={`模板版本 #${assessment?.templateVersionId}`} />
+                <Chip size="small" label={`模板版本 ${versionLabel}`} />
                 <Chip size="small" variant="outlined" label={assessment?.status} />
                 <Chip size="small" label={`被评估方 ${assessment?.assessorOrg || '—'}`} />
               </Stack>

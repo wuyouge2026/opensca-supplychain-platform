@@ -44,6 +44,7 @@ const ASSESSMENT = {
   assessmentId: 7,
   projectId: 50,
   templateVersionId: 9,
+  templateVersionNo: 1,
   name: 'OpenSCA 平台自评',
   assessorOrg: '本平台',
   status: 'DRAFT',
@@ -73,11 +74,13 @@ beforeEach(() => {
   Object.values(api).forEach((fn) => fn.mockReset())
   api.fetchProjects.mockResolvedValue([{ id: 50, name: 'OpenSCA 平台自身（自评）' }])
   api.fetchChecklistTemplates.mockResolvedValue([
-    { templateId: 9, name: '供应链安全检查表（民航领域版）', status: 'ACTIVE',
-      latestVersion: { versionId: 9, versionNo: 1, status: 'RELEASED', itemCount: 105 } },
+    { templateId: 9, code: 'SUPPLY-CHAIN-CHECKLIST', name: '供应链安全检查表（民航领域版）',
+      domainLabel: '民航', status: 'ACTIVE',
+      latestVersion: { versionId: 9, versionNo: 1, status: 'RELEASED', itemCount: 105, releasedBy: 'admin' } },
   ])
   api.fetchChecklistAssessments.mockResolvedValue([
     { assessmentId: 7, projectId: 50, projectName: 'OpenSCA 平台自身（自评）', templateVersionId: 9,
+      templateVersionNo: 1,
       name: 'OpenSCA 平台自评', assessorOrg: '本平台', status: 'DRAFT',
       progress: { assessed: 105, total: 105 }, conflictCount: 1 },
   ])
@@ -95,6 +98,8 @@ describe('作业中心', () => {
     expect(await screen.findByText('OpenSCA 平台自评')).toBeTruthy()
     expect(screen.getByText(/已判定 105\/105 项/)).toBeTruthy()
     expect(screen.getByText('新建作业')).toBeTruthy()
+    // 模板版本列显示版本号 vN（后端给 templateVersionNo），而不是裸版本 ID
+    expect(screen.getAllByText('v1').length).toBeGreaterThan(0)
   })
 })
 
@@ -102,6 +107,7 @@ describe('作业详情', () => {
   it('渲染作业头、绑定扫描、自动回填按钮与填写表', async () => {
     render(<MemoryRouter initialEntries={['/checklist/assessments/7']}><AssessmentDetail /></MemoryRouter>)
     expect(await screen.findByText('#38 · COMPLETED · 主扫描')).toBeTruthy()
+    expect(screen.getByText('模板版本 v1')).toBeTruthy()
     expect(screen.getByRole('button', { name: /执行自动回填/ })).toBeTruthy()
     // 填写表：条款号 + 冲突高亮 + 生效判定
     expect(await screen.findByText('C2-1')).toBeTruthy()
@@ -135,6 +141,16 @@ describe('模板中心', () => {
     expect(await screen.findByText('检查表模板中心')).toBeTruthy()
     expect(screen.getByText('上传检查表')).toBeTruthy()
     expect(screen.getByRole('button', { name: /选择检查表/ })).toBeTruthy()
+  })
+
+  it('列出已有模板的最新版本（版本号、条款数、版本状态）', async () => {
+    render(<MemoryRouter><ChecklistTemplateCenter /></MemoryRouter>)
+    // 版本号必须能直接看到：只给裸版本 ID 时“这是哪一版检查表”是答不出来的
+    expect(await screen.findByText('已有模板与版本')).toBeTruthy()
+    expect(await screen.findByText('v1（版本 #9）')).toBeTruthy()
+    expect(screen.getByText('105 条')).toBeTruthy()
+    expect(screen.getByText('RELEASED')).toBeTruthy()
+    expect(screen.getByText('SUPPLY-CHAIN-CHECKLIST')).toBeTruthy()
   })
 })
 
