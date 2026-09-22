@@ -7,14 +7,14 @@
 # 启动:
 #   docker compose -f docker-compose.dtrack.yml up -d
 # 访问:
-#   http://localhost:8081
+#   http://localhost:8083   （端口由 .env 的 DTRACK_PORT 控制，默认 8083；8081 常被其它服务占用）
 #   初始账号 admin / admin（首次登录强制改密；scripts/dtrack-sbom-demo.sh
 #   会自动把密码改为 OpenSc@2026!，并可用 DT_ADMIN_PASSWORD 环境变量覆盖）
 #
 # 对接方式（宿主机或 api 容器内）:
 #   1. trivy fs --format cyclonedx -o sbom.cdx.json <project>
 #   2. curl -X POST -F "project=apps\x2Fdemo" -F "bom=@sbom.cdx.json" \
-#        -H "X-Api-Key: <API_KEY>" http://localhost:8081/api/v1/bom
+#        -H "X-Api-Key: <API_KEY>" http://localhost:8083/api/v1/bom
 # ═══════════════════════════════════════════════════════════
 
 services:
@@ -27,7 +27,9 @@ services:
     volumes:
       - dependency-track:/data
     ports:
-      - "127.0.0.1:8081:8080"
+      # 端口改动只需改 .env 的 DTRACK_PORT（默认 8083）；前端「打开控制台」与
+      # scripts/dtrack-sbom-demo.sh 的回显都要跟着一致
+      - "127.0.0.1:${DTRACK_PORT:-8083}:8080"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/api/version"]
       interval: 30s

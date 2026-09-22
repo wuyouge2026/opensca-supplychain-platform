@@ -78,7 +78,7 @@ export const CAPABILITY_TOOLS = [
       '离线环境仅组件清单入库；联网后自动同步 NVD 漏洞数据',
     ],
     actions: [
-      { label: '打开控制台', href: 'http://localhost:8081', external: true },
+      { label: '打开控制台', href: 'http://localhost:8083', external: true },
       { label: 'SBOM 上传命令', command: 'bash scripts/dtrack-sbom-demo.sh', note: '按仓库 scripts/dtrack-sbom-demo.sh 走：把 CycloneDX SBOM POST 到 Dependency-Track 的 /api/v1/bom（需先配 DT_API_KEY）' },
     ],
   },

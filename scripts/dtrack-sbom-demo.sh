@@ -17,6 +17,8 @@ set -euo pipefail
 
 DT="${DT_URL:-http://172.21.0.2:8080}/api/v1"
 NEW_PW="${DT_ADMIN_PASSWORD:-OpenSc@2026!}"
+# UI 端口（与 docker-compose.dtrack.yml 的 DTRACK_PORT 保持一致，默认 8083）
+DTRACK_PORT="${DTRACK_PORT:-8083}"
 mkdir -p /tmp/demo-web
 
 echo "===== 1. 生成 CycloneDX SBOM（Trivy, offline） ====="
@@ -124,5 +126,5 @@ for v in vs:
     sev[s]=sev.get(s,0)+1
 print("  漏洞统计:", sev if sev else "0（离线环境 NVD/GitHub advisories 未同步，仅组件清单入库）")
 ' 2>/dev/null || true
-echo "  UI 查看: http://localhost:8081  (admin / $NEW_PW)"
+echo "  UI 查看: http://localhost:${DTRACK_PORT}  (admin / $NEW_PW)"
 echo "  完成"
