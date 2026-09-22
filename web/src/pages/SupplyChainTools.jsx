@@ -1,5 +1,4 @@
 import React, { useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
 import Box from '@mui/material/Box'
 import Card from '@mui/material/Card'
 import CardContent from '@mui/material/CardContent'
@@ -23,8 +22,8 @@ import VerifiedIcon from '@mui/icons-material/Verified'
 import ArrowForwardIosIcon from '@mui/icons-material/ArrowForwardIos'
 import CircleIcon from '@mui/icons-material/Circle'
 import BuildCircleIcon from '@mui/icons-material/BuildCircle'
-import ArrowBackIcon from '@mui/icons-material/ArrowBack'
-import { SUPPLY_TOOLS_OVERVIEW, supplyToolPath } from '../constants/supplyTools'
+
+import { CAPABILITY_TOOLS as tools, CAPABILITY_STATUS as STATUS } from '../constants/toolCapabilities'
 
 // ============================================================
 // 供应链安全增强工具链
@@ -37,120 +36,10 @@ import { SUPPLY_TOOLS_OVERVIEW, supplyToolPath } from '../constants/supplyTools'
 //   5. SLSA 构建溯源       — 构建产物 provenance
 // ============================================================
 
-const STATUS = {
-  ready: { label: '已集成', color: 'success', icon: CheckCircleOutlineIcon },
-  deployed: { label: '已部署', color: 'success', icon: CheckCircleOutlineIcon },
-  configured: { label: '已配置', color: 'success', icon: CheckCircleOutlineIcon },
-  pending: { label: '待配置', color: 'warning', icon: ScheduleIcon },
-}
-
-const tools = [
-  {
-    key: 'depreach',
-    name: 'DepReach 可达性分析',
-    category: '可达性分析',
-    status: 'ready',
-    icon: <AccountTreeIcon />,
-    color: '#13C2C2',
-    desc: '在传统 SCA 依赖漏洞匹配之上，进一步判断漏洞函数是否被项目代码实际调用（REACHABLE），过滤"装了但没用到"的误报，直达真实可利用风险。',
-    points: [
-      '语言支持：Java（完整调用图）/ JavaScript / Python（静态可达）',
-      '多语言离线验证 32/32 用例通过（severity/CVE/purl 标准化）',
-      'pip 模块自动发现，无需手工配置 depreach_path',
-      'LLM 辅助高危漏洞可达性判断（可选开关）',
-    ],
-    actions: [
-      { label: '引擎已注册', href: '#', external: false },
-    ],
-  },
-  {
-    key: 'guarddog',
-    name: 'GuardDog 恶意包检测',
-    category: '恶意包检测',
-    status: 'ready',
-    icon: <BugReportIcon />,
-    color: '#F5222D',
-    desc: 'Datadog 开源的恶意软件包检测器（v3.2.0）。采用"能力 + 威胁指标"关联模型：仅检测到网络/进程等能力不算恶意，能力与可疑行为同文件命中才判为风险。',
-    points: [
-      '规则集：YARA 特征 + 73 条能力/威胁规则',
-      '风险评分 0-10：演示恶意包检出 risk_score=9.4（high_risk）',
-      '检出外传（threat-network-exfiltration）、下载执行、base64 动态执行等',
-      '离线环境已固化 top-packages 缓存，避免启动时联网刷新失败',
-    ],
-    actions: [
-      { label: '运行检出演示', href: '/api/supply-tools/guarddog-demo', external: false },
-    ],
-  },
-  {
-    key: 'dtrack',
-    name: 'OWASP Dependency-Track',
-    category: 'SBOM 管理',
-    status: 'deployed',
-    icon: <FactCheckIcon />,
-    color: '#722ed1',
-    desc: '事实标准的 SBOM 漏洞管理平台（v4.14.4 bundled）。与 OpenSCA 已有的 Trivy CycloneDX SBOM 输出直接对接：上传后自动解析组件清单，结合 NVD/GitHub 等漏洞数据源持续跟踪。',
-    points: [
-      '独立容器 opensca-dtrack 运行中（健康检查通过）',
-      'Trivy CycloneDX → DT 上传对接验证通过（126 组件入库）',
-      '首次登录强制改密流程已打通（newPassword/confirmPassword 字段）',
-      '离线环境仅组件清单入库；联网后自动同步 NVD 漏洞数据',
-    ],
-    actions: [
-      { label: '打开控制台', href: 'http://localhost:8081', external: true },
-      { label: 'SBOM 上传脚本', href: '/api/supply-tools/dtrack-demo', external: false },
-    ],
-  },
-  {
-    key: 'renovate',
-    name: 'Renovate Bot 自动修复',
-    category: '自动修复',
-    status: 'pending',
-    icon: <AutorenewIcon />,
-    color: '#FA8C16',
-    desc: '功能最完整的依赖更新机器人（社区最活跃）。自动升级依赖并可直接修复已知漏洞版本：安全更新（securityUpdates）+ 稳定期（stabilityDays）双保险，通过 PR 一键合并。',
-    points: [
-      '自托管部署：docker-compose.renovate.yml（profile=renovate 隔离）',
-      'RENOVATE_SECURITY_UPDATES 开启：漏洞版本升级不受 major 限制',
-      'PR 频率限流 2 条/小时，避免刷屏',
-      '待配置 GITHUB_TOKEN 后即可运行（见 .env.example）',
-    ],
-    actions: [
-      { label: '配置说明', href: '/api/supply-tools/renovate', external: false },
-    ],
-  },
-  {
-    key: 'slsa',
-    name: 'SLSA 构建溯源',
-    category: '构建溯源',
-    status: 'configured',
-    icon: <VerifiedIcon />,
-    color: '#1677FF',
-    desc: '为构建产物生成可验证的供应链来源证明。GitHub Actions 场景用 slsa-github-generator（SLSA Level 3）与原生 attest-build-provenance（Sigstore 签名）；灵活构建观察场景用 OpenSSF Tejolote。',
-    points: [
-      '.github/workflows/slsa-provenance.yml：tag v* 时生成 intoto 溯源',
-      'ci.yml：镜像构建后 attest-build-provenance（Build L2，Sigstore）',
-      'Tejolote：对任意构建命令做观察并输出 in-toto v2 溯源',
-      '需 GitHub 联网环境实际执行（离线环境已交付全部配置）',
-    ],
-    actions: [
-      { label: '查看 workflow', href: '/api/supply-tools/slsa', external: false },
-    ],
-  },
-]
-
 const flowSteps = ['源码/制品输入', '引擎扫描', '依赖图谱 + 可达性', 'SBOM 清单', '风险报告', '修复与溯源']
 
 export default function SupplyChainTools() {
-  // toolKey 由路由 /supply-tools/:toolKey 提供（导航里 5 项能力各一个入口）；不带 key 就是总览页
-  const { toolKey } = useParams()
-  const navigate = useNavigate()
   const [toast, setToast] = useState('')
-
-  /** 总览列出 5 张；带 key 时只留命中的那张（key 来自共用清单，写歪了这里会空） */
-  const visibleTools = toolKey ? tools.filter((tool) => tool.key === toolKey) : tools
-  const unknownTool = Boolean(toolKey) && visibleTools.length === 0
-  // 单工具视图把卡片放大到一屏；总览仍保持三列
-  const cardGrid = toolKey ? { xs: 12, md: 8, xl: 6 } : { xs: 12, md: 6, xl: 4 }
 
   const showToast = (msg) => {
     setToast(msg)
@@ -167,52 +56,6 @@ export default function SupplyChainTools() {
 
   return (
     <Box>
-      {/* 单工具视图：先给“回到总览”与同级切换，避免陷在一张卡里出不去 */}
-      {toolKey ? (
-        <Box sx={{ mb: 2 }}>
-          <Button
-            size="small"
-            startIcon={<ArrowBackIcon sx={{ fontSize: 16 }} />}
-            onClick={() => navigate(SUPPLY_TOOLS_OVERVIEW)}
-            sx={{ textTransform: 'none', mb: 1 }}
-          >
-            返回工具总览
-          </Button>
-          <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap' }}>
-            {tools.map(t => (
-              <Chip
-                key={t.key}
-                size="small"
-                icon={t.icon}
-                label={t.category}
-                variant={t.key === toolKey ? 'filled' : 'outlined'}
-                onClick={() => navigate(supplyToolPath(t.key))}
-                sx={{
-                  cursor: 'pointer',
-                  bgcolor: t.key === toolKey ? t.color : 'transparent',
-                  color: t.key === toolKey ? '#fff' : t.color,
-                  borderColor: t.color,
-                  fontWeight: 500,
-                }}
-              />
-            ))}
-          </Box>
-        </Box>
-      ) : null}
-
-      {unknownTool ? (
-        <Alert severity="warning" sx={{ mb: 3 }}>
-          没有名为「{toolKey}」的能力（链接可能已过期）。请从左侧「供应链安全工具」下重新选择，或
-          <Button
-            size="small"
-            onClick={() => navigate(SUPPLY_TOOLS_OVERVIEW)}
-            sx={{ textTransform: 'none', ml: 0.5 }}
-          >
-            返回工具总览
-          </Button>
-        </Alert>
-      ) : null}
-
       {/* 页头 */}
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 3, flexWrap: 'wrap', gap: 1 }}>
         <Box>
@@ -254,11 +97,11 @@ export default function SupplyChainTools() {
 
       {/* 能力卡片 */}
       <Grid container spacing={2.5}>
-        {visibleTools.map(tool => {
+        {tools.map(tool => {
           const st = STATUS[tool.status]
           const StIcon = st.icon
           return (
-            <Grid item {...cardGrid} key={tool.key}>
+            <Grid item xs={12} md={6} xl={4} key={tool.key}>
               <Card
                 sx={{
                   borderRadius: 2,

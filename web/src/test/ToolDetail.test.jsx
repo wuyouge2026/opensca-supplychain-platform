@@ -1,0 +1,59 @@
+import React from 'react'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { render, screen } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import ToolDetail from '../pages/ToolDetail'
+import { TOOL_INVENTORY } from '../constants/toolInventory'
+
+/**
+ * 单工具页：身份 / 能力 / 运维三段，有哪段显示哪段。
+ *
+ * 合并前是两页（/supply-tools/<key> 只有能力、/tools/<key> 只有运维），
+ * 这里重点守两件事：三段按需渲染不出现空标题；导航里挂的入口都能打开。
+ */
+const renderAt = (path) => render(
+  <MemoryRouter initialEntries={[path]}>
+    <Routes>
+      <Route path="/tools/:toolKey" element={<ToolDetail />} />
+    </Routes>
+  </MemoryRouter>
+)
+
+describe('单工具页', () => {
+  it('同时有能力和运维的工具：两段都渲染', () => {
+    renderAt('/tools/depreach')
+    expect(screen.getByText('DepReach 可达性分析')).toBeTruthy()
+    expect(screen.getByText('能力')).toBeTruthy()
+    expect(screen.getByText('运维 · 目标')).toBeTruthy()
+    expect(screen.getByText('运维 · 离线包（断网环境）')).toBeTruthy()
+  })
+
+  it('只有运维正文的工具：不渲染空的能力段', () => {
+    renderAt('/tools/trivy')
+    expect(screen.getByText('Trivy 漏洞扫描')).toBeTruthy()
+    expect(screen.getByText('运维 · 在线更新')).toBeTruthy()
+    expect(screen.queryByText('能力')).toBeNull()
+  })
+
+  it('别名（slsa ↔ provenance）两个入口都能打开', () => {
+    renderAt('/tools/provenance')
+    expect(screen.queryByText(/没有名为/)).toBeNull()
+    expect(screen.getByText('SLSA 构建溯源')).toBeTruthy()
+  })
+
+  it('导航里挂的 12 个入口都能打开自己的正文', () => {
+    const navigable = TOOL_INVENTORY.filter((item) => (item.nav || '').startsWith('/tools/'))
+    // 5 项平台能力 + 7 个引擎/检测 = 12，正好是"有正文"的工具数
+    expect(navigable.length).toBe(12)
+    navigable.forEach((item) => {
+      const view = renderAt(item.nav)
+      expect(screen.queryByText(/没有名为/)).toBeNull()
+      view.unmount()
+    })
+  })
+
+  it('未知 key 给可读提示而不是空白页', () => {
+    renderAt('/tools/not-a-tool')
+    expect(screen.getByText(/没有名为/)).toBeTruthy()
+  })
+})

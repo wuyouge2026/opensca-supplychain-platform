@@ -2,6 +2,7 @@ import React, { useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
+import Button from '@mui/material/Button'
 import Card from '@mui/material/Card'
 import CardContent from '@mui/material/CardContent'
 import Chip from '@mui/material/Chip'
@@ -74,6 +75,14 @@ export default function ToolInventory() {
         平台里的引擎与工具只有这一份清单。每项都标出它在哪看得见（引擎编排 / 结果分块 / 独立正文 / 导航入口），
         并把四处对不上的地方列在最后——那些不是报错，是待办。
       </Typography>
+
+      <Button
+        size="small"
+        onClick={() => navigate('/supply-tools')}
+        sx={{ textTransform: 'none', mb: 2 }}
+      >
+        查看 5 项平台能力总览（能力卡 + 闭环流程图）→
+      </Button>
 
       <Grid container spacing={2} sx={{ mb: 2 }}>
         {[

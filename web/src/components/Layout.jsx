@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
-import { SUPPLY_TOOLS, supplyToolPath } from '../constants/supplyTools'
 import { TOOL_INVENTORY } from '../constants/toolInventory'
 import AppBar from '@mui/material/AppBar'
 import Toolbar from '@mui/material/Toolbar'
@@ -77,23 +76,15 @@ const navGroups = [
       { label: 'SBOM 中心', path: '/sbom', icon: <DescriptionIcon /> },
       { label: '二进制制品', path: '/binary', icon: <Inventory2Icon /> },
       {
-        label: '引擎与工具总览',
+        label: '工具与引擎',
         path: '/tools',
         icon: <BuildCircleIcon />,
-        // 有运维正文的工具（来源 / 在线更新 / 离线包）各自一个入口；其余工具只在总览里列出
+        // 有正文的工具（能力卡 / 运维说明）各自一个入口。原先分成两组挂（引擎 7 + 能力 5），
+        // 但两组工具零重叠、并集正好是有正文的那 12 个，已合成一组。
+        // 其余工具只在总览里列出——挂出来会点进空页。
         children: TOOL_INVENTORY.filter((item) => (item.nav || '').startsWith('/tools/')).map((item) => ({
           label: item.navLabel || item.name,
           path: item.nav,
-        })),
-      },
-      {
-        label: '供应链安全工具',
-        path: '/supply-tools',
-        icon: <BuildCircleIcon />,
-        // 5 项能力各占一个入口：点哪项进哪项，不必在一页里翻卡片找
-        children: SUPPLY_TOOLS.map((tool) => ({
-          label: tool.navLabel,
-          path: supplyToolPath(tool.key),
         })),
       },
     ],

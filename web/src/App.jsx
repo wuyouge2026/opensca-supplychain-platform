@@ -1,5 +1,5 @@
 import React, { Suspense, useEffect, useMemo, useState } from 'react'
-import { Routes, Route, Navigate } from 'react-router-dom'
+import { Routes, Route, Navigate, useParams } from 'react-router-dom'
 import { ThemeProvider, createTheme } from '@mui/material/styles'
 import CssBaseline from '@mui/material/CssBaseline'
 import Layout from './components/Layout'
@@ -76,7 +76,13 @@ const EnterpriseDashboard = lazyPage(() => import('./pages/EnterpriseDashboard')
 const RemediationDrafts = lazyPage(() => import('./pages/RemediationDrafts'))
 const SupplyChainTools = lazyPage(() => import('./pages/SupplyChainTools'))
 const ToolInventory = lazyPage(() => import('./pages/ToolInventory'))
-const ToolOpsDetail = lazyPage(() => import('./pages/ToolOpsDetail'))
+const ToolDetail = lazyPage(() => import('./pages/ToolDetail'))
+
+/** 旧链接兼容：/supply-tools/<key> 已并入 /tools/<key>（单工具页不再分两处） */
+function LegacyToolRedirect() {
+  const { toolKey } = useParams()
+  return <Navigate to={`/tools/${toolKey}`} replace />
+}
 
 export default function App() {
   const [mode, setMode] = useState('light')
@@ -265,9 +271,9 @@ export default function App() {
           <Route path="/binary" element={<ProtectedRoute><BinaryCenter /></ProtectedRoute>} />
           <Route path="/enterprise" element={<ProtectedRoute><EnterpriseDashboard /></ProtectedRoute>} />
           <Route path="/supply-tools" element={<ProtectedRoute><SupplyChainTools /></ProtectedRoute>} />
-          <Route path="/supply-tools/:toolKey" element={<ProtectedRoute><SupplyChainTools /></ProtectedRoute>} />
+          <Route path="/supply-tools/:toolKey" element={<LegacyToolRedirect />} />
           <Route path="/tools" element={<ProtectedRoute><ToolInventory /></ProtectedRoute>} />
-          <Route path="/tools/:toolKey" element={<ProtectedRoute><ToolOpsDetail /></ProtectedRoute>} />
+          <Route path="/tools/:toolKey" element={<ProtectedRoute><ToolDetail /></ProtectedRoute>} />
           <Route path="/settings" element={<ProtectedRoute><SystemSetting /></ProtectedRoute>} />
 
           {/* ===== Legacy redirects ===== */}
