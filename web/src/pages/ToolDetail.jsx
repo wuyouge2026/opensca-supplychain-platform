@@ -6,6 +6,10 @@ import Button from '@mui/material/Button'
 import Card from '@mui/material/Card'
 import CardContent from '@mui/material/CardContent'
 import Chip from '@mui/material/Chip'
+import Dialog from '@mui/material/Dialog'
+import DialogActions from '@mui/material/DialogActions'
+import DialogContent from '@mui/material/DialogContent'
+import DialogTitle from '@mui/material/DialogTitle'
 import Divider from '@mui/material/Divider'
 import List from '@mui/material/List'
 import ListItem from '@mui/material/ListItem'
@@ -69,6 +73,7 @@ export default function ToolDetail() {
   const { toolKey } = useParams()
   const navigate = useNavigate()
   const [toast, setToast] = useState('')
+  const [command, setCommand] = useState(null)
 
   const inventory = TOOL_INVENTORY.find((item) => item.key === toolKey)
   const capability = CAPABILITY_TOOLS.find((tool) => sameTool(tool.key, toolKey))
@@ -81,18 +86,31 @@ export default function ToolDetail() {
   const docStatus = DOC_STATUS[ops?.result?.status]
 
   const handleAction = (action) => {
-    // “配置说明”不是外链也不是演示占位：滚到下面那张配置说明卡（真实步骤 + 命令）
+    // 每个入口都必须真的到得了地方：站内路由 / 外链 / 可复制命令。
+    // 没有可去处的就如实说——不再统一弹“演示/文档占位”，那会把“按钮坏了”伪装成“这是演示”。
     if (action.kind === 'setup') {
       const node = typeof document !== 'undefined' ? document.getElementById('tool-setup') : null
       if (node && node.scrollIntoView) node.scrollIntoView({ behavior: 'smooth', block: 'start' })
       return
     }
-    if (action.external) {
+    if (action.kind === 'route' && action.path) {
+      navigate(action.path)
+      return
+    }
+    if (action.command) {
+      setCommand(action)
+      return
+    }
+    if (action.href && action.external) {
       window.open(action.href, '_blank', 'noopener')
       return
     }
-    setToast(`${capability?.name || toolKey}：该入口为演示/文档占位（对应脚本见项目 scripts/ 目录）`)
-    setTimeout(() => setToast(''), 2500)
+    if (action.href && action.href.startsWith('/') && !action.href.startsWith('/api/')) {
+      navigate(action.href)
+      return
+    }
+    setToast(`${capability?.name || toolKey}：这一项还没有可执行的入口（不是演示，是真的缺）`)
+    setTimeout(() => setToast(''), 3000)
   }
 
   return (
@@ -312,6 +330,47 @@ export default function ToolDetail() {
           ) : null}
         </>
       )}
+
+      {/* 可复制命令：有些入口的正确形态就是“去项目里跑这条命令”，不是点一下自动执行 */}
+      {command ? (
+        <Dialog open onClose={() => setCommand(null)} maxWidth="sm" fullWidth>
+          <DialogTitle>{command.label}</DialogTitle>
+          <DialogContent>
+            {command.note ? (
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                {command.note}
+              </Typography>
+            ) : null}
+            <Box
+              sx={{
+                bgcolor: '#0f172a', color: '#e2e8f0', p: 1.5, borderRadius: 1,
+                fontFamily: 'monospace', fontSize: 12.5, wordBreak: 'break-all',
+              }}
+            >
+              {command.command}
+            </Box>
+            <Typography variant="caption" color="text.secondary">
+              在项目根目录（opensca/）执行
+            </Typography>
+          </DialogContent>
+          <DialogActions>
+            <Button
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(command.command)
+                  setToast('命令已复制')
+                } catch {
+                  setToast('复制失败，请手动选中复制')
+                }
+                setTimeout(() => setToast(''), 2000)
+              }}
+            >
+              复制命令
+            </Button>
+            <Button onClick={() => setCommand(null)}>关闭</Button>
+          </DialogActions>
+        </Dialog>
+      ) : null}
 
       {toast ? (
         <Alert severity="info" sx={{ position: 'fixed', bottom: 24, right: 24, zIndex: 2000, fontSize: 13 }}>

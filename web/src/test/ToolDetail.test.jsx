@@ -63,4 +63,17 @@ describe('单工具页', () => {
     expect(screen.getByText(/还差：RENOVATE_TOKEN/)).toBeTruthy()
     expect(screen.getByText(/set-renovate-token.ps1 -DryRun/)).toBeTruthy()
   })
+
+  it('能力卡的入口都指向真实去处，不再弹“演示占位”', async () => {
+    // 站内路由类：工具 → 该引擎的检出（风险中心按 ?source= 筛）
+    const depreach = renderAt('/tools/depreach')
+    expect(screen.getByRole('button', { name: /在风险中心看本引擎检出/ })).toBeTruthy()
+    depreach.unmount()
+
+    // 命令类：弹出的是真命令（等弹窗挂上再断言），且不再出现“演示/文档占位”文案
+    renderAt('/tools/dtrack')
+    screen.getByRole('button', { name: /SBOM 上传命令/ }).click()
+    expect(await screen.findByText(/bash scripts\/dtrack-sbom-demo\.sh/)).toBeTruthy()
+    expect(screen.queryByText(/演示\/文档占位/)).toBeNull()
+  })
 })

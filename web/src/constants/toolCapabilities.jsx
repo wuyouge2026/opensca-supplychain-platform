@@ -13,6 +13,9 @@ import FactCheckIcon from '@mui/icons-material/FactCheck'
 import ScheduleIcon from '@mui/icons-material/Schedule'
 import VerifiedIcon from '@mui/icons-material/Verified'
 
+/** 仓库文件在 GitHub 上的地址（私有仓库，需登录后可见）：按钮指向真实文件，不再指向不存在的接口。 */
+const REPO_BLOB = 'https://github.com/changyuchao/opensca-supplychain-platform/blob/master'
+
 export const CAPABILITY_STATUS = {
   ready: { label: '已集成', color: 'success', icon: CheckCircleOutlineIcon },
   deployed: { label: '已部署', color: 'success', icon: CheckCircleOutlineIcon },
@@ -36,7 +39,8 @@ export const CAPABILITY_TOOLS = [
       'LLM 辅助高危漏洞可达性判断（可选开关）',
     ],
     actions: [
-      { label: '引擎已注册', href: '#', external: false },
+      { label: '在风险中心看本引擎检出', kind: 'route', path: '/risks?source=depreach' },
+      { label: '引擎模块源码', href: `${REPO_BLOB}/opensca_scanner/opensca_scanner/core/engines/depreach_engine.py`, external: true },
     ],
   },
   {
@@ -54,7 +58,9 @@ export const CAPABILITY_TOOLS = [
       '离线环境已固化 top-packages 缓存，避免启动时联网刷新失败',
     ],
     actions: [
-      { label: '运行检出演示', href: '/api/supply-tools/guarddog-demo', external: false },
+      { label: '在风险中心看本引擎检出', kind: 'route', path: '/risks?source=guarddog' },
+      { label: '去扫描中心新建扫描', kind: 'route', path: '/scans' },
+      { label: '引擎模块源码', href: `${REPO_BLOB}/opensca_scanner/opensca_scanner/core/engines/guarddog_engine.py`, external: true },
     ],
   },
   {
@@ -73,7 +79,7 @@ export const CAPABILITY_TOOLS = [
     ],
     actions: [
       { label: '打开控制台', href: 'http://localhost:8081', external: true },
-      { label: 'SBOM 上传脚本', href: '/api/supply-tools/dtrack-demo', external: false },
+      { label: 'SBOM 上传命令', command: 'bash scripts/dtrack-sbom-demo.sh', note: '按仓库 scripts/dtrack-sbom-demo.sh 走：把 CycloneDX SBOM POST 到 Dependency-Track 的 /api/v1/bom（需先配 DT_API_KEY）' },
     ],
   },
   {
@@ -125,7 +131,8 @@ export const CAPABILITY_TOOLS = [
       '需 GitHub 联网环境实际执行（离线环境已交付全部配置）',
     ],
     actions: [
-      { label: '查看 workflow', href: '/api/supply-tools/slsa', external: false },
+      { label: '查看 workflow（GitHub）', href: `${REPO_BLOB}/.github/workflows/slsa-provenance.yml`, external: true },
+      { label: 'Tejolote 部署命令', command: 'bash scripts/deploy-tejolote.sh', note: '装一次 Tejolote 二进制；之后可对任意构建命令做观察并输出 in-toto v2 溯源' },
     ],
   },
 ]

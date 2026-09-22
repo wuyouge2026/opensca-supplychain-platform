@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
 import Card from '@mui/material/Card'
@@ -110,8 +110,10 @@ export default function RiskCenter() {
   const [severityFilter, setSeverityFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [vexFilter, setVexFilter] = useState('')
-  // 引擎筛选：null = 不筛；由下方 EnginePanels 面板点击设置
-  const [engineFilter, setEngineFilter] = useState(null)
+  // 引擎筛选：null = 不筛。两个来源：URL 上的 ?source=（工具页“看本引擎检出”深链进来），
+  // 以及下方 EnginePanels 面板点击
+  const [searchParams] = useSearchParams()
+  const [engineFilter, setEngineFilter] = useState(() => searchParams.get('source') || null)
   const [vexSummary, setVexSummary] = useState(null)
   const [vexNotice, setVexNotice] = useState('')
   const [findings, setFindings] = useState([])
