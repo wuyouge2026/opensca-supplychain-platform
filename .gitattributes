@@ -10,3 +10,12 @@ docker/cli/*.py text eol=lf
 # Git LFS 追踪规则
 # osv-scanner 预置二进制（57.5MB，超过 GitHub 单文件 50MB 建议上限，改用 LFS 存储）
 osv-scanner_linux_amd64 filter=lfs diff=lfs merge=lfs -text
+
+# 构建预置件（离线 / 内网构建用，见 prebuilt/README.md）
+# 二进制大文件走 LFS，否则会撞 GitHub 单文件 50MB 上限。
+# 注：trivy / wheels 当前不入库（见 .gitignore，由 --stage-prebuilt 现场生成），
+# 这两条规则保留着，防止将来误以普通对象提交大文件
+prebuilt/trivy_linux_* filter=lfs diff=lfs merge=lfs -text
+prebuilt/wheels/*.whl filter=lfs diff=lfs merge=lfs -text
+# jelly 入库形态是单个 tar.gz（目录形态有上万个小文件，逐个进 LFS 不划算）
+prebuilt/jelly-*.tar.gz filter=lfs diff=lfs merge=lfs -text

@@ -1,0 +1,92 @@
+[
+  {
+    "osv": {
+      "id": "JS-TS-SAMPLE-001-lodash-prototype-pollution",
+      "affected": [
+        {
+          "package": { "name": "lodash" },
+          "ranges": [{ "events": [{ "introduced": "0" }, { "fixed": "4.17.21" }] }]
+        }
+      ]
+    }
+  },
+  {
+    "osv": {
+      "id": "JS-TS-SAMPLE-002-minimist-prototype-pollution",
+      "affected": [
+        {
+          "package": { "name": "minimist" },
+          "ranges": [{ "events": [{ "introduced": "0" }, { "fixed": "1.2.6" }] }]
+        }
+      ]
+    }
+  },
+  {
+    "osv": {
+      "id": "JS-TS-SAMPLE-003-json5-prototype-pollution",
+      "affected": [
+        {
+          "package": { "name": "json5" },
+          "ranges": [{ "events": [{ "introduced": "0" }, { "fixed": "1.0.2" }] }]
+        }
+      ]
+    }
+  },
+  {
+    "osv": {
+      "id": "JS-TS-SAMPLE-004-ejs-template-injection",
+      "affected": [
+        {
+          "package": { "name": "ejs" },
+          "ranges": [{ "events": [{ "introduced": "0" }, { "fixed": "3.1.7" }] }]
+        }
+      ]
+    }
+  },
+  {
+    "osv": {
+      "id": "JS-TS-SAMPLE-005-vm2-sandbox-escape",
+      "affected": [
+        {
+          "package": { "name": "vm2" },
+          "ranges": [{ "events": [{ "introduced": "0" }, { "fixed": "3.9.17" }] }]
+        }
+      ]
+    }
+  },
+  {
+    "osv": {
+      "id": "JS-TS-SAMPLE-006-semver-redos",
+      "affected": [
+        {
+          "package": { "name": "semver" },
+          "ranges": [{ "events": [{ "introduced": "0" }, { "fixed": "7.5.2" }] }]
+        }
+      ]
+    }
+  },
+  {
+    "osv": {
+      "id": "JS-TS-SAMPLE-007-express-params-usage",
+      "affected": [
+        {
+          "package": { "name": "express" },
+          "ranges": [{ "events": [{ "introduced": "0" }] }]
+        }
+      ]
+    },
+    "patterns": ["read <express>?**.params"]
+  },
+  {
+    "osv": {
+      "id": "JS-TS-SAMPLE-008-express-routes-usage",
+      "affected": [
+        {
+          "package": { "name": "express" },
+          "ranges": [{ "events": [{ "introduced": "0" }] }]
+        }
+      ]
+    },
+    "patterns": ["read <express>?**.routes"]
+  }
+]

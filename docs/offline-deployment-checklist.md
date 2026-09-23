@@ -166,12 +166,13 @@
 | 工具 | 版本 | 获取方式 | 预期路径 | 架构 | 大小 |
 |------|------|---------|---------|------|------|
 | **OpenSCA CLI** | 最新 | 源码编译或预编译二进制 | `docker/cli/opensca-cli` | amd64/arm64 | ~50MB |
-| **Trivy** | 0.63.0 | GitHub Releases 预编译 | `/usr/local/bin/trivy` | amd64/arm64 | ~60MB |
-| **OSV-Scanner** | 2.0.1 | GitHub Releases 预编译 | `/usr/local/bin/osv-scanner` | amd64/arm64 | ~20MB |
-| **Semgrep** | 最新 | pip 安装（扫描依赖时自动安装）| `/usr/local/bin/semgrep` | amd64/arm64 | ~30MB |
+| **Trivy** | 0.74.0 | 官方镜像抽二进制（`docker create` + `docker cp`）或 GitHub Releases 预编译 | `/usr/local/bin/trivy` | amd64/arm64 | 二进制约 161MB（release tar 约 48MB） |
+| **OSV-Scanner** | 2.6.0 | 仓库内 LFS 预置件 / GitHub Releases 预编译 | `/usr/local/bin/osv-scanner` | amd64/arm64 | 约 55MB（57,524,384 B） |
+| **Semgrep** | 1.177.0 | pip 安装（版本已在 Dockerfile 固定）| `/usr/local/bin/semgrep` | amd64/arm64 | ~30MB |
 | **binwalk** | 最新 | pip 或 apt 安装 | `/usr/local/bin/binwalk` | amd64/arm64 | ~5MB |
+| **Jelly** | 0.13.0 | 本地源码在容器内编译（预置件）或 `npm install -g @cs-au-dk/jelly@0.13.0`；需 Node ≥22 | `/opt/jelly/bin/jelly` | amd64/arm64 | ~165MB（含自带 node 运行时约 125MB） |
 
-**合计：约 165MB**
+**合计：约 465MB（按实测二进制/依赖体积；Jelly 一项含 node 运行时）**
 
 ---
 
@@ -266,7 +267,7 @@
 | 🟡 5 | **Maven 依赖缓存** | spring-api 构建需 Maven 仓库 | `scripts/prepare-offline-package.sh` 含 `mvn dependency:go-offline` | **P1 脚本已就绪** | ✅ |
 | 🔵 6 | **AI 模型文件** | chinese-roberta-wwm-ext 约 400MB | HuggingFace 下载后放入指定目录 | **P2 可选** | ⏳ |
 | 🔵 7 | **scancode-toolkit 镜像** | 代码克隆 Phase 1 可选依赖，约 2GB | `prepare-offline-package.sh` 含可选镜像下载 | **P2 可选** | ✅ |
-| 🔵 8 | **Trivy/OSV-Scanner 二进制** | 可选外部扫描工具 | `prepare-offline-package.sh` 含 GitHub Releases 下载 | **P2 可选** | ✅ |
+| 🔵 8 | **Trivy/OSV-Scanner 二进制** | 可选外部扫描工具 | 版本**唯一来源是 Dockerfile 的 ARG**；`prepare-offline-package.sh` 按 ARG 下载，或 `python scripts/verify-engine-versions.py --stage-prebuilt` 产出 `prebuilt/` 预置件 | **P2 可选** | ✅ |
 
 ---
 
@@ -278,7 +279,7 @@
 | Python pip 包 | 250 MB | 1.2 GB（含 AI 训练）|
 | npm 包 | 300 MB | 300 MB |
 | Maven 依赖 | 200 MB | 200 MB |
-| 外部 CLI 工具 | 50 MB | 215 MB |
+| 外部 CLI 工具 | 275 MB | 535 MB |
 | 配置文件/数据 | 10 MB | 10 MB |
 | AI 模型 | — | 500 MB |
 | **合计** | **~2.9 GB** | **~6.6 GB** |
@@ -303,7 +304,7 @@ opensca-offline-deployment/
 ├── maven-repo/                   # Maven 仓库离线缓存
 ├── tools/                        # CLI 二进制
 │   ├── opensca-cli-linux-amd64
-│   ├── trivy-0.63.0-linux-amd64.tar.gz
+│   ├── trivy-0.74.0-linux-amd64.tar.gz
 │   ├── osv-scanner-linux-amd64
 │   └── semgrep (pip 包中)
 ├── ai-models/                    # AI 模型（可选）

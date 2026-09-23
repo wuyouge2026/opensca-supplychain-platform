@@ -135,7 +135,12 @@ jobs:
       packages: write
 
     steps:
+      # lfs: true 是必需的：构建上下文里的 osv-scanner_linux_amd64 由 Git LFS 托管（57.5MB）。
+      # 不拉 LFS 时拿到的是 130 字节的指针文件，Dockerfile 会把它当预置件装进镜像，
+      # 随后 RUN 里的 `osv-scanner --version` 会 exit 127 让构建直接失败。
       - uses: actions/checkout@v4
+        with:
+          lfs: true
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -163,6 +168,10 @@ jobs:
         with:
           context: .
           push: true
+          # 发布镜像要自带引擎工具（trivy / semgrep / osv-scanner / guarddog / depreach / zizmor 等），
+          # 即 Dockerfile 注释里的 "production scanner image"；不传这个参数则只出平台本体。
+          build-args: |
+            INSTALL_SCANNER_TOOLS=true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           platforms: linux/amd64,linux/arm64
@@ -176,3 +185,91 @@ jobs:
         with:
           subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           subject-digest: sha256:${{ steps.push.outputs.digest }}
+
+  # -----------------------------------------------------------
+  # 版本门禁 — Dockerfile 固定值 ↔ 预置件（Windows / Linux 都跑）
+  # -----------------------------------------------------------
+  version-gate:
+    name: Version gate (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      # lfs: true 必需：仓库根目录的 osv-scanner 预置件是 LFS 实体件，
+      # 不拉 LFS 的话门禁只能看到 130 字节的指针文件（也就校不出真实版本）。
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      # 脚本本身跨平台（二进制探测统一走 docker，不做平台分支）。
+      # 源码仓库在 CI 上不存在，那部分会显式 SKIP；预置件/LFS 完整性照常校核。
+      - name: 引擎版本门禁
+        run: python scripts/verify-engine-versions.py
+
+  # -----------------------------------------------------------
+  # 构建双模验证 — 「零联网」与「强制联网」两条路都必须能构建成功
+  # -----------------------------------------------------------
+  build-modes:
+    name: Build modes
+    runs-on: ubuntu-latest
+    needs: [python, frontend]
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # 第一步：在有网环境产出预置件（拉 trivy 镜像抽二进制 / 下 osv-scanner / 预下 wheel / 编 jelly）
+      - name: 产出构建预置件（有网）
+        run: python scripts/verify-engine-versions.py --stage-prebuilt
+
+      # 第二步：BUILD_MODE=offline —— 引擎只能来自预置件；再用日志断言确认没走联网分支
+      # 为何不用 `--network=none`：网络模式也是 BuildKit 的缓存键，加上它会让平台自身的
+      # apt-get/pip 阶段全部重跑，从而在无网时直接失败（那是平台依赖离线化的问题，另论）。
+      # 真正能证明的是：四个引擎全部走了预置件分支（下面逐条断言）。
+      - name: 离线模式构建（BUILD_MODE=offline）
+        run: |
+          set -o pipefail
+          docker build --load --progress=plain \
+            --build-arg INSTALL_SCANNER_TOOLS=true \
+            --build-arg BUILD_MODE=offline \
+            -t opensca-scanner:offline . 2>&1 | tee /tmp/offline-build.log
+          for marker in \
+            'Using prebuilt trivy from build context' \
+            'Installing scanner tools from prebuilt wheels (offline)' \
+            'Using prebuilt osv-scanner from build context root' \
+            'Using prebuilt jelly from build context'; do
+            if ! grep -Eq "^#[0-9]+ [0-9.]+ .*${marker}" /tmp/offline-build.log; then
+              echo "::error::离线构建未走预置件分支: ${marker}"; exit 1
+            fi
+          done
+
+      - name: 离线镜像断言（镜像内版本 == Dockerfile 固定值）
+        run: python scripts/verify-engine-versions.py --assert-image opensca-scanner:offline
+
+      # 第三步：BUILD_MODE=online —— 忽略预置件，验证联网路径同样可用
+      - name: 联网构建（强制走 GitHub/PyPI/npm）
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: false
+          tags: opensca-scanner:online
+          build-args: |
+            INSTALL_SCANNER_TOOLS=true
+            BUILD_MODE=online
+          cache-from: type=gha,mode=max

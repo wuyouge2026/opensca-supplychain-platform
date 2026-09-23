@@ -9,9 +9,43 @@ import logging
 import os
 import subprocess
 import tempfile
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
+
+
+DEFAULT_VULNERABILITIES_FILENAME = "jelly-vulnerabilities.json"
+
+
+def default_vulnerabilities_path() -> str:
+    """随包分发的默认 JS/TS 漏洞模式样例路径。
+
+    用 ``runtime_mode.rules_dir()`` 解析，与 ``cn_vuln_db`` / ``malicious_packages`` 同一套优先级：
+    ``OPENSCA_RULES_DIR`` → libpack 的 ``platform/`` → 包内 ``rules/``。
+
+    Returns:
+        漏洞模式 JSON 的绝对路径（文件不存在时调用方会 warning 并跳过扫描）
+    """
+    try:
+        from opensca_scanner.core.runtime_mode import rules_dir
+
+        rules = rules_dir()
+    except ImportError as exc:  # pragma: no cover - 仅在包安装不完整时走到
+        rules = str(Path(__file__).resolve().parents[2] / "rules")
+        logger.warning("规则目录模块不可用（%s），回落包内 rules：%s", exc, rules)
+    # 规则目录里没有时（例如 libpack 的 platform/ 没放这份文件）回落到随包那份，
+    # 保证“默认样例一定可用”；同时保留 libpack / 环境变量覆盖能力。
+    preferred = os.path.join(rules, DEFAULT_VULNERABILITIES_FILENAME)
+    packaged = str(
+        Path(__file__).resolve().parents[2] / "rules" / DEFAULT_VULNERABILITIES_FILENAME
+    )
+    if os.path.isfile(preferred):
+        return preferred
+    if os.path.isfile(packaged):
+        return packaged
+    logger.warning("未找到漏洞模式样例：%s / %s", preferred, packaged)
+    return packaged
 
 
 class JellyEngine:
@@ -37,7 +71,10 @@ class JellyEngine:
             timeout: CLI 调用超时（秒）
         """
         self.jelly_path = jelly_path
-        self.vulnerabilities_path = vulnerabilities_path
+        # 未显式传漏洞模式文件时用随包分发的默认样例：
+        # 这样“只设了 jelly_path、没设 --jelly-vulns”也能扫，而不是直接跳过。
+        self.vulnerabilities_path = vulnerabilities_path or default_vulnerabilities_path()
+        self.vulnerabilities_from_default = not vulnerabilities_path
         self.ignore_dependencies = ignore_dependencies
         self.timeout = timeout
 

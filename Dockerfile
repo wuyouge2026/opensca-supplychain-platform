@@ -23,9 +23,6 @@
 # ═══════════════════════════════════════════════════════════
 
 # ──── 第一阶段：构建前端 ──────────────────────────────────
-# 全局构建参数：必须在第一个 FROM 之前声明，否则 FROM 里引用不到（会直接报 invalid reference format）
-ARG TRIVY_VERSION=0.74.0
-
 FROM --platform=$BUILDPLATFORM public.ecr.aws/docker/library/node:22-alpine AS web-builder
 WORKDIR /app
 
@@ -93,14 +90,52 @@ RUN --mount=type=cache,target=/root/.cache/pip \
       torch transformers datasets accelerate scikit-learn onnx onnxruntime onnxscript
 
 
-# ──── 第三阶段：运行时镜像 ────────────────────────────────
-# ──── 只用于提取 trivy 二进制的辅助阶段（不进入最终镜像） ────
-# 为什么不用 GitHub Release 下载：官方 install.sh 是去 releases/download 取 tar.gz，
-# 部分网络下 trivy 的发布包直接 404（本项目当前环境实测），构建必然失败；
-# 官方镜像走 registry，可达性更稳且版本同样固定。
-FROM public.ecr.aws/aquasecurity/trivy:${TRIVY_VERSION} AS trivy-bin
+# ──── jelly：在 Node 阶段装好（预置件优先，否则从 npm 装）─────────────
+# jelly 是 TypeScript 写的 Node 工具，需要 node>=22；python:3.13-slim 里没有 Node，
+# 所以这里在 Node 阶段把它装成自包含目录（含 node 二进制），运行阶段一次 cp 就行。
+FROM public.ecr.aws/docker/library/node:22-slim AS jelly-builder
+ARG JELLY_VERSION=0.13.0
+ARG BUILD_MODE=auto
+RUN --mount=type=bind,source=prebuilt,target=/ctx \
+    set -eux; \
+    mkdir -p /opt/jelly/bin; \
+    if [ "${BUILD_MODE}" = "offline" ] && [ ! -f "/ctx/jelly/package.json" ] && ! ls /ctx/jelly-*.tar.gz >/dev/null 2>&1; then \
+      echo "BUILD_MODE=offline 但缺少 jelly 预置件（目录或 tar.gz）" >&2; exit 1; \
+    fi; \
+    if [ "${BUILD_MODE}" != "online" ] && [ -f "/ctx/jelly/package.json" ]; then \
+      echo "Using prebuilt jelly from build context"; \
+      cp -a /ctx/jelly/. /opt/jelly/; \
+    elif ls /ctx/jelly-*.tar.gz >/dev/null 2>&1; then \
+      # 入库（LFS）形态：单个 tar.gz，避免上万个小对象
+      echo "Using prebuilt jelly archive from build context"; \
+      tar -xzf /ctx/jelly-*.tar.gz -C /opt/jelly; \
+    else \
+      echo "No prebuilt jelly; installing @cs-au-dk/jelly@${JELLY_VERSION} from npm"; \
+      cd /tmp; \
+      npm pack "@cs-au-dk/jelly@${JELLY_VERSION}" >/dev/null; \
+      tar -xzf cs-au-dk-jelly-*.tgz -C /opt/jelly --strip-components=1; \
+      cd /opt/jelly; \
+      npm install --omit=dev --no-audit --no-fund --no-package-lock; \
+      rm -rf /tmp/*.tgz /root/.npm; \
+    fi; \
+    # 统一入口：两条路径都产出 /opt/jelly/bin/{jelly,node}（node 随包带上，运行阶段不用再装）
+    cp "$(command -v node)" /opt/jelly/bin/node; \
+    printf '#!/bin/sh\nexec /opt/jelly/bin/node /opt/jelly/lib/main.js "$@"\n' > /opt/jelly/bin/jelly; \
+    chmod +x /opt/jelly/bin/jelly /opt/jelly/bin/node; \
+    # 再给 /usr/local/bin 建个软链：不依赖 PATH，登录 shell / 显式路径调用也能找到
+    ln -sf /opt/jelly/bin/jelly /usr/local/bin/jelly; \
+    jelly_version="$(/opt/jelly/bin/jelly --version)"; \
+    echo "jelly version: ${jelly_version}"; \
+    test "${jelly_version}" = "${JELLY_VERSION}"
 
 # ──── 第三阶段：运行时镜像 ────────────────────────────────
+# trivy 二进制从哪来（2026-09-23 调整）：
+#   原先有一个 `FROM public.ecr.aws/aquasecurity/trivy:<ver> AS trivy-bin` 阶段专门抽二进制，
+#   好处是走 registry 比 GitHub Releases 稳。但只要 Dockerfile 里有这个 FROM，**离线/内网构建就必然失败**
+#   （runtime 阶段一旦 COPY --from 该阶段，BuildKit 就必须拉那张镜像）。
+#   现在改为与 osv-scanner 同一套约定：构建上下文预置件优先 → 联网下载兜底。
+#   “从官方镜像抽二进制”这件事挪到有网环境做一次（产物落 prebuilt/）：
+#     python scripts/verify-engine-versions.py --stage-prebuilt
 FROM public.ecr.aws/docker/library/python:3.13-slim AS runtime
 
 # ── 元数据 ──
@@ -140,38 +175,102 @@ RUN set -eux; \
 
 # ── 安装常用外部扫描 CLI（可通过 Compose 环境变量覆盖路径） ──
 ARG TARGETARCH
+# 引擎版本固定值：**这里是唯一来源**（scripts/verify-engine-versions.py 会与本地源码仓库 tag 校核）
 ARG TRIVY_VERSION=0.74.0
 ARG OSV_SCANNER_VERSION=2.6.0
+ARG SEMGREP_VERSION=1.177.0
+ARG DEPREACH_VERSION=0.1.7
+ARG GUARDDOG_VERSION=3.2.0
+ARG ZIZMOR_VERSION=1.30.1
+ARG JELLY_VERSION=0.13.0
+# BUILD_MODE 决定外部引擎的获取方式（三档，互不冲突）：
+#   auto   （默认）预置件优先 → 缺什么就联网拿什么；本机开发用这个
+#   offline 必须用预置件，缺任何一个直接失败（避免“以为离线、实际偷联网”）
+#   online  忽略预置件，强制走联网（用于验证联网路径 / CI 双模验证）
+ARG BUILD_MODE=auto
 ARG INSTALL_SCANNER_TOOLS=false
-# trivy 二进制来自 trivy-bin 阶段（见上方说明）；关掉开关时会在下面的 RUN 里删掉
-COPY --from=trivy-bin /usr/local/bin/trivy /opt/opensca/trivy-bin/trivy
-# 可选本地预置 osv-scanner：网络受限环境（如构建机直连 GitHub 被 reset）可把
-# osv-scanner_linux_${TARGETARCH} 放进构建上下文根目录，构建时优先 COPY、跳过下载。
-COPY osv-scanner_linux_amd64 /opt/opensca/osv-scanner-prebuilt
-RUN set -eux; \
+# 预置件（离线/内网构建用）：由 scripts/verify-engine-versions.py --stage-prebuilt 在**有网环境**产出，
+# 这里用 BuildKit bind mount 在构建期挂载，**不写进镜像层**。
+#   为什么不用 COPY：COPY 进去的预置件会永久留在镜像里（实测 prebuilt/ 层 316MB、osv-scanner 层 57.5MB），
+#   后面就算在 RUN 里 rm 掉，层也不会变小——镜像白涨约 373MB。
+# 可挂载内容（命名固定，<arch> 取 TARGETARCH）：
+#   trivy_linux_<arch>          trivy 二进制（官方镜像 /usr/local/bin/trivy 的拷贝）
+#   osv-scanner_linux_<arch>    osv-scanner 二进制（按架构的预置位置）
+#   wheels/*.whl                semgrep/depreach/guarddog/zizmor 及其依赖的离线 wheel
+# 另外保留一条历史约定：仓库根目录的 osv-scanner_linux_amd64（Git LFS 托管）是 amd64 首选。
+# 预置件缺失时全部回退到联网获取，行为与改动前一致。
+RUN --mount=type=bind,source=prebuilt,target=/opt/opensca/prebuilt \
+    --mount=type=bind,source=osv-scanner_linux_amd64,target=/opt/opensca/osv-scanner-prebuilt \
+    --mount=type=bind,from=jelly-builder,source=/opt/jelly,target=/opt/jelly-src \
+    set -eux; \
     if [ "${INSTALL_SCANNER_TOOLS}" != "true" ]; then \
       echo "Skipping bundled scanner tools; set INSTALL_SCANNER_TOOLS=true for production scanner image builds."; \
-      rm -rf /opt/opensca/trivy-bin; \
       exit 0; \
     fi; \
-    mv /opt/opensca/trivy-bin/trivy /usr/local/bin/trivy; \
-    rmdir /opt/opensca/trivy-bin; \
+    case "${BUILD_MODE}" in auto|offline|online) ;; \
+      *) echo "Unsupported BUILD_MODE=${BUILD_MODE}" >&2; exit 1 ;; \
+    esac; \
     case "${TARGETARCH:-amd64}" in \
-      amd64) osv_arch="amd64" ;; \
-      arm64) osv_arch="arm64" ;; \
+      amd64) osv_arch="amd64"; trivy_arch="64bit" ;; \
+      arm64) osv_arch="arm64"; trivy_arch="ARM64" ;; \
       *) echo "Unsupported TARGETARCH=${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
-    pip install --no-cache-dir ${PIP_INDEX_URL:+-i "${PIP_INDEX_URL}"} semgrep \
-      zizmor depreach "appthreat-vulnerability-db>=6.0,<7.0" guarddog; \
-    if [ -f "/opt/opensca/osv-scanner-prebuilt" ]; then \
-      echo "Using prebuilt osv-scanner from build context"; \
-      mv /opt/opensca/osv-scanner-prebuilt /usr/local/bin/osv-scanner; \
-      chmod +x /usr/local/bin/osv-scanner; \
+    prebuilt_trivy="/opt/opensca/prebuilt/trivy_linux_${osv_arch}"; \
+    prebuilt_wheels="/opt/opensca/prebuilt/wheels"; \
+    # BUILD_MODE=offline：缺任何预置件就在开头直接失败，而不是构建到一半才报错
+    if [ "${BUILD_MODE}" = "offline" ]; then \
+      for f in "${prebuilt_trivy}" /opt/jelly-src/lib/main.js /opt/opensca/osv-scanner-prebuilt; do \
+        [ -e "$f" ] || { echo "BUILD_MODE=offline 但缺少预置件: $f" >&2; exit 1; }; \
+      done; \
+      ls "${prebuilt_wheels}"/*.whl >/dev/null 2>&1 || { echo "BUILD_MODE=offline 但缺少预置 wheels: ${prebuilt_wheels}" >&2; exit 1; }; \
+    fi; \
+    # trivy：auto/offline 优先预置件；online 强制联网
+    if [ "${BUILD_MODE}" != "online" ] && [ -f "${prebuilt_trivy}" ]; then \
+      echo "Using prebuilt trivy from build context"; \
+      install -m 0755 "${prebuilt_trivy}" /usr/local/bin/trivy; \
     else \
+      echo "Downloading trivy v${TRIVY_VERSION} (BUILD_MODE=${BUILD_MODE})"; \
+      curl -fsSL --retry 3 --retry-delay 2 -o /tmp/trivy.tar.gz \
+        "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-${trivy_arch}.tar.gz"; \
+      tar -xzf /tmp/trivy.tar.gz -C /usr/local/bin trivy; \
+      chmod +x /usr/local/bin/trivy; \
+      rm -f /tmp/trivy.tar.gz; \
+    fi; \
+    # pip 工具：版本全部固定；auto/offline 可用预置 wheel 离线装，online 强制走 PyPI
+    if [ "${BUILD_MODE}" != "online" ] && ls "${prebuilt_wheels}"/*.whl >/dev/null 2>&1; then \
+      echo "Installing scanner tools from prebuilt wheels (offline)"; \
+      pip install --no-cache-dir --no-index \
+        --find-links "${prebuilt_wheels}" \
+        "semgrep==${SEMGREP_VERSION}" "zizmor==${ZIZMOR_VERSION}" \
+        "depreach==${DEPREACH_VERSION}" "guarddog==${GUARDDOG_VERSION}" \
+        "appthreat-vulnerability-db>=6.0,<7.0"; \
+    else \
+      echo "Installing scanner tools from PyPI (BUILD_MODE=${BUILD_MODE})"; \
+      pip install --no-cache-dir ${PIP_INDEX_URL:+-i "${PIP_INDEX_URL}"} \
+        "semgrep==${SEMGREP_VERSION}" "zizmor==${ZIZMOR_VERSION}" \
+        "depreach==${DEPREACH_VERSION}" "guarddog==${GUARDDOG_VERSION}" \
+        "appthreat-vulnerability-db>=6.0,<7.0"; \
+    fi; \
+    # osv-scanner：根目录预置件（仅 amd64）→ prebuilt/ 按架构预置件 → 联网下载
+    if [ "${BUILD_MODE}" != "online" ] && [ "${osv_arch}" = "amd64" ] && [ -f "/opt/opensca/osv-scanner-prebuilt" ]; then \
+      echo "Using prebuilt osv-scanner from build context root"; \
+      install -m 0755 /opt/opensca/osv-scanner-prebuilt /usr/local/bin/osv-scanner; \
+    elif [ "${BUILD_MODE}" != "online" ] && [ -f "/opt/opensca/prebuilt/osv-scanner_linux_${osv_arch}" ]; then \
+      echo "Using prebuilt osv-scanner for ${osv_arch}"; \
+      install -m 0755 "/opt/opensca/prebuilt/osv-scanner_linux_${osv_arch}" /usr/local/bin/osv-scanner; \
+    else \
+      echo "Downloading osv-scanner v${OSV_SCANNER_VERSION} (BUILD_MODE=${BUILD_MODE})"; \
       curl -fsSL --retry 3 --retry-delay 2 -o /usr/local/bin/osv-scanner \
         "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_${osv_arch}"; \
       chmod +x /usr/local/bin/osv-scanner; \
     fi; \
+    # jelly：真 CLI（jelly-builder 阶段已装好，含它自带的 node），整目录拷进来
+    echo "Installing jelly from jelly-builder stage"; \
+    cp -a /opt/jelly-src /opt/jelly; \
+    chmod +x /opt/jelly/bin/jelly /opt/jelly/bin/node; \
+    ln -sf /opt/jelly/bin/jelly /usr/local/bin/jelly; \
+    jelly_version="$(/opt/jelly/bin/jelly --version)"; \
+    [ "${jelly_version}" = "${JELLY_VERSION}" ] || { echo "jelly 版本不符: ${jelly_version} != ${JELLY_VERSION}" >&2; exit 1; }; \
     # Zizmor pip 包的 console_script 装在 user site，需要放到 PATH
     cp /app/.local/bin/zizmor /usr/local/bin/zizmor 2>/dev/null || true; \
     chmod +x /usr/local/bin/trivy /usr/local/bin/osv-scanner /usr/local/bin/zizmor; \
@@ -187,15 +286,13 @@ RUN set -eux; \
     zizmor --version; \
     guarddog --version; \
     python3 -c "import depreach; print('depreach module OK')"
-# Jelly CLI 包装器（pip jelly 是向量库，与 JS/TS 扫描无关，自建薄壳）
-COPY docker/cli/jelly-wrapper.py /usr/local/bin/jelly
-RUN chmod +x /usr/local/bin/jelly && jelly --version
+# 注：jelly 不再用自建薄壳，改为 jelly-builder 阶段装好的真 CLI（见上方 runtime 里的 cp）
 
 # ── 复制构建产物 ──
 COPY --from=python-builder /app/deps /usr/local/lib/python3.13/site-packages/
 # pip --target 会把控制台脚本（uvicorn/celery/opensca-scanner）放在 <target>/bin，
 # 不在默认 PATH 上；显式加入 PATH，否则容器 CMD/worker 会 "exec uvicorn failed"
-ENV PATH="/usr/local/lib/python3.13/site-packages/bin:${PATH}"
+ENV PATH="/opt/jelly/bin:/usr/local/lib/python3.13/site-packages/bin:${PATH}"
 COPY --from=web-builder  /app/dist          /app/web/dist
 
 # ── 复制应用代码 ──

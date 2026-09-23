@@ -66,3 +66,13 @@ backups/
 # 评测报告输出目录（scripts/eval-remediation-prompt.py --out 的落点；生成物不入库）
 eval-out/
 eval-out-*/
+
+# prebuilt/jelly/ 解包后的目录形态是本机构建产物（node_modules 上万个小文件）；
+# 入库形态是 prebuilt/jelly-<版本>.tar.gz（见 prebuilt/README.md）
+prebuilt/jelly/
+
+# 预置件里体积大的两项不入库（347MB → 约 10MB）：trivy 二进制 + pip wheels。
+# 它们由有网环境跑 python scripts/verify-engine-versions.py --stage-prebuilt 现场生成；
+# LFS 只留 prebuilt/jelly-<版本>.tar.gz。
+prebuilt/trivy_linux_*
+prebuilt/wheels/

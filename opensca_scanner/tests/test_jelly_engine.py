@@ -5,7 +5,12 @@ import os
 import subprocess
 import tempfile
 
-from opensca_scanner.core.engines.jelly_engine import JellyEngine
+import pytest
+
+from opensca_scanner.core.engines.jelly_engine import (
+    JellyEngine,
+    default_vulnerabilities_path,
+)
 
 
 class TestJellyEngine:
@@ -15,9 +20,31 @@ class TestJellyEngine:
         """默认初始化。"""
         engine = JellyEngine()
         assert engine.jelly_path == "jelly"
-        assert engine.vulnerabilities_path == ""
+        # 未显式指定时回落到随包样例
+        assert engine.vulnerabilities_path.endswith("jelly-vulnerabilities.json")
+        assert os.path.isfile(engine.vulnerabilities_path)
+        assert engine.vulnerabilities_from_default is True
         assert engine.ignore_dependencies is True
         assert engine.timeout == 300
+
+    def test_explicit_vulnerabilities_path_wins(self):
+        """显式传的漏洞模式文件优先，不被随包样例覆盖。"""
+        engine = JellyEngine(vulnerabilities_path="/etc/jelly/vulns.json")
+        assert engine.vulnerabilities_path == "/etc/jelly/vulns.json"
+        assert engine.vulnerabilities_from_default is False
+
+    def test_bundled_vulnerabilities_sample_is_parseable(self):
+        """随包样例必须是合法 JSON 数组，且每条都带 id 来源（osv.id 或 npm.url）。
+
+        jelly 取漏洞 id 时读 osv.id / npm.url，两者都没有会直接抛异常。
+        """
+        path = default_vulnerabilities_path()
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        assert isinstance(data, list) and data, "样例不能是空数组"
+        for idx, entry in enumerate(data):
+            assert isinstance(entry, dict), f"第 {idx} 条不是对象"
+            assert "osv" in entry or "npm" in entry, f"第 {idx} 条缺 osv/npm，jelly 会取不到 id"
 
     def test_init_custom_path(self):
         """自定义路径初始化。"""
@@ -208,11 +235,29 @@ class TestJellyIntegration:
             assert "CVE-2025-TEST" in ids
             assert "GHSA-test-test-test" in ids
 
-    def test_scan_no_vulns_path(self):
-        """未设置漏洞模式文件返回空。"""
+    def test_scan_no_vulns_path_uses_bundled_default(self, monkeypatch):
+        """未设置漏洞模式文件时改用随包样例，而不是直接返回空。
+
+        语义变更（2026-09-23）：以前“没传 vulns 就跳过”；现在会拿
+        ``rules/jelly-vulnerabilities.json`` 去跑，所以这里断言命令里确实带了随包样例，
+        而 CLI 缺失时仍按既有约定抛 FileNotFoundError。
+        """
+        captured = {}
+
+        def mock_run(*args, **kwargs):
+            captured["cmd"] = args[0] if args else kwargs.get("args", [])
+            raise FileNotFoundError("jelly 不存在")
+
+        monkeypatch.setattr(subprocess, "run", mock_run)
+
         engine = JellyEngine(jelly_path="jelly")
-        findings = engine.scan("/some/path")
-        assert len(findings) == 0
+        assert engine.vulnerabilities_from_default is True
+        with pytest.raises(FileNotFoundError):
+            engine.scan("/some/path")
+        cmd = captured["cmd"]
+        passed = cmd[cmd.index("--vulnerabilities") + 1]
+        assert passed.endswith("jelly-vulnerabilities.json")
+        assert passed == engine.vulnerabilities_path
 
     def test_scan_non_zero_exit(self, monkeypatch):
         """返回码非 0/1 不应崩溃。"""

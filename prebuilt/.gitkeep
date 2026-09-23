@@ -1,0 +1,2 @@
+# 占位文件：保证 Dockerfile 里的 `COPY prebuilt/ /opt/opensca/prebuilt/` 在目录为空时也能成功。
+# Docker 的 COPY 对空目录/无匹配源会直接报错，所以这里必须留一个文件。

@@ -199,7 +199,7 @@ opensca-scanner scan ./my-project --demo ./db-demo.json
 | `--semgrep-config` | 字符串 | `auto` | Semgrep 规则配置（`auto`=内置规则，或规则目录路径） |
 | `--depreach-path` | 字符串 | `""` | DepReach 源码目录路径（含 `depreach.py`） |
 | `--osvscanner-path` | 字符串 | `""` | OSV-Scanner CLI 路径（如 `/usr/bin/osv-scanner`） |
-| `--jelly-path` | 字符串 | `""` | Jelly CLI 路径（如 `/usr/bin/jelly`） |
+| `--jelly-path` | 字符串 | `""` | Jelly CLI 路径（镜像内已内置 jelly 0.13.0，在 PATH 上：`/opt/jelly/bin/jelly`，留空即用 `jelly`） |
 | `--jelly-vulns` | 字符串 | `""` | Jelly 漏洞模式 JSON 文件路径（需与 `--jelly-path` 同时设置） |
 | `--trivy-scan-type` | 字符串 | `fs` | Trivy 扫描模式：`fs`=文件系统扫描, `image`=Docker 镜像扫描 |
 | `--cn-vuln-db` | 字符串 | `""` | 国内漏洞库 SQLite 数据库路径 |
@@ -221,9 +221,8 @@ opensca-scanner scan ./my-project --demo ./db-demo.json
 opensca-scanner scan ./my-project --trivy-path /usr/bin/trivy
 
 # 多引擎扫描
-opensca-scanner scan ./my-project \
-  --trivy-path /usr/bin/trivy \
-  --semgrep-path /usr/bin/semgrep \
+opensca-scanne   --jelly-path /opt/jelly/bin/jelly \
+   --jelly-vulns ./vulnerability-patterns.jsonbin/semgrep \
   --semgrep-config /path/to/rules.yaml \
   --depreach-path "/path/to/DepReach/DepReach" \
   --osvscanner-path /usr/bin/osv-scanner \

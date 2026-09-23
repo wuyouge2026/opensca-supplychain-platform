@@ -518,7 +518,8 @@ class ScanEngine:
                 logger.warning(f"OSV-Scanner 扫描失败: {e}")
 
         # Jelly 扫描（可选）
-        if self.jelly_path and self.jelly_vulns_path:
+        # 只要给了 jelly_path 就跑；漏洞模式文件未传时落到随包样例（见 JellyEngine）
+        if self.jelly_path:
             try:
                 from opensca_scanner.core.engines.jelly_engine import JellyEngine
 

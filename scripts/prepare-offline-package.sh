@@ -260,6 +260,16 @@ download_tools() {
     TOOLS_DIR="${OUTPUT_DIR}/tools"
     mkdir -p "${TOOLS_DIR}"
 
+    # 版本唯一来源：Dockerfile 的 ARG。历史上这里写死过 0.63.0 / 2.0.1，
+    # 结果离线包里装的是与镜像不一致的旧版本（详见 .project/reviews/engine-version-consistency-2026-09-23.md）。
+    local trivy_version osv_version
+    trivy_version="$(sed -n 's/^ARG TRIVY_VERSION=//p' "${PROJECT_DIR}/Dockerfile" | head -1 | tr -d '\r')"
+    osv_version="$(sed -n 's/^ARG OSV_SCANNER_VERSION=//p' "${PROJECT_DIR}/Dockerfile" | head -1 | tr -d '\r')"
+    if [ -z "${trivy_version}" ] || [ -z "${osv_version}" ]; then
+        log_warn "未能从 Dockerfile 读出 TRIVY_VERSION/OSV_SCANNER_VERSION，跳过外部工具下载"
+        return 0
+    fi
+
     # OpenSCA CLI — 从现有 macOS 二进制判断版本，尝试下载 Linux 版
     log_info "下载 OpenSCA CLI (Linux amd64)..."
     curl -fsSL --connect-timeout 10 \
@@ -268,22 +278,44 @@ download_tools() {
         log_ok "OpenSCA CLI 下载完成" || \
         log_warn "OpenSCA CLI 下载失败（GitHub 不可达或 Release 不存在）"
 
-    # Trivy
-    log_info "下载 Trivy 0.63.0 (Linux amd64)..."
-    curl -fsSL --connect-timeout 10 \
-        "https://github.com/aquasecurity/trivy/releases/download/v0.63.0/trivy_0.63.0_Linux-64bit.tar.gz" \
-        -o "${TOOLS_DIR}/trivy_0.63.0_Linux-64bit.tar.gz" 2>/dev/null && \
-        log_ok "Trivy 下载完成" || \
-        log_warn "Trivy 下载失败"
+    # Trivy（优先本机官方镜像抽二进制：稳；失败再回退 release 包）
+    log_info "准备 Trivy ${trivy_version} (Linux amd64)..."
+    trivy_image="public.ecr.aws/aquasecurity/trivy:${trivy_version}"
+    if docker image inspect "${trivy_image}" >/dev/null 2>&1 \
+        || docker pull "${trivy_image}" >/dev/null 2>&1; then
+        docker rm -f opensca-trivy-extract >/dev/null 2>&1 || true
+        if docker create --name opensca-trivy-extract "${trivy_image}" >/dev/null 2>&1 \
+            && docker cp opensca-trivy-extract:/usr/local/bin/trivy \
+                 "${TOOLS_DIR}/trivy_linux_amd64" >/dev/null 2>&1; then
+            chmod +x "${TOOLS_DIR}/trivy_linux_amd64"
+            log_ok "Trivy 二进制已从 ${trivy_image} 抽出"
+        else
+            log_warn "从 ${trivy_image} 抽二进制失败，回退 release 包"
+        fi
+        docker rm -f opensca-trivy-extract >/dev/null 2>&1 || true
+    fi
+    if [ ! -f "${TOOLS_DIR}/trivy_linux_amd64" ]; then
+        curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 10 \
+            "https://github.com/aquasecurity/trivy/releases/download/v${trivy_version}/trivy_${trivy_version}_Linux-64bit.tar.gz" \
+            -o "${TOOLS_DIR}/trivy_${trivy_version}_Linux-64bit.tar.gz" 2>/dev/null && \
+            log_ok "Trivy release 包下载完成" || \
+            log_warn "Trivy 下载失败"
+    fi
 
-    # OSV-Scanner
-    log_info "下载 OSV-Scanner 2.0.1 (Linux amd64)..."
-    curl -fsSL --connect-timeout 10 \
-        "https://github.com/google/osv-scanner/releases/download/v2.0.1/osv-scanner_linux_amd64" \
-        -o "${TOOLS_DIR}/osv-scanner_linux_amd64" 2>/dev/null && \
-        chmod +x "${TOOLS_DIR}/osv-scanner_linux_amd64" && \
-        log_ok "OSV-Scanner 下载完成" || \
-        log_warn "OSV-Scanner 下载失败"
+    # OSV-Scanner（仓库根目录已有 LFS 实体件时直接复用，不重复下载 55MB）
+    log_info "准备 OSV-Scanner ${osv_version} (Linux amd64)..."
+    if [ -f "${PROJECT_DIR}/osv-scanner_linux_amd64" ] \
+        && [ "$(head -c 20 "${PROJECT_DIR}/osv-scanner_linux_amd64" 2>/dev/null)" != "version https://git-l" ]; then
+        cp "${PROJECT_DIR}/osv-scanner_linux_amd64" "${TOOLS_DIR}/osv-scanner_linux_amd64"
+        log_ok "OSV-Scanner 已复用仓库内预置件"
+    else
+        curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 10 \
+            "https://github.com/google/osv-scanner/releases/download/v${osv_version}/osv-scanner_linux_amd64" \
+            -o "${TOOLS_DIR}/osv-scanner_linux_amd64" 2>/dev/null && \
+            chmod +x "${TOOLS_DIR}/osv-scanner_linux_amd64" && \
+            log_ok "OSV-Scanner 下载完成" || \
+            log_warn "OSV-Scanner 下载失败"
+    fi
 
     log_ok "工具下载完成，详见 ${TOOLS_DIR}"
 }
