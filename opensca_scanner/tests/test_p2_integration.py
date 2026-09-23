@@ -269,14 +269,16 @@ class TestScanCLIIntegration:
     def test_scan_command_summary_flag(self):
         """验证 --enable-summary 标志存在。"""
         runner = CliRunner()
-        result = runner.invoke(app, ["scan", "--help"])
+        # 固定宽度：CI runner 的终端窄，rich 会把选项名折行，子串断言就会假失败（宽终端不复现）
+        result = runner.invoke(app, ["scan", "--help"], env={"COLUMNS": "200"})
         assert result.exit_code == 0
         assert "enable-summary" in result.stdout
 
     def test_scan_command_compliance_flag(self):
         """验证 --enable-compliance 标志存在。"""
         runner = CliRunner()
-        result = runner.invoke(app, ["scan", "--help"])
+        # 固定宽度：CI runner 的终端窄，rich 会把选项名折行，子串断言就会假失败（宽终端不复现）
+        result = runner.invoke(app, ["scan", "--help"], env={"COLUMNS": "200"})
         assert result.exit_code == 0
         assert "enable-compliance" in result.stdout
 
