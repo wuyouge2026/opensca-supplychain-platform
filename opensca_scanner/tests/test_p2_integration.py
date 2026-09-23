@@ -268,19 +268,25 @@ class TestScanCLIIntegration:
 
     def test_scan_command_summary_flag(self):
         """验证 --enable-summary 标志存在。"""
-        runner = CliRunner()
-        # 固定宽度：CI runner 的终端窄，rich 会把选项名折行，子串断言就会假失败（宽终端不复现）
-        result = runner.invoke(app, ["scan", "--help"], env={"COLUMNS": "200"})
-        assert result.exit_code == 0
-        assert "enable-summary" in result.stdout
+        from typer.main import get_command
+
+        from opensca_scanner.cli.entry import app
+
+        # 断言参数表而非渲染文本：--help 的折行受终端宽度影响，CI 上会假失败
+        scan = get_command(app).commands["scan"]
+        flags = {opt for param in scan.params for opt in param.opts}
+        assert "--enable-summary" in flags
 
     def test_scan_command_compliance_flag(self):
         """验证 --enable-compliance 标志存在。"""
-        runner = CliRunner()
-        # 固定宽度：CI runner 的终端窄，rich 会把选项名折行，子串断言就会假失败（宽终端不复现）
-        result = runner.invoke(app, ["scan", "--help"], env={"COLUMNS": "200"})
-        assert result.exit_code == 0
-        assert "enable-compliance" in result.stdout
+        from typer.main import get_command
+
+        from opensca_scanner.cli.entry import app
+
+        # 断言参数表而非渲染文本：--help 的折行受终端宽度影响，CI 上会假失败
+        scan = get_command(app).commands["scan"]
+        flags = {opt for param in scan.params for opt in param.opts}
+        assert "--enable-compliance" in flags
 
     def test_scan_with_summary_and_compliance(self):
         """验证启用 summary+compliance 的扫描正常运行。"""

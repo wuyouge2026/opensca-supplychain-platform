@@ -144,13 +144,13 @@ class TestContainerConfigIntegration:
 
     def test_enable_via_cli_flag(self):
         """验证 CLI --enable-container-check 标志可识别。"""
-        from typer.testing import CliRunner
+        from typer.main import get_command
 
         from opensca_scanner.cli.entry import app
 
-        runner = CliRunner()
-        # 固定宽度：CI runner 的终端窄，rich 会把选项名折行，子串断言就会假失败（宽终端不复现）
-        result = runner.invoke(app, ["scan", "--help"], env={"COLUMNS": "200"})
-        assert "enable-container" in result.stdout
-        assert "dast-url" in result.stdout
-        assert "dast-path" in result.stdout
+        # 断言参数表而非渲染文本：--help 的折行受终端宽度影响，CI 上会假失败
+        scan = get_command(app).commands["scan"]
+        flags = {opt for param in scan.params for opt in param.opts}
+        assert "--enable-container-check" in flags or "--enable-container" in flags
+        assert "--dast-url" in flags
+        assert "--dast-path" in flags

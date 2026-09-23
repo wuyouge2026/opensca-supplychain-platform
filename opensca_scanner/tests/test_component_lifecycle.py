@@ -141,11 +141,13 @@ class TestLifecycleCLIIntegration:
     """CLI 集成测试。"""
 
     def test_cli_flag_exists(self):
-        from typer.testing import CliRunner
+        from typer.main import get_command
 
         from opensca_scanner.cli.entry import app
 
-        runner = CliRunner()
-        # 固定宽度：CI runner 的终端窄，rich 会把选项名折行，子串断言就会假失败（宽终端不复现）
-        result = runner.invoke(app, ["scan", "--help"], env={"COLUMNS": "200"})
-        assert "enable-lifecycle" in result.stdout
+        # 断言命令的**参数表**，而不是渲染后的 --help 文本：后者受终端宽度影响
+        # （CI runner 终端窄时 rich 会把选项名折行，子串断言就会假失败；运行时设 COLUMNS 也救不了，
+        #   因为宽在导入期就定下了）
+        scan = get_command(app).commands["scan"]
+        flags = {opt for param in scan.params for opt in param.opts}
+        assert "--enable-lifecycle-check" in flags
