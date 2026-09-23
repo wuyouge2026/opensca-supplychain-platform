@@ -89,6 +89,32 @@ jobs:
         run: npm run build
 
   # -----------------------------------------------------------
+  # Java（spring-api）— 单测；含 Copilot 黄金用例的「确定性一半」
+  # -----------------------------------------------------------
+  # 为何必须有这条：知识库/工具的改动最容易的坏法不是「模型答得差」，而是
+  # 「该给模型的事实压根没进提示词」。CopilotGoldenTest 不需要大模型就能拦住这类退化，
+  # 但它得先跑起来——在本作业加入之前，CI 里没有任何 Java 作业，等于这条守卫一直没上岗。
+  java:
+    name: Java 单测（spring-api）
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: spring-api
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: 单测（含 Copilot 黄金用例：事实是否进了提示词）
+        run: mvn -B -ntp test
+
+  # -----------------------------------------------------------
   # E2E — Playwright
   # -----------------------------------------------------------
   e2e:

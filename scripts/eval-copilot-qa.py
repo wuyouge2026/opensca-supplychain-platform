@@ -58,7 +58,7 @@ NEGATION_MARKERS = ("不得", "不能", "不可", "不应", "不该", "不等于
 NEGATION_WINDOW = 14
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-CASES_PATH = REPO_ROOT / "spring-api" / "src" / "main" / "resources" / "ai" / "copilot-golden.json"
+DEFAULT_CASES_PATH = REPO_ROOT / "spring-api" / "src" / "main" / "resources" / "ai" / "copilot-golden.json"
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -100,17 +100,24 @@ class Api:
 
 
 def load_env() -> dict:
-    """读仓库 .env（只取需要的键，绝不打印口令）。"""
+    """凭证/配置来源：**进程环境变量优先，其次仓库根的 .env**。
+
+    为什么环境变量优先：脚本要能在 CI 与容器里跑（那里没有落地 .env 文件），
+    而本地开发时读 .env 最方便；两边都支持，口径是“环境变量是权威”。
+    只取需要的键，且**绝不打印口令**。
+    """
+    wanted = ("OPENSCA_", "MYSQL_")
+    values: dict[str, str] = {
+        key: value for key, value in os.environ.items() if key.startswith(wanted)
+    }
     env_path = REPO_ROOT / ".env"
-    values: dict[str, str] = {}
-    if not env_path.exists():
-        return values
-    for line in env_path.read_text(encoding="utf-8", errors="replace").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        values[key.strip()] = value.strip().strip('"').strip("'")
+    if env_path.exists():
+        for line in env_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            values.setdefault(key.strip(), value.strip().strip('"').strip("'"))
     return values
 
 
@@ -132,14 +139,34 @@ def login(api: Api, env: dict) -> int:
 
 # ── 用例与样本发现 ────────────────────────────────────────────────────
 
-def load_cases(limit: int, only: list[str]) -> list[dict]:
-    document = json.loads(CASES_PATH.read_text(encoding="utf-8"))
+def load_cases(path: Path, limit: int, only: list[str]) -> tuple[dict, list[dict]]:
+    """读用例文件。同时返回根级配置（projectCode 等），因为用例已与环境解耦。"""
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise SystemExit(
+            f"读不到用例文件：{path}\n"
+            "容器内执行时请把用例一并送进去并指定 --cases（CI 就是这么做的），"
+            "或用 OPENSCA_COPILOT_GOLDEN 指定路径。"
+        ) from exc
     cases = document["cases"]
     if only:
         cases = [case for case in cases if case["id"] in set(only)]
     if limit:
         cases = cases[:limit]
-    return cases
+    return document, cases
+
+
+def resolve_cases_path(explicit: str) -> Path:
+    """用例文件位置：--cases 显式指定 → 环境变量 OPENSCA_COPILOT_GOLDEN → 仓库内默认路径。
+
+    为何要有前两条：本脚本会被 docker cp 进容器里跑（CI 与线上排查都如此），
+    那时 __file__ 在 /tmp，“仓库相对路径”必然不存在；与其猜，不如让调用方指定。
+    """
+    if explicit:
+        return Path(explicit)
+    from_env = os.environ.get("OPENSCA_COPILOT_GOLDEN", "")
+    return Path(from_env) if from_env else DEFAULT_CASES_PATH
 
 
 def find_project_id(cases: list[dict]) -> int | None:
@@ -230,7 +257,13 @@ def resolve_case(case: dict, api: Api, project_id: int | None, findings: list[di
     elif "{component}" in question:
         return context, "用例要求按『问题最多的组件』提问，但该项目没有发现数据"
 
-    if resource_id.upper() == "AUTO" and context.get("resourceType") == "finding":
+    if resource_id.upper() == "AUTO" and context.get("resourceType") == "project":
+        # 项目类用例用业务码定位（用例与环境无关）；解析不到就说清要跑哪个种子脚本，不静默跳过
+        if project_id is None:
+            return context, ("找不到用例指定的评测项目：先执行 "
+                             "scripts/copilot-eval-seed.sql 造评测样本")
+        resource_id = str(project_id)
+    elif resource_id.upper() == "AUTO" and context.get("resourceType") == "finding":
         kind = discover.get("findingId")
         picked = None
         if kind == "with_fixed_version":
@@ -345,6 +378,8 @@ def main() -> int:
     parser.add_argument("--out", default=str(REPO_ROOT / "eval-out"), help="报告输出目录")
     parser.add_argument("--limit", type=int, default=0, help="只跑前 N 条（0=全部）")
     parser.add_argument("--case", action="append", default=[], help="只跑指定用例 id（可重复）")
+    parser.add_argument("--cases", default="",
+                        help="用例文件路径（默认取仓库内 resources/ai/copilot-golden.json；容器内执行时必传）")
     parser.add_argument("--dry-run", action="store_true",
                         help="只做登录/发现/前置检查并打印计划，不调大模型")
     args = parser.parse_args()
@@ -359,12 +394,14 @@ def main() -> int:
     available = bool(copilot.get("available"))
     knowledge_version = copilot.get("knowledgeVersion", "unknown")
 
-    cases = load_cases(args.limit, args.case)
+    cases_doc, cases = load_cases(resolve_cases_path(args.cases), args.limit, args.case)
     if not cases:
         print("没有匹配的用例（检查 --case 与用例文件路径）", file=sys.stderr)
         return EXIT_PRECONDITION
 
-    project_id = find_project_id(cases)
+    # 项目定位优先用根级 projectCode（用例不写死 id）；没有才回退到用例里的数字 id
+    default_code = str(cases_doc.get("projectCode") or "")
+    project_id = find_project_by_code(api, default_code) if default_code else find_project_id(cases)
     findings_cache: dict[int, list[dict]] = {}
 
     def findings_of(pid: int | None) -> list[dict]:

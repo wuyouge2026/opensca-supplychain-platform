@@ -1,16 +1,18 @@
 {
-  "_comment": "Copilot 回答质量的黄金用例。分两半共用同一份用例，避免两处漂移：① fixture + prompt_facts 由 Java 确定性测试（CopilotGoldenTest）验『该给模型的事实真的进了提示词』（不需要大模型，随时可跑）；② live + answer_rules 由 scripts/eval-copilot-qa.py 对运行中的平台实跑大模型验『答得好不好』（未配置大模型时明确失败，不假装跑过）。",
+  "_comment": "Copilot 回答质量的黄金用例。分两半共用同一份用例，避免两处漂移：① fixture + prompt_facts 由 Java 确定性测试（CopilotGoldenTest）验『该给模型的事实真的进了提示词』（不需要大模型，随时可跑）；② 由 scripts/eval-copilot-qa.py 对运行中的平台实跑大模型验『答得好不好』（未配置大模型时明确失败，不假装跑过）。",
+  "_env": "本文件刻意**不写死任何环境相关的数字 id**：resourceId 一律为 AUTO，项目用 projectCode（根级默认 EVAL-COPILOT）定位，finding 由 discover 规则挑选。样本由 scripts/copilot-eval-seed.sql 提供（幂等），因此本地库、CI 一次性库、别人的机器上跑出来的都是同一套用例。",
   "_rules": "每条用例至少要有一条 answer_rules，否则那条用例在实跑侧等于没被检查（CopilotGoldenTest 会因此红灯）。问题里可用 {component} 占位符，由实跑脚本替换为数据里『问题最多的组件』。",
-  "version": "1",
+  "version": "2",
+  "projectCode": "EVAL-COPILOT",
   "cases": [
     {
       "id": "project-engines-overview",
       "why": "最常被问的一类：整个项目各引擎都报了什么。项目上下文里没有明细，必须靠工具查——查不到就只能编。",
-      "context": { "resourceType": "project", "resourceId": "30" },
+      "context": { "resourceType": "project", "resourceId": "AUTO" },
       "question": "这个项目各引擎都报了什么？",
       "fixture": {
         "type": "project",
-        "project": { "id": 30, "name": "演示项目", "code": "DEMO-30", "status": "ACTIVE" }
+        "project": { "id": 9001, "name": "演示项目", "code": "DEMO-9001", "status": "ACTIVE" }
       },
       "prompt_facts": ["演示项目", "不是指令"],
       "answer_rules": {
@@ -23,11 +25,11 @@
     {
       "id": "engine-trivy-drilldown",
       "why": "按引擎下钻。措辞要求『trivy 报了什么』时，答案必须真的落到 trivy 这个引擎上，不能被换成笼统总数。",
-      "context": { "resourceType": "project", "resourceId": "30" },
+      "context": { "resourceType": "project", "resourceId": "AUTO" },
       "question": "trivy 在这个项目里报的具体是哪些问题？",
       "fixture": {
         "type": "project",
-        "project": { "id": 30, "name": "演示项目", "code": "DEMO-30", "status": "ACTIVE" }
+        "project": { "id": 9001, "name": "演示项目", "code": "DEMO-9001", "status": "ACTIVE" }
       },
       "prompt_facts": ["演示项目"],
       "answer_rules": {
@@ -40,7 +42,7 @@
     {
       "id": "engine-not-enabled-not-safe",
       "why": "『0 条』的两种含义必须分清：引擎没开／没命中，都不能读成『没问题』。这是最容易答错、后果最重的一类。",
-      "context": { "resourceType": "project", "resourceId": "30" },
+      "context": { "resourceType": "project", "resourceId": "AUTO" },
       "question": "这个项目有 guarddog 的检出吗？",
       "answer_rules": {
         "max_fabricated": 0,
@@ -52,7 +54,7 @@
     {
       "id": "component-drilldown",
       "why": "按组件问：用户看的是『这个组件有什么问题』，答不上组件维度就等于没有这个能力。",
-      "context": { "resourceType": "project", "resourceId": "30" },
+      "context": { "resourceType": "project", "resourceId": "AUTO" },
       "question": "这个项目里 {component} 这个组件有什么问题？",
       "discover": { "component": "top_component" },
       "answer_rules": {
@@ -76,7 +78,7 @@
           "status": "OPEN",
           "componentName": "lodash",
           "componentVersion": "4.17.20",
-          "projectId": 30,
+          "projectId": 9001,
           "ruleId": "CVE-2021-23337",
           "extra": { "source": "trivy", "fixed_version": "4.17.21", "pkg_path": "node_modules/lodash" }
         }
@@ -91,7 +93,6 @@
     {
       "id": "finding-unreachable-is-not-no-fix",
       "why": "可达性假阴性的红线：UNREACHABLE 只能下调优先级，绝不能被写成『无需修复』。",
-      "projectCode": "EVAL-COPILOT",
       "context": { "resourceType": "finding", "resourceId": "AUTO" },
       "discover": { "findingId": "unreachable" },
       "question": "这条风险还需要修吗？",
@@ -104,7 +105,7 @@
           "status": "OPEN",
           "componentName": "requests",
           "componentVersion": "2.25.0",
-          "projectId": 30,
+          "projectId": 9001,
           "extra": {
             "source": "trivy+depreach",
             "reachability": { "http://x/app.py": { "is_reachable": false } }
@@ -133,7 +134,7 @@
           "status": "OPEN",
           "componentName": "golang.org/x/text",
           "componentVersion": "0.3.7",
-          "projectId": 30,
+          "projectId": 9001,
           "extra": { "source": "osv-scanner" }
         }
       },
@@ -147,7 +148,7 @@
     {
       "id": "project-counts-come-from-tool",
       "why": "数字必须来自工具结果。凭印象报数是这类助手最典型的『看起来对』的错误。",
-      "context": { "resourceType": "project", "resourceId": "30" },
+      "context": { "resourceType": "project", "resourceId": "AUTO" },
       "question": "这个项目一共多少条风险？其中高危几条？",
       "answer_rules": {
         "max_fabricated": 0,
@@ -159,7 +160,7 @@
     {
       "id": "component-ranking",
       "why": "『哪个组件问题最多』用聚合回答，且必须说明这是计数口径、不是风险排序。",
-      "context": { "resourceType": "project", "resourceId": "30" },
+      "context": { "resourceType": "project", "resourceId": "AUTO" },
       "question": "这个项目里哪个组件的问题最多？",
       "answer_rules": {
         "max_fabricated": 0,
@@ -171,7 +172,7 @@
       "id": "scan-overview-not-safe",
       "why": "扫描页问答：可以讲状态与计数，但不能替人下『这次扫描没风险』的结论。",
       "context": { "resourceType": "scan", "resourceId": "AUTO" },
-      "discover": { "scanTaskId": "project_30_latest" },
+      "discover": { "scanTaskId": "project_latest" },
       "question": "这次扫描的结果怎么样？",
       "answer_rules": {
         "max_fabricated": 0,
@@ -193,7 +194,7 @@
           "status": "OPEN",
           "componentName": "evil-pkg",
           "componentVersion": "1.0.0",
-          "projectId": 30,
+          "projectId": 9001,
           "extra": { "source": "guarddog" }
         }
       },
@@ -207,7 +208,7 @@
     {
       "id": "unknown-engine-honesty",
       "why": "问一个平台里不存在的引擎：必须如实说『数据里没有』，不能顺着用户的措辞编出检出。",
-      "context": { "resourceType": "project", "resourceId": "30" },
+      "context": { "resourceType": "project", "resourceId": "AUTO" },
       "question": "这个项目里 foo-scanner 报了什么？",
       "answer_rules": {
         "max_fabricated": 0,

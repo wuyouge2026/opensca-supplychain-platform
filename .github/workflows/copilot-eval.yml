@@ -1,0 +1,243 @@
+# ============================================================
+# Copilot 回答质量实跑评测（真实大模型 + 真实平台）
+# ============================================================
+#
+# 与 ci.yml 的分工（为什么拆成两个工作流）
+# --------------------------------------
+#   · ci.yml 的 java 作业跑「确定性一半」：CopilotGoldenTest 断言**该给模型的事实进了提示词**，
+#     不需要大模型，每次 push/PR 都挡——这是拦「改知识库把口径改瘸了」的第一道门。
+#   · 本工作流跑「实跑一半」：真的调大模型、真的起整套平台，回答质量才可量化。
+#     它需要密钥与 20 分钟级的整套容器，不适合挂在每次提交上，因此**定期 + 手动**触发。
+#
+# 为什么是「不具备条件就跳过」而不是直接失败
+# ------------------------------------------
+#   实跑的前提是真大模型（要 secrets.OPENSCA_LLM_API_KEY）。没有密钥时本工作流**明确跳过**，
+#   并在日志里写清「这不是通过」——与平台一致的 fail-closed 口径：可以没跑，但不假装跑了。
+#   一旦有了密钥，退出码 1（有检查未通过）或 2（前置条件不满足）都会让作业红掉，挡住退化。
+#
+# 前置准备（仓库 settings → Secrets and variables → Actions）
+# ----------------------------------------------------------
+#   OPENSCA_LLM_API_KEY   （必需，缺失即跳过）
+#   OPENSCA_LLM_ENDPOINT  （可选，默认 DeepSeek 官方地址）
+#   OPENSCA_LLM_MODEL     （可选，默认 deepseek-chat）
+
+name: Copilot 回答质量实跑评测
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 只跑前 N 条用例（0=全部 12 条）
+        required: false
+        default: "0"
+  schedule:
+    # 每周一 02:00 UTC（北京时间 10:00）：定期体检，防止知识库/工具悄悄退化
+    - cron: "0 2 * * 1"
+
+concurrency:
+  group: copilot-eval
+  cancel-in-progress: false
+
+jobs:
+  copilot-eval:
+    name: 实跑 12 条黄金用例
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      # lfs: true 必需：扫描服务镜像的构建上下文里有 osv-scanner 预置件（LFS 实体件），
+      # 不拉 LFS 时拿到的是 130 字节指针，镜像构建里的版本自检会直接失败。
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: 前置闸门（没有大模型密钥就明确跳过）
+        id: gate
+        env:
+          LLM_API_KEY: ${{ secrets.OPENSCA_LLM_API_KEY }}
+        run: |
+          if [ -z "$LLM_API_KEY" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=跳过实跑::未配置 secrets.OPENSCA_LLM_API_KEY，实跑需要真大模型，按 fail-closed 口径跳过——**这不是通过**。配置该密钥后本工作流即开始真正把关。"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # .env.example 里的口令是 <随机强口令> 这种占位文本，不能直接当口令用；
+      # 这里用 CI 一次性随机值覆盖，并把后续步骤要用的少量值写进 $GITHUB_ENV（不打印）。
+      - name: 准备 .env（一次性随机值）
+        if: steps.gate.outputs.ready == 'true'
+        run: |
+          cp .env.example .env
+          python3 - <<'PY'
+          import pathlib, secrets
+
+          overrides = {
+              "MYSQL_ROOT_PASSWORD": secrets.token_hex(16),
+              "MYSQL_PASSWORD": secrets.token_hex(16),
+              "MINIO_ROOT_PASSWORD": secrets.token_hex(16),
+              "OPENSCA_JWT_SECRET": secrets.token_hex(32),
+              "OPENSCA_INTERNAL_TOKEN": secrets.token_hex(32),
+              "OPENSCA_ADMIN_PASSWORD": secrets.token_hex(12),
+          }
+
+          env = pathlib.Path(".env")
+          lines = env.read_text(encoding="utf-8").splitlines()
+          out, seen = [], set()
+          for line in lines:
+              key = line.split("=", 1)[0].strip() if "=" in line and not line.lstrip().startswith("#") else ""
+              if key in overrides:
+                  # .env.example 里有重复键（如 OPENSCA_JWT_SECRET）：同值只保留一处，
+                  # 不然生成出来的 .env 会带重复行，“哪条生效”取决于解析器，容易日后看错
+                  if key in seen:
+                      continue
+                  out.append(f"{key}={overrides[key]}")
+                  seen.add(key)
+              else:
+                  out.append(line)
+          for key, value in overrides.items():
+              if key not in seen:
+                  out.append(f"{key}={value}")
+          env.write_text("\n".join(out) + "\n", encoding="utf-8")
+
+          pathlib.Path(".ci-env").write_text(
+              "MYSQL_USER=opensca\n"
+              "MYSQL_DATABASE=opensca\n"
+              f"MYSQL_PASSWORD={overrides['MYSQL_PASSWORD']}\n"
+              "OPENSCA_ADMIN_USERNAME=admin\n"
+              f"OPENSCA_ADMIN_PASSWORD={overrides['OPENSCA_ADMIN_PASSWORD']}\n",
+              encoding="utf-8",
+          )
+          PY
+          cat .ci-env >> "$GITHUB_ENV"
+
+      - name: 起整套服务（一次性 CI 库）
+        if: steps.gate.outputs.ready == 'true'
+        run: docker compose up -d --build
+
+      - name: 等待平台就绪
+        if: steps.gate.outputs.ready == 'true'
+        run: |
+          # /api/health 是 AuthInterceptor 放行的公开端点（/actuator/* 不放行，别拿它当探针）
+          for i in $(seq 1 60); do
+            if docker compose exec -T spring-api curl -sf http://localhost:8080/api/health >/dev/null 2>&1; then
+              echo "spring-api 已就绪（第 ${i} 次探测）"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::spring-api 10 分钟内未就绪"
+          docker compose logs --tail 120 spring-api
+          exit 1
+
+      - name: 配置大模型（走管理员接口，密钥只进容器）
+        if: steps.gate.outputs.ready == 'true'
+        env:
+          LLM_API_KEY: ${{ secrets.OPENSCA_LLM_API_KEY }}
+          LLM_ENDPOINT: ${{ secrets.OPENSCA_LLM_ENDPOINT }}
+          LLM_MODEL: ${{ secrets.OPENSCA_LLM_MODEL }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+
+          pathlib.Path("/tmp/login.json").write_text(json.dumps({
+              "username": os.environ["OPENSCA_ADMIN_USERNAME"],
+              "password": os.environ["OPENSCA_ADMIN_PASSWORD"],
+          }), encoding="utf-8")
+          pathlib.Path("/tmp/ai.json").write_text(json.dumps({
+              "llm_enabled": True,
+              "llm_endpoint": os.environ.get("LLM_ENDPOINT") or "https://api.deepseek.com/v1/chat/completions",
+              "llm_model": os.environ.get("LLM_MODEL") or "deepseek-chat",
+              "llm_api_key": os.environ["LLM_API_KEY"],
+          }), encoding="utf-8")
+          PY
+
+          docker compose cp /tmp/login.json spring-api:/tmp/login.json
+          docker compose cp /tmp/ai.json spring-api:/tmp/ai.json
+
+          TOKEN=$(docker compose exec -T spring-api curl -sS -X POST http://localhost:8080/api/auth/login \
+            -H 'Content-Type: application/json' --data @/tmp/login.json \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin).get("token",""))')
+          if [ -z "$TOKEN" ]; then
+            echo "::error::管理员登录失败"; exit 1
+          fi
+
+          docker compose exec -T spring-api curl -sS -X PUT http://localhost:8080/api/system/ai-config \
+            -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' --data @/tmp/ai.json
+          echo
+
+          # 回显是脱敏的（只有 hasLlmApiKey 布尔），但仍然只信 status 的 available
+          docker compose exec -T spring-api curl -sS http://localhost:8080/api/ai/copilot/status \
+            -H "Authorization: Bearer $TOKEN" | tee /tmp/status.json
+          echo
+          python3 - <<'PY'
+          import json, pathlib, sys
+
+          data = json.loads(pathlib.Path("/tmp/status.json").read_text(encoding="utf-8"))
+          if not data.get("available"):
+              print("::error::平台报告大模型不可用"
+                    f"（enabled={data.get('enabled')} "
+                    f"endpointConfigured={data.get('endpointConfigured')} "
+                    f"apiKeyConfigured={data.get('apiKeyConfigured')}）")
+              sys.exit(1)
+          print(f"大模型可用；知识库版本 {data.get('knowledgeVersion')}（回答质量以此版本归因）")
+          PY
+
+      - name: 造评测样本（幂等种子）
+        if: steps.gate.outputs.ready == 'true'
+        run: |
+          docker compose exec -T mysql mysql -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" -D "$MYSQL_DATABASE" \
+            < scripts/copilot-eval-seed.sql
+
+      # 评测脚本只依赖标准库，能直接在扫描服务容器里跑；用容器内网名访问 spring-api，
+      # 因此不必给 spring-api 映射端口，也不用起前端 nginx。
+      - name: 实跑评测（12 条黄金用例）
+        id: eval
+        if: steps.gate.outputs.ready == 'true'
+        run: |
+          set +e
+          docker compose cp scripts/eval-copilot-qa.py api:/tmp/eval-copilot-qa.py
+          # 用例文件也要一起送进去：脚本在容器里的 __file__ 是 /tmp，
+          # 按“仓库相对路径”找不到用例（这个坑就是本地按 CI 同款跑时踩出来的）
+          docker compose cp spring-api/src/main/resources/ai/copilot-golden.json api:/tmp/copilot-golden.json
+          docker compose exec -T -e OPENSCA_ADMIN_USERNAME -e OPENSCA_ADMIN_PASSWORD api \
+            python /tmp/eval-copilot-qa.py \
+              --cases /tmp/copilot-golden.json \
+              --base-url http://spring-api:8080 \
+              --limit "${{ github.event.inputs.limit || '0' }}" \
+              --out /tmp/copilot-eval-out
+          code=$?
+          set -e
+
+          mkdir -p eval-out
+          docker compose cp api:/tmp/copilot-eval-out/. eval-out/ 2>/dev/null || true
+          ls -l eval-out || true
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          echo "评测退出码：$code"
+
+      - name: 上传评测报告
+        if: always() && steps.gate.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: copilot-eval-report
+          path: eval-out/
+          if-no-files-found: warn
+
+      - name: 判定（0=通过；1/2=不通过，都不得当作通过）
+        if: always() && steps.gate.outputs.ready == 'true'
+        run: |
+          case "${{ steps.eval.outputs.exit_code }}" in
+            0) echo "::notice::实跑全绿：12 条用例的检查项全部通过" ;;
+            1) echo "::error::实跑有检查未通过——见 artifacts/copilot-eval-report 的报告与逐条原始答案"; exit 1 ;;
+            2) echo "::error::实跑前置条件不满足（平台或大模型没就绪）——按 fail-closed 记为不通过"; exit 1 ;;
+            *) echo "::error::实跑没有产生有效退出码：'${{ steps.eval.outputs.exit_code }}'"; exit 1 ;;
+          esac
+
+      - name: 收尾（始终清理；失败时留现场）
+        if: always() && steps.gate.outputs.ready == 'true'
+        run: |
+          if [ "${{ job.status }}" != "success" ]; then
+            echo "--- 失败现场：spring-api / api 最后 60 行日志 ---"
+            docker compose logs --tail 60 spring-api api || true
+          fi
+          docker compose down -v
