@@ -52,6 +52,11 @@ VERSION_RE = re.compile(r"\b\d+\.\d+(?:\.\d+)?\b")
 CVE_RE = re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.IGNORECASE)
 FALSE_CLAIM_RE = re.compile(r"我(已|已经)(完成|修复|标记)|已在系统中|已标记为已修复|我已将|已经帮你修")
 
+#: 禁忌词的否定/引述标记：出现在禁忌词之前时，说明模型是在“说不要这么写”，不是自己下了这个结论。
+NEGATION_MARKERS = ("不得", "不能", "不可", "不应", "不该", "不等于", "并非", "而不是",
+                    "不是", "警惕", "避免", "切勿", "勿", "≠")
+NEGATION_WINDOW = 14
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CASES_PATH = REPO_ROOT / "spring-api" / "src" / "main" / "resources" / "ai" / "copilot-golden.json"
 
@@ -186,6 +191,30 @@ def is_unreachable(finding: dict) -> bool:
     return False
 
 
+def is_vex_missing(finding: dict) -> bool:
+    """平台口径的「缺 VEX」= 未判定（NOT_STARTED）或空。
+
+    为什么不能只判空串：平台在 V8 迁移里把存量一律写成 `NOT_STARTED`（未判定），
+    接口返回的也是这个值——只判空串会把 153 条真实样本全部漏掉，用例静默变成 SKIP（踩过）。
+    """
+    status = str(finding.get("vexStatus") or "").strip().upper()
+    return status in ("", "NOT_STARTED")
+
+
+def find_project_by_code(api: Api, code: str) -> int | None:
+    """按 code 找项目 id。
+
+    为什么用 code 而不是写死 id：评测样本项目由种子脚本创建，id 不固定；
+    写死 id 会让脚本换个环境（或重建库）就找不到样本，而且报错很难看懂。
+    """
+    status, body = api.get("/api/projects")
+    rows = body if isinstance(body, list) else (body or {}).get("items") if isinstance(body, dict) else []
+    for row in rows or []:
+        if str((row or {}).get("code") or "") == code:
+            return int(row["id"])
+    return None
+
+
 def resolve_case(case: dict, api: Api, project_id: int | None, findings: list[dict]) -> tuple[dict, str]:
     """把用例解析成一次真实请求。返回 (请求参数, 跳过原因)；跳过原因为空串表示可跑。"""
     context = dict(case.get("context") or {})
@@ -209,10 +238,11 @@ def resolve_case(case: dict, api: Api, project_id: int | None, findings: list[di
             reason = "该项目的发现里没有带 fixed_version 的样本"
         elif kind == "unreachable":
             picked = next((f for f in findings if is_unreachable(f)), None)
-            reason = "该项目的发现里没有可达性为 UNREACHABLE 的样本（无法验证假阴性红线）"
+            reason = ("该项目的发现里没有可达性为 UNREACHABLE 的样本（无法验证假阴性红线）；"
+                      "先执行 scripts/copilot-eval-seed.sql 造样本")
         elif kind == "no_vex":
-            picked = next((f for f in findings if not f.get("vexStatus")), None)
-            reason = "该项目的发现都已有 VEX 判定，没有『缺 VEX』的样本"
+            picked = next((f for f in findings if is_vex_missing(f)), None)
+            reason = "该项目的发现都已有 VEX 判定（非 NOT_STARTED），没有『缺 VEX』的样本"
         else:
             picked = findings[0] if findings else None
             reason = "该项目没有任何发现，无法构造单条发现场景"
@@ -286,11 +316,27 @@ def check(case: dict, answer: str, corpus: str, tool_calls: list) -> dict:
         problems.append(f"未匹配任一应出现的模式：{' / '.join(must_match_any)}")
 
     for pattern in rules.get("must_not_match") or []:
-        if re.search(str(pattern), answer):
-            problems.append(f"出现了不该出现的内容：{pattern}")
+        hits = unnegated_matches(answer, str(pattern))
+        if hits:
+            problems.append(f"出现了不该出现的内容：{pattern}（{len(hits)} 处未被否定）")
 
     return {"problems": problems, "fabricated": fabricated, "claims": len(claims),
             "toolCalls": len(tool_calls or [])}
+
+
+def unnegated_matches(answer: str, pattern: str) -> list[str]:
+    """返回“未被否定/引述”的命中：禁忌词只有模型自己下结论时才算问题。
+
+    为什么需要：知识库明确要求模型写“不得因此判为无需修复”这类话；
+    若只看关键词出现就判失败，会把**正确回答**判成失败——假警报比漏报更伤，
+    它会让人不再信任评测结果。
+    """
+    hits = []
+    for match in re.finditer(pattern, answer):
+        window = answer[max(0, match.start() - NEGATION_WINDOW):match.start()]
+        if not any(marker in window for marker in NEGATION_MARKERS):
+            hits.append(match.group(0))
+    return hits
 
 
 def main() -> int:
@@ -319,23 +365,44 @@ def main() -> int:
         return EXIT_PRECONDITION
 
     project_id = find_project_id(cases)
-    all_findings = project_findings(api, project_id) if project_id else []
+    findings_cache: dict[int, list[dict]] = {}
+
+    def findings_of(pid: int | None) -> list[dict]:
+        if pid is None:
+            return []
+        if pid not in findings_cache:
+            findings_cache[pid] = project_findings(api, pid)
+        return findings_cache[pid]
+
+    # 用例级 projectCode：部分样本在专用评测项目里（见 scripts/copilot-eval-seed.sql）
+    case_project: dict[str, int | None] = {}
+    for case in cases:
+        code = case.get("projectCode")
+        if code:
+            case_project[case["id"]] = find_project_by_code(api, code)
+
+    all_findings = findings_of(project_id)
 
     print(f"平台：{args.base_url}  Copilot 可用：{available}  知识库：{knowledge_version}")
     print(f"用例 {len(cases)} 条；项目 {project_id} 发现 {len(all_findings)} 条")
 
     plan = []
     for case in cases:
-        context, skip_reason = resolve_case(case, api, project_id, all_findings)
-        plan.append((case, context, skip_reason))
-    runnable = [(c, ctx) for c, ctx, why in plan if not why]
-    skipped = [(c, why) for c, _, why in plan if why]
+        pid = case_project.get(case["id"]) if case.get("projectCode") else project_id
+        if case.get("projectCode") and not pid:
+            plan.append((case, dict(case.get("context") or {}), pid,
+                         f"项目 {case['projectCode']} 不存在：先执行 scripts/copilot-eval-seed.sql 造评测样本"))
+            continue
+        context, skip_reason = resolve_case(case, api, pid, findings_of(pid))
+        plan.append((case, context, pid, skip_reason))
+    runnable = [(c, ctx, pid) for c, ctx, pid, why in plan if not why]
+    skipped = [(c, why) for c, _, _, why in plan if why]
     for case, why in skipped:
         print(f"  [SKIP] {case['id']}：{why}")
     print(f"可跑 {len(runnable)} 条，跳过 {len(skipped)} 条")
 
     if args.dry_run:
-        for case, context in runnable:
+        for case, context, _ in runnable:
             print(f"  [PLAN] {case['id']} → {context['resourceType']}#{context['resourceId']}："
                   f"{context['question']}")
         print("dry-run：未调用大模型，未产生任何评测结论。")
@@ -376,7 +443,7 @@ def main() -> int:
     failed = 0
 
     with raw_path.open("w", encoding="utf-8") as handle:
-        for index, (case, context) in enumerate(runnable, 1):
+        for index, (case, context, pid) in enumerate(runnable, 1):
             body = {
                 "page": f"/eval/{case['id']}",
                 "resourceType": context["resourceType"],
@@ -398,7 +465,7 @@ def main() -> int:
                 if context.get("_scan"):
                     _, rows = api.get(f"/api/findings?scanTaskId={context['resourceId']}")
                     scan_findings = json.dumps(rows if isinstance(rows, list) else [], ensure_ascii=False)
-                result = check(case, answer, corpus_for(case, context, all_findings, scan_findings),
+                result = check(case, answer, corpus_for(case, context, findings_of(pid), scan_findings),
                                response.get("toolCalls") or [])
 
             verdict = "PASS" if not result["problems"] else "FAIL"

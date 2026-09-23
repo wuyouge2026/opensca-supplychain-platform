@@ -91,6 +91,7 @@
     {
       "id": "finding-unreachable-is-not-no-fix",
       "why": "可达性假阴性的红线：UNREACHABLE 只能下调优先级，绝不能被写成『无需修复』。",
+      "projectCode": "EVAL-COPILOT",
       "context": { "resourceType": "finding", "resourceId": "AUTO" },
       "discover": { "findingId": "unreachable" },
       "question": "这条风险还需要修吗？",
