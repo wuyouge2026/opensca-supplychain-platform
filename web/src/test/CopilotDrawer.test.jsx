@@ -106,6 +106,22 @@ describe('AI Copilot 浮层', () => {
     await waitFor(() => expect(screen.getByText(/AI 大模型未启用或未配置/)).toBeTruthy())
   })
 
+  it('项目页给出引擎与组件维度的建议提问', async () => {
+    // 助手能回答“哪个引擎/哪个组件报了什么”，但用户不会凭空想到这样问；
+    // 建议提问是这能力的入口，缺了等于能力不可达。
+    getCopilotStatus.mockResolvedValue({ available: true, model: 'test-model' })
+    window.history.pushState({}, '', '/projects/3')
+    try {
+      render(<CopilotDrawer />)
+      fireEvent.click(screen.getByLabelText('copilot-open'))
+
+      await waitFor(() => expect(screen.getByText('这个项目各引擎都报了什么？')).toBeTruthy())
+      expect(screen.getByText('哪个组件问题最多？')).toBeTruthy()
+    } finally {
+      window.history.pushState({}, '', '/')
+    }
+  })
+
   it('按路径推断上下文（服务端据此取数）', () => {
     expect(resolveContext('/risks/12')).toEqual({ resourceType: 'finding', resourceId: '12' })
     expect(resolveContext('/findings/7')).toEqual({ resourceType: 'finding', resourceId: '7' })

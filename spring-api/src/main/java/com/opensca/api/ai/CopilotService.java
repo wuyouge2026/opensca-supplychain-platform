@@ -204,6 +204,8 @@ public class CopilotService {
     status.put("retentionDays", conversationService.retentionDays());
     status.put("maxMessagesPerConversation", conversationService.maxMessagesPerConversation());
     status.put("knowledgeVersion", knowledge.version());
+    // 知识库被截断 = 模型拿到的是残缺口径（且它不会报错），必须在状态里可见
+    status.put("knowledgeTruncated", knowledge.truncated());
     return status;
   }
 
@@ -362,6 +364,13 @@ public class CopilotService {
           context.put("description", text(finding.rawJson().get("description")));
           context.put("recommendation", text(finding.rawJson().get("recommendation")));
         }
+        // 「平台口径」与修复建议链路**共用同一份组装逻辑**（AiService.buildPlatformContext）：
+        // 引擎来源/多引擎命中/可达性/VEX/修复版本/依赖路径/缺失字段都在里面。
+        // 不把 raw_json 直接丢给模型，是因为那里是检测器的内部字段名（如
+        // reachability.{url}.is_reachable），模型只能猜，很容易把"函数未被调用"读成"不用修"。
+        context.put(
+            "platform_context",
+            AiService.buildPlatformContext(finding, finding.rawJson() == null ? Map.of() : finding.rawJson()));
       }
       case "project" -> {
         ProjectDto project = projectService.getProject(id);
@@ -376,6 +385,8 @@ public class CopilotService {
       case "scan" -> {
         ScanTaskDto task = scanService.getTask(id);
         context.put("id", task.id());
+        // 项目 id 必须给：模型只有 scanTaskId 时无法用 findings.list（那里以项目为范围）
+        context.put("projectId", task.projectId());
         context.put("projectName", task.projectName());
         context.put("status", task.status());
         context.put("progress", task.progress());
