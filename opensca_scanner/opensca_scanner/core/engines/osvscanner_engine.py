@@ -43,7 +43,7 @@ class OSVScannerEngine:
 
     def scan(self, project_path: str) -> list[dict[str, Any]]:
         """执行 osv-scanner 扫描。
-        
+
         支持两种模式：
         - 源码扫描（默认）：osv-scanner scan source
         - 二进制扫描：osv-scanner scan source --call-analysis

@@ -25,9 +25,10 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -244,13 +245,13 @@ class BinaryFingerprintIndex:
             logger.warning("指纹库有 %d 条记录结构不合法，已跳过（见索引 stats.malformedRecords）", malformed)
 
     @classmethod
-    def load(cls, path: str | Path) -> "BinaryFingerprintIndex":
+    def load(cls, path: str | Path) -> BinaryFingerprintIndex:
         """从契约 JSON 加载。文件不存在 → 抛 FileNotFoundError（由调用方决定如何提示）。"""
         payload = json.loads(Path(path).read_text(encoding="utf-8"))
         return cls(payload)
 
     @classmethod
-    def load_if_available(cls, path: str | Path) -> "BinaryFingerprintIndex | None":
+    def load_if_available(cls, path: str | Path) -> BinaryFingerprintIndex | None:
         """库不存在时返回 None（调用方必须据此给出"指纹库未就绪"，不得静默当成"没有命中"）。"""
         try:
             return cls.load(path)

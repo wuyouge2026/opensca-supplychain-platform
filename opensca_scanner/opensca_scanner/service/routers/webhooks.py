@@ -200,7 +200,7 @@ def _masked(config: dict[str, Any]) -> dict[str, Any]:
     """对外返回配置时屏蔽密钥，避免接口回显 Webhook secret。"""
     masked = dict(config)
     if masked.get("secret"):
-        masked["secret"] = "***"
+        masked["secret"] = "***"  # noqa: S105 - 掩码串（屏蔽回显），不是硬编码口令
     return masked
 
 

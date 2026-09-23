@@ -107,7 +107,9 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["S101", "S105", "S106", "S108", "S311", "INP001"]
+# N802：测试函数名用中文（test_某场景_某预期）是本仓库既有约定，比英文更直白
+# S603：测试会起子进程做端到端断言（如日志初始化守卫），命令参数是测试自己拼的常量
+"tests/*" = ["S101", "S105", "S106", "S108", "S311", "S603", "N802", "INP001"]
 "__init__.py" = ["F401"]
 "opensca_scanner/__init__.py" = ["F401"]
 "opensca_scanner/service/*" = ["B008"]
@@ -119,6 +121,23 @@ ignore = [
     "opensca_scanner/core/engines/dast_engine.py" = ["S603", "S607", "S104"]
     "opensca_scanner/core/analysis/webhook_handler.py" = ["S603", "S607"]
     "opensca_scanner/core/report/sbom/cyclonedx_ext.py" = ["S603", "S607"]
+    # S310：URL = 部署期配置的镜像/注册表基址（内网镜像被有意允许，因此**不**套 scan_guard
+    #       的出站白名单，那会把内网镜像拦掉）+ 组件坐标；不经用户输入
+    "opensca_scanner/core/license_resolver.py" = ["S310"]
+    # S310：平台内部接口地址（由配置给出），与用户输入无关
+    "opensca_scanner/core/checklist/facts_source.py" = ["S310"]
+    # S108：该路径是**容器内**的输出路径（`docker run ... --json /tmp/...`），不是宿主机临时文件
+    "opensca_scanner/core/engines/scancode_engine.py" = ["S108"]
+    # S108：/tmp 是允许的扫描输入根之一（_DEFAULT_INPUT_ROOTS），不是“用临时文件传数据”
+    "opensca_scanner/core/scan_guard.py" = ["S108"]
+    # S311：数据集切分用的是固定种子的 random.Random，与密码学无关
+    "opensca_scanner/scripts/fine_tune/prepare_dataset.py" = ["S311"]
+    # S202：extractall 之前已逐个成员校验“解析后的路径仍在目标目录内”（见同函数上方循环）
+    "opensca_scanner/service/scanner_runtime.py" = ["S202"]
+    # N815：这些字段名已进入对外契约（ruleId / versionFamily / stringsTruncated 等被测试与前端引用），
+    #       改名等于改协议
+    "opensca_scanner/core/analysis/binary_content.py" = ["N815"]
+    "opensca_scanner/core/analysis/binary_signature.py" = ["N815"]
 [tool.ruff.format]
 quote-style = "double"
 indent-style = "space"

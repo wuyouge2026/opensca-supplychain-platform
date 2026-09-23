@@ -634,7 +634,26 @@ def stage_prebuilt(arch: str, out_dir: Path, source_root: Path) -> int:
     return 0
 
 
+def _force_utf8_stdout() -> None:
+    """Windows 控制台默认不是 UTF-8，中文会乱码。
+
+    为什么放在这里：CI 的 version-gate 同时在 ubuntu 与 windows 上跑，脚本会打印中文校核表格；
+    Windows runner 的控制台编码是 cp1252，直接 print 中文就 UnicodeEncodeError 把作业打红
+    （实测：`UnicodeEncodeError: 'charmap' codec can't encode characters in position 2-8`）。
+    同样的写法已在 core/checklist/cli.py 里验证过，保持一致。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+        except (ValueError, OSError):  # pragma: no cover - 重定向到不可重配的流时
+            continue
+
+
 def main() -> int:
+    _force_utf8_stdout()
     parser = argparse.ArgumentParser(description="引擎版本校核 + 构建预置件产出")
     parser.add_argument(
         "--source-root",

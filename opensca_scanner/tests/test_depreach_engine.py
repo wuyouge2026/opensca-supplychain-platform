@@ -7,7 +7,6 @@ import pytest
 
 from opensca_scanner.core.engines.depreach_engine import (
     DepReachEngine,
-    LANGUAGE_SUPPORT_MATRIX,
 )
 
 
@@ -444,14 +443,15 @@ class TestDepReachInitError:
     # ── Java 调用图预处理测试 ──────────────
 
     def test_callgraph_empty_dir(self):
-        import tempfile, os
+        import tempfile
         with tempfile.TemporaryDirectory() as d:
             engine = DepReachEngine()
             r = engine._preprocess_java_callgraph(d)
             assert r["build_type"] == "none"
 
     def test_callgraph_with_maven(self):
-        import tempfile, os
+        import os
+        import tempfile
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "pom.xml"), "w") as f:
                 f.write("<project/>")
@@ -460,7 +460,8 @@ class TestDepReachInitError:
             assert r["build_type"] == "maven"
 
     def test_callgraph_with_gradle(self):
-        import tempfile, os
+        import os
+        import tempfile
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "build.gradle"), "w") as f:
                 f.write("apply plugin: 'java'")

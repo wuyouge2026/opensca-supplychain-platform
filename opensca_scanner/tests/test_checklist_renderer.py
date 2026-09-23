@@ -11,11 +11,11 @@ import pytest
 
 from opensca_scanner.core.checklist import (
     ChecklistItem,
-    apply_autofill,
     ChecklistReportRenderer,
     Facts,
     ItemResponse,
     Verdict,
+    apply_autofill,
     apply_params,
     build_context,
     default_manifest_path,

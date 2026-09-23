@@ -21,8 +21,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Any, Iterable
+from typing import Any
 
 #: 严重级别权重（单条漏洞对节点分的贡献）。与 `core/scoring/weights.yaml` 的口径一致：
 #: 越靠前的级别权重差距越大，避免"一堆低危"盖过"一个极危"。

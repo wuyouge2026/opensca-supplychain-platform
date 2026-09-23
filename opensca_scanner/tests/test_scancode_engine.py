@@ -1,11 +1,7 @@
 """代码克隆检测引擎测试。"""
 
-import json
-import os
 import tempfile
 from pathlib import Path
-
-import pytest
 
 from opensca_scanner.core.aggregator.result_merger import ResultMerger
 from opensca_scanner.core.engines.scancode_engine import CodeCloneEngine

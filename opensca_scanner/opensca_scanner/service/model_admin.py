@@ -649,16 +649,16 @@ def _evaluate_onnx_consistency(
     for name in ("fp32", "int8"):
         result[name] = _binary_metrics(predictions[name], labels)
     result["disagreements"] = sum(
-        1 for left, right in zip(predictions["fp32"], predictions["int8"]) if left != right
+        1 for left, right in zip(predictions["fp32"], predictions["int8"], strict=False) if left != right
     )
     return result
 
 
 def _binary_metrics(predictions: list[int], labels: list[int]) -> dict[str, float]:
     """二分类指标（正类=恶意）。"""
-    tp = sum(1 for pred, label in zip(predictions, labels) if pred == 1 and label == 1)
-    fp = sum(1 for pred, label in zip(predictions, labels) if pred == 1 and label == 0)
-    fn = sum(1 for pred, label in zip(predictions, labels) if pred == 0 and label == 1)
+    tp = sum(1 for pred, label in zip(predictions, labels, strict=False) if pred == 1 and label == 1)
+    fp = sum(1 for pred, label in zip(predictions, labels, strict=False) if pred == 1 and label == 0)
+    fn = sum(1 for pred, label in zip(predictions, labels, strict=False) if pred == 0 and label == 1)
     precision = tp / (tp + fp) if tp + fp else 0.0
     recall = tp / (tp + fn) if tp + fn else 0.0
     f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0

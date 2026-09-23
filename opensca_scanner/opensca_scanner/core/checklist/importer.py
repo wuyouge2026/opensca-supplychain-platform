@@ -247,7 +247,8 @@ def import_checklist_docx(
     drafts: list[dict[str, Any]] = []
 
     for offset, cells in enumerate(rows, start=1):
-        def cell(field_name: str) -> str:
+        # 显式绑定 cells：闭包默认捕获变量本身，一旦循环推进就会读到下一行（B023）
+        def cell(field_name: str, cells: list[str] = cells) -> str:
             index = columns.get(field_name)
             return cells[index] if index is not None and index < len(cells) else ""
 
@@ -272,8 +273,8 @@ def import_checklist_docx(
         # 分组名（检查域/一级/二级分类）也要去领域化：报告的分组列与界面树直接用它们，
         # 只清正文会出现"正文写供应商、分组列还写供应链厂商"两套叫法
         # （真实 105 条导入验证时逮到，6 个分组名中招）。
-        for field in ("domain", "l1", "l2"):
-            row[field], field_hits = apply_terminology(row[field], terminology)
+        for dim in ("domain", "l1", "l2"):
+            row[dim], field_hits = apply_terminology(row[dim], terminology)
             for word, count in field_hits.items():
                 hits[word] = hits.get(word, 0) + count
 
@@ -384,7 +385,7 @@ def _load_auto_rules(config: Any) -> tuple[dict[str, dict[str, Any]], list[str]]
 def _build_items(
     drafts: list[dict[str, Any]],
     bindings: dict[str, dict[str, Any]],
-    result: "ImportResult",
+    result: ImportResult,
 ) -> list[ChecklistItem]:
     """装配条款对象，并逐条校验绑定与条款文本是否对得上。
 

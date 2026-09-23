@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import io
-import pathlib
 
 import pytest
 from docx import Document
@@ -296,7 +295,7 @@ def test_规则_结论必带文本与结构化证据() -> None:
 
     分开写就会漂：报告说 51 条、界面说 13 条。两者都由 `AutoFillResult` 一起产出。
     """
-    from opensca_scanner.core.checklist import Facts, RULES
+    from opensca_scanner.core.checklist import RULES, Facts
 
     facts = Facts(**{**RICH_FACTS, "eol_components": ()})
     produced = 0

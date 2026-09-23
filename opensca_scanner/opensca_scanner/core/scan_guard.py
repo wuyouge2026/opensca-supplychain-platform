@@ -23,8 +23,9 @@ import ipaddress
 import logging
 import os
 import socket
+from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any
 from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)

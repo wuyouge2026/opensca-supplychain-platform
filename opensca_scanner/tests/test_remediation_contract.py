@@ -32,8 +32,7 @@ def strip_comments(source: str) -> str:
     若连注释一起检索，会把正确的说明判成违规。
     """
     source = re.sub(r"/\*.*?\*/", "", source, flags=re.S)
-    source = re.sub(r"//[^\n]*", "", source)
-    return source
+    return re.sub(r"//[^\n]*", "", source)
 
 def _llm_disabled_settings() -> dict:
     return {

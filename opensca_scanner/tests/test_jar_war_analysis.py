@@ -1,12 +1,8 @@
 """JAR/WAR 解包分析和 binary/upload API 测试。"""
 
-import json
-import os
 import tempfile
 import zipfile
 from pathlib import Path
-
-import pytest
 
 from opensca_scanner.core.engines.firmware_engine import (
     FirmwareAnalysisEngine,
@@ -47,11 +43,6 @@ class TestJarWarDetection:
             "README.txt": "Hello",
             "data.csv": "a,b,c",
         })
-        assert FirmwareAnalysisEngine._detect_archive_type(data) == "zip"
-
-    def test_unknown_format(self):
-        """验证非 ZIP 格式返回 unknown。"""
-        data = b"\x00\x01\x02\x03" * 100
         assert FirmwareAnalysisEngine._detect_archive_type(data) == "zip"
 
     def test_unknown_format(self):
@@ -197,7 +188,8 @@ class TestJarWarIntegration:
 
     def test_analyze_simple_jar(self):
         """验证简单 JAR 分析。"""
-        import io, zipfile
+        import io
+        import zipfile
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as zf:
             zf.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\nBundle-Name: TestJar\nBundle-Version: 1.0\n")
@@ -223,7 +215,8 @@ class TestJarWarIntegration:
 
     def test_analyze_spring_boot_jar(self):
         """验证 Spring Boot Fat JAR 分析（可解析出 log4j 等依赖）。"""
-        import io, zipfile
+        import io
+        import zipfile
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as zf:
             zf.writestr("META-INF/MANIFEST.MF",

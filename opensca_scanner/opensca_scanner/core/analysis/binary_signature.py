@@ -122,7 +122,7 @@ class SignatureSet:
         self.version = version
 
     @classmethod
-    def load(cls, path: str | Path) -> "SignatureSet":
+    def load(cls, path: str | Path) -> SignatureSet:
         payload = json.loads(Path(path).read_text(encoding="utf-8"))
         rules: list[SignatureRule] = []
         for raw in payload.get("rules", []):
@@ -144,7 +144,7 @@ class SignatureSet:
         return cls(rules, str(payload.get("generatedAt", "")))
 
     @classmethod
-    def load_if_available(cls, path: str | Path) -> "SignatureSet | None":
+    def load_if_available(cls, path: str | Path) -> SignatureSet | None:
         try:
             return cls.load(path)
         except (FileNotFoundError, json.JSONDecodeError, OSError):

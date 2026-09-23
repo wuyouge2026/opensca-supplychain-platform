@@ -1,15 +1,11 @@
 """Word 报告渲染器 + 合规基线测试。"""
 
-import json
 import os
 import tempfile
 from datetime import datetime
-from pathlib import Path
-
-import pytest
 
 from opensca_scanner.core.compliance.checker import ComplianceChecker
-from opensca_scanner.core.models import Report, Component, Finding, EnhancedComponent
+from opensca_scanner.core.models import Component, EnhancedComponent, Finding, Report
 from opensca_scanner.core.report.docx_renderer import DocxRenderer
 
 

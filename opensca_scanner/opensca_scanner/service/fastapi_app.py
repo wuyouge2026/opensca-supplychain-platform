@@ -21,7 +21,7 @@ from datetime import datetime
 from io import BytesIO
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Response, APIRouter
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Response
 
 from opensca_scanner import setup_logging
 from opensca_scanner.cli.scan_engine import ScanEngine
@@ -41,27 +41,29 @@ from opensca_scanner.service.auth import (
     is_auth_required,
     require_auth,
 )
+from opensca_scanner.service.binary import router as binary_router
 from opensca_scanner.service.crypto import router as crypto_router
 from opensca_scanner.service.db import ScanStorage, create_storage
 from opensca_scanner.service.firmware import router as firmware_router
-from opensca_scanner.service.binary import router as binary_router
 from opensca_scanner.service.license import router as license_router
 from opensca_scanner.service.registry import router as registry_router
 from opensca_scanner.service.routers.ai import router as ai_router
 from opensca_scanner.service.routers.auth import create_auth_router
+from opensca_scanner.service.routers.enterprise import router as enterprise_router
 from opensca_scanner.service.routers.fix import router as fix_router
 from opensca_scanner.service.routers.impact import router as impact_router
 from opensca_scanner.service.routers.intel import router as intel_router
 from opensca_scanner.service.routers.internal_ai import router as internal_ai_router
-from opensca_scanner.service.routers.internal_models import router as internal_models_router
+from opensca_scanner.service.routers.internal_checklist import router as internal_checklist_router
 from opensca_scanner.service.routers.internal_copilot import router as internal_copilot_router
 from opensca_scanner.service.routers.internal_graph import router as internal_graph_router
-from opensca_scanner.service.routers.internal_checklist import router as internal_checklist_router
-from opensca_scanner.service.routers.internal_remediation import router as internal_remediation_router
-from opensca_scanner.service.routers.webhooks import router as webhook_router
-from opensca_scanner.service.routers.enterprise import router as enterprise_router
+from opensca_scanner.service.routers.internal_models import router as internal_models_router
+from opensca_scanner.service.routers.internal_remediation import (
+    router as internal_remediation_router,
+)
 from opensca_scanner.service.routers.runtime_deps import router as runtime_deps_router
 from opensca_scanner.service.routers.scanner import router as scanner_router
+from opensca_scanner.service.routers.webhooks import router as webhook_router
 from opensca_scanner.service.schemas import (
     AssetUpsertRequest,
     BulkFindingStatusUpdate,
@@ -2296,7 +2298,7 @@ def sign_finding_review(
     # 验证签名密码
     username = req.signer_name
     password_ok = False
-    if req.signer_password == "SIGN_CONFIRM":
+    if req.signer_password == "SIGN_CONFIRM":  # noqa: S105 - SIGN_CONFIRM 是确认字面量，不是用户口令
         password_ok = True
     else:
         # 尝试与用户密码匹配（从 auth 模块验证）

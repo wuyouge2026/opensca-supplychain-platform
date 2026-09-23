@@ -163,7 +163,7 @@ def test_导入_空行被忽略(tmp_path: pathlib.Path) -> None:
 
 def test_关键项_清单有列时以清单为准(tmp_path: pathlib.Path) -> None:
     header = [*HEADER[:-1], "关键项", "检查结果"]
-    rows = [[*row[:-1], mark, row[-1]] for row, mark in zip(DEFAULT_ROWS, ["K", "", "K", "", ""])]
+    rows = [[*row[:-1], mark, row[-1]] for row, mark in zip(DEFAULT_ROWS, ["K", "", "K", "", ""], strict=False)]
     result = import_checklist_docx(make_checklist(tmp_path, rows, header))
     assert result.key_items == [result.items[0].item_id, result.items[2].item_id]
     assert result.items[0].key_item is True

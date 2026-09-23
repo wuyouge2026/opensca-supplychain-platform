@@ -10,10 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from opensca_scanner.core import runtime_mode
+from opensca_scanner.core import license_resolver, runtime_mode
 from opensca_scanner.core.engines.osvscanner_engine import OSVScannerEngine
 from opensca_scanner.core.engines.trivy_engine import TrivyEngine
-from opensca_scanner.core import license_resolver
 from opensca_scanner.core.license_resolver import (
     load_license_snapshot,
     lookup_snapshot_license,

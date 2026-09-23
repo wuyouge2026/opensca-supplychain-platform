@@ -36,17 +36,6 @@ from .autofill import (
     is_autofillable,
     rule_catalog,
 )
-from .importer import (
-    ImportResult,
-    apply_terminology,
-    build_section_tree,
-    default_import_map_path,
-    encode_section_segment,
-    import_checklist_docx,
-    load_import_mapping,
-    match_module,
-    section_path,
-)
 from .facts_source import (
     MANUAL_FACT_KEYS,
     PlatformError,
@@ -64,6 +53,17 @@ from .fill_form import (
     export_instructions,
     import_fill_form,
     merge_fills,
+)
+from .importer import (
+    ImportResult,
+    apply_terminology,
+    build_section_tree,
+    default_import_map_path,
+    encode_section_segment,
+    import_checklist_docx,
+    load_import_mapping,
+    match_module,
+    section_path,
 )
 from .manifest import (
     default_manifest_path,

@@ -367,9 +367,9 @@ def _import_checklist(path: str) -> list[ChecklistItem]:
     """导入检查表并对导入质量做硬校验（未归模块或绑定错位直接停）。"""
     result = import_checklist_docx(path)
     print(f"检查表已导入：{len(result.items)} 条，checksum={result.checksum}")
-    print(f"  模块分布：" + "，".join(f"{k} {v}" for k, v in sorted(result.modules.items())))
+    print("  模块分布：" + "，".join(f"{k} {v}" for k, v in sorted(result.modules.items())))
     if result.auto_bound:
-        print(f"  自动回填绑定：" + "，".join(f"{k}={v}" for k, v in result.auto_bound.items()))
+        print("  自动回填绑定：" + "，".join(f"{k}={v}" for k, v in result.auto_bound.items()))
     if result.auto_rules_status:
         print(f"  注意：自动回填绑定表为「{result.auto_rules_status}」，未确认前不应视为既定规则")
     for note in result.notes:

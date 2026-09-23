@@ -95,7 +95,7 @@ def _detect_file_type(data: bytes, filename: str) -> str:
         "gzip": [b"\x1f\x8b"],
         "lzma": [b"\x5d\x00"],
     }
-    for fmt, magics in firmware_magics.items():
+    for _fmt, magics in firmware_magics.items():
         for magic in magics:
             if data[: len(magic)] == magic:
                 return "firmware"
@@ -276,10 +276,10 @@ async def upload_binary(
         raise HTTPException(status_code=400, detail="未提供文件")
 
     # 读取文件内容（限制 500MB）
-    MAX_SIZE = 500 * 1024 * 1024
+    max_size = 500 * 1024 * 1024
     content = await file.read()
-    if len(content) > MAX_SIZE:
-        raise HTTPException(status_code=413, detail=f"文件过大，最大支持 {MAX_SIZE // 1024 // 1024}MB")
+    if len(content) > max_size:
+        raise HTTPException(status_code=413, detail=f"文件过大，最大支持 {max_size // 1024 // 1024}MB")
 
     # 检测文件类型
     file_type = _detect_file_type(content, file.filename)

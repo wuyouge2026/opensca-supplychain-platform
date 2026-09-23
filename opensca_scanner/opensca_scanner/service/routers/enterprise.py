@@ -63,7 +63,7 @@ def build_dashboard_data() -> dict[str, Any]:
 
     # 综合评分（取所有项目最新扫描平均分）
     project_scores: dict[str, list[float]] = {}
-    for sid, info in scan_items.items():
+    for _sid, info in scan_items.items():
         pname = info.get("project_name", info.get("project_id", "unknown"))
         score = info.get("overall_score")
         if score is not None:
@@ -135,6 +135,7 @@ def _empty_dashboard() -> dict[str, Any]:
 
 try:
     from fastapi import APIRouter, Depends
+
     from opensca_scanner.service.auth import is_auth_required, require_auth
 
     router = APIRouter(prefix="/enterprise", tags=["企业Dashboard"])

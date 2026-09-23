@@ -10,9 +10,12 @@ from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 
-from opensca_scanner.core.scan_guard import UnsafeInputError, assert_safe_outbound_url, validate_scan_request_paths
+from opensca_scanner.core.scan_guard import (
+    UnsafeInputError,
+    assert_safe_outbound_url,
+    validate_scan_request_paths,
+)
 from opensca_scanner.service.auth import require_internal_token
-
 from opensca_scanner.service.scanner_models import (
     ScannerCapabilitiesResponse,
     ScannerTaskCreateRequest,

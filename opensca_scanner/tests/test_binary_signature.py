@@ -321,7 +321,6 @@ def test_real_binary_from_cache_if_available() -> None:
     if not wheels:
         pytest.skip("没有本地缓存制品可抽样")
 
-    import io
     import zipfile
 
     with zipfile.ZipFile(wheels[0]) as archive:

@@ -38,6 +38,8 @@ from opensca_scanner.core.checklist import (
     load_import_mapping,
     resolve_response,
     section_path,
+)
+from opensca_scanner.core.checklist import (
     summarize as engine_summarize,
 )
 from opensca_scanner.service.auth import require_internal_token

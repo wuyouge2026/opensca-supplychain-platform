@@ -147,7 +147,7 @@ class FirmwareAnalysisEngine:
     @staticmethod
     def _detect_archive_type(data: bytes) -> str:
         """检测归档文件类型。
-        
+
         优先检测 JAR/WAR（ZIP 格式含 META-INF），
         回退到固件格式检测。
         """
@@ -325,7 +325,7 @@ class FirmwareAnalysisEngine:
     @staticmethod
     def _match_java_packages(package_names: set[str]) -> list[dict[str, Any]]:
         """通过 Java 包名特征匹配已知库。"""
-        KNOWN_JAVA_PACKAGES: dict[str, list[str]] = {
+        known_java_packages: dict[str, list[str]] = {
             "org.apache.logging.log4j": ["log4j"],
             "org.apache.log4j": ["log4j-1.x"],
             "com.fasterxml.jackson": ["jackson"],
@@ -352,7 +352,7 @@ class FirmwareAnalysisEngine:
         matched = set()
 
         for pkg in sorted(package_names):
-            for known_prefix, lib_names in KNOWN_JAVA_PACKAGES.items():
+            for known_prefix, lib_names in known_java_packages.items():
                 if pkg.startswith(known_prefix):
                     for lib in lib_names:
                         if lib not in matched:

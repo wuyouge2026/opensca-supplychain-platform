@@ -20,8 +20,6 @@ import logging
 import os
 import re
 import subprocess
-import tempfile
-from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -225,12 +223,17 @@ class CodeCloneEngine:
         ]
 
         try:
-            result = subprocess.run(
+            completed = subprocess.run(
                 cmd,
                 capture_output=True,
                 text=True,
                 timeout=self.docker_timeout,
             )
+            if completed.returncode != 0:
+                # 不直接返回：下面仍会尝试读输出文件（scancode 有时非 0 也会写出部分结果），
+                # 但必须留下日志，否则失败会被静默吞掉——本条正是被 ruff F841 逮到的
+                logger.warning("scancode 容器退出码 %s：%s", completed.returncode,
+                               (completed.stderr or "").strip()[:200])
 
             # 读取输出文件（挂载的临时目录中）
             # scancode 将结果写入容器内的文件，需要另一种方式读取
@@ -280,7 +283,6 @@ class CodeCloneEngine:
             path = f.get("path", "")
             licenses = f.get("licenses", [])
             packages = f.get("packages", [])
-            copyrights = f.get("copyrights", [])
 
             # 提取许可证信息
             for lic in licenses:
@@ -371,7 +373,7 @@ class CodeCloneEngine:
             MinHash 签名集合（哈希值集合）
         """
         try:
-            with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
+            with open(file_path, encoding="utf-8", errors="ignore") as f:
                 content = f.read()
         except (OSError, PermissionError):
             return None
@@ -507,7 +509,7 @@ class CodeCloneEngine:
         for file_path in source_files:
             try:
                 # 只读文件头部（前 80 行）
-                with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
+                with open(file_path, encoding="utf-8", errors="ignore") as f:
                     header = ""
                     for i, line in enumerate(f):
                         if i >= 80:

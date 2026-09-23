@@ -33,6 +33,7 @@ class RuntimeDepsRequest(BaseModel):
 
 try:
     from fastapi import APIRouter, Depends, HTTPException
+
     from opensca_scanner.service.auth import is_auth_required, require_auth
 
     router = APIRouter(prefix="/runtime-deps", tags=["运行时追踪"])
@@ -53,7 +54,7 @@ try:
             from opensca_scanner.service.fastapi_app import _storage
             storage = _storage
         except Exception as e:
-            raise HTTPException(status_code=500, detail=f"存储服务不可用: {e}")
+            raise HTTPException(status_code=500, detail=f"存储服务不可用: {e}") from e
 
         imported = []
         for comp in req.runtime_components:
@@ -76,8 +77,9 @@ try:
                 "user": user.get("username", "unknown") if user else "anonymous",
                 "timestamp": datetime.now().isoformat(),
             })
-        except Exception:
-            pass
+        except Exception as exc:
+            # 审计写入失败不影响导入结果，但不能静默吞掉（AGENTS.md：至少记日志）
+            logger.warning("运行时依赖导入的审计事件写入失败：%s", exc)
 
         return {
             "status": "accepted",

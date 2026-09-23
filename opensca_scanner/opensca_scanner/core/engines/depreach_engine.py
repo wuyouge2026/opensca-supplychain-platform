@@ -443,8 +443,7 @@ class DepReachEngine:
                     "reasoning": analysis.get("reasoning", ""),
                     "llm_model": self.llm_model,
                 }
-            else:
-                logger.warning(f"LLM API 返回 {resp.status_code}: {resp.text[:200]}")
+            logger.warning(f"LLM API 返回 {resp.status_code}: {resp.text[:200]}")
         except Exception as e:
             logger.debug(f"LLM 可达性分析失败: {e}")
 
@@ -483,7 +482,7 @@ class DepReachEngine:
             result["language_support"] = self.check_language_support(detected_languages)
 
         # 2. 检测 Java 项目并预处理调用图
-        if detected_languages and "java" in [l.lower() for l in (detected_languages or [])]:
+        if detected_languages and "java" in [lang.lower() for lang in (detected_languages or [])]:
             if self.enable_callgraph_preprocess:
                 result["callgraph"] = self._preprocess_java_callgraph(project_path)
 

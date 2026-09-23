@@ -23,8 +23,13 @@ def _load_samples(dataset_path: str | Path) -> list[dict[str, Any]]:
 
 
 def _classification_metrics(true_labels: Any, probabilities: Any, threshold: float) -> dict[str, Any]:
-    import numpy as np
-    from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, precision_score, recall_score
+    from sklearn.metrics import (
+        accuracy_score,
+        confusion_matrix,
+        f1_score,
+        precision_score,
+        recall_score,
+    )
 
     pred_labels = (probabilities >= threshold).astype(int)
     matrix = confusion_matrix(true_labels, pred_labels, labels=[0, 1])

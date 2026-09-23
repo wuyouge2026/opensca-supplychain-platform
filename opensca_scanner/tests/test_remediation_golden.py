@@ -12,10 +12,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import opensca_scanner
 import pytest
 from fastapi import HTTPException
 
+import opensca_scanner
 from opensca_scanner.service.routers.internal_remediation import (
     MAX_PAYLOAD_CHARS,
     REMEDIATION_PROMPT_VERSION,
