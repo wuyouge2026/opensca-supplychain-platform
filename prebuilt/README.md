@@ -61,24 +61,27 @@ python scripts/verify-engine-versions.py --stage-prebuilt
 
 ## 哪些预置件入库（2026-09-23 定）
 
-只入库**最小的那个**，其余现场生成：
+**一个都不入库**，全部现场生成：
 
-| 预置件 | 是否入库 | 理由 |
+| 预置件 | 是否入库 | 现场怎么补 |
 |---|---|---|
-| `jelly-<版本>.tar.gz`（7.4MB） | ✅ 入库（LFS） | 体积小；jelly 需要编译，现场重做成本最高 |
-| `trivy_linux_<arch>`（161MB） | ❌ 不入库（`.gitignore` 已忽略） | 体积大；现场一条命令即可从官方镜像抽出 |
-| `wheels/*.whl`（140MB） | ❌ 不入库（`.gitignore` 已忽略） | 体积大且对象多；现场 `pip download` 即可 |
+| `jelly-<版本>.tar.gz`（7.4MB） | ❌ 不入库 | `--stage-prebuilt`（容器内 `npm ci && build && prune`） |
+| `trivy_linux_<arch>`（161MB） | ❌ 不入库 | `--stage-prebuilt`（从官方镜像抽二进制） |
+| `wheels/*.whl`（140MB） | ❌ 不入库 | `--stage-prebuilt`（目标镜像内 `pip download`） |
 
-现场（有网环境）一条命令补齐未入库的部分：
+三者均已在 `.gitignore` 里忽略，避免自动同步或其他 `git add -A` 误提交。
+
+现场（有网环境）一条命令即可全部补齐：
 
 ```bash
 python scripts/verify-engine-versions.py --stage-prebuilt
 ```
 
-> 为什么不全入库：实测到 GitHub LFS 存储端点（`github-cloud.s3.amazonaws.com`）的上传连接会被反复重置，
-> 347MB 的 LFS 载荷推不上去（日志里 `1% (1/131)` 后满屏 `wsarecv: An existing connection was forcibly closed`），
-> 而普通 git 通道是通的——所以只留 7.4MB。
-> `.gitattributes` 里 trivy/wheels 的 LFS 规则保留着，防止将来误以普通对象提交大文件。
+> 为什么一个都不入库：实测到 GitHub LFS 存储端点（`github-cloud.s3.amazonaws.com`）的上传连接会被反复重置。
+> 347MB 失败（日志里 `1% (1/131)` 后满屏 `wsarecv: An existing connection was forcibly closed`），
+> 降到 7.4MB 仍失败，而普通 git 通道是通的——所以改为：**仓库只存代码，二进制件现场生成**。
+> `.gitattributes` 里的 LFS 规则保留着，防止将来误以普通对象提交大文件；
+> `prebuilt/jelly/`（解包后的目录形态）也是本地产物，同样已忽略。
 
 ## 版本从哪来
 

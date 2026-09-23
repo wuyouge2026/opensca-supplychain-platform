@@ -12,10 +12,9 @@ docker/cli/*.py text eol=lf
 osv-scanner_linux_amd64 filter=lfs diff=lfs merge=lfs -text
 
 # 构建预置件（离线 / 内网构建用，见 prebuilt/README.md）
-# 二进制大文件走 LFS，否则会撞 GitHub 单文件 50MB 上限。
-# 注：trivy / wheels 当前不入库（见 .gitignore，由 --stage-prebuilt 现场生成），
-# 这两条规则保留着，防止将来误以普通对象提交大文件
+# 预置件都是本地产物（不入库，见 .gitignore）：由 --stage-prebuilt 在有网环境生成。
+# 下面三条规则保留着：将来若要入库，大文件能自动走 LFS，而不是当普通对象提交
 prebuilt/trivy_linux_* filter=lfs diff=lfs merge=lfs -text
 prebuilt/wheels/*.whl filter=lfs diff=lfs merge=lfs -text
-# jelly 入库形态是单个 tar.gz（目录形态有上万个小文件，逐个进 LFS 不划算）
+# jelly 的 tar.gz 与解包目录同样是本地产物（目录有上万个小文件），见 .gitignore
 prebuilt/jelly-*.tar.gz filter=lfs diff=lfs merge=lfs -text

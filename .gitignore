@@ -76,3 +76,4 @@ prebuilt/jelly/
 # LFS 只留 prebuilt/jelly-<版本>.tar.gz。
 prebuilt/trivy_linux_*
 prebuilt/wheels/
+prebuilt/jelly-*.tar.gz
