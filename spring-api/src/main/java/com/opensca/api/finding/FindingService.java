@@ -10,6 +10,7 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -199,8 +200,14 @@ public class FindingService {
 
     jdbcTemplate.update("UPDATE finding SET status = 'RETESTING' WHERE id = ?", findingId);
 
-    auditService.record("system", "RETEST_FINDING", "finding", String.valueOf(findingId),
-        Map.of("scanTaskId", scanTaskId, "comment", comment != null ? comment : ""));
+    // 审计明细为什么不用 Map.of：Map.of 拒绝 null 值，而“手动发起复测”时 scanTaskId 就是 null
+    // （风险详情页与复核详情页两个入口都发 scanTaskId: null），拼明细会抛 NPE，
+    // 把整个 @Transactional 标成回滚、接口返回 500——“发起复测”按钮因此长期点不动。
+    // 换成允许 null 的 LinkedHashMap，缺什么就记什么，不再靠调用方保证非空。
+    Map<String, Object> detail = new LinkedHashMap<>();
+    detail.put("scanTaskId", scanTaskId);
+    detail.put("comment", comment != null ? comment : "");
+    auditService.record("system", "RETEST_FINDING", "finding", String.valueOf(findingId), detail);
 
     return getFinding(findingId);
   }

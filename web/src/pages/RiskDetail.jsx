@@ -144,14 +144,21 @@ export default function RiskDetail() {
    * 提交复核。status 可由调用方显式给出（卡片上的「确认漏洞 / 标记误报」快捷按钮），
    * 缺省时取弹窗里选的状态——两条入口共用同一份请求逻辑，避免再出现
    * “快捷按钮调了个不存在的函数”那种事故。
+   *
+   * 为什么只认字符串：本函数同时挂在 `onClick={handleReview}`（弹窗按钮）这种裸绑定上，
+   * React 会把 SyntheticEvent 当作第一个实参传进来；事件对象里挂着 DOM 节点和 React
+   * fiber（互相引用），一旦被塞进请求体，`JSON.stringify` 会抛
+   * “Converting circular structure to JSON ... __reactFiber ... closes the circle”，
+   * 用户看到的就是一句天书。这里显式做类型收口，任何非字符串一律回落到下拉框的选择值。
    */
-  const handleReview = async (status = reviewStatus) => {
+  const handleReview = async (status) => {
+    const nextStatus = typeof status === 'string' && status ? status : reviewStatus
     setSubmitting(true)
     try {
       const res = await request.post('/findings/' + riskId + '/review', {
         reviewer: localStorage.getItem('user') ? JSON.parse(localStorage.getItem('user')).username || '' : '',
-        status,
-        comment: reviewComment,
+        status: nextStatus,
+        comment: typeof reviewComment === 'string' ? reviewComment : '',
       })
       setFinding(res.data)
       setReviewOpen(false)
@@ -404,7 +411,7 @@ export default function RiskDetail() {
               <TextField fullWidth multiline rows={2} size="small" label="备注" value={reviewComment}
                 onChange={e => setReviewComment(e.target.value)} sx={{ mb: 2 }} />
               <Box sx={{ display: 'flex', gap: 1 }}>
-                <Button variant="contained" disabled={submitting} onClick={handleReview}
+                <Button variant="contained" disabled={submitting} onClick={() => handleReview()}
                   sx={{ textTransform: 'none', borderRadius: 6 }}>
                   {submitting ? '提交中...' : '提交复核'}
                 </Button>

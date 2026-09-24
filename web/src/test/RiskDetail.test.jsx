@@ -1,13 +1,19 @@
 import React from 'react'
 import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import RiskDetail from '../pages/RiskDetail'
 import request from '../sdk/request'
 
-// 为什么要单测这两个按钮：它们是风险处置的第一入口，却曾因为调用了**未定义的处理函数**
-// （`handleSubmit`，而真正可用的是 `handleReview`）而点击无任何反应——请求都不会发出。
-// 下面两条契约断言就是钉住这件事：点下去必须真的提交到 `/findings/{id}/review`。
+// 为什么要单测这几个按钮：它们是风险处置的第一入口，出过两次事故——
+//   1. 快捷按钮调用了**未定义的处理函数**（`handleSubmit`，真正可用的是 `handleReview`），
+//      点击无任何反应，请求都不会发出；
+//   2. 弹窗按钮写成裸绑定 `onClick={handleReview}`，React 把 SyntheticEvent 当第一个实参
+//      传进去，事件对象里挂着 DOM 节点与 React fiber（互相引用），被塞进请求体后
+//      `JSON.stringify` 抛 “Converting circular structure to JSON ... __reactFiber ... closes
+//      the circle”，界面上只弹一句天书，复核根本提交不上去。
+// 所以这里的契约是：**两条入口都必须发出结构化、可序列化、status 为字符串的请求体**。
+// 注意 fireEvent.click 传的就是真实事件对象，因此旧写法必然会让下面的用例失败。
 vi.mock('../sdk/request', () => ({
   default: { get: vi.fn(), post: vi.fn() },
 }))
@@ -75,5 +81,63 @@ describe('风险详情 · 快捷处置按钮', () => {
     renderPage()
     expect(await screen.findByLabelText('confirm-finding')).toBeTruthy()
     expect(screen.getByLabelText('mark-false-positive')).toBeTruthy()
+  })
+})
+
+describe('风险详情 · 执行操作卡片（提交复核 / 发起复测）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    request.get.mockResolvedValue({ data: FINDING })
+    request.post.mockResolvedValue({ data: { ...FINDING, status: 'CONFIRMED' } })
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('点弹窗「提交复核」发出的 status 必须是下拉框选中的字符串，不是点击事件', async () => {
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: '提交复核' }))
+
+    await waitFor(() => expect(request.post).toHaveBeenCalledTimes(1))
+    const [url, body] = request.post.mock.calls[0]
+    expect(url).toBe('/findings/555/review')
+    expect(typeof body.status).toBe('string')
+    expect(body.status).toBe('CONFIRMED')
+    expect(typeof body.comment).toBe('string')
+    expect(typeof body.reviewer).toBe('string')
+    // 真正的护栏：请求体必须能序列化。把事件对象塞进来就会在这里因 React fiber 环而炸。
+    expect(() => JSON.stringify(body)).not.toThrow()
+  })
+
+  it('点弹窗「提交复核」在请求体里不得出现 DOM 节点或 React 内部字段', async () => {
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: '提交复核' }))
+
+    await waitFor(() => expect(request.post).toHaveBeenCalledTimes(1))
+    const serialized = JSON.stringify(request.post.mock.calls[0][1])
+    expect(serialized).not.toMatch(/__reactFiber|stateNode|nativeEvent|HTMLButtonElement/)
+  })
+
+  it('点「发起复测」提交到 /findings/555/retest，请求体可序列化且不带事件对象', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: '发起复测' }))
+
+    await waitFor(() => expect(request.post).toHaveBeenCalledTimes(1))
+    const [url, body] = request.post.mock.calls[0]
+    expect(url).toBe('/findings/555/retest')
+    expect(body.scanTaskId).toBeNull()
+    expect(typeof body.comment).toBe('string')
+    expect(() => JSON.stringify(body)).not.toThrow()
+  })
+
+  it('「发起复测」确认框点取消时不发请求', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(false)
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: '发起复测' }))
+
+    await waitFor(() => expect(request.get).toHaveBeenCalled())
+    expect(request.post).not.toHaveBeenCalled()
   })
 })
