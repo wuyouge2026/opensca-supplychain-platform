@@ -1,0 +1,514 @@
+{
+  "ids": {
+    "project_id": 1,
+    "project_name": "seed-project-t1",
+    "scan_id": 52,
+    "completed_scan_id": 52,
+    "finding_id": 1497,
+    "finding_title": "[Semgrep] This location block contains a 'proxy_pass' directive but does not contain the 'internal' directive. The 'internal' directive restricts access to this location to internal requests. Without 'internal', an attacker could use your server for server-side request forgeries (SSRF). Include the 'internal' directive in this block to limit exposure. - /tmp/opensca-scan-w1wjethe/project/nginx.conf:64",
+    "retest_finding_id": 1497,
+    "report_id": 1
+  },
+  "results": [
+    {
+      "id": "F-AUTH-01",
+      "module": "认证",
+      "name": "登录 admin/admin123",
+      "verdict": "PASS",
+      "expect": "200 + token",
+      "detail": "HTTP 200, token=有, 216ms",
+      "evidence": "http://127.0.0.1:8080/api/auth/login",
+      "at": "2026-09-24 20:48:54"
+    },
+    {
+      "id": "F-AUTH-02",
+      "module": "认证",
+      "name": "当前用户信息 /auth/me",
+      "verdict": "PASS",
+      "expect": "200",
+      "detail": "HTTP 200, keys=['role', 'displayName', 'tenantId', 'id', 'expiresAt', 'username'], 17ms",
+      "evidence": "http://127.0.0.1:8080/api/auth/me",
+      "at": "2026-09-24 20:48:54"
+    },
+    {
+      "id": "F-AUTH-03",
+      "module": "认证",
+      "name": "错误口令必须拒绝",
+      "verdict": "PASS",
+      "expect": "401/403",
+      "detail": "HTTP 401",
+      "evidence": "错误口令",
+      "at": "2026-09-24 20:48:54"
+    },
+    {
+      "id": "F-AUTH-04",
+      "module": "认证",
+      "name": "无 token 访问受保护资源",
+      "verdict": "PASS",
+      "expect": "401/403",
+      "detail": "HTTP 401（期望 401/403）",
+      "evidence": "http://127.0.0.1:8080/api/projects",
+      "at": "2026-09-24 20:48:54"
+    },
+    {
+      "id": "F-AUTH-05",
+      "module": "认证",
+      "name": "伪造 token 访问",
+      "verdict": "PASS",
+      "expect": "401/403",
+      "detail": "HTTP 401",
+      "evidence": "Bearer invalid.token.value",
+      "at": "2026-09-24 20:48:54"
+    },
+    {
+      "id": "F-PRJ-01",
+      "module": "项目",
+      "name": "项目列表",
+      "verdict": "PASS",
+      "expect": "200 + 非空数组",
+      "detail": "HTTP 200, 项目数=12, 15ms",
+      "evidence": "http://127.0.0.1:8080/api/projects",
+      "at": "2026-09-24 20:48:55"
+    },
+    {
+      "id": "F-PRJ-02",
+      "module": "项目",
+      "name": "项目详情 id=1",
+      "verdict": "PASS",
+      "expect": "200 + id 匹配",
+      "detail": "HTTP 200, name=seed-project-t1, 17ms",
+      "evidence": "http://127.0.0.1:8080/api/projects/1",
+      "at": "2026-09-24 20:48:55"
+    },
+    {
+      "id": "F-PRJ-03",
+      "module": "项目",
+      "name": "供应链拓扑图数据",
+      "verdict": "PASS",
+      "expect": "200 + 图结构",
+      "detail": "HTTP 200, nodes=0, 37ms",
+      "evidence": "http://127.0.0.1:8080/api/projects/1/supply-chain-graph",
+      "at": "2026-09-24 20:48:55"
+    },
+    {
+      "id": "F-PRJ-04",
+      "module": "项目",
+      "name": "不存在的项目 id 边界",
+      "verdict": "PASS",
+      "expect": "404",
+      "detail": "HTTP 404（期望 404）",
+      "evidence": "http://127.0.0.1:8080/api/projects/999999",
+      "at": "2026-09-24 20:48:55"
+    },
+    {
+      "id": "F-PRJ-05",
+      "module": "资产",
+      "name": "资产清单查询",
+      "verdict": "PASS",
+      "expect": "200",
+      "detail": "HTTP 200, 54ms",
+      "evidence": "http://127.0.0.1:8080/api/assets?projectId=1",
+      "at": "2026-09-24 20:48:55"
+    },
+    {
+      "id": "F-PRJ-06",
+      "module": "项目",
+      "name": "空名称建项目必须 400（防御性）",
+      "verdict": "PASS",
+      "expect": "400",
+      "detail": "HTTP 400（期望 400）",
+      "evidence": "POST /api/projects {name:''}",
+      "at": "2026-09-24 20:48:55"
+    },
+    {
+      "id": "F-SCN-01",
+      "module": "扫描任务",
+      "name": "扫描任务列表",
+      "verdict": "PASS",
+      "expect": "200 + 非空",
+      "detail": "HTTP 200, 任务数=38, 49ms",
+      "evidence": "http://127.0.0.1:8080/api/scans",
+      "at": "2026-09-24 20:48:55"
+    },
+    {
+      "id": "F-SCN-02",
+      "module": "扫描任务",
+      "name": "任务详情 id=52",
+      "verdict": "PASS",
+      "expect": "200 + 状态枚举合法",
+      "detail": "HTTP 200, status=COMPLETED, progress=100, 28ms",
+      "evidence": "http://127.0.0.1:8080/api/scans/52",
+      "at": "2026-09-24 20:48:55"
+    },
+    {
+      "id": "F-SCN-03",
+      "module": "扫描任务",
+      "name": "progress 取值范围 0-100",
+      "verdict": "PASS",
+      "expect": "全部在范围",
+      "detail": "越界任务数=0",
+      "evidence": "GET /api/scans",
+      "at": "2026-09-24 20:48:55"
+    },
+    {
+      "id": "F-SCN-04",
+      "module": "扫描任务",
+      "name": "陈旧非终态任务检测（>60min）",
+      "verdict": "FAIL",
+      "expect": "无非终态陈旧任务",
+      "detail": "陈旧任务数=1，明细(id,status,age_min)=[(37, 'QUEUED', 5464)]",
+      "evidence": "GET /api/scans",
+      "at": "2026-09-24 20:48:55"
+    },
+    {
+      "id": "F-SCN-05",
+      "module": "扫描任务",
+      "name": "终态任务 progress=100 一致性",
+      "verdict": "FAIL",
+      "expect": "COMPLETED 均 progress=100",
+      "detail": "COMPLETED 任务数=35",
+      "evidence": "GET /api/scans",
+      "at": "2026-09-24 20:48:55"
+    },
+    {
+      "id": "F-FND-01",
+      "module": "漏洞清单",
+      "name": "查询容错/筛选：基本查询 [page=1&size=20]",
+      "verdict": "PASS",
+      "expect": "200",
+      "detail": "HTTP 200, 返回条数=1, 26ms",
+      "evidence": "http://127.0.0.1:8080/api/findings?page=1&size=20&projectId=1",
+      "at": "2026-09-24 20:48:55"
+    },
+    {
+      "id": "F-FND-02",
+      "module": "漏洞清单",
+      "name": "查询容错/筛选：page=0 容错 [page=0&size=20]",
+      "verdict": "PASS",
+      "expect": "200",
+      "detail": "HTTP 200, 返回条数=1, 19ms",
+      "evidence": "http://127.0.0.1:8080/api/findings?page=0&size=20&projectId=1",
+      "at": "2026-09-24 20:48:55"
+    },
+    {
+      "id": "F-FND-03",
+      "module": "漏洞清单",
+      "name": "查询容错/筛选：size=0 容错 [page=1&size=0]",
+      "verdict": "PASS",
+      "expect": "200",
+      "detail": "HTTP 200, 返回条数=1, 63ms",
+      "evidence": "http://127.0.0.1:8080/api/findings?page=1&size=0&projectId=1",
+      "at": "2026-09-24 20:48:55"
+    },
+    {
+      "id": "F-FND-04",
+      "module": "漏洞清单",
+      "name": "查询容错/筛选：超大 size 容错 [page=1&size=1000]",
+      "verdict": "PASS",
+      "expect": "200",
+      "detail": "HTTP 200, 返回条数=1, 19ms",
+      "evidence": "http://127.0.0.1:8080/api/findings?page=1&size=1000&projectId=1",
+      "at": "2026-09-24 20:48:55"
+    },
+    {
+      "id": "F-FND-05",
+      "module": "漏洞清单",
+      "name": "查询容错/筛选：超大 page 容错 [page=999999&size=20]",
+      "verdict": "PASS",
+      "expect": "200",
+      "detail": "HTTP 200, 返回条数=1, 24ms",
+      "evidence": "http://127.0.0.1:8080/api/findings?page=999999&size=20&projectId=1",
+      "at": "2026-09-24 20:48:55"
+    },
+    {
+      "id": "F-FND-06",
+      "module": "漏洞清单",
+      "name": "查询容错/筛选：负 page 容错 [page=-1&size=20]",
+      "verdict": "PASS",
+      "expect": "200",
+      "detail": "HTTP 200, 返回条数=1, 15ms",
+      "evidence": "http://127.0.0.1:8080/api/findings?page=-1&size=20&projectId=1",
+      "at": "2026-09-24 20:48:56"
+    },
+    {
+      "id": "F-FND-07",
+      "module": "漏洞清单",
+      "name": "查询容错/筛选：severity 筛选 [page=1&size=20&severity=critical]",
+      "verdict": "PASS",
+      "expect": "200",
+      "detail": "HTTP 200, 返回条数=0, 12ms",
+      "evidence": "http://127.0.0.1:8080/api/findings?page=1&size=20&severity=critical&projectId=1",
+      "at": "2026-09-24 20:48:56"
+    },
+    {
+      "id": "F-FND-08",
+      "module": "漏洞清单",
+      "name": "查询容错/筛选：status 筛选 [page=1&size=20&status=OPEN]",
+      "verdict": "PASS",
+      "expect": "200",
+      "detail": "HTTP 200, 返回条数=0, 22ms",
+      "evidence": "http://127.0.0.1:8080/api/findings?page=1&size=20&status=OPEN&projectId=1",
+      "at": "2026-09-24 20:48:56"
+    },
+    {
+      "id": "F-FND-11",
+      "module": "漏洞清单",
+      "name": "分页参数是否生效（page/size 未实现）",
+      "verdict": "WARN",
+      "expect": "要么实现分页，要么前端不传分页参数",
+      "detail": "size=20 返回 1 条，size=1000 返回 1 条 → 参数被忽略，接口为全量返回（FindingController.list 签名无 page/size）",
+      "evidence": "对照 spring-api/.../finding/FindingController.java:32-37",
+      "at": "2026-09-24 20:48:56"
+    },
+    {
+      "id": "F-FND-09",
+      "module": "漏洞清单",
+      "name": "漏洞详情 id=1497",
+      "verdict": "PASS",
+      "expect": "200 + id 匹配",
+      "detail": "HTTP 200, title=[Semgrep] This location block contains a 'proxy_pass' direct, 12ms",
+      "evidence": "http://127.0.0.1:8080/api/findings/1497",
+      "at": "2026-09-24 20:48:56"
+    },
+    {
+      "id": "F-FND-10",
+      "module": "漏洞清单",
+      "name": "全量返回条数与数据库计数一致",
+      "verdict": "WARN",
+      "expect": "两者一致",
+      "detail": "API 返回=509 条, DB=512 条, 573ms",
+      "evidence": "GET /api/findings（无筛选）",
+      "at": "2026-09-24 20:48:57"
+    },
+    {
+      "id": "F-FND-12",
+      "module": "漏洞清单",
+      "name": "全量返回规模（扩展性观测）",
+      "verdict": "WARN",
+      "expect": "超过 500 条应引入分页",
+      "detail": "单次返回 509 条，耗时 573ms（无分页参数）",
+      "evidence": "GET /api/findings",
+      "at": "2026-09-24 20:48:57"
+    },
+    {
+      "id": "F-RSK-01",
+      "module": "风险处置",
+      "name": "提交复核（状态流转 id=1497）",
+      "verdict": "PASS",
+      "expect": "200 + status 变更",
+      "detail": "HTTP 200, status OPEN -> CONFIRMED, 31ms",
+      "evidence": "POST /api/findings/1497/review {status:CONFIRMED}",
+      "at": "2026-09-24 20:48:57"
+    },
+    {
+      "id": "F-RSK-02",
+      "module": "风险处置",
+      "name": "发起复测（真实重扫 id=1497）",
+      "verdict": "PASS",
+      "expect": "200 + finding 进入 RETESTING",
+      "detail": "HTTP 200, status=RETESTING, 110ms",
+      "evidence": "POST /api/findings/1497/retest {scanTaskId:52}",
+      "at": "2026-09-24 20:48:57"
+    },
+    {
+      "id": "F-RSK-04",
+      "module": "风险处置",
+      "name": "重复发起复测应被拦截",
+      "verdict": "PASS",
+      "expect": "400/409",
+      "detail": "HTTP 400, body={\"status\":400,\"error\":\"Bad Request\",\"message\":\"该风险已有进行中的复测（任务 #53），请等它结束后再发起\",\"timestamp\":\"2026-09-24T12:48:57.407179068",
+      "evidence": "POST /api/findings/1497/retest（第二次）",
+      "at": "2026-09-24 20:48:57"
+    },
+    {
+      "id": "F-RSK-03",
+      "module": "风险处置",
+      "name": "空复核状态必须 400（防御性）",
+      "verdict": "PASS",
+      "expect": "400",
+      "detail": "HTTP 400（期望 400）",
+      "evidence": "POST review {status 缺失}",
+      "at": "2026-09-24 20:48:57"
+    },
+    {
+      "id": "F-RPT-01",
+      "module": "报告",
+      "name": "报告列表",
+      "verdict": "PASS",
+      "expect": "200",
+      "detail": "HTTP 200, 报告数=200, 35ms",
+      "evidence": "http://127.0.0.1:8080/api/reports",
+      "at": "2026-09-24 20:48:57"
+    },
+    {
+      "id": "F-RPT-02",
+      "module": "报告",
+      "name": "下载报告 id=1",
+      "verdict": "PASS",
+      "expect": "200 + 非空",
+      "detail": "HTTP 200, bytes=1121883, ctype=application/octet-stream, 99ms",
+      "evidence": "http://127.0.0.1:8080/api/reports/1/download",
+      "at": "2026-09-24 20:48:57"
+    },
+    {
+      "id": "F-RPT-03",
+      "module": "报告",
+      "name": "VEX 导出",
+      "verdict": "PASS",
+      "expect": "200",
+      "detail": "HTTP 200, bytes=209, 25ms",
+      "evidence": "GET /api/findings/vex/export",
+      "at": "2026-09-24 20:48:57"
+    },
+    {
+      "id": "F-RPT-04",
+      "module": "报告",
+      "name": "VEX 汇总",
+      "verdict": "PASS",
+      "expect": "200",
+      "detail": "HTTP 200, 15ms",
+      "evidence": "GET /api/findings/vex/summary",
+      "at": "2026-09-24 20:48:57"
+    },
+    {
+      "id": "F-AI-01",
+      "module": "AI",
+      "name": "AI 修复建议生成（真实 LLM 调用）",
+      "verdict": "PASS",
+      "expect": "非 5xx 且无「没有提供解决方案」",
+      "detail": "HTTP 200, bytes=148, 含半截句=False, 49ms",
+      "evidence": "POST /api/ai/findings/1497/suggestion",
+      "at": "2026-09-24 20:48:57"
+    },
+    {
+      "id": "F-AI-04",
+      "module": "AI",
+      "name": "修复建议草稿创建",
+      "verdict": "PASS",
+      "expect": "非 5xx",
+      "detail": "HTTP 200, bytes=7313, 41200ms",
+      "evidence": "POST /api/ai/findings/1497/remediation-drafts",
+      "at": "2026-09-24 20:49:38"
+    },
+    {
+      "id": "F-AI-02",
+      "module": "AI",
+      "name": "Copilot 会话列表",
+      "verdict": "PASS",
+      "expect": "非 5xx",
+      "detail": "HTTP 200, 18ms",
+      "evidence": "GET /api/ai/copilot/conversations",
+      "at": "2026-09-24 20:49:38"
+    },
+    {
+      "id": "F-AI-03",
+      "module": "AI",
+      "name": "AI 配置读取",
+      "verdict": "PASS",
+      "expect": "200",
+      "detail": "HTTP 200, keys=['ai_enabled', 'ai_model_path', 'ai_threshold', 'llm_enabled', 'llm_endpoint', 'llm_model', 'llm_temperature', 'llm_timeout_seconds'], 32ms",
+      "evidence": "GET /api/system/ai-config",
+      "at": "2026-09-24 20:49:38"
+    },
+    {
+      "id": "F-MDL-01",
+      "module": "模型管理",
+      "name": "模型产物列表与阈值随产物携带",
+      "verdict": "PASS",
+      "expect": "200 + 阈值随产物",
+      "detail": "HTTP 200, 产物数=4, 含阈值扫描结果=True, 42ms",
+      "evidence": "GET /api/system/models/artifacts",
+      "at": "2026-09-24 20:49:38"
+    },
+    {
+      "id": "F-MDL-02",
+      "module": "模型管理",
+      "name": "训练任务列表",
+      "verdict": "PASS",
+      "expect": "200",
+      "detail": "HTTP 200, 任务数=8, 状态=['failed', 'succeeded'], 43ms",
+      "evidence": "GET /api/system/models/training-jobs",
+      "at": "2026-09-24 20:49:38"
+    },
+    {
+      "id": "F-MDL-03",
+      "module": "模型管理",
+      "name": "数据集列表与统计",
+      "verdict": "PASS",
+      "expect": "200",
+      "detail": "HTTP 200, 数据集数=3, 26ms",
+      "evidence": "GET /api/system/models/datasets",
+      "at": "2026-09-24 20:49:39"
+    },
+    {
+      "id": "F-AI-05",
+      "module": "AI",
+      "name": "运行时是否启用微调模型",
+      "verdict": "FAIL",
+      "expect": "ai_enabled=true 且模型路径指向最新微调产物",
+      "detail": "ai_enabled=False, ai_model_path=/models/chinese-roberta-wwm-ext, 最新产物=ft_20260924075454（未指向微调产物）",
+      "evidence": "GET /api/system/ai-config + /api/system/models/artifacts",
+      "at": "2026-09-24 20:49:39"
+    },
+    {
+      "id": "F-AI-06",
+      "module": "AI",
+      "name": "判定来源可追溯（rule vs model）",
+      "verdict": "PASS",
+      "expect": "200 且带来源标识",
+      "detail": "HTTP 200, source=rule, fp_probability=0.5, model_version=rule-baseline-v1",
+      "evidence": "POST /api/ai/findings/{id}/suggestion",
+      "at": "2026-09-24 20:49:39"
+    },
+    {
+      "id": "F-SEC-01",
+      "module": "安全",
+      "name": "内部模型端点无凭据不可达",
+      "verdict": "PASS",
+      "expect": "401/403",
+      "detail": "无凭据 HTTP 401",
+      "evidence": "http://127.0.0.1:8000/api/internal/models/artifacts",
+      "at": "2026-09-24 20:49:39"
+    },
+    {
+      "id": "F-SEC-02",
+      "module": "安全",
+      "name": "内部扫描端点无凭据不可达",
+      "verdict": "PASS",
+      "expect": "401/403",
+      "detail": "无凭据 HTTP 401",
+      "evidence": "http://127.0.0.1:8000/api/internal/scanner/capabilities",
+      "at": "2026-09-24 20:49:39"
+    },
+    {
+      "id": "F-SEC-03",
+      "module": "安全",
+      "name": "用户管理列表需鉴权",
+      "verdict": "PASS",
+      "expect": "401/403",
+      "detail": "无凭据 HTTP 401",
+      "evidence": "http://127.0.0.1:8080/api/system/users",
+      "at": "2026-09-24 20:49:39"
+    },
+    {
+      "id": "F-WEB-01",
+      "module": "前端",
+      "name": "首页可访问",
+      "verdict": "PASS",
+      "expect": "200 + SPA 挂载点",
+      "detail": "HTTP 200, bytes=815, 64ms",
+      "evidence": "http://127.0.0.1:80/",
+      "at": "2026-09-24 20:49:39"
+    },
+    {
+      "id": "F-WEB-02",
+      "module": "前端",
+      "name": "nginx 反代后端健康检查",
+      "verdict": "PASS",
+      "expect": "200（经 nginx 反代）",
+      "detail": "HTTP 200, 34ms",
+      "evidence": "http://127.0.0.1:80/api/health",
+      "at": "2026-09-24 20:49:39"
+    }
+  ]
+}

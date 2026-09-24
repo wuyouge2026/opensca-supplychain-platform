@@ -1,0 +1,486 @@
+{
+  "at": "2026-09-24 21:23:15",
+  "limits": {
+    "threshold_default_path": {
+      "bucket_ip": "10.30.30.1",
+      "first_429_at_request": 101,
+      "requests": 110,
+      "http_429_count": 10
+    },
+    "xff_bucket_key_spoofable": {
+      "codes_after_exhausting_first_bucket": [
+        401,
+        401,
+        401,
+        401,
+        401
+      ],
+      "bypassed": true
+    },
+    "threshold_scan_path": {
+      "first_429_at_request": 11,
+      "requests": 14,
+      "http_429_count": 4
+    }
+  },
+  "latency": [
+    {
+      "n": 8,
+      "min": 8.07,
+      "p50": 28.57,
+      "p90": 31.29,
+      "p95": 32.3,
+      "p99": 33.1,
+      "max": 33.3,
+      "mean": 26.24,
+      "codes": {
+        "200": 8
+      },
+      "throttled_429": 0,
+      "failed_5xx": 0,
+      "name": "健康检查",
+      "url": "http://127.0.0.1:8080/api/health"
+    },
+    {
+      "n": 8,
+      "min": 3.24,
+      "p50": 25.6,
+      "p90": 27.06,
+      "p95": 27.93,
+      "p99": 28.63,
+      "max": 28.8,
+      "mean": 18.98,
+      "codes": {
+        "401": 8
+      },
+      "throttled_429": 0,
+      "failed_5xx": 0,
+      "name": "项目列表",
+      "url": "http://127.0.0.1:8080/api/projects"
+    },
+    {
+      "n": 8,
+      "min": 3.43,
+      "p50": 10.65,
+      "p90": 23.27,
+      "p95": 23.94,
+      "p99": 24.48,
+      "max": 24.61,
+      "mean": 12.23,
+      "codes": {
+        "401": 8
+      },
+      "throttled_429": 0,
+      "failed_5xx": 0,
+      "name": "扫描任务列表",
+      "url": "http://127.0.0.1:8080/api/scans"
+    },
+    {
+      "n": 8,
+      "min": 13.49,
+      "p50": 28.89,
+      "p90": 29.62,
+      "p95": 29.63,
+      "p99": 29.64,
+      "max": 29.64,
+      "mean": 25.12,
+      "codes": {
+        "401": 8
+      },
+      "throttled_429": 0,
+      "failed_5xx": 0,
+      "name": "报告列表",
+      "url": "http://127.0.0.1:8080/api/reports"
+    },
+    {
+      "n": 8,
+      "min": 3.84,
+      "p50": 9.53,
+      "p90": 27.46,
+      "p95": 28.51,
+      "p99": 29.35,
+      "max": 29.56,
+      "mean": 12.99,
+      "codes": {
+        "401": 8
+      },
+      "throttled_429": 0,
+      "failed_5xx": 0,
+      "name": "漏洞清单(全量)",
+      "url": "http://127.0.0.1:8080/api/findings"
+    },
+    {
+      "n": 8,
+      "min": 13.71,
+      "p50": 29.59,
+      "p90": 30.18,
+      "p95": 30.42,
+      "p99": 30.61,
+      "max": 30.66,
+      "mean": 27.32,
+      "codes": {
+        "401": 8
+      },
+      "throttled_429": 0,
+      "failed_5xx": 0,
+      "name": "模型产物列表",
+      "url": "http://127.0.0.1:8080/api/system/models/artifacts"
+    },
+    {
+      "n": 8,
+      "min": 3.42,
+      "p50": 27.35,
+      "p90": 29.87,
+      "p95": 30.66,
+      "p99": 31.29,
+      "max": 31.44,
+      "mean": 21.04,
+      "codes": {
+        "401": 8
+      },
+      "throttled_429": 0,
+      "failed_5xx": 0,
+      "name": "资产清单",
+      "url": "http://127.0.0.1:8080/api/assets?projectId=1"
+    },
+    {
+      "n": 8,
+      "min": 3.68,
+      "p50": 29.5,
+      "p90": 29.88,
+      "p95": 29.92,
+      "p99": 29.95,
+      "max": 29.96,
+      "mean": 25.4,
+      "codes": {
+        "401": 8
+      },
+      "throttled_429": 0,
+      "failed_5xx": 0,
+      "name": "供应链拓扑",
+      "url": "http://127.0.0.1:8080/api/projects/50/supply-chain-graph"
+    },
+    {
+      "n": 8,
+      "min": 3.7,
+      "p50": 19.29,
+      "p90": 31.39,
+      "p95": 31.47,
+      "p99": 31.53,
+      "max": 31.54,
+      "mean": 19.13,
+      "codes": {
+        "200": 8
+      },
+      "throttled_429": 0,
+      "failed_5xx": 0,
+      "name": "扫描器健康",
+      "url": "http://127.0.0.1:8000/api/health"
+    },
+    {
+      "n": 8,
+      "min": 4.39,
+      "p50": 27.94,
+      "p90": 31.13,
+      "p95": 32.13,
+      "p99": 32.93,
+      "max": 33.13,
+      "mean": 23.35,
+      "codes": {
+        "200": 8
+      },
+      "throttled_429": 0,
+      "failed_5xx": 0,
+      "name": "前端静态首页",
+      "url": "http://127.0.0.1:80/"
+    }
+  ],
+  "concurrency": [
+    {
+      "n": 12,
+      "min": 2.74,
+      "p50": 3.36,
+      "p90": 8.63,
+      "p95": 17.92,
+      "p99": 26.84,
+      "max": 29.07,
+      "mean": 6.29,
+      "codes": {
+        "200": 2,
+        "401": 10
+      },
+      "throttled_429": 0,
+      "failed_5xx": 0,
+      "clients": 1,
+      "requests": 12,
+      "seconds": 0.08,
+      "rps": 155.9
+    },
+    {
+      "n": 48,
+      "min": 2.43,
+      "p50": 4.51,
+      "p90": 22.78,
+      "p95": 25.13,
+      "p99": 27.16,
+      "max": 27.52,
+      "mean": 7.51,
+      "codes": {
+        "200": 8,
+        "401": 40
+      },
+      "throttled_429": 0,
+      "failed_5xx": 0,
+      "clients": 4,
+      "requests": 48,
+      "seconds": 0.1,
+      "rps": 458.2
+    },
+    {
+      "n": 96,
+      "min": 2.39,
+      "p50": 7.57,
+      "p90": 21.61,
+      "p95": 27.16,
+      "p99": 34.86,
+      "max": 35.09,
+      "mean": 10.18,
+      "codes": {
+        "200": 16,
+        "401": 80
+      },
+      "throttled_429": 0,
+      "failed_5xx": 0,
+      "clients": 8,
+      "requests": 96,
+      "seconds": 0.17,
+      "rps": 570.9
+    },
+    {
+      "n": 192,
+      "min": 4.09,
+      "p50": 15.41,
+      "p90": 30.87,
+      "p95": 34.7,
+      "p99": 38.9,
+      "max": 54.36,
+      "mean": 17.62,
+      "codes": {
+        "200": 32,
+        "401": 160
+      },
+      "throttled_429": 0,
+      "failed_5xx": 0,
+      "clients": 16,
+      "requests": 192,
+      "seconds": 0.27,
+      "rps": 713.2
+    }
+  ],
+  "download": {
+    "report_id": 1,
+    "size_bytes": 1121883,
+    "sequential": {
+      "n": 5,
+      "min": 19.61,
+      "p50": 22.76,
+      "p90": 33.86,
+      "p95": 35.2,
+      "p99": 36.27,
+      "max": 36.54,
+      "mean": 26.17,
+      "codes": {
+        "200": 5
+      },
+      "throttled_429": 0,
+      "failed_5xx": 0
+    },
+    "concurrent_8": {
+      "requests": 8,
+      "seconds": 0.08,
+      "rps": 96.46,
+      "mb_per_s": 103.2,
+      "p95": 78.28,
+      "codes": [
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200,
+        200
+      ]
+    }
+  },
+  "resources": {
+    "baseline": [
+      {
+        "name": "opensca-training-worker",
+        "cpu": "0.18%",
+        "mem": "89.03MiB / 4GiB",
+        "mem_perc": "2.17%"
+      },
+      {
+        "name": "opensca-api",
+        "cpu": "0.14%",
+        "mem": "188.5MiB / 7.588GiB",
+        "mem_perc": "2.43%"
+      },
+      {
+        "name": "opensca-spring-api",
+        "cpu": "0.28%",
+        "mem": "446.7MiB / 7.588GiB",
+        "mem_perc": "5.75%"
+      },
+      {
+        "name": "opensca-worker",
+        "cpu": "0.17%",
+        "mem": "109.2MiB / 7.588GiB",
+        "mem_perc": "1.41%"
+      },
+      {
+        "name": "opensca-beat",
+        "cpu": "0.00%",
+        "mem": "60.2MiB / 7.588GiB",
+        "mem_perc": "0.77%"
+      },
+      {
+        "name": "opensca-web",
+        "cpu": "0.00%",
+        "mem": "9.328MiB / 7.588GiB",
+        "mem_perc": "0.12%"
+      },
+      {
+        "name": "opensca-redis",
+        "cpu": "0.48%",
+        "mem": "9.906MiB / 7.588GiB",
+        "mem_perc": "0.13%"
+      },
+      {
+        "name": "opensca-minio",
+        "cpu": "0.07%",
+        "mem": "97.09MiB / 7.588GiB",
+        "mem_perc": "1.25%"
+      },
+      {
+        "name": "opensca-mysql",
+        "cpu": "0.81%",
+        "mem": "480.9MiB / 7.588GiB",
+        "mem_perc": "6.19%"
+      }
+    ],
+    "mid": [
+      {
+        "name": "opensca-training-worker",
+        "cpu": "0.08%",
+        "mem": "89.13MiB / 4GiB",
+        "mem_perc": "2.18%"
+      },
+      {
+        "name": "opensca-api",
+        "cpu": "0.12%",
+        "mem": "188.6MiB / 7.588GiB",
+        "mem_perc": "2.43%"
+      },
+      {
+        "name": "opensca-spring-api",
+        "cpu": "0.28%",
+        "mem": "482.3MiB / 7.588GiB",
+        "mem_perc": "6.21%"
+      },
+      {
+        "name": "opensca-worker",
+        "cpu": "0.14%",
+        "mem": "109.1MiB / 7.588GiB",
+        "mem_perc": "1.40%"
+      },
+      {
+        "name": "opensca-beat",
+        "cpu": "0.00%",
+        "mem": "60.22MiB / 7.588GiB",
+        "mem_perc": "0.78%"
+      },
+      {
+        "name": "opensca-web",
+        "cpu": "0.00%",
+        "mem": "10.06MiB / 7.588GiB",
+        "mem_perc": "0.13%"
+      },
+      {
+        "name": "opensca-redis",
+        "cpu": "0.50%",
+        "mem": "9.699MiB / 7.588GiB",
+        "mem_perc": "0.12%"
+      },
+      {
+        "name": "opensca-minio",
+        "cpu": "0.06%",
+        "mem": "98.5MiB / 7.588GiB",
+        "mem_perc": "1.27%"
+      },
+      {
+        "name": "opensca-mysql",
+        "cpu": "0.76%",
+        "mem": "480.4MiB / 7.588GiB",
+        "mem_perc": "6.18%"
+      }
+    ],
+    "after": [
+      {
+        "name": "opensca-training-worker",
+        "cpu": "0.14%",
+        "mem": "89.85MiB / 4GiB",
+        "mem_perc": "2.19%"
+      },
+      {
+        "name": "opensca-api",
+        "cpu": "0.18%",
+        "mem": "194.7MiB / 7.588GiB",
+        "mem_perc": "2.51%"
+      },
+      {
+        "name": "opensca-spring-api",
+        "cpu": "0.19%",
+        "mem": "495.7MiB / 7.588GiB",
+        "mem_perc": "6.38%"
+      },
+      {
+        "name": "opensca-worker",
+        "cpu": "0.17%",
+        "mem": "109.7MiB / 7.588GiB",
+        "mem_perc": "1.41%"
+      },
+      {
+        "name": "opensca-beat",
+        "cpu": "0.00%",
+        "mem": "59.89MiB / 7.588GiB",
+        "mem_perc": "0.77%"
+      },
+      {
+        "name": "opensca-web",
+        "cpu": "0.00%",
+        "mem": "9.328MiB / 7.588GiB",
+        "mem_perc": "0.12%"
+      },
+      {
+        "name": "opensca-redis",
+        "cpu": "0.41%",
+        "mem": "9.781MiB / 7.588GiB",
+        "mem_perc": "0.13%"
+      },
+      {
+        "name": "opensca-minio",
+        "cpu": "0.00%",
+        "mem": "111.8MiB / 7.588GiB",
+        "mem_perc": "1.44%"
+      },
+      {
+        "name": "opensca-mysql",
+        "cpu": "0.61%",
+        "mem": "480.5MiB / 7.588GiB",
+        "mem_perc": "6.18%"
+      }
+    ]
+  }
+}

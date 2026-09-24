@@ -1,0 +1,185 @@
+# OpenSCA 供应链安全评估平台 —— 功能与性能测试缺陷清单
+
+测试时间：2026-09-24（本地环境，8 容器 healthy：spring-api:8080 / api:8000 / web:80 / mysql:3307 / redis / minio / worker / beat / training-worker）
+测试方式：真实 HTTP 调用 + 数据库核对 + headless 浏览器渲染 + 限流感知压测（无 mock）
+证据目录：`work/test/`（`functional-results.json`、`sweep-results.json`、`ui-sweep-results.json`、`perf-results.json`、`modules-inventory.md`）
+
+严重级别：高=影响核心链路正确性/可交付性；中=明显功能或安全缺口；低=一致性、体验、扩展性。
+
+---
+
+## D1（高）扫描任务静默中断后永久停留 QUEUED，无失败标记、无回收
+
+**现象**
+- `scan_task id=37`：`status=QUEUED, progress=5`，`created_at=2026-09-21 09:45:21`，`updated_at` 同刻，`error_message=NULL`，`dispatch_json=NULL` —— 已停留 **5464 分钟（3.8 天）**。
+- `scan_task id=53`（本次测试由复测触发）：`created_at=2026-09-24 20:48:57`，引擎在 20:49:04 启动（扫描器日志 `正在执行 Trivy 扫描...`），此后**再无任何引擎日志**，系统 CPU 回落至 0.1~0.3%；DB 仍为 `status=QUEUED, progress=5, error_message=NULL, updated_at=20:48:57`，至今未变。
+
+**复现**
+```powershell
+# 触发复测（会创建 scan_task）
+POST http://127.0.0.1:8080/api/findings/1497/retest   body={"scanTaskId":52,"comment":"复测"}
+# 观察：finding_retest.status=RUNNING，scan_task.status=QUEUED，引擎日志停止后状态永不推进
+docker logs --since 30m opensca-api | Select-String '正在执行|FATAL|ERROR'
+```
+```sql
+SELECT id,status,progress,error_message,created_at,updated_at,TIMESTAMPDIFF(MINUTE,created_at,NOW()) AS age_min
+FROM opensca.scan_task WHERE status NOT IN ('COMPLETED','FAILED','CANCELLED');
+-- 结果：37 QUEUED 5464 分钟；53 QUEUED …
+```
+
+**影响**
+- 前端只能显示"排队中/5%"，用户无法区分「正在扫描」与「已经死了」。
+- 发起复测的 finding 永久停在 `RETESTING`（本次 finding 1497 至今 `RETESTING`），风险处置链路卡死。
+- 陈旧任务永不清理，统计口径（扫描成功率、平均耗时）被污染。
+
+**根因初判（代码事实）**
+- 扫描执行在 FastAPI 的 BackgroundTasks 内（`opensca-api` 容器），**无持久任务队列**；进程中断/异常即丢失执行上下文。
+- 状态推进完全依赖扫描器回调（`ScannerCallbackController`）；回调缺失时 DB 无兜底。
+- 无超时回收机制：全仓 `@Scheduled` 仅有 `CopilotConversationPurgeJob`（`OpenScaSpringApiApplication` 启用了 `@EnableScheduling`），未见 stale/requeue/redispatch 逻辑；Celery beat 容器存在但扫描恢复未见周期任务。
+
+**修复方向**：任务表增加心跳与超时回收（>N 分钟非终态 → FAILED + error_message + 落审计）；或把派发改为持久队列（Redis Stream/Celery）并对中断任务重派。
+
+---
+
+## D2（中）限流可被伪造 `X-Forwarded-For` 绕过（限流形同虚设）
+
+**证据（实测）**
+```
+[A] 固定 XFF 10.30.30.1 连续请求：首次 429 出现在第 101 次（阈值 100/60s）
+[A] 该桶打满后立刻改用 10.30.30.2 … 10.30.30.6 → 五个请求全部非 429（返回 401，即已通过限流层）
+[A] /api/scans 桶：首次 429 出现在第 11 次（阈值 10/60s）
+```
+**代码事实**
+- `spring-api/.../config/RateLimitFilter.java:71-78`：`getClientIp()` 取 `X-Forwarded-For` 的**第一个**值作为分桶键。
+- `docker/nginx.conf:67`：`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` —— 客户端自带的 XFF 会被**前置到最左**，因此客户端完全控制分桶键。
+
+**影响**
+- 攻击者轮换伪造 XFF 即可无限访问（`/api/scans` 的 10/min 桶同样可绕），限流对自动化攻击无效。
+- 反方向也可用：伪造受害者 IP 把其配额打满，形成定向拒绝服务。
+
+**修复方向**：只信任可信代理链（按已知代理跳数从右往左取真实客户端 IP，或改为 `$remote_addr` + 专用内部头）；把限流下沉到网关并结合账号维度。
+
+---
+
+## D3（中）登录接口无限流，可在线暴力破解
+
+**证据**
+- `RateLimitFilter.java:46`：`if (path.startsWith("/api/health") || path.startsWith("/api/auth/")) { chain.doFilter(...); return; }` —— 认证路径**显式跳过**限流。
+- 实测：错误口令 `POST /api/auth/login` 稳定返回 401（F-AUTH-03），连续失败无锁定、无退避、无 429。
+
+**影响**：管理员口令可被在线爆破/撞库；结合本平台为安全类产品，属高敏感面。
+
+**修复方向**：登录失败计数 + 指数退避/临时锁定 + 失败审计告警；对 `X-Real-IP` 建立独立更严的限流桶。
+
+---
+
+## D4（中）微调模型未生效：`ai_enabled=false` 且模型路径指向基础模型
+
+**证据**
+```
+GET /api/system/ai-config →
+{"ai_enabled": false, "ai_model_path": "/models/chinese-roberta-wwm-ext", "ai_threshold": 0.8, "llm_enabled": true, ...}
+GET /api/system/models/artifacts → 最新产物 ft_20260924075454
+  metrics.threshold_sweep.best = {threshold: 0.5, f1: 0.8447, precision: 0.9577, recall: 0.7556}
+POST /api/ai/findings/1275/suggestion →
+{"suggestion": {"is_fp": true, "fp_probability": 0.5, "explanation": "规则评分: 0.50", "source": "rule"},
+ "model_version": "rule-baseline-v1"}
+```
+**影响**
+- 微调产物已具备判别力（F1 0.845@0.5），但运行时 `ai_enabled=false`、模型路径仍指向**基础模型**，判定走规则兜底，`fp_probability` 恒为 0.5（无信息量）。
+- 用户在产品页面看到的"AI 判定"实际不是模型输出；对外宣传的智能检测能力在交付态下未生效。
+
+**分类**：交付/配置状态缺陷（非代码逻辑缺陷）。需在「模型管理」启用并切换至最新产物，或修复"启用后自动指向最新产物"的行为。
+
+---
+
+## D5（中）扫描进行中状态不落库，UI 长时间显示"排队中"
+
+**证据**
+- `scan_task id=52`：`created_at=20:44:04`；扫描器日志 20:44:17–20:47:44 持续执行（Trivy/Semgrep 均在工作）；DB 在 20:44:04–20:47:45 期间**始终** `status=QUEUED, progress=5`，随后直接变为 `COMPLETED, progress=100`。
+- 全库状态分布中不存在 `RUNNING`：`COMPLETED 36 / FAILED 2 / QUEUED 2`。
+
+**影响**：进度条与状态对用户无效；与 D1 叠加时无法区分"在跑"与"已死"，排障困难。
+
+**修复方向**：引擎按阶段上报进度（回调携带 `progress` 与 `RUNNING`），前端展示阶段名（解析依赖/漏洞扫描/许可证…）。
+
+---
+
+## D6（中）`COMPLETED` 任务 `progress≠100`，状态与进度缺少约束
+
+**证据**
+```sql
+SELECT id,status,progress FROM opensca.scan_task WHERE status='COMPLETED' AND progress<>100;
+-- 1 | COMPLETED | 0 | 2026-09-16 18:27:53
+-- 2 | COMPLETED | 0 | 2026-09-16 18:27:53
+```
+（来自 `scripts/dev-seed.sql` 的种子数据，日期与其它种子行一致；全用例 `F-SCN-05` 因此判定 FAIL）
+
+**影响**：UI 进度/统计口径不一致；说明状态机缺少"终态⇒progress=100"的约束。
+
+**修复方向**：迁移脚本修正历史数据 + 完成写入路径强制 `progress=100`（或加 CHECK/应用层校验）。
+
+---
+
+## D7（低-中）孤儿扫描结果不可见：`project_id` 为空的 finding 不进任何视图
+
+**证据**
+```sql
+SELECT s.id, s.project_id, COUNT(f.id) FROM opensca.scan_task s JOIN opensca.finding f ON f.scan_task_id=s.id
+WHERE f.project_id IS NULL GROUP BY s.id, s.project_id;
+-- 28 | NULL | 1 ；40 | NULL | 1
+```
+- API 与 DB 差集核对：`GET /api/findings` 返回 **509** 条，DB **512** 条，差集 `{2, 486, 524}`。
+  - `2`：`project_id=2 / tenant_id=2` → 被**租户隔离**正确过滤（这是正向结论）。
+  - `486`、`524`：`project_id IS NULL` → 孤儿，任何项目视图都看不到。
+
+**影响**：用户上传文件直接扫描（`ScanController` 的 `projectId` 可空）产生的风险成为"数据黑洞"，报告与界面均无入口。
+
+**修复方向**：无项目扫描归入显式"未归属"视图，或强制绑定项目。
+
+---
+
+## D8（低）漏洞清单接口无分页，全量返回
+
+**证据**
+- `FindingController.list`（`spring-api/.../finding/FindingController.java:32-37`）仅接受 `projectId/severity/status/scanTaskId`，**无 page/size**。
+- 实测 `?page=1&size=20` 与 `?page=1&size=1000` 返回条数相同；全量 509 条耗时 573ms。
+- 渲染成本：`/risks` 页面 DOM 1.46MB、`/reviews` 1.14MB（headless 实测）。
+
+**影响**：数据量增长后列表首屏体积与渲染时间线性恶化（前端已做客户端分页，服务端无保护）。
+
+**修复方向**：服务端分页（或 keyset）+ 上限；前端改服务端分页。
+
+---
+
+## D9（低）Java 项目依赖解析失败仍标记成功（结果可能不完整）
+
+**证据**（扫描器日志，scan#52 期间）
+```
+FATAL Error remote Maven repository returned 429 Too Many Requests for
+https://repo.maven.apache.org/maven2/org/springframework/boot/spring-boot-starter-parent/3.3.5/... Retry-After: 1633
+WARNING opensca_scanner.core.engines.trivy_engine - trivy 依赖关系输出为空
+```
+随后 `scan_task 52` 仍为 `COMPLETED`。
+
+**影响**：Java 生态依赖解析依赖公网 Maven（容器无本地缓存），被限流后**静默降级**，风险报告可能漏报依赖且无任何提示。
+
+**修复方向**：镜像预置 Maven/Gradle 缓存或私服代理；降级时在 `summary` 与报告中标注"依赖解析降级"。
+
+---
+
+## D10（低）扫描证据泄漏容器临时路径
+
+**证据**：finding 标题/证据含 `/tmp/opensca-scan-w1wjethe/project/nginx.conf:64`、`/tmp/opensca-scan-5y14o5tq/project/Dockerfile` 等容器内临时路径，直接呈现于列表与详情。
+
+**影响**：暴露服务端内部路径结构（信息泄漏，利于攻击者推断部署），对外报告不专业。
+
+**修复方向**：写入 finding 前归一化为仓库相对路径。
+
+---
+
+## 观察项（非缺陷，但需知悉）
+
+- **正向**：内部端点无凭据 401（`/api/internal/models/*`、`/api/internal/scanner/*`）；跨租户数据被隔离（finding 2 被过滤）；错误口令 401；伪造 token 401；空复核状态 400；重复复测 400 且提示可读（"该风险已有进行中的复测（任务 #53），请等它结束后再发起"）。
+- 扫描器容器日志：`未配置任何用户（OPENSCA_USERS 为空），/auth/login 将始终失败` —— 该服务用户登录未启用（内部调用走内部凭据），当前为 fail-closed，风险可控但配置不完整。
+- `/api/findings` 的 `page/size` 等未知参数被静默忽略（无 400 也无提示），建议对未知参数做显式校验或文档化。

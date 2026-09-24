@@ -1,0 +1,268 @@
+[
+  {
+    "module": "供应商",
+    "path": "/api/suppliers",
+    "status": 200,
+    "note": "2B",
+    "ms": 17
+  },
+  {
+    "module": "检查表",
+    "path": "/api/checklist/templates",
+    "status": 200,
+    "note": "259B",
+    "ms": 4
+  },
+  {
+    "module": "检查表",
+    "path": "/api/checklist/facts?projectId=50",
+    "status": 200,
+    "note": "604B",
+    "ms": 49
+  },
+  {
+    "module": "检查表",
+    "path": "/api/checklist/assessments?projectId=50",
+    "status": 200,
+    "note": "516B",
+    "ms": 10
+  },
+  {
+    "module": "检查表",
+    "path": "/api/checklist/assessments/None",
+    "status": 400,
+    "note": "{\"message\":\"参数类型不正确：id\",\"timestamp\":\"2026-09-24T13:18:21.891910280Z\",\"status\":400,\"error\":\"Bad Reque",
+    "ms": 25
+  },
+  {
+    "module": "检查表",
+    "path": "/api/checklist/assessments/None/manual-facts",
+    "status": 400,
+    "note": "{\"message\":\"参数类型不正确：id\",\"timestamp\":\"2026-09-24T13:18:21.899435521Z\",\"status\":400,\"error\":\"Bad Reque",
+    "ms": 5
+  },
+  {
+    "module": "检查表",
+    "path": "/api/checklist/assessments/None/report-blocks",
+    "status": 400,
+    "note": "{\"message\":\"参数类型不正确：id\",\"timestamp\":\"2026-09-24T13:18:21.904786805Z\",\"status\":400,\"error\":\"Bad Reque",
+    "ms": 6
+  },
+  {
+    "module": "SBOM",
+    "path": "/api/sbom?projectId=50",
+    "status": 200,
+    "note": "850B",
+    "ms": 6
+  },
+  {
+    "module": "SBOM",
+    "path": "/api/sbom/38",
+    "status": 200,
+    "note": "282B",
+    "ms": 12
+  },
+  {
+    "module": "SBOM",
+    "path": "/api/sbom/38/components",
+    "status": 200,
+    "note": "5616B",
+    "ms": 34
+  },
+  {
+    "module": "SBOM",
+    "path": "/api/sbom/38/licenses",
+    "status": 200,
+    "note": "54B",
+    "ms": 13
+  },
+  {
+    "module": "SBOM",
+    "path": "/api/sbom/38/vulnerabilities",
+    "status": 200,
+    "note": "2B",
+    "ms": 9
+  },
+  {
+    "module": "SBOM",
+    "path": "/api/sbom/38/statistics",
+    "status": 200,
+    "note": "65B",
+    "ms": 9
+  },
+  {
+    "module": "SBOM",
+    "path": "/api/sbom/38/download",
+    "status": 200,
+    "note": "下载",
+    "ms": 0
+  },
+  {
+    "module": "SBOM",
+    "path": "/api/sbom/compare?base=a&target=b",
+    "status": 400,
+    "note": "{\"message\":\"base 必须是 SBOM 记录 ID\",\"timestamp\":\"2026-09-24T13:18:22.032744998Z\",\"status\":400,\"error\":\"",
+    "ms": 8
+  },
+  {
+    "module": "证据",
+    "path": "/api/evidence",
+    "status": 200,
+    "note": "21974B",
+    "ms": 9
+  },
+  {
+    "module": "证据",
+    "path": "/api/projects/50/evidence/export",
+    "status": 200,
+    "note": "568811B",
+    "ms": 366
+  },
+  {
+    "module": "合规",
+    "path": "/api/compliance/controls",
+    "status": 200,
+    "note": "1765B",
+    "ms": 84
+  },
+  {
+    "module": "合规",
+    "path": "/api/compliance/check/52",
+    "status": 404,
+    "note": "{\"message\":\"扫描服务未找到对应资源\",\"timestamp\":\"2026-09-24T13:18:22.524270502Z\",\"status\":404,\"error\":\"Not Foun",
+    "ms": 32
+  },
+  {
+    "module": "审计",
+    "path": "/api/audit?limit=5",
+    "status": 200,
+    "note": "1156B",
+    "ms": 9
+  },
+  {
+    "module": "系统设置",
+    "path": "/api/system/settings",
+    "status": 200,
+    "note": "70B",
+    "ms": 10
+  },
+  {
+    "module": "系统设置",
+    "path": "/api/system/libpack",
+    "status": 200,
+    "note": "1176B",
+    "ms": 25
+  },
+  {
+    "module": "许可证策略",
+    "path": "/api/license-policy",
+    "status": 200,
+    "note": "2406B",
+    "ms": 8
+  },
+  {
+    "module": "许可证策略",
+    "path": "/api/license-policy/evaluate",
+    "status": 200,
+    "note": "14161B",
+    "ms": 28
+  },
+  {
+    "module": "许可证策略",
+    "path": "/api/license-policy/spdx-ids",
+    "status": 200,
+    "note": "61331B",
+    "ms": 15
+  },
+  {
+    "module": "许可证策略",
+    "path": "/api/projects/50/license-policy/evaluate",
+    "status": 200,
+    "note": "11759B",
+    "ms": 10
+  },
+  {
+    "module": "许可证策略",
+    "path": "/api/projects/50/license-policy/appendix",
+    "status": 200,
+    "note": "9250B",
+    "ms": 26
+  },
+  {
+    "module": "情报预警",
+    "path": "/api/intel/state",
+    "status": 401,
+    "note": "{\"detail\":\"无效的认证凭据\"}",
+    "ms": 21
+  },
+  {
+    "module": "私有仓库扫描",
+    "path": "/api/registries/configs",
+    "status": 401,
+    "note": "{\"detail\":\"无效的认证凭据\"}",
+    "ms": 13
+  },
+  {
+    "module": "Webhook 自动扫描",
+    "path": "/api/webhooks/configs",
+    "status": 401,
+    "note": "{\"detail\":\"无效的认证凭据\"}",
+    "ms": 15
+  },
+  {
+    "module": "运行时依赖",
+    "path": "/api/runtime-deps",
+    "status": 405,
+    "note": "{\"detail\":\"Method Not Allowed\"}",
+    "ms": 5
+  },
+  {
+    "module": "企业驾驶舱",
+    "path": "/api/enterprise/dashboard",
+    "status": 200,
+    "note": "1363B",
+    "ms": 12
+  },
+  {
+    "module": "企业驾驶舱",
+    "path": "/api/enterprise/dashboard/export",
+    "status": 401,
+    "note": "{\"detail\":\"无效的认证凭据\"}",
+    "ms": 14
+  },
+  {
+    "module": "二进制制品",
+    "path": "/api/binary/info/1",
+    "status": 404,
+    "note": "{\"message\":\"接口不存在\",\"timestamp\":\"2026-09-24T13:18:22.759709942Z\",\"status\":404,\"error\":\"Not Found\"}",
+    "ms": 21
+  },
+  {
+    "module": "固件分析",
+    "path": "/api/projects/50/firmware/status/1",
+    "status": 404,
+    "note": "{\"message\":\"接口不存在\",\"timestamp\":\"2026-09-24T13:18:22.767165466Z\",\"status\":404,\"error\":\"Not Found\"}",
+    "ms": 7
+  },
+  {
+    "module": "漏洞影响分析",
+    "path": "/api/vulnerabilities/CVE-2021-44228/impact",
+    "status": 404,
+    "note": "{\"message\":\"接口不存在\",\"timestamp\":\"2026-09-24T13:18:22.778148337Z\",\"status\":404,\"error\":\"Not Found\"}",
+    "ms": 11
+  },
+  {
+    "module": "修复草稿",
+    "path": "/api/ai/remediation-drafts",
+    "status": 200,
+    "note": "1535B",
+    "ms": 6
+  },
+  {
+    "module": "AI",
+    "path": "/api/ai/findings/batch-suggest",
+    "status": 404,
+    "note": "{\"message\":\"接口不存在\",\"timestamp\":\"2026-09-24T13:18:22.795541659Z\",\"status\":404,\"error\":\"Not Found\"}",
+    "ms": 10
+  }
+]

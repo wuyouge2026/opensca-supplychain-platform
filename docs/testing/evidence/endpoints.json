@@ -1,0 +1,1617 @@
+[
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/ai/fix-suggestion",
+    "module": "AI 修复建议",
+    "summary": "Generate Fix Suggestion",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/ai/fix-suggestion/from-finding",
+    "module": "AI 修复建议",
+    "summary": "Generate Fix From Finding",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/ai/findings/batch-suggest",
+    "module": "AI 分析",
+    "summary": "Ai Batch Suggest",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/ai/findings/{finding_id}/suggestion",
+    "module": "AI 分析",
+    "summary": "Ai Suggestion",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "spring",
+    "module": "AiConfigController",
+    "method": "GET",
+    "path": "/api/system/ai-config",
+    "source": "spring-api/src/main/java/com/opensca/api/system/AiConfigController.java:31"
+  },
+  {
+    "stack": "spring",
+    "module": "AiConfigController",
+    "method": "PUT",
+    "path": "/api/system/ai-config",
+    "source": "spring-api/src/main/java/com/opensca/api/system/AiConfigController.java:42"
+  },
+  {
+    "stack": "spring",
+    "module": "AiController",
+    "method": "POST",
+    "path": "/api/ai/findings/{findingId}/remediation-drafts",
+    "source": "spring-api/src/main/java/com/opensca/api/ai/AiController.java:47"
+  },
+  {
+    "stack": "spring",
+    "module": "AiController",
+    "method": "POST",
+    "path": "/api/ai/findings/{findingId}/suggestion",
+    "source": "spring-api/src/main/java/com/opensca/api/ai/AiController.java:33"
+  },
+  {
+    "stack": "spring",
+    "module": "AssetController",
+    "method": "DELETE",
+    "path": "/api/assets/{id}",
+    "source": "spring-api/src/main/java/com/opensca/api/asset/AssetController.java:44"
+  },
+  {
+    "stack": "spring",
+    "module": "AssetController",
+    "method": "GET",
+    "path": "/api/assets/{id}",
+    "source": "spring-api/src/main/java/com/opensca/api/asset/AssetController.java:29"
+  },
+  {
+    "stack": "spring",
+    "module": "AssetController",
+    "method": "PUT",
+    "path": "/api/assets/{id}",
+    "source": "spring-api/src/main/java/com/opensca/api/asset/AssetController.java:39"
+  },
+  {
+    "stack": "spring",
+    "module": "AuthController",
+    "method": "GET",
+    "path": "/api/auth/me",
+    "source": "spring-api/src/main/java/com/opensca/api/auth/AuthController.java:38"
+  },
+  {
+    "stack": "spring",
+    "module": "AuthController",
+    "method": "POST",
+    "path": "/api/auth/login",
+    "source": "spring-api/src/main/java/com/opensca/api/auth/AuthController.java:24"
+  },
+  {
+    "stack": "spring",
+    "module": "BinaryController",
+    "method": "POST",
+    "path": "/api/binary/upload",
+    "source": "spring-api/src/main/java/com/opensca/api/binary/BinaryController.java:33"
+  },
+  {
+    "stack": "spring",
+    "module": "ChecklistAssessmentController",
+    "method": "GET",
+    "path": "/api/checklist/assessments/{id}",
+    "source": "spring-api/src/main/java/com/opensca/api/checklist/ChecklistAssessmentController.java:73"
+  },
+  {
+    "stack": "spring",
+    "module": "ChecklistAssessmentController",
+    "method": "GET",
+    "path": "/api/checklist/assessments/{id}/manual-facts",
+    "source": "spring-api/src/main/java/com/opensca/api/checklist/ChecklistAssessmentController.java:109"
+  },
+  {
+    "stack": "spring",
+    "module": "ChecklistAssessmentController",
+    "method": "GET",
+    "path": "/api/checklist/assessments/{id}/missing-materials",
+    "source": "spring-api/src/main/java/com/opensca/api/checklist/ChecklistAssessmentController.java:213"
+  },
+  {
+    "stack": "spring",
+    "module": "ChecklistAssessmentController",
+    "method": "GET",
+    "path": "/api/checklist/assessments/{id}/report-blocks",
+    "source": "spring-api/src/main/java/com/opensca/api/checklist/ChecklistAssessmentController.java:137"
+  },
+  {
+    "stack": "spring",
+    "module": "ChecklistAssessmentController",
+    "method": "GET",
+    "path": "/api/checklist/assessments/{id}/report/download",
+    "source": "spring-api/src/main/java/com/opensca/api/checklist/ChecklistAssessmentController.java:238"
+  },
+  {
+    "stack": "spring",
+    "module": "ChecklistAssessmentController",
+    "method": "GET",
+    "path": "/api/checklist/assessments/{id}/responses",
+    "source": "spring-api/src/main/java/com/opensca/api/checklist/ChecklistAssessmentController.java:283"
+  },
+  {
+    "stack": "spring",
+    "module": "ChecklistAssessmentController",
+    "method": "GET",
+    "path": "/api/checklist/assessments/{id}/summary",
+    "source": "spring-api/src/main/java/com/opensca/api/checklist/ChecklistAssessmentController.java:202"
+  },
+  {
+    "stack": "spring",
+    "module": "ChecklistAssessmentController",
+    "method": "POST",
+    "path": "/api/checklist/assessments/{id}/autofill",
+    "source": "spring-api/src/main/java/com/opensca/api/checklist/ChecklistAssessmentController.java:98"
+  },
+  {
+    "stack": "spring",
+    "module": "ChecklistAssessmentController",
+    "method": "POST",
+    "path": "/api/checklist/assessments/{id}/report",
+    "source": "spring-api/src/main/java/com/opensca/api/checklist/ChecklistAssessmentController.java:225"
+  },
+  {
+    "stack": "spring",
+    "module": "ChecklistAssessmentController",
+    "method": "POST",
+    "path": "/api/checklist/assessments/{id}/responses:batch",
+    "source": "spring-api/src/main/java/com/opensca/api/checklist/ChecklistAssessmentController.java:179"
+  },
+  {
+    "stack": "spring",
+    "module": "ChecklistAssessmentController",
+    "method": "POST",
+    "path": "/api/checklist/assessments/{id}/scans",
+    "source": "spring-api/src/main/java/com/opensca/api/checklist/ChecklistAssessmentController.java:85"
+  },
+  {
+    "stack": "spring",
+    "module": "ChecklistAssessmentController",
+    "method": "POST",
+    "path": "/api/checklist/assessments/{id}/summary:recompute",
+    "source": "spring-api/src/main/java/com/opensca/api/checklist/ChecklistAssessmentController.java:191"
+  },
+  {
+    "stack": "spring",
+    "module": "ChecklistAssessmentController",
+    "method": "PUT",
+    "path": "/api/checklist/assessments/{id}/manual-facts",
+    "source": "spring-api/src/main/java/com/opensca/api/checklist/ChecklistAssessmentController.java:125"
+  },
+  {
+    "stack": "spring",
+    "module": "ChecklistAssessmentController",
+    "method": "PUT",
+    "path": "/api/checklist/assessments/{id}/report-blocks",
+    "source": "spring-api/src/main/java/com/opensca/api/checklist/ChecklistAssessmentController.java:149"
+  },
+  {
+    "stack": "spring",
+    "module": "ChecklistAssessmentController",
+    "method": "PUT",
+    "path": "/api/checklist/assessments/{id}/responses/{itemNo}",
+    "source": "spring-api/src/main/java/com/opensca/api/checklist/ChecklistAssessmentController.java:165"
+  },
+  {
+    "stack": "spring",
+    "module": "ChecklistFactsController",
+    "method": "GET",
+    "path": "/api/checklist/facts",
+    "source": "spring-api/src/main/java/com/opensca/api/checklist/ChecklistFactsController.java:38"
+  },
+  {
+    "stack": "spring",
+    "module": "ChecklistTemplateController",
+    "method": "POST",
+    "path": "/api/checklist/templates/import/commit",
+    "source": "spring-api/src/main/java/com/opensca/api/checklist/ChecklistTemplateController.java:64"
+  },
+  {
+    "stack": "spring",
+    "module": "ChecklistTemplateController",
+    "method": "POST",
+    "path": "/api/checklist/templates/import/preview",
+    "source": "spring-api/src/main/java/com/opensca/api/checklist/ChecklistTemplateController.java:51"
+  },
+  {
+    "stack": "spring",
+    "module": "ChecklistTemplateController",
+    "method": "POST",
+    "path": "/api/checklist/templates/versions/{versionId}/release",
+    "source": "spring-api/src/main/java/com/opensca/api/checklist/ChecklistTemplateController.java:75"
+  },
+  {
+    "stack": "spring",
+    "module": "ComplianceController",
+    "method": "GET",
+    "path": "/api/compliance/check/{scanTaskId}",
+    "source": "spring-api/src/main/java/com/opensca/api/compliance/ComplianceController.java:49"
+  },
+  {
+    "stack": "spring",
+    "module": "ComplianceController",
+    "method": "GET",
+    "path": "/api/compliance/controls",
+    "source": "spring-api/src/main/java/com/opensca/api/compliance/ComplianceController.java:38"
+  },
+  {
+    "stack": "spring",
+    "module": "CopilotController",
+    "method": "DELETE",
+    "path": "/api/ai/copilot/conversations",
+    "source": "spring-api/src/main/java/com/opensca/api/ai/CopilotController.java:116"
+  },
+  {
+    "stack": "spring",
+    "module": "CopilotController",
+    "method": "DELETE",
+    "path": "/api/ai/copilot/conversations/{id}",
+    "source": "spring-api/src/main/java/com/opensca/api/ai/CopilotController.java:105"
+  },
+  {
+    "stack": "spring",
+    "module": "CopilotController",
+    "method": "GET",
+    "path": "/api/ai/copilot/conversations",
+    "source": "spring-api/src/main/java/com/opensca/api/ai/CopilotController.java:77"
+  },
+  {
+    "stack": "spring",
+    "module": "CopilotController",
+    "method": "GET",
+    "path": "/api/ai/copilot/conversations/{id}",
+    "source": "spring-api/src/main/java/com/opensca/api/ai/CopilotController.java:95"
+  },
+  {
+    "stack": "spring",
+    "module": "CopilotController",
+    "method": "GET",
+    "path": "/api/ai/copilot/status",
+    "source": "spring-api/src/main/java/com/opensca/api/ai/CopilotController.java:50"
+  },
+  {
+    "stack": "spring",
+    "module": "CopilotController",
+    "method": "POST",
+    "path": "/api/ai/copilot/chat",
+    "source": "spring-api/src/main/java/com/opensca/api/ai/CopilotController.java:61"
+  },
+  {
+    "stack": "spring",
+    "module": "EnterpriseController",
+    "method": "GET",
+    "path": "/api/enterprise/dashboard",
+    "source": "spring-api/src/main/java/com/opensca/api/enterprise/EnterpriseController.java:24"
+  },
+  {
+    "stack": "spring",
+    "module": "EnterpriseController",
+    "method": "GET",
+    "path": "/api/enterprise/dashboard/export",
+    "source": "spring-api/src/main/java/com/opensca/api/enterprise/EnterpriseController.java:108"
+  },
+  {
+    "stack": "spring",
+    "module": "EvidenceController",
+    "method": "GET",
+    "path": "/api/evidence",
+    "source": "spring-api/src/main/java/com/opensca/api/evidence/EvidenceController.java:37"
+  },
+  {
+    "stack": "spring",
+    "module": "EvidenceController",
+    "method": "GET",
+    "path": "/api/projects/{id}/evidence/export",
+    "source": "spring-api/src/main/java/com/opensca/api/evidence/EvidenceController.java:48"
+  },
+  {
+    "stack": "spring",
+    "module": "FindingController",
+    "method": "GET",
+    "path": "/api/findings/vex/appendix",
+    "source": "spring-api/src/main/java/com/opensca/api/finding/FindingController.java:106"
+  },
+  {
+    "stack": "spring",
+    "module": "FindingController",
+    "method": "GET",
+    "path": "/api/findings/vex/export",
+    "source": "spring-api/src/main/java/com/opensca/api/finding/FindingController.java:75"
+  },
+  {
+    "stack": "spring",
+    "module": "FindingController",
+    "method": "GET",
+    "path": "/api/findings/vex/summary",
+    "source": "spring-api/src/main/java/com/opensca/api/finding/FindingController.java:93"
+  },
+  {
+    "stack": "spring",
+    "module": "FindingController",
+    "method": "GET",
+    "path": "/api/findings/{id}",
+    "source": "spring-api/src/main/java/com/opensca/api/finding/FindingController.java:40"
+  },
+  {
+    "stack": "spring",
+    "module": "FindingController",
+    "method": "POST",
+    "path": "/api/findings/vex/import",
+    "source": "spring-api/src/main/java/com/opensca/api/finding/FindingController.java:85"
+  },
+  {
+    "stack": "spring",
+    "module": "FindingController",
+    "method": "POST",
+    "path": "/api/findings/{id}/retest",
+    "source": "spring-api/src/main/java/com/opensca/api/finding/FindingController.java:52"
+  },
+  {
+    "stack": "spring",
+    "module": "FindingController",
+    "method": "POST",
+    "path": "/api/findings/{id}/review",
+    "source": "spring-api/src/main/java/com/opensca/api/finding/FindingController.java:45"
+  },
+  {
+    "stack": "spring",
+    "module": "FindingController",
+    "method": "PUT",
+    "path": "/api/findings/{id}/vex",
+    "source": "spring-api/src/main/java/com/opensca/api/finding/FindingController.java:65"
+  },
+  {
+    "stack": "spring",
+    "module": "GraphController",
+    "method": "GET",
+    "path": "/api/projects/{id}/supply-chain-graph",
+    "source": "spring-api/src/main/java/com/opensca/api/graph/GraphController.java:38"
+  },
+  {
+    "stack": "spring",
+    "module": "GraphController",
+    "method": "GET",
+    "path": "/api/projects/{id}/supply-chain-graph/appendix",
+    "source": "spring-api/src/main/java/com/opensca/api/graph/GraphController.java:51"
+  },
+  {
+    "stack": "spring",
+    "module": "HealthController",
+    "method": "GET",
+    "path": "/api/health",
+    "source": "spring-api/src/main/java/com/opensca/api/health/HealthController.java:28"
+  },
+  {
+    "stack": "spring",
+    "module": "LibpackController",
+    "method": "GET",
+    "path": "/api/system/libpack",
+    "source": "spring-api/src/main/java/com/opensca/api/system/LibpackController.java:24"
+  },
+  {
+    "stack": "spring",
+    "module": "LicensePolicyController",
+    "method": "DELETE",
+    "path": "/api/license-policy/{licenseId}",
+    "source": "spring-api/src/main/java/com/opensca/api/license/LicensePolicyController.java:60"
+  },
+  {
+    "stack": "spring",
+    "module": "LicensePolicyController",
+    "method": "GET",
+    "path": "/api/license-policy",
+    "source": "spring-api/src/main/java/com/opensca/api/license/LicensePolicyController.java:46"
+  },
+  {
+    "stack": "spring",
+    "module": "LicensePolicyController",
+    "method": "GET",
+    "path": "/api/license-policy/evaluate",
+    "source": "spring-api/src/main/java/com/opensca/api/license/LicensePolicyController.java:84"
+  },
+  {
+    "stack": "spring",
+    "module": "LicensePolicyController",
+    "method": "GET",
+    "path": "/api/license-policy/spdx-ids",
+    "source": "spring-api/src/main/java/com/opensca/api/license/LicensePolicyController.java:95"
+  },
+  {
+    "stack": "spring",
+    "module": "LicensePolicyController",
+    "method": "GET",
+    "path": "/api/projects/{id}/license-policy/appendix",
+    "source": "spring-api/src/main/java/com/opensca/api/license/LicensePolicyController.java:102"
+  },
+  {
+    "stack": "spring",
+    "module": "LicensePolicyController",
+    "method": "GET",
+    "path": "/api/projects/{id}/license-policy/evaluate",
+    "source": "spring-api/src/main/java/com/opensca/api/license/LicensePolicyController.java:78"
+  },
+  {
+    "stack": "spring",
+    "module": "LicensePolicyController",
+    "method": "POST",
+    "path": "/api/license-policy/template",
+    "source": "spring-api/src/main/java/com/opensca/api/license/LicensePolicyController.java:66"
+  },
+  {
+    "stack": "spring",
+    "module": "LicensePolicyController",
+    "method": "PUT",
+    "path": "/api/license-policy/{licenseId}",
+    "source": "spring-api/src/main/java/com/opensca/api/license/LicensePolicyController.java:52"
+  },
+  {
+    "stack": "spring",
+    "module": "ModelAdminController",
+    "method": "GET",
+    "path": "/api/system/models/artifacts",
+    "source": "spring-api/src/main/java/com/opensca/api/system/ModelAdminController.java:76"
+  },
+  {
+    "stack": "spring",
+    "module": "ModelAdminController",
+    "method": "GET",
+    "path": "/api/system/models/artifacts/{version}/onnx/download",
+    "source": "spring-api/src/main/java/com/opensca/api/system/ModelAdminController.java:104"
+  },
+  {
+    "stack": "spring",
+    "module": "ModelAdminController",
+    "method": "GET",
+    "path": "/api/system/models/datasets",
+    "source": "spring-api/src/main/java/com/opensca/api/system/ModelAdminController.java:40"
+  },
+  {
+    "stack": "spring",
+    "module": "ModelAdminController",
+    "method": "GET",
+    "path": "/api/system/models/datasets/{datasetId}",
+    "source": "spring-api/src/main/java/com/opensca/api/system/ModelAdminController.java:52"
+  },
+  {
+    "stack": "spring",
+    "module": "ModelAdminController",
+    "method": "GET",
+    "path": "/api/system/models/training-jobs",
+    "source": "spring-api/src/main/java/com/opensca/api/system/ModelAdminController.java:58"
+  },
+  {
+    "stack": "spring",
+    "module": "ModelAdminController",
+    "method": "GET",
+    "path": "/api/system/models/training-jobs/{jobId}",
+    "source": "spring-api/src/main/java/com/opensca/api/system/ModelAdminController.java:70"
+  },
+  {
+    "stack": "spring",
+    "module": "ModelAdminController",
+    "method": "POST",
+    "path": "/api/system/models/artifacts/{version}/activate",
+    "source": "spring-api/src/main/java/com/opensca/api/system/ModelAdminController.java:82"
+  },
+  {
+    "stack": "spring",
+    "module": "ModelAdminController",
+    "method": "POST",
+    "path": "/api/system/models/artifacts/{version}/export-onnx",
+    "source": "spring-api/src/main/java/com/opensca/api/system/ModelAdminController.java:88"
+  },
+  {
+    "stack": "spring",
+    "module": "ModelAdminController",
+    "method": "POST",
+    "path": "/api/system/models/datasets",
+    "source": "spring-api/src/main/java/com/opensca/api/system/ModelAdminController.java:46"
+  },
+  {
+    "stack": "spring",
+    "module": "ModelAdminController",
+    "method": "POST",
+    "path": "/api/system/models/training-jobs",
+    "source": "spring-api/src/main/java/com/opensca/api/system/ModelAdminController.java:64"
+  },
+  {
+    "stack": "spring",
+    "module": "ProjectController",
+    "method": "GET",
+    "path": "/api/projects/{id}",
+    "source": "spring-api/src/main/java/com/opensca/api/project/ProjectController.java:27"
+  },
+  {
+    "stack": "spring",
+    "module": "RemediationDraftController",
+    "method": "DELETE",
+    "path": "/api/ai/remediation-drafts/{id}",
+    "source": "spring-api/src/main/java/com/opensca/api/ai/RemediationDraftController.java:94"
+  },
+  {
+    "stack": "spring",
+    "module": "RemediationDraftController",
+    "method": "GET",
+    "path": "/api/ai/remediation-drafts/status",
+    "source": "spring-api/src/main/java/com/opensca/api/ai/RemediationDraftController.java:44"
+  },
+  {
+    "stack": "spring",
+    "module": "RemediationDraftController",
+    "method": "GET",
+    "path": "/api/ai/remediation-drafts/{id}",
+    "source": "spring-api/src/main/java/com/opensca/api/ai/RemediationDraftController.java:70"
+  },
+  {
+    "stack": "spring",
+    "module": "RemediationDraftController",
+    "method": "POST",
+    "path": "/api/ai/remediation-drafts/{id}/review",
+    "source": "spring-api/src/main/java/com/opensca/api/ai/RemediationDraftController.java:87"
+  },
+  {
+    "stack": "spring",
+    "module": "RemediationDraftController",
+    "method": "PUT",
+    "path": "/api/ai/remediation-drafts/{id}",
+    "source": "spring-api/src/main/java/com/opensca/api/ai/RemediationDraftController.java:78"
+  },
+  {
+    "stack": "spring",
+    "module": "ReportController",
+    "method": "GET",
+    "path": "/api/reports/{id}",
+    "source": "spring-api/src/main/java/com/opensca/api/report/ReportController.java:28"
+  },
+  {
+    "stack": "spring",
+    "module": "ReportController",
+    "method": "GET",
+    "path": "/api/reports/{id}/download",
+    "source": "spring-api/src/main/java/com/opensca/api/report/ReportController.java:33"
+  },
+  {
+    "stack": "spring",
+    "module": "SbomController",
+    "method": "GET",
+    "path": "/api/sbom/compare",
+    "source": "spring-api/src/main/java/com/opensca/api/sbom/SbomController.java:39"
+  },
+  {
+    "stack": "spring",
+    "module": "SbomController",
+    "method": "GET",
+    "path": "/api/sbom/{id}",
+    "source": "spring-api/src/main/java/com/opensca/api/sbom/SbomController.java:46"
+  },
+  {
+    "stack": "spring",
+    "module": "SbomController",
+    "method": "GET",
+    "path": "/api/sbom/{id}/components",
+    "source": "spring-api/src/main/java/com/opensca/api/sbom/SbomController.java:51"
+  },
+  {
+    "stack": "spring",
+    "module": "SbomController",
+    "method": "GET",
+    "path": "/api/sbom/{id}/download",
+    "source": "spring-api/src/main/java/com/opensca/api/sbom/SbomController.java:71"
+  },
+  {
+    "stack": "spring",
+    "module": "SbomController",
+    "method": "GET",
+    "path": "/api/sbom/{id}/licenses",
+    "source": "spring-api/src/main/java/com/opensca/api/sbom/SbomController.java:56"
+  },
+  {
+    "stack": "spring",
+    "module": "SbomController",
+    "method": "GET",
+    "path": "/api/sbom/{id}/statistics",
+    "source": "spring-api/src/main/java/com/opensca/api/sbom/SbomController.java:66"
+  },
+  {
+    "stack": "spring",
+    "module": "SbomController",
+    "method": "GET",
+    "path": "/api/sbom/{id}/vulnerabilities",
+    "source": "spring-api/src/main/java/com/opensca/api/sbom/SbomController.java:61"
+  },
+  {
+    "stack": "spring",
+    "module": "ScanController",
+    "method": "GET",
+    "path": "/api/scans/{id}",
+    "source": "spring-api/src/main/java/com/opensca/api/scan/ScanController.java:30"
+  },
+  {
+    "stack": "spring",
+    "module": "ScanController",
+    "method": "POST",
+    "path": "/api/scans/{id}/cancel",
+    "source": "spring-api/src/main/java/com/opensca/api/scan/ScanController.java:35"
+  },
+  {
+    "stack": "spring",
+    "module": "ScannerCallbackController",
+    "method": "POST",
+    "path": "/api/internal/scanner/callback",
+    "source": "spring-api/src/main/java/com/opensca/api/scan/ScannerCallbackController.java:21"
+  },
+  {
+    "stack": "spring",
+    "module": "SupplierController",
+    "method": "DELETE",
+    "path": "/api/suppliers/{id}",
+    "source": "spring-api/src/main/java/com/opensca/api/supplier/SupplierController.java:44"
+  },
+  {
+    "stack": "spring",
+    "module": "SupplierController",
+    "method": "GET",
+    "path": "/api/suppliers/{id}",
+    "source": "spring-api/src/main/java/com/opensca/api/supplier/SupplierController.java:29"
+  },
+  {
+    "stack": "spring",
+    "module": "SupplierController",
+    "method": "PUT",
+    "path": "/api/suppliers/{id}",
+    "source": "spring-api/src/main/java/com/opensca/api/supplier/SupplierController.java:39"
+  },
+  {
+    "stack": "spring",
+    "module": "SystemSettingsController",
+    "method": "GET",
+    "path": "/api/system/settings",
+    "source": "spring-api/src/main/java/com/opensca/api/system/SystemSettingsController.java:31"
+  },
+  {
+    "stack": "spring",
+    "module": "SystemSettingsController",
+    "method": "PUT",
+    "path": "/api/system/settings",
+    "source": "spring-api/src/main/java/com/opensca/api/system/SystemSettingsController.java:42"
+  },
+  {
+    "stack": "spring",
+    "module": "UserAdminController",
+    "method": "GET",
+    "path": "/api/system/users",
+    "source": "spring-api/src/main/java/com/opensca/api/system/UserAdminController.java:36"
+  },
+  {
+    "stack": "spring",
+    "module": "UserAdminController",
+    "method": "POST",
+    "path": "/api/system/users",
+    "source": "spring-api/src/main/java/com/opensca/api/system/UserAdminController.java:42"
+  },
+  {
+    "stack": "spring",
+    "module": "UserAdminController",
+    "method": "PUT",
+    "path": "/api/system/users/{id}",
+    "source": "spring-api/src/main/java/com/opensca/api/system/UserAdminController.java:54"
+  },
+  {
+    "stack": "fastapi",
+    "method": "DELETE",
+    "path": "/api/webhooks/configs/{config_id}",
+    "module": "Webhook 自动扫描",
+    "summary": "Delete Webhook Config",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/webhooks/configs",
+    "module": "Webhook 自动扫描",
+    "summary": "List Webhook Configs",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/webhooks/configs",
+    "module": "Webhook 自动扫描",
+    "summary": "Upsert Webhook Config",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/webhooks/github",
+    "module": "Webhook 自动扫描",
+    "summary": "Handle Github Webhook",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/webhooks/gitlab",
+    "module": "Webhook 自动扫描",
+    "summary": "Handle Gitlab Webhook",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/auth/me",
+    "module": "auth",
+    "summary": "Get Current User Info",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/auth/login",
+    "module": "auth",
+    "summary": "Login",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/auth/logout",
+    "module": "auth",
+    "summary": "Logout",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/auth/refresh",
+    "module": "auth",
+    "summary": "Refresh Token",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/internal/ai/remediation",
+    "module": "internal-ai",
+    "summary": "Generate Remediation",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/internal/ai/suggestion",
+    "module": "internal-ai",
+    "summary": "Analyze Finding",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/internal/checklist/autofill",
+    "module": "internal-checklist",
+    "summary": "Autofill",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/internal/checklist/render",
+    "module": "internal-checklist",
+    "summary": "Render Report",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/internal/checklist/resolve",
+    "module": "internal-checklist",
+    "summary": "Resolve",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/internal/checklist/summarize",
+    "module": "internal-checklist",
+    "summary": "Summarize Assessment",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/internal/checklist/templates/parse",
+    "module": "internal-checklist",
+    "summary": "Parse Template",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/internal/copilot/status",
+    "module": "internal-copilot",
+    "summary": "Copilot Status",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/internal/copilot/chat",
+    "module": "internal-copilot",
+    "summary": "Copilot Chat",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/internal/graph/supply-chain",
+    "module": "internal-graph",
+    "summary": "Supply Chain Graph",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/internal/models/artifacts",
+    "module": "internal-models",
+    "summary": "List Artifacts",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/internal/models/artifacts/{version}/onnx/zip",
+    "module": "internal-models",
+    "summary": "Download Onnx Zip",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/internal/models/datasets",
+    "module": "internal-models",
+    "summary": "List Datasets",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/internal/models/datasets/{dataset_id}",
+    "module": "internal-models",
+    "summary": "Get Dataset",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/internal/models/training-jobs",
+    "module": "internal-models",
+    "summary": "List Jobs",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/internal/models/training-jobs/{job_id}",
+    "module": "internal-models",
+    "summary": "Get Job",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/internal/models/artifacts/{version}/activate",
+    "module": "internal-models",
+    "summary": "Activate Artifact",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/internal/models/artifacts/{version}/export-onnx",
+    "module": "internal-models",
+    "summary": "Export Onnx",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/internal/models/datasets",
+    "module": "internal-models",
+    "summary": "Upload Dataset",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/internal/models/training-jobs",
+    "module": "internal-models",
+    "summary": "Submit Job",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/internal/scanner/capabilities",
+    "module": "scanner",
+    "summary": "Capabilities",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/internal/scanner/health",
+    "module": "scanner",
+    "summary": "Health",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/internal/scanner/tasks/{scanner_task_id}",
+    "module": "scanner",
+    "summary": "Get Task",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/internal/scanner/tasks",
+    "module": "scanner",
+    "summary": "Create Task",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/internal/scanner/tasks/{scanner_task_id}/cancel",
+    "module": "scanner",
+    "summary": "Cancel Task",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "DELETE",
+    "path": "/api/assets/{component_id}",
+    "module": "untagged",
+    "summary": "Delete Asset",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "DELETE",
+    "path": "/api/projects/{project_id}",
+    "module": "untagged",
+    "summary": "Delete Project",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "DELETE",
+    "path": "/api/suppliers/{supplier_id}",
+    "module": "untagged",
+    "summary": "Delete Supplier",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "DELETE",
+    "path": "/api/users/{username}",
+    "module": "untagged",
+    "summary": "Delete User",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/assets",
+    "module": "untagged",
+    "summary": "List Assets",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/assets/{component_id}",
+    "module": "untagged",
+    "summary": "Get Asset Detail",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/compliance/check/{scan_id}",
+    "module": "untagged",
+    "summary": "Check Compliance",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/compliance/controls",
+    "module": "untagged",
+    "summary": "List Compliance Controls",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/findings",
+    "module": "untagged",
+    "summary": "List Findings",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/findings/{finding_id}",
+    "module": "untagged",
+    "summary": "Get Finding Detail",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/health",
+    "module": "untagged",
+    "summary": "Health Check",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/policy",
+    "module": "untagged",
+    "summary": "Get Policy",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/projects",
+    "module": "untagged",
+    "summary": "List Projects",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/projects/{project_id}",
+    "module": "untagged",
+    "summary": "Get Project",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/projects/{project_id}/evidence/export",
+    "module": "untagged",
+    "summary": "Export Project Evidence",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/projects/{project_id}/members",
+    "module": "untagged",
+    "summary": "List Project Members",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/reports",
+    "module": "untagged",
+    "summary": "List Reports",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/reports/{scan_id}/download",
+    "module": "untagged",
+    "summary": "Download Report",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/sbom",
+    "module": "untagged",
+    "summary": "List Sbom Projects",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/sbom/compare",
+    "module": "untagged",
+    "summary": "Compare Sbom",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/sbom/{project_name}",
+    "module": "untagged",
+    "summary": "Get Sbom Detail",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/scan",
+    "module": "untagged",
+    "summary": "List Scans",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/scan/{scan_id}",
+    "module": "untagged",
+    "summary": "Get Scan Result",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/scan/{scan_id}/log",
+    "module": "untagged",
+    "summary": "Scan Log",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/suppliers",
+    "module": "untagged",
+    "summary": "List Suppliers",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/system/config",
+    "module": "untagged",
+    "summary": "Get System Config",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/system/health",
+    "module": "untagged",
+    "summary": "Get System Health",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/tenants",
+    "module": "untagged",
+    "summary": "List Tenants",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/users",
+    "module": "untagged",
+    "summary": "List Users",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/users/{username}",
+    "module": "untagged",
+    "summary": "Get User",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/workspaces",
+    "module": "untagged",
+    "summary": "List Workspaces",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/assets",
+    "module": "untagged",
+    "summary": "Upsert Asset",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/findings/{finding_id}/accept",
+    "module": "untagged",
+    "summary": "Accept Risk",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/findings/{finding_id}/false-positive",
+    "module": "untagged",
+    "summary": "Mark False Positive",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/findings/{finding_id}/retest",
+    "module": "untagged",
+    "summary": "Add Finding Retest",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/findings/{finding_id}/review",
+    "module": "untagged",
+    "summary": "Add Finding Review",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/findings/{finding_id}/review-sign",
+    "module": "untagged",
+    "summary": "Sign Finding Review",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/projects",
+    "module": "untagged",
+    "summary": "Upsert Project",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/projects/{project_id}/members",
+    "module": "untagged",
+    "summary": "Set Project Member",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/sbom",
+    "module": "untagged",
+    "summary": "Upload Sbom",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/scan",
+    "module": "untagged",
+    "summary": "Submit Scan",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/scan/{scan_id}/cancel",
+    "module": "untagged",
+    "summary": "Cancel Scan",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/scan/{scan_id}/retry",
+    "module": "untagged",
+    "summary": "Retry Scan",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/suppliers",
+    "module": "untagged",
+    "summary": "Upsert Supplier",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/tenants",
+    "module": "untagged",
+    "summary": "Upsert Tenant",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/users",
+    "module": "untagged",
+    "summary": "Create User",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/workspaces",
+    "module": "untagged",
+    "summary": "Upsert Workspace",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "PUT",
+    "path": "/api/findings/status",
+    "module": "untagged",
+    "summary": "Bulk Update Finding Status",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "PUT",
+    "path": "/api/findings/{finding_id}/status",
+    "module": "untagged",
+    "summary": "Update Finding Status",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "PUT",
+    "path": "/api/policy/gates",
+    "module": "untagged",
+    "summary": "Update Policy Gates",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "PUT",
+    "path": "/api/policy/thresholds",
+    "module": "untagged",
+    "summary": "Update Policy Thresholds",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "PUT",
+    "path": "/api/policy/weights",
+    "module": "untagged",
+    "summary": "Update Policy Weights",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "PUT",
+    "path": "/api/system/config",
+    "module": "untagged",
+    "summary": "Update System Config",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "PUT",
+    "path": "/api/users/{username}",
+    "module": "untagged",
+    "summary": "Update User",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "PUT",
+    "path": "/api/users/{username}/role",
+    "module": "untagged",
+    "summary": "Update User Role",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/binary/info/{binary_id}",
+    "module": "二进制制品分析",
+    "summary": "Get Binary Info",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/binary/upload",
+    "module": "二进制制品分析",
+    "summary": "Upload Binary",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/enterprise/dashboard",
+    "module": "企业Dashboard",
+    "summary": "Get Enterprise Dashboard",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/enterprise/dashboard/export",
+    "module": "企业Dashboard",
+    "summary": "Export Dashboard Csv",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/crypto/rules",
+    "module": "加密算法合规",
+    "summary": "List Crypto Rules",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/crypto/scan/code",
+    "module": "加密算法合规",
+    "summary": "Scan Code Snippet",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/crypto/scan/directory",
+    "module": "加密算法合规",
+    "summary": "Scan Directory For Crypto",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/crypto/scan/file",
+    "module": "加密算法合规",
+    "summary": "Scan File For Crypto",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/projects/{project_id}/firmware/status/{firmware_id}",
+    "module": "固件分析",
+    "summary": "Get Firmware Status",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/projects/{project_id}/firmware/upload",
+    "module": "固件分析",
+    "summary": "Upload Firmware",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/intel/state",
+    "module": "情报预警",
+    "summary": "Get Intel State Endpoint",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/intel/collect",
+    "module": "情报预警",
+    "summary": "Trigger Intel Collection",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/intel/sources",
+    "module": "情报预警",
+    "summary": "List Sources",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/vulnerabilities/{vulnerability_id}/impact",
+    "module": "漏洞影响分析",
+    "summary": "Get Vulnerability Impact",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/vulnerabilities/{vulnerability_id}/impact/projects",
+    "module": "漏洞影响分析",
+    "summary": "Get Impacted Projects",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "DELETE",
+    "path": "/api/registries/configs/{config_id}",
+    "module": "私有仓库扫描",
+    "summary": "Delete Registry Config",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/registries/configs",
+    "module": "私有仓库扫描",
+    "summary": "List Registry Configs",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/registries/{config_id}/history",
+    "module": "私有仓库扫描",
+    "summary": "Get Registry Scan History",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/registries/{config_id}/state",
+    "module": "私有仓库扫描",
+    "summary": "Get Registry State Endpoint",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/registries/configs",
+    "module": "私有仓库扫描",
+    "summary": "Upsert Registry Config",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/registries/test-connection",
+    "module": "私有仓库扫描",
+    "summary": "Test Registry Connection",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/registries/{config_id}/scan",
+    "module": "私有仓库扫描",
+    "summary": "Execute Registry Scan",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "GET",
+    "path": "/api/license/spdx-ids",
+    "module": "许可证",
+    "summary": "Spdx Ids",
+    "source": "live:/openapi.json"
+  },
+  {
+    "stack": "fastapi",
+    "method": "POST",
+    "path": "/api/runtime-deps",
+    "module": "运行时追踪",
+    "summary": "Import Runtime Deps",
+    "source": "live:/openapi.json"
+  }
+]

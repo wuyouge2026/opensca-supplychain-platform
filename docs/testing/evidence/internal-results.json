@@ -1,0 +1,186 @@
+[
+  {
+    "method": "GET",
+    "path": "/api/internal/scanner/capabilities",
+    "status": 200,
+    "ms": 40,
+    "verdict": "PASS",
+    "note": "{\"name\":\"opensca-scanner\",\"version\":\"0.1.0\",\"supports_minio\":true,\"supports_local_artifacts\":true,\"supported_formats\":[\"json\",\"html\",\"pdf\",\"cyclonedx\"],\"support"
+  },
+  {
+    "method": "GET",
+    "path": "/api/internal/graph/supply-chain",
+    "status": 405,
+    "ms": 4,
+    "verdict": "WARN",
+    "note": "{\"detail\":\"Method Not Allowed\"}"
+  },
+  {
+    "method": "POST",
+    "path": "/api/internal/graph/supply-chain",
+    "status": 200,
+    "ms": 4,
+    "verdict": "PASS",
+    "note": "{\"nodes\":[],\"edges\":[],\"criticalPath\":[],\"stats\":{\"nodes\":0,\"edges\":0,\"maxDepth\":0,\"roots\":0,\"unresolvedDependencies\":0,\"cycles\":0},\"summary\":{\"stats\":{\"nodes\":"
+  },
+  {
+    "method": "GET",
+    "path": "/api/internal/models/artifacts",
+    "status": 200,
+    "ms": 19,
+    "verdict": "PASS",
+    "note": "[{\"version\":\"ft_20260924075454\",\"path\":\"/app/data/models/ft_20260924075454\",\"created_at\":\"2026-09-24 08:35:05\",\"created_by\":\"admin\",\"job_id\":\"job_20260924075454"
+  },
+  {
+    "method": "GET",
+    "path": "/api/internal/models/datasets",
+    "status": 200,
+    "ms": 11,
+    "verdict": "PASS",
+    "note": "[{\"dataset_id\":\"ds_20260924075454_efabdf\",\"filename\":\"real-dataset.json\",\"sha256\":\"4b1474821989e4288ce90da106c3d66e02f15847fd615f756721eaabbc942473\",\"size\":3566"
+  },
+  {
+    "method": "GET",
+    "path": "/api/internal/models/training-jobs",
+    "status": 200,
+    "ms": 21,
+    "verdict": "PASS",
+    "note": "[{\"job_id\":\"job_20260924075454_13880c\",\"dataset_id\":\"ds_20260924075454_efabdf\",\"dataset_sha256\":\"4b1474821989e4288ce90da106c3d66e02f15847fd615f756721eaabbc94247"
+  },
+  {
+    "method": "GET",
+    "path": "/api/internal/checklist/templates",
+    "status": 404,
+    "ms": 7,
+    "verdict": "PASS",
+    "note": "{\"detail\":\"Not Found\"}"
+  },
+  {
+    "method": "POST",
+    "path": "/api/internal/checklist/autofill",
+    "status": 400,
+    "ms": 17,
+    "verdict": "WARN",
+    "note": "{\"detail\":\"缺少 facts（事实快照对象）\"}"
+  },
+  {
+    "method": "GET",
+    "path": "/api/internal/ai/health",
+    "status": 404,
+    "ms": 3,
+    "verdict": "PASS",
+    "note": "{\"detail\":\"Not Found\"}"
+  },
+  {
+    "method": "POST",
+    "path": "/api/ai/fix-suggestion",
+    "status": 200,
+    "ms": 21,
+    "verdict": "PASS",
+    "note": "{\"vulnerability_id\":\"\",\"suggestion\":{\"summary\":\"修复 安全漏洞: 升级依赖并验证\",\"steps\":[\"更新  到最新稳定版本\",\"运行完整扫描验证修复是否生效\",\"更新依赖锁定文件并重新构建项目\"],\"code_example\":{\"language\":\"text\",\""
+  },
+  {
+    "method": "POST",
+    "path": "/api/ai/findings/batch-suggest",
+    "status": 422,
+    "ms": 38,
+    "verdict": "WARN",
+    "note": "{\"detail\":[{\"type\":\"list_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid list\",\"input\":{\"finding_ids\":[1275]}}]}"
+  },
+  {
+    "method": "GET",
+    "path": "/api/binary/info/1",
+    "status": 404,
+    "ms": 8,
+    "verdict": "PASS",
+    "note": "{\"detail\":\"二进制文件不存在: 1\"}"
+  },
+  {
+    "method": "GET",
+    "path": "/api/projects/50/firmware/status/1",
+    "status": 404,
+    "ms": 6,
+    "verdict": "PASS",
+    "note": "{\"detail\":\"固件不存在: 1\"}"
+  },
+  {
+    "method": "GET",
+    "path": "/api/vulnerabilities/CVE-2021-44228/impact",
+    "status": 200,
+    "ms": 9,
+    "verdict": "PASS",
+    "note": "{\"vulnerability_id\":\"CVE-2021-44228\",\"summary\":{\"vulnerability_id\":\"CVE-2021-44228\",\"affected_projects\":0,\"affected_components\":0,\"max_severity\":\"unknown\"},\"rec"
+  },
+  {
+    "method": "GET",
+    "path": "/api/crypto/rules",
+    "status": 200,
+    "ms": 8,
+    "verdict": "PASS",
+    "note": "[{\"id\":\"CRYPTO_MD5_HASH\",\"name\":\"使用 MD5 哈希算法\",\"severity\":\"high\",\"languages\":[\"python\",\"java\",\"javascript\",\"go\"],\"message\":\"MD5 已被证实存在碰撞攻击，不应用于安全场景\",\"recommendat"
+  },
+  {
+    "method": "GET",
+    "path": "/api/assets/1",
+    "status": 404,
+    "ms": 7,
+    "verdict": "PASS",
+    "note": "{\"detail\":\"组件不存在: 1\"}"
+  },
+  {
+    "method": "GET",
+    "path": "/api/registries/configs",
+    "status": 200,
+    "ms": 5,
+    "verdict": "PASS",
+    "note": "[]"
+  },
+  {
+    "method": "GET",
+    "path": "/api/webhooks/configs",
+    "status": 200,
+    "ms": 5,
+    "verdict": "PASS",
+    "note": "[]"
+  },
+  {
+    "method": "GET",
+    "path": "/api/intel/state",
+    "status": 200,
+    "ms": 8,
+    "verdict": "PASS",
+    "note": "{\"last_collect_time\":\"2026-09-24T10:00:04.331628+00:00\",\"last_vuln_ids\":[\"CVE-1999-0095\",\"CVE-1999-0082\",\"CVE-1999-1471\",\"CVE-1999-1122\",\"CVE-1999-1467\",\"CVE-19"
+  },
+  {
+    "method": "GET",
+    "path": "/api/enterprise/dashboard",
+    "status": 200,
+    "ms": 8,
+    "verdict": "PASS",
+    "note": "{\"kpi\":{\"total_projects\":0,\"total_scans\":0,\"total_assets\":0,\"total_findings\":0,\"overall_avg_score\":0.0,\"compliance_rate\":0.0},\"severity_distribution\":{\"critical"
+  },
+  {
+    "method": "GET",
+    "path": "/api/enterprise/dashboard/export",
+    "status": 200,
+    "ms": 7,
+    "verdict": "PASS",
+    "note": "{\"csv\":\"指标,值\\ntotal_projects,0\\ntotal_scans,0\\ntotal_assets,0\\ntotal_findings,0\\noverall_avg_score,0.0\\ncompliance_rate,0.0\\n\\n严重级别,数量\\ncritical,0\\nhigh,0\\nmedi"
+  },
+  {
+    "method": "POST",
+    "path": "/api/runtime-deps",
+    "status": 422,
+    "ms": 16,
+    "verdict": "WARN",
+    "note": "{\"detail\":[{\"type\":\"string_type\",\"loc\":[\"body\",\"project_id\"],\"msg\":\"Input should be a valid string\",\"input\":50}]}"
+  },
+  {
+    "method": "GET",
+    "path": "/api/license/spdx-ids",
+    "status": 200,
+    "ms": 7,
+    "verdict": "PASS",
+    "note": "{\"available\":true,\"licenseListVersion\":\"3.29.0\",\"generatedFrom\":\"https://spdx.org/licenses/licenses.json\",\"total\":740,\"count\":740,\"licenses\":[{\"id\":\"FSFULLRWD\","
+  }
+]
