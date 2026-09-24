@@ -56,12 +56,18 @@ def main():
     rec("V-D2", "伪造 XFF 换桶绕过已修复", not bypassed,
         f"本机桶 429={st_before == 429}；换伪造 XFF 后 {after}（仍应 429）")
 
+    # 修复后分桶键不再受 XFF 影响，刚才的突刺会打满本客户端配额；等一个窗口再继续
+    time.sleep(62)
+
     # D7：孤儿 finding（project_id 为空）应可见
     st, _, body, _ = http("GET", f"{SPRING}/api/findings", tok, headers={"X-Forwarded-For": "10.90.0.2"}, timeout=120)
     arr = jload(body) or []
+    if not isinstance(arr, list):
+        rec("V-D7", "未归属发现可见", False, f"列表返回非数组（HTTP {st}）：{str(arr)[:120]}")
+        arr = []
     db_total = sql("SELECT COUNT(*) FROM opensca.finding")
     orphans = sql("SELECT COUNT(*) FROM opensca.finding WHERE project_id IS NULL")
-    visible_orphans = [f["id"] for f in arr if f.get("projectId") in (None, 0)]
+    visible_orphans = [f.get("id") for f in arr if f.get("projectId") in (None, 0)]
     rec("V-D7", "未归属发现可见", len(visible_orphans) > 0 or orphans == "0",
         f"接口返回 {len(arr)} 条 / DB {db_total} 条；孤儿 {orphans} 条，其中可见 {len(visible_orphans)} 条 {visible_orphans[:5]}")
 

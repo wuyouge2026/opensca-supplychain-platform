@@ -1,0 +1,44 @@
+[
+  {
+    "id": "V-AUTH",
+    "name": "登录取令牌",
+    "pass": true,
+    "detail": "HTTP 200"
+  },
+  {
+    "id": "V-D2",
+    "name": "伪造 XFF 换桶绕过已修复",
+    "pass": true,
+    "detail": "本机桶 429=True；换伪造 XFF 后 [429, 429, 429, 429]（仍应 429）"
+  },
+  {
+    "id": "V-D7",
+    "name": "未归属发现可见",
+    "pass": true,
+    "detail": "接口返回 525 条 / DB 526 条；孤儿 2 条，其中可见 2 条 [524, 486]"
+  },
+  {
+    "id": "V-D8",
+    "name": "服务端分页（size=5）",
+    "pass": true,
+    "detail": "HTTP 200，返回 5 条（≤5），X-Total-Count=525"
+  },
+  {
+    "id": "V-D6",
+    "name": "COMPLETED 与 progress=100 一致",
+    "pass": true,
+    "detail": "不一致任务数=0"
+  },
+  {
+    "id": "V-D1",
+    "name": "无非终态陈旧任务（>30min）",
+    "pass": true,
+    "detail": "陈旧任务数=0"
+  },
+  {
+    "id": "V-D4",
+    "name": "AI 配置生效（启用 + 指向微调产物）",
+    "pass": true,
+    "detail": "{\"ai_enabled\": true, \"ai_model_path\": \"/app/data/models/ft_20260924075454\", \"ai_threshold\": 0.8}"
+  }
+]

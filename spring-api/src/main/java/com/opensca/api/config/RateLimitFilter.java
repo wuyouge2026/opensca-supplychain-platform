@@ -32,6 +32,9 @@ import org.springframework.stereotype.Component;
  *   <li><b>登录接口无限流</b>（D3）：原实现对 <code>/api/auth/</code> 整体跳过限流，导致可以在线
  *       暴力破解。现保留 <code>/api/health</code> 豁免，但给登录单独一个更严格的桶
  *       （默认 10 次/分钟）。
+ *
+ * <p><b>客户端 IP 只信 <code>X-Real-IP</code></b>：该头由本服务 nginx 用 <code>$remote_addr</code> 覆写，
+ * 客户端不可控；<code>X-Forwarded-For</code> 一律不采信（实测取最右一跳仍可在直连场景下换桶绕过）。
  * </ol>
  *
  * <p>阈值均可通过配置覆盖：{@code opensca.rate-limit.*}。多实例部署时应换成 Redis 计数。
@@ -125,22 +128,12 @@ public class RateLimitFilter implements Filter {
     if (!isTrustedProxy(peer)) {
       return peer;
     }
-    // 1) X-Real-IP：由 nginx 用 $remote_addr 覆写，客户端无法伪造
+    // 只信 nginx 用 $remote_addr 覆写的 X-Real-IP：客户端无法伪造。
+    // 刻意不读 X-Forwarded-For（即使取「最右一跳」）：请求未经本服务 nginx 时（例如直连端口），
+    // 该值仍是客户端自己填的，会重新出现「换桶绕过」（已实测复现）。
     String realIp = normalize(request.getHeader("X-Real-IP"));
     if (isIpLiteral(realIp)) {
       return realIp;
-    }
-    // 2) XFF 最右一跳：由最后一个可信代理追加（$proxy_add_x_forwarded_for 的行为），
-    //    不能用最左值——那是客户端可完全控制的字段
-    String xff = request.getHeader("X-Forwarded-For");
-    if (xff != null && !xff.isBlank()) {
-      String[] hops = xff.split(",");
-      for (int i = hops.length - 1; i >= 0; i--) {
-        String hop = normalize(hops[i]);
-        if (isIpLiteral(hop)) {
-          return hop;
-        }
-      }
     }
     return peer;
   }
