@@ -140,12 +140,17 @@ export default function RiskDetail() {
     return () => { mounted = false }
   }, [])
 
-  const handleReview = async () => {
+  /**
+   * 提交复核。status 可由调用方显式给出（卡片上的「确认漏洞 / 标记误报」快捷按钮），
+   * 缺省时取弹窗里选的状态——两条入口共用同一份请求逻辑，避免再出现
+   * “快捷按钮调了个不存在的函数”那种事故。
+   */
+  const handleReview = async (status = reviewStatus) => {
     setSubmitting(true)
     try {
       const res = await request.post('/findings/' + riskId + '/review', {
         reviewer: localStorage.getItem('user') ? JSON.parse(localStorage.getItem('user')).username || '' : '',
-        status: reviewStatus,
+        status,
         comment: reviewComment,
       })
       setFinding(res.data)
@@ -252,9 +257,11 @@ export default function RiskDetail() {
           {/* 基本信息卡片 */}
           <Card sx={{ borderRadius: 2, mb: 2.5 }}>
             <CardContent>
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 2 }}>
-                <Box>
-                  <Typography variant="h5" sx={{ fontWeight: 600, mb: 0.5 }}>{f.title}</Typography>
+              {/* minWidth:0 + flexShrink:0：OSV 那种整句长标题会把右侧按钮挤成折行小方块
+                  （实测被压到 64×54、文字折成两行，看上去就像按钮没显示）*/}
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 2, mb: 2 }}>
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography variant="h5" title={f.title} sx={{ fontWeight: 600, mb: 0.5, overflowWrap: 'anywhere' }}>{f.title}</Typography>
                   <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
                     <Chip label={`#${f.id}`} size="small" sx={{ bgcolor: '#E6F7FF', color: '#1677FF', fontSize: 12 }} />
                     <Chip label={sevLabel} size="small"
@@ -278,13 +285,13 @@ export default function RiskDetail() {
                     <Typography variant="caption" sx={{ color: 'text.secondary' }}>组件: {f.componentName}@{f.componentVersion}</Typography>
                   </Box>
                 </Box>
-                <Box sx={{ display: 'flex', gap: 1 }}>
-                  <Button variant="contained" size="small"
-                    onClick={() => handleSubmit('CONFIRMED')}
-                    sx={{ textTransform: 'none', borderRadius: 6 }}>确认漏洞</Button>
-                  <Button variant="outlined" size="small" color="error"
-                    onClick={() => handleSubmit('FALSE_POSITIVE')}
-                    sx={{ textTransform: 'none', borderRadius: 6 }}>标记误报</Button>
+                <Box sx={{ display: 'flex', gap: 1, flexShrink: 0 }}>
+                  <Button variant="contained" size="small" aria-label="confirm-finding"
+                    onClick={() => handleReview('CONFIRMED')}
+                    sx={{ textTransform: 'none', borderRadius: 6, whiteSpace: 'nowrap' }}>确认漏洞</Button>
+                  <Button variant="outlined" size="small" color="error" aria-label="mark-false-positive"
+                    onClick={() => handleReview('FALSE_POSITIVE')}
+                    sx={{ textTransform: 'none', borderRadius: 6, whiteSpace: 'nowrap' }}>标记误报</Button>
                 </Box>
               </Box>
               <Divider sx={{ my: 1.5 }} />

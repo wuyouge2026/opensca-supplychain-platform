@@ -25,6 +25,9 @@
 --
 -- 清理（不需要了再执行，顺序不能反：先子表后父表）
 -- ----
+--   -- 复核/复测记录有外键指向 finding，必须先删，否则删 finding 会被 FK 挡住（实测踩到）
+--   DELETE FROM finding_review WHERE finding_id IN
+--     (SELECT id FROM finding WHERE project_id = (SELECT id FROM project WHERE code = 'EVAL-COPILOT'));
 --   DELETE FROM finding   WHERE project_id = (SELECT id FROM project WHERE code = 'EVAL-COPILOT');
 --   DELETE FROM scan_task WHERE business_task_id = 'EVAL-COPILOT-SCAN-1';
 --   DELETE FROM project   WHERE code = 'EVAL-COPILOT';
