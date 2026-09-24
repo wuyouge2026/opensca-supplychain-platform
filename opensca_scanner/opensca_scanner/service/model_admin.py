@@ -17,8 +17,10 @@ import logging
 import os
 import re
 import shutil
+import tempfile
 import time
 import uuid
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -668,3 +670,30 @@ def _binary_metrics(predictions: list[int], labels: list[int]) -> dict[str, floa
         "f1": round(f1, 4),
         "positive_rate": round(sum(predictions) / len(predictions), 4) if predictions else 0.0,
     }
+
+
+def onnx_zip(version: str, quantize: str = "") -> tuple[Path, str]:
+    """把已导出的 ONNX 目录打成 ZIP，返回 ``(临时文件路径, 建议文件名)``。
+
+    为什么要落临时文件而不是在内存里拼：ONNX 动辄数百 MB（fp32 的 chBERT 量级），
+    进内存会直接把进程顶爆；调用方（router）负责在回流结束后删掉该临时目录。
+
+    为什么要打包而不是单文件下载：ONNX 是一个目录（模型 + 可能的外部权重 + tokenizer），
+    单文件下载会漏文件；文件名带变体（fp32/int8）便于区分。
+
+    Raises:
+        ValueError: 产物不存在，或该产物还没导出 ONNX
+    """
+    meta = get_artifact(version)
+    onnx_dir = Path(meta["path"]) / "onnx"
+    if not onnx_dir.is_dir() or not any(item.is_file() for item in onnx_dir.rglob("*")):
+        raise ValueError("该产物还没导出 ONNX：先执行导出，再下载")
+
+    variant = "-int8" if _wants_int8(quantize) else ""
+    filename = f"model-{version}-onnx{variant}.zip"
+    archive = Path(tempfile.mkdtemp(prefix="opensca-onnx-")) / filename
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
+        for item in sorted(onnx_dir.rglob("*")):
+            if item.is_file():
+                bundle.write(item, item.relative_to(onnx_dir))
+    return archive, filename

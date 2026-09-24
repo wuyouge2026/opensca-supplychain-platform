@@ -842,6 +842,17 @@ export async function exportModelOnnx(version, quantize = '') {
   return request(`/system/models/artifacts/${encodeURIComponent(version)}/export-onnx${suffix}`, { method: 'POST' })
 }
 
+/**
+ * GET /system/models/artifacts/:version/onnx/download — 把已导出的 ONNX 包作为**附件**下载。
+ *
+ * 为什么导出要顺带下载：产物目录在服务端（容器内路径），界面不给路径也没法让用户自己取；
+ * 所以导出功能的交付形态统一为“附件下载到本地”（浏览器拿 Content-Disposition 落盘）。
+ */
+export function getOnnxDownloadUrl(version, quantize = '') {
+  const suffix = quantize ? `?quantize=${encodeURIComponent(quantize)}` : ''
+  return `${API_BASE}/system/models/artifacts/${encodeURIComponent(version)}/onnx/download${suffix}`
+}
+
 // ============================================================
 // 认证
 // ============================================================

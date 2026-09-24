@@ -11,6 +11,8 @@ import {
   listTrainingJobs,
   submitTrainingJob,
   updateAiConfig,
+  getOnnxDownloadUrl,
+  downloadWithAuth,
 } from '../api/client'
 
 vi.mock('../api/client', () => ({
@@ -23,6 +25,11 @@ vi.mock('../api/client', () => ({
   activateModelArtifact: vi.fn(),
   exportModelOnnx: vi.fn(),
   updateAiConfig: vi.fn(),
+  getOnnxDownloadUrl: vi.fn(
+    (version, quantize) =>
+      `/api/system/models/artifacts/${version}/onnx/download${quantize ? `?quantize=${quantize}` : ''}`,
+  ),
+  downloadWithAuth: vi.fn(),
 }))
 
 const DATASET = {
@@ -109,9 +116,12 @@ describe('Model management page', () => {
     fireEvent.click(screen.getByRole('button', { name: '启用' }))
     await waitFor(() => expect(activateModelArtifact).toHaveBeenCalledWith('ft_2'))
 
-    // 两个产物都有“导出/重新导出 ONNX”按钮：取第一行（ft_1）
-    fireEvent.click(screen.getAllByRole('button', { name: /导出 ONNX/ })[0])
+    // 两个产物都有“导出并下载”按钮：取第一行（ft_1）
+    // 关键契约：导出必须**同时**触发附件下载（产物目录在服务端，只导出等于用户拿不到文件）
+    fireEvent.click(screen.getAllByRole('button', { name: /导出并下载/ })[0])
     await waitFor(() => expect(exportModelOnnx).toHaveBeenCalledWith('ft_1', ''))
+    await waitFor(() => expect(downloadWithAuth).toHaveBeenCalledTimes(1))
+    expect(downloadWithAuth.mock.calls[0][0]).toBe('/api/system/models/artifacts/ft_1/onnx/download')
 
     fireEvent.click(screen.getByRole('button', { name: /切回预训练模型/ }))
     await waitFor(() =>

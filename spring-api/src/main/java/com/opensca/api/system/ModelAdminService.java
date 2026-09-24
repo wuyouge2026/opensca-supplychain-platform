@@ -4,6 +4,9 @@ import com.opensca.api.audit.AuditService;
 import com.opensca.api.auth.AuthService;
 import com.opensca.api.scanner.ScannerBusinessClient;
 import com.opensca.api.security.AdminGuard;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -158,11 +161,7 @@ public class ModelAdminService {
   public Map<String, Object> exportOnnx(String version, String quantize) {
     AuthService.SessionUser actor = AdminGuard.requireAdmin();
     String safeVersion = safeId(version);
-    // 量化选项白名单：只允许空或 int8，避免把任意参数透传给上游
-    String mode = quantize == null ? "" : quantize.trim().toLowerCase();
-    if (!mode.isEmpty() && !"int8".equals(mode)) {
-      throw new IllegalArgumentException("不支持的量化选项: " + quantize);
-    }
+    String mode = normalizeQuantize(quantize);
     String uri = "/internal/models/artifacts/" + safeVersion + "/export-onnx"
         + (mode.isEmpty() ? "" : "?quantize=" + mode);
     Map<String, Object> result = scanner.postMap(uri, Map.of());
@@ -172,6 +171,62 @@ public class ModelAdminService {
     detail.put("quantize", mode.isEmpty() ? "none" : mode);
     auditService.record(actor.username(), "EXPORT_MODEL_ONNX", "model_artifact", safeVersion, detail);
     return result;
+  }
+
+  /**
+   * 准备 ONNX 包的交付：把上游打好的 ZIP 落到临时文件，返回文件与建议附件名。
+   *
+   * <p>为什么要单独一步而不是在“导出”里直接回流：导出会刷新指纹与元数据（写操作），
+   * 交付是读上下游已打好的包；拆开后端职责单一，也能把“导出失败”与“下载失败”分开定位。
+   *
+   * <p>为什么落临时文件而不是 [byte[]]：ONNX 包可达数百 MB，进堆会把服务顶爆；
+   * 调用方（{@code ModelAdminController.downloadOnnx}）负责在流式写回后删除它。
+   *
+   * @param version 产物版本名
+   * @param quantize 量化变体（空 / int8），仅用于选择文件名与向上游声明
+   * @return 待交付的临时 ZIP 与建议文件名
+   */
+  public OnnxDownload prepareOnnxDownload(String version, String quantize) {
+    AuthService.SessionUser actor = AdminGuard.requireAdmin();
+    String safeVersion = safeId(version);
+    String mode = normalizeQuantize(quantize);
+    Path archive;
+    try {
+      archive = Files.createTempFile("opensca-onnx-", ".zip");
+    } catch (IOException e) {
+      throw new IllegalStateException("创建临时文件失败: " + e.getMessage(), e);
+    }
+    String uri = "/internal/models/artifacts/" + safeVersion + "/onnx/zip"
+        + (mode.isEmpty() ? "" : "?quantize=" + mode);
+    try {
+      scanner.downloadTo(uri, archive);
+    } catch (RuntimeException e) {
+      // 失败不能留下孤儿临时文件（同时也避免了下次“文件已存在”的困惑）
+      try {
+        Files.deleteIfExists(archive);
+      } catch (IOException ignored) {
+        // 删除失败不影响错误上抛；临时目录由操作系统清理
+      }
+      throw e;
+    }
+    Map<String, Object> detail = new LinkedHashMap<>();
+    detail.put("version", safeVersion);
+    detail.put("quantize", mode.isEmpty() ? "none" : mode);
+    auditService.record(actor.username(), "DOWNLOAD_MODEL_ONNX", "model_artifact", safeVersion, detail);
+    return new OnnxDownload(archive, "model-" + safeVersion + "-onnx"
+        + (mode.isEmpty() ? "" : "-" + mode) + ".zip");
+  }
+
+  /** 待交付的 ONNX 包（临时文件 + 建议文件名；调用方用完负责删除）。 */
+  public record OnnxDownload(Path file, String filename) {}
+
+  /** 量化选项白名单：只允许空或 int8，避免把任意参数透传给上游。 */
+  private String normalizeQuantize(String quantize) {
+    String mode = quantize == null ? "" : quantize.trim().toLowerCase();
+    if (!mode.isEmpty() && !"int8".equals(mode)) {
+      throw new IllegalArgumentException("不支持的量化选项: " + quantize);
+    }
+    return mode;
   }
 
   /** 路径参数白名单校验：只接受服务端生成的 id 形态，避免路径穿越/任意路由。 */

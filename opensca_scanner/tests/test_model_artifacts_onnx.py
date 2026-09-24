@@ -7,6 +7,8 @@
 """
 
 import json
+import shutil
+import zipfile
 
 import pytest
 
@@ -122,3 +124,57 @@ def test_binary_metrics_computation():
     assert partial["recall"] == 0.5
     none_positive = model_admin._binary_metrics([0, 0, 0, 0], labels)
     assert none_positive["precision"] == 0.0 and none_positive["recall"] == 0.0
+
+
+def test_onnx_zip_packs_exported_files(tmp_path):
+    """ONNX 交付包：把产物目录下的 onnx/ 打成 ZIP。
+
+    为什么要打包：导出功能的交付形态统一为“附件下载到本地”，
+    而 ONNX 是一个目录（模型 + 外部权重 + tokenizer），单文件下载会漏文件。
+    """
+    work = _work_dir(tmp_path)
+    model_admin.register_artifact(
+        "ft_zip", work, {"job_id": "job_z", "created_by": "admin", "dataset_id": "ds_z"}, {}
+    )
+    onnx_dir = model_admin.models_dir() / "ft_zip" / "onnx"
+    onnx_dir.mkdir()
+    (onnx_dir / "model.onnx").write_bytes(b"onnx-bytes")
+    (onnx_dir / "model.onnx_data").write_bytes(b"external-weights")
+    (onnx_dir / "tokenizer.json").write_text("{}", encoding="utf-8")
+
+    archive, filename = model_admin.onnx_zip("ft_zip")
+    try:
+        assert filename == "model-ft_zip-onnx.zip"
+        with zipfile.ZipFile(archive) as bundle:
+            assert sorted(bundle.namelist()) == ["model.onnx", "model.onnx_data", "tokenizer.json"]
+            assert bundle.read("model.onnx") == b"onnx-bytes"
+    finally:
+        shutil.rmtree(archive.parent, ignore_errors=True)
+
+
+def test_onnx_zip_requires_export_first(tmp_path):
+    """还没导出 ONNX 时要明确报错，而不是回一个空包（空包会被当成“下载成功”）。"""
+    work = _work_dir(tmp_path)
+    model_admin.register_artifact(
+        "ft_no_onnx", work, {"job_id": "job_n", "created_by": "admin", "dataset_id": "ds_n"}, {}
+    )
+
+    with pytest.raises(ValueError, match="还没导出 ONNX"):
+        model_admin.onnx_zip("ft_no_onnx")
+
+
+def test_onnx_zip_marks_int8_variant_in_filename(tmp_path):
+    """变体要体现在文件名上：否则本地拿到两个同名 ZIP，分不清 fp32 与 int8。"""
+    work = _work_dir(tmp_path)
+    model_admin.register_artifact(
+        "ft_int8", work, {"job_id": "job_i", "created_by": "admin", "dataset_id": "ds_i"}, {}
+    )
+    onnx_dir = model_admin.models_dir() / "ft_int8" / "onnx"
+    onnx_dir.mkdir()
+    (onnx_dir / "model.int8.onnx").write_bytes(b"quantized")
+
+    archive, filename = model_admin.onnx_zip("ft_int8", quantize="int8")
+    try:
+        assert filename == "model-ft_int8-onnx-int8.zip"
+    finally:
+        shutil.rmtree(archive.parent, ignore_errors=True)
