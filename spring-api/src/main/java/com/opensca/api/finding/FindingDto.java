@@ -38,6 +38,8 @@ public record FindingDto(
       long findingId,
       Long scanTaskId,
       String status,
+      /** 复测结论：FIXED / STILL_PRESENT；null 表示尚未得出（人工登记或扫描未完成） */
+      String result,
       String comment,
       Instant createdAt) {}
 }

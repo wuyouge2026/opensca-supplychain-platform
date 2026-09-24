@@ -14,11 +14,13 @@ import org.mockito.ArgumentCaptor;
 
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.config.JsonSupport;
+import com.opensca.api.scan.ScanService;
 import com.opensca.api.security.TenantScope;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
@@ -38,10 +40,21 @@ class FindingServiceDedupeTest {
   void setUp() {
     jdbcTemplate = mock(JdbcTemplate.class);
     jsonSupport = mock(JsonSupport.class);
-    findingService =
-        new FindingService(jdbcTemplate, jsonSupport, mock(AuditService.class), mock(TenantScope.class));
+    findingService = new FindingService(
+        jdbcTemplate,
+        jsonSupport,
+        mock(AuditService.class),
+        mock(TenantScope.class),
+        scanServiceProvider());
   }
 
+  /** 去重用例不碰复测派发，但构造函数需要提供器；保持真实形状避免以后再改一次构造函数。 */
+  @SuppressWarnings("unchecked")
+  private static ObjectProvider<ScanService> scanServiceProvider() {
+    ObjectProvider<ScanService> provider = mock(ObjectProvider.class);
+    when(provider.getObject()).thenReturn(mock(ScanService.class));
+    return provider;
+  }
   private Map<String, Object> finding(String title, String component, String version) {
     return Map.of(
         "description", title,

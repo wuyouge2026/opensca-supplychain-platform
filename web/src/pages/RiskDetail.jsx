@@ -329,7 +329,7 @@ export default function RiskDetail() {
                   <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 0.5 }}>复测记录</Typography>
                   {f.retests.map((rt, i) => (
                     <Typography key={rt.id || i} variant="body2" sx={{ color: 'text.secondary' }}>
-                      [{rt.status}] {rt.comment || ''} {rt.createdAt ? formatDateTime(rt.createdAt) : ''}
+                      [{rt.result || rt.status}] {rt.comment || ''} {rt.createdAt ? formatDateTime(rt.createdAt) : ''}
                     </Typography>
                   ))}
                 </>

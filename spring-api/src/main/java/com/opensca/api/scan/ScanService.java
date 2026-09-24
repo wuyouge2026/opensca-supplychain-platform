@@ -268,12 +268,27 @@ public class ScanService {
       } catch (Exception ex) {
         log.error("finding/SBOM 解析入库失败: {}", ex.getMessage(), ex);
       }
+
+      // 复测收口：本任务若由「发起复测」派发，扫描完成后自动与基线比对并更新状态。
+      // 独立 try/catch：比对失败不该影响扫描结果入库，也不该让回调整体报错（scanner 会重试）。
+      try {
+        findingService.resolveRetestsForScan(task.id());
+      } catch (Exception ex) {
+        log.error("复测比对失败: scanTaskId={} {}", task.id(), ex.getMessage(), ex);
+      }
+    } else if ("FAILED".equals(status) || "CANCELLED".equals(status)) {
+      // 复测扫描自己失败/被取消：把等它的复测记录标为失败并还原人工判定，
+      // 不能让 finding 永远停在「复测中」。
+      try {
+        findingService.failRetestsForScan(task.id(), blankToEmpty(request.error()));
+      } catch (Exception ex) {
+        log.error("复测失败收口异常: scanTaskId={} {}", task.id(), ex.getMessage(), ex);
+      }
     }
 
     auditService.record("system", "SCAN_CALLBACK", "scan_task", String.valueOf(task.id()),
         Map.of("status", status, "businessTaskId", request.businessTaskId()));
   }
-
   /**
    * 从 SBOM 对象解析「节点 + 依赖边」并落库（component_node / component_edge）。
    *
@@ -486,6 +501,9 @@ public class ScanService {
         blankToEmpty(sourceObjectName),
         formats);
 
+    // 引擎开关与报告模板落库：复测据此复用原任务的引擎配置（见 persistDispatchConfig）
+    persistDispatchConfig(id, reportTemplate, enableAi, flags);
+
     try {
       // 全局 AI 配置作为默认值来源（管理员在「AI 大模型配置」中维护）；
       // 单次扫描未显式提供的参数由此回填，使全局配置真正生效。
@@ -544,6 +562,146 @@ public class ScanService {
           id);
     }
     return getTask(id);
+  }
+
+  /**
+   * 按原扫描任务的引擎配置派发一次复测扫描。
+   *
+   * <p>为什么要“复用原任务配置”而不是重新跑一遍默认扫描：复测的结论是
+   * “这条问题还在不在”，它只在两次扫描的引擎集合一致时才成立。默认开关重扫可能少开了
+   * 某个检测器，于是“没检出”被当成“已修复”——这是复测最危险的假阴性。
+   *
+   * <p>历史任务（V16 之前）没有 dispatch_json，此时按“全部检测器开启”重扫：多余的检测器
+   * 只会多出无关发现，不影响本条问题的判定，但能保证“没检出”不是因为漏开了引擎。
+   *
+   * @return 新任务 + 是否复用了原任务记录的引擎开关（供调用方写入可读的复测备注）
+   */
+  @Transactional
+  public RetestDispatch createRetestTask(long sourceTaskId) {
+    RetestSource source = loadRetestSource(sourceTaskId);
+    if (!isFinished(source.status())) {
+      throw new IllegalArgumentException(
+          "原扫描任务尚未结束，无法发起复测：" + source.status());
+    }
+    if (source.inputObjectKey() == null || source.inputObjectKey().isBlank()) {
+      throw new IllegalArgumentException("原扫描任务没有可复用的输入制品，无法自动复测");
+    }
+
+    Map<String, Object> dispatch = source.dispatchJson() == null || source.dispatchJson().isBlank()
+        ? Map.of()
+        : json.readMap(source.dispatchJson());
+    boolean configRecorded = !asMap(dispatch.get("detectors")).isEmpty();
+
+    String businessTaskId = "scan_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+    ScanTaskDto task = createAndDispatch(
+        businessTaskId,
+        source.projectId(),
+        source.projectName(),
+        source.inputObjectKey(),
+        source.sourceObjectName(),
+        String.join(",", source.formats()),
+        asText(dispatch.get("reportTemplate"), "default"),
+        asBoolean(dispatch.get("enableAi")),
+        dispatchFlags(dispatch));
+    return new RetestDispatch(task, configRecorded);
+  }
+
+  /** 复测派发结果：新任务 + 是否复用了原任务记录的引擎开关。 */
+  public record RetestDispatch(ScanTaskDto task, boolean configRecorded) {}
+
+  /** 复测输入：只取重扫必需且可复用的事实。 */
+  private record RetestSource(
+      Long projectId,
+      String projectName,
+      String inputObjectKey,
+      String sourceObjectName,
+      List<String> formats,
+      String dispatchJson,
+      String status) {}
+
+  private boolean isFinished(String status) {
+    return "COMPLETED".equals(status) || "FAILED".equals(status) || "CANCELLED".equals(status);
+  }
+
+  private RetestSource loadRetestSource(long sourceTaskId) {
+    try {
+      return jdbcTemplate.queryForObject(
+          """
+          SELECT project_id, project_name, input_object_key, source_object_name, formats_json,
+                 dispatch_json, status
+          FROM scan_task
+          WHERE id = ? AND tenant_id = ?
+          """,
+          (rs, rowNum) -> new RetestSource(
+              nullableLong(rs, "project_id"),
+              rs.getString("project_name"),
+              rs.getString("input_object_key"),
+              rs.getString("source_object_name"),
+              json.readStringList(rs.getString("formats_json")),
+              rs.getString("dispatch_json"),
+              rs.getString("status")),
+          sourceTaskId,
+          tenantScope.requireTenantId());
+    } catch (EmptyResultDataAccessException ex) {
+      throw new NotFoundException("扫描任务不存在: " + sourceTaskId);
+    }
+  }
+
+  /**
+   * 记录本次实际派发给 scanner 的引擎开关与报告模板。
+   *
+   * <p>**不写任何密钥**：llm_api_key / endpoint / 模型路径每次派发时从全局 AI 配置重新解析。
+   */
+  private void persistDispatchConfig(
+      Long taskId, String reportTemplate, boolean enableAi, ScanController.ScanFlags flags) {
+    Map<String, Object> detectors = new LinkedHashMap<>();
+    detectors.put("cnVuln", flags.cnVuln());
+    detectors.put("malicious", flags.malicious());
+    detectors.put("sourceRisk", flags.sourceRisk());
+    detectors.put("versionPolicy", flags.versionPolicy());
+    detectors.put("licenseCheck", flags.licenseCheck());
+    detectors.put("secretScan", flags.secretScan());
+    detectors.put("provenanceCheck", flags.provenanceCheck());
+    detectors.put("codeClone", flags.codeClone());
+    detectors.put("containerCheck", flags.containerCheck());
+    detectors.put("lifecycleCheck", flags.lifecycleCheck());
+    detectors.put("activityCheck", flags.activityCheck());
+    detectors.put("cicdCheck", flags.cicdCheck());
+    Map<String, Object> config = new LinkedHashMap<>();
+    config.put("reportTemplate", blankToDefault(reportTemplate, "default"));
+    config.put("enableAi", enableAi);
+    config.put("detectors", detectors);
+    jdbcTemplate.update(
+        "UPDATE scan_task SET dispatch_json = CAST(? AS JSON) WHERE id = ?",
+        json.write(config),
+        taskId);
+  }
+
+  /** 从落库的派发配置还原引擎开关；缺失时按全部开启（见 createRetestTask 注释）。 */
+  private ScanController.ScanFlags dispatchFlags(Map<String, Object> dispatch) {
+    Map<String, Object> detectors = asMap(dispatch.get("detectors"));
+    if (detectors.isEmpty()) {
+      return new ScanController.ScanFlags(
+          true, true, true, true, true, true, true, true, true, true, true, true);
+    }
+    return new ScanController.ScanFlags(
+        asBoolean(detectors.get("cnVuln")),
+        asBoolean(detectors.get("malicious")),
+        asBoolean(detectors.get("sourceRisk")),
+        asBoolean(detectors.get("versionPolicy")),
+        asBoolean(detectors.get("licenseCheck")),
+        asBoolean(detectors.get("secretScan")),
+        asBoolean(detectors.get("provenanceCheck")),
+        asBoolean(detectors.get("codeClone")),
+        asBoolean(detectors.get("containerCheck")),
+        asBoolean(detectors.get("lifecycleCheck")),
+        asBoolean(detectors.get("activityCheck")),
+        asBoolean(detectors.get("cicdCheck")));
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> asMap(Object value) {
+    return value instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
   }
 
   private Long insertCreatedTask(

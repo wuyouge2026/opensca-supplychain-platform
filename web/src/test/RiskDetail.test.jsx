@@ -140,4 +140,22 @@ describe('风险详情 · 执行操作卡片（提交复核 / 发起复测）', 
     await waitFor(() => expect(request.get).toHaveBeenCalled())
     expect(request.post).not.toHaveBeenCalled()
   })
+
+  it('复测完成后展示结论 result，而不是只显示生命周期状态', async () => {
+    request.get.mockResolvedValue({
+      data: {
+        ...FINDING,
+        retests: [{
+          id: 4,
+          status: 'DONE',
+          result: 'FIXED',
+          comment: '复测完成：任务 #99 未再检出该问题，已标记为已修复',
+          createdAt: '2026-09-24T03:30:00Z',
+        }],
+      },
+    })
+    renderPage()
+
+    expect(await screen.findByText(/\[FIXED\]/)).toBeTruthy()
+  })
 })

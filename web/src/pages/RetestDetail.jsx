@@ -95,7 +95,7 @@ export default function RetestDetail() {
                 {retests.map((rt, i) => (
                   <ListItem key={rt.id || i} sx={{ bgcolor: '#FAFAFA', borderRadius: 1, mb: 0.5 }}>
                     <ListItemText
-                      primary={<Typography variant="body2" sx={{ fontWeight: 500 }}>{rt.status || '--'}</Typography>}
+                      primary={<Typography variant="body2" sx={{ fontWeight: 500 }}>{rt.result || rt.status || '--'}</Typography>}
                       secondary={<Typography variant="caption">{rt.comment}{rt.createdAt ? ` | ${formatDateTime(rt.createdAt)}` : ''}</Typography>}
                     />
                   </ListItem>
