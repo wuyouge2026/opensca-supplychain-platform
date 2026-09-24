@@ -10,10 +10,13 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import logging
 import shutil
+import tempfile
 import time
 import traceback
+from pathlib import Path
 from typing import Any
 
 from opensca_scanner.service.celery_app import celery_app
@@ -28,6 +31,55 @@ logger = logging.getLogger(__name__)
 
 #: 训练依赖（缺失时给出明确指引，而不是抛出难懂的 ImportError）
 REQUIRED_MODULES = ("torch", "transformers", "datasets")
+
+
+def _write_held_out_split(dataset_path: Path) -> Path | None:
+    """把数据集切成 train/test，返回只含留出集（test）的临时文件；切分不了时返回 None。
+
+    为什么不在全量数据集上评估：那样会把训练样本也算进去，指标偏高，看不出真实泛化。
+    """
+    try:
+        from opensca_scanner.scripts.fine_tune.prepare_dataset import split_samples
+
+        samples = json.loads(dataset_path.read_text(encoding="utf-8"))
+        if isinstance(samples, dict):
+            samples = samples.get("samples") or samples.get("data") or []
+        if not samples:
+            return None
+        split = split_samples(samples)
+        directory = Path(tempfile.mkdtemp(prefix="opensca-eval-"))
+        held_out = directory / "held-out.json"
+        held_out.write_text(
+            json.dumps({"samples": split["test"]}, ensure_ascii=False), encoding="utf-8"
+        )
+        return held_out
+    except Exception as exc:  # 切分失败不能推翻训练，但要如实降级说明
+        logger.warning("留出集切分失败，改为在全量数据集上评估（指标会偏高）: %s", exc)
+        return None
+
+
+def _usability_limitations(metrics: dict[str, Any]) -> str:
+    """判定训练是否真的生效；不生效时返回可展示的原因（空串表示通过）。
+
+    判据取保守的一侧：对全部样本都判正常（预测正类数为 0），或留出集 F1 < 0.5，都算没训动。
+    现场事故：冻结主干 + 沿用了全量微调的学习率（2e-5），1 epoch 后分类头 std 仍等于
+    初始化值（0.0203 ≈ initializer_range 0.02），产物对训练同分布的样本都判不出。
+    """
+    if not metrics or metrics.get("error"):
+        return "评估未完成，无法确认模型是否有效"
+    matrix = metrics.get("confusion_matrix") or {}
+    tp = float(matrix.get("tp") or 0)
+    fp = float(matrix.get("fp") or 0)
+    fn = float(matrix.get("fn") or 0)
+    if tp + fp <= 0:
+        return (
+            f"模型对全部样本都判为正常（tp={int(tp)} / fn={int(fn)}），训练未生效："
+            "冻结主干时分类头是随机初始化的，学习率需用 1e-3 量级"
+        )
+    f1 = float(metrics.get("f1") or 0.0)
+    if f1 < 0.5:
+        return f"留出集 F1={f1:.3f} 低于 0.5，训练未生效"
+    return ""
 
 
 def missing_training_deps() -> list[str]:
@@ -89,30 +141,47 @@ def train_model(self, job_id: str) -> dict[str, Any]:
                 "--freeze-backbone",
             ]
         )
-        update_job(job_id, status="running", progress=85, message="评估模型（F1/Precision/Recall）")
+        update_job(job_id, status="running", progress=85, message="评估模型（留出集 F1/Precision/Recall）")
+        # 在**留出集**上评估：拿全量数据集评估会把训练样本算进去，指标偏高，看不出真实泛化。
+        held_out = _write_held_out_split(dataset_path)
         metrics: dict[str, Any] = {}
         try:
             metrics = dispatch(
                 [
                     "evaluate",
                     "--model-path", str(work_dir),
-                    "--dataset-path", str(dataset_path),
+                    "--dataset-path", str(held_out or dataset_path),
                     "--device", "cpu",
                 ]
             ) or {}
         except Exception as exc:  # 评估失败不推翻训练产物，但要在状态里说明
             logger.warning("评估失败（不影响产物登记）: %s", exc)
             metrics = {"error": str(exc)}
+        finally:
+            if held_out is not None:
+                held_out.unlink(missing_ok=True)
 
-        meta = register_artifact(version, work_dir, job, metrics)
+        # 质量门禁：「跑完」不等于「训动」——不生效的产物一旦被启用，界面上只多一个 0 条，
+        # 比没有更糟（看着像查过了）。这里如实判定，并把结论写进产物与作业状态。
+        limitations = _usability_limitations(metrics)
+        meta = register_artifact(version, work_dir, job, metrics, limitations=limitations)
         # 清理训练中间态（_work），避免磁盘随训练次数持续增长
         shutil.rmtree(work_dir, ignore_errors=True)
         update_job(
             job_id,
             status="succeeded",
             progress=100,
-            message="训练完成，可在页面上启用该模型",
-            artifact={"version": version, "path": meta["path"], "metrics": metrics},
+            message=(
+                "训练完成但**未生效**：" + limitations + "；不建议启用该产物"
+                if limitations
+                else "训练完成，可在页面上启用该模型"
+            ),
+            artifact={
+                "version": version,
+                "path": meta["path"],
+                "metrics": metrics,
+                "limitations": limitations,
+            },
         )
         logger.info("训练作业 %s 完成，产物 %s", job_id, version)
         return {"job_id": job_id, "status": "succeeded", "version": version, "metrics": metrics}

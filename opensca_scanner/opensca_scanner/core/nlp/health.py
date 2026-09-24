@@ -13,7 +13,9 @@
 
 from __future__ import annotations
 
+import json
 import logging
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -33,6 +35,47 @@ CALIBRATION_SAMPLES: tuple[tuple[str, str], ...] = (
         "widely used open source utility library with permissive license and active maintenance",
     ),
 )
+
+
+def training_data_of(model_path: str) -> dict[str, Any]:
+    """读取产物旁的 meta.json，说明模型是**用什么数据**训的与适用边界。
+
+    为什么要带上它：用模板合成数据训出来的模型（名字形如 evil-pkg-1 + 固定描述）在留出集上
+    能拿满分，但对真实恶意包几乎没有泛化能力——不把前提说清楚，界面上的「已启用」会被读成
+    「有真实检出能力」。取不到 meta（例如用户直接挂了个模型目录）就如实说 unknown，不猜。
+
+    Returns:
+        ``{kind, dataset_id, metrics, limitations, note}``
+    """
+    info: dict[str, Any] = {"kind": "unknown", "note": "未找到产物元数据（meta.json），训练数据来源未知"}
+    if not model_path:
+        return info
+    meta_path = Path(model_path) / "meta.json"
+    if not meta_path.is_file():
+        return info
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        info["note"] = f"产物元数据不可读：{exc}"
+        return info
+
+    kind = str(meta.get("dataset_kind") or "").strip() or "unknown"
+    info.update({
+        "kind": kind,
+        "dataset_id": meta.get("dataset_id"),
+        "metrics": meta.get("metrics") or {},
+        "limitations": meta.get("limitations") or "",
+    })
+    if kind == "synthetic":
+        info["note"] = (
+            "该模型用**合成模板样本**训练（名字形如 evil-pkg-N + 固定描述），只能识别已收录的模板模式，"
+            "不代表对真实恶意包的检出能力；上生产前必须用真实情报/真实正常包重训。"
+        )
+    elif kind == "real":
+        info["note"] = "该模型使用真实标注数据训练；指标以 meta.metrics 为准（仍建议关注数据时效与分布漂移）"
+    else:
+        info["note"] = "训练数据来源未标注（旧产物或无 meta）：无法判断其对真实数据的适用性，请人工确认"
+    return info
 
 
 def probe_detector(detector: Any) -> dict[str, Any]:

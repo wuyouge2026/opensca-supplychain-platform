@@ -430,7 +430,53 @@ def copy_inference_files(source: Path, target: Path) -> tuple[list[str], list[st
     return copied, excluded
 
 
-def register_artifact(version: str, source_dir: Path, job: dict[str, Any], metrics: dict[str, Any]) -> dict[str, Any]:
+#: 合成数据集的模板命名（平台自带示例数据就是这种形态）
+_SYNTHETIC_NAME = re.compile(r"^(?:evil|good)-pkg-\d+$", re.IGNORECASE)
+
+
+def dataset_kind(dataset_id: Any) -> str:
+    """判断数据集是「合成模板」还是「真实样本」；拿不准一律 unknown。
+
+    为什么要标注：模板数据（名字形如 evil-pkg-N + 两段固定描述）训出来的模型在留出集上能拿
+    满分，却对真实恶意包几乎没有泛化能力。不标来源，界面上的「已启用」会被读成「有检出能力」。
+
+    判据保守（宁可 unknown 也不误标）：
+      - synthetic：名字几乎全是模板形态（>=90%）且描述种类 <= 3
+      - real：没有模板命名，且描述种类 >= 20
+      - 其它：unknown
+    """
+    if not dataset_id:
+        return "unknown"
+    path = datasets_dir() / str(dataset_id) / "dataset.json"
+    if not path.is_file():
+        return "unknown"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return "unknown"
+    samples = data.get("samples") if isinstance(data, dict) else data
+    if not isinstance(samples, list) or not samples:
+        return "unknown"
+    rows = [row for row in samples if isinstance(row, dict)]
+    if not rows:
+        return "unknown"
+    names = [str(row.get("name") or "") for row in rows]
+    descriptions = {str(row.get("description") or "").strip() for row in rows}
+    template_hits = sum(1 for name in names if _SYNTHETIC_NAME.match(name))
+    if template_hits / len(names) >= 0.9 and len(descriptions) <= 3:
+        return "synthetic"
+    if template_hits == 0 and len(descriptions) >= 20:
+        return "real"
+    return "unknown"
+
+
+def register_artifact(
+    version: str,
+    source_dir: Path,
+    job: dict[str, Any],
+    metrics: dict[str, Any],
+    limitations: str = "",
+) -> dict[str, Any]:
     """登记训练产物（**只保留推理所需文件**，含指纹与元数据）。"""
     if not _VERSION_RE.match(version or ""):
         raise ValueError("产物版本名不合法")
@@ -449,6 +495,10 @@ def register_artifact(version: str, source_dir: Path, job: dict[str, Any], metri
         "job_id": job.get("job_id", ""),
         "dataset_id": job.get("dataset_id", ""),
         "dataset_sha256": job.get("dataset_sha256", ""),
+        # 训练数据来源与适用边界：模板合成数据训出来的模型在留出集上能拿满分，却对真实恶意包
+        # 没有泛化能力。不标注来源，界面上的「已启用」就会被读成「有真实检出能力」。
+        "dataset_kind": dataset_kind(job.get("dataset_id")),
+        "limitations": limitations or "",
         "params": job.get("params", {}),
         "base_model": job.get("base_model", ""),
         "metrics": metrics or {},

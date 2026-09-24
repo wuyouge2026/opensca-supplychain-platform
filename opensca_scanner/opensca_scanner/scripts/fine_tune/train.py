@@ -14,6 +14,22 @@ from opensca_scanner.scripts.fine_tune.prepare_dataset import sample_to_text, sp
 logger = logging.getLogger(__name__)
 
 
+def effective_learning_rate(learning_rate: float, freeze_backbone: bool) -> float:
+    """冻结主干（只训分类头）时把学习率抬到 1e-3 量级；用户显式给了大值就不动。
+
+    为什么要抬：冻结主干时分类头是**随机初始化**的，而 2e-5 这种全量微调的步长在几百步内
+    根本推不动它——现场实测 1 epoch / 2e-5 训完，分类头 std 仍等于初始化值
+    （0.0203 ≈ initializer_range 0.02），产物对**训练同分布**的样本都判不出（F1=0，全判正常）。
+    """
+    if freeze_backbone and learning_rate < 1e-3:
+        logger.warning(
+            "冻结主干但学习率仅 %s：分类头是随机初始化的，已自动提升到 1e-3（头训练常用量级）",
+            learning_rate,
+        )
+        return 1e-3
+    return learning_rate
+
+
 def _load_samples(dataset_path: str | Path) -> list[dict[str, Any]]:
     with Path(dataset_path).open(encoding="utf-8") as f:
         data = json.load(f)
@@ -137,6 +153,7 @@ def fine_tune(
             for param in base_model.parameters():
                 param.requires_grad = False
             logger.info("Backbone frozen; training classification head only.")
+            learning_rate = effective_learning_rate(learning_rate, freeze_backbone)
 
     metric_name = "f1"
     training_args = _training_arguments(
@@ -193,6 +210,9 @@ def fine_tune(
         "eval_samples": len(eval_dataset),
         "max_length": max_length,
         "threshold": 0.8,
+        # 记下**实际生效**的学习率：冻结主干时会自动抬到 1e-3，元数据不写清楚就无法复盘
+        "learning_rate": float(learning_rate),
+        "freeze_backbone": bool(freeze_backbone),
         "metrics": {key: float(value) for key, value in metrics.items() if isinstance(value, (int, float))},
         "train_metrics": {
             key: float(value)

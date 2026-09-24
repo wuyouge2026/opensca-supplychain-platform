@@ -9,7 +9,7 @@ from typing import Any
 
 from opensca_scanner.core.models import Component, Finding
 from opensca_scanner.core.nlp.detector import MaliciousDetector
-from opensca_scanner.core.nlp.health import probe_detector
+from opensca_scanner.core.nlp.health import probe_detector, training_data_of
 from opensca_scanner.core.rules.base import BaseRule
 
 logger = logging.getLogger(__name__)
@@ -127,6 +127,8 @@ class AIMaliciousRule(BaseRule):
                 entry["state"] = "ready"
             else:
                 entry["reason"] = probe.get("reason")
+        # 训练数据来源与适用边界：合成模板训出来的模型不应被当成“有真实检出能力”
+        entry["training_data"] = training_data_of(self._model_path)
         store[self.rule_id] = entry
         return entry
 

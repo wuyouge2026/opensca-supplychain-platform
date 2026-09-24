@@ -197,6 +197,7 @@ class MaliciousDetector:
                 "benign_prob": benign_prob,
                 "is_malicious": is_malicious,
                 "is_fine_tuned": is_fine_tuned,
+                "logit_magnitude": logit_magnitude,
                 "error": None,
             }
         except Exception as e:
@@ -253,6 +254,9 @@ class MaliciousDetector:
                 "benign_prob": benign_prob,
                 "is_malicious": is_malicious,
                 "is_fine_tuned": is_fine_tuned,
+                # 把 logits 幅度一并交出去：判定门禁（>1.0）与“无判别力”自检都靠它，
+                # 不带出来时上层只能显示 0.0——一个看似精确的假数字。
+                "logit_magnitude": logit_magnitude,
                 "error": None,
             }
         except Exception as e:
