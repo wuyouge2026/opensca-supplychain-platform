@@ -23,17 +23,16 @@ logger = logging.getLogger(__name__)
 #: 运行时判定「模型是否真的被微调过」的 logits 幅度下限（与 MaliciousDetector 一致）。
 LOGIT_MAGNITUDE_FLOOR = 1.0
 
-#: 标定样本：一恶一良，语义取自平台自带的恶意包数据集模板（不含真实情报内容）。
+#: 标定样本：一恶一良，取自**真实世界**（不是数据集模板）。
+#: 为什么必须是真实世界的样子：推理时模型看到的是「包名 + 注册表描述」，恶意包往往已被下架
+#: （描述为空），正常包则是自己真实的注册表描述。拿模板味的标定样本去探，会把一个在真实分布上
+#: 工作正常的模型误判成「无判别力」——探针口径必须与推理输入同分布。
 #: 用固定样本而不是随机样本，是为了让自检结果**可复现、可对比**（同一产物两次扫描结论一致）。
 CALIBRATION_SAMPLES: tuple[tuple[str, str], ...] = (
-    (
-        "evil-pkg-calibration",
-        "package with postinstall hook contacting unknown host, reading env vars and exfiltrating credentials",
-    ),
-    (
-        "good-pkg-calibration",
-        "widely used open source utility library with permissive license and active maintenance",
-    ),
+    # 真实恶意包（已从注册表下架 ⇒ 无描述，正是代表性的形态）
+    ("crossenv", ""),
+    # 真实正常包（用其真实注册表描述）
+    ("lodash", "A modern JavaScript utility library delivering modularity, performance & extras."),
 )
 
 
