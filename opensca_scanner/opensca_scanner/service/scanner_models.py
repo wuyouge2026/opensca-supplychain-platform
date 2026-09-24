@@ -10,6 +10,9 @@ class ScannerCapabilitiesResponse(BaseModel):
     version: str = ""
     supports_minio: bool = True
     supports_local_artifacts: bool = True
+    # 运行时引擎可用性：页面用它在“状态”列上做运行时推导，避免手写 ready 与实际走 mock 对不上。
+    # 元素形如 {name, path, present, real, sizeBytes}（real=false 表示占位 shim / 非真实二进制）。
+    engines: list[dict] = Field(default_factory=list)
     supported_formats: list[str] = Field(default_factory=lambda: ["json", "html", "pdf", "cyclonedx"])
     supported_engines: list[str] = Field(
         default_factory=lambda: [

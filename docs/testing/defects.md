@@ -263,3 +263,21 @@ pwsh scripts/qa/with-env.ps1 scripts/qa/verify_fixes.py               # 期望�
 **如实说明**：冒烟所用模型仅 23 条样本，接口返回的 `source` 仍为 `rule`——说明 `predict()` 的 ML 分支在这条样本上未定夺，**不能据此宣称「AI 判定已生效」**。正式启用需按门禁补齐标注（≥200 条）并执行 `python scripts/qa/fp_model_pipeline.py --train`，届时再复核 `source=ml` 与留出集 F1。
 
 **后续（数据侧，非代码）**：在平台内对风险持续做人工复核/复测即可累积标注；达到门禁后训练产物默认写入检测器默认路径，重启扫描器容器即生效。
+
+---
+
+# 第六轮：引擎与工具总览「四处对不上」四条全部修复
+
+页面那节（`四处对不上的地方（N 条待办）`）来自 `inventoryIssues()`（`web/src/constants/toolInventory.js`），跨「工具清单 / 结果分块 / 后端引擎 / 导航入口」比对。修复前实跑 **warn 0 / info 1**，修复后 **warn 0 / info 0**（页面显示“四处清单已完全对齐。”）。
+
+| # | 问题 | 修复 | 位置 | 验证 |
+|---|---|---|---|---|
+| 1（高） | 核心 SCA「页面写 ready、实际走 demo 数据」：容器内 `/opt/opensca/bin/opensca-cli` 是 7KB 的 `#!/bin/sh` 占位 shim，`mock = not bool(cli_path)` 且平台派发不带 `cli_path` → 必然 mock | ① 允许 `OPENSCA_CLI_PATH` 注入真实 CLI；② **mock/CLI 缺失/占位 shim 三种路径都登记降级**（复用 D9 的 `scan_degradations`，随报告出给用户，不再静默）；③ `/capabilities` 新增 `engines[{name,path,present,real,sizeBytes}]` 做运行时推导；④ 清单元 Schima `status: 'pending'` + note 写明补齐方式 | `fastapi_app.py`、`cli/opensca_wrapper.py`、`service/routers/scanner.py`、`service/scanner_models.py`、`web/src/constants/toolInventory.js` | 实测 `capabilities.engines`：**opensca-cli present=true real=false size=7463**；trivy/semgrep/osv-scanner/jelly/guarddog `real=true`；降级登记单测通过 |
+| 2（中） | 去重合并产生的组合来源 `osv-scanner+trivy`（库内 56 条）无分块 → 结果页裸块，且静态检查看不到 | `RESULT_PANELS` 增 `{source:'osv-scanner+trivy', label:'多引擎一致命中（OSV + Trivy）'}`，并把它加进 trivy / osv-scanner 两个工具的 `emits`+`panels`（保证有人认领） | `web/src/constants/toolInventory.js` | 分块 19 → 20；新增用例断言“分块存在且有人认领” |
+| 3（中） | 那条待办本身是**声明不实**：`emits: cn/source/version/license/malicious/PyPI/npm/Maven` 在库里从未出现（实测分布：code-clone 177 / osv-scanner 152 / trivy 77 / osv-scanner+trivy 56 / semgrep 44 / secret-builtin 17 / provenance 1 / (none) 2） | 改为 `ruleSources`（说明性字段，不进 `emits`），note 写明若要真做成分块需要的两步 | 同上 | `info` 由 1 → 0 |
+| 4（低） | 一致性会悄悄退化 | 测试从“`issues.length > 0`”改为**断言 warn=0 + 每条待办必须有 detail + Pipeline 假待办不得回归 + 组合来源必须有分块 + 核心 SCA 不得谎报 ready** | `web/src/test/ToolInventory.test.jsx` | 前端 **189 passed**（新增 2 用例） |
+
+**核对脚本**：`scripts/qa/inventory-issues.mjs`（打印四处明细与交叉核对，可接 CI；它能抓 #2 这类静态盲区）。
+**遗留（环境/资产，非代码）**：放入真实 Linux OpenSCA CLI（或设 `OPENSCA_CLI_PATH`）后，核心 SCA 才会产出真实结果并把状态恢复为 ready；在此之前扫描结果里会带着“核心 SCA 走 demo”的降级标注。
+
+**回归**：`pytest` 1246 passed / 4 skipped；`npm test` 26 文件 / 189 用例全绿。

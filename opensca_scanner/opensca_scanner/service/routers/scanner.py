@@ -146,7 +146,43 @@ def _notify_callback(
         logger.exception("Scanner callback failed: %s url=%s", scanner_task_id, req.callback_url)
 
 
-# 运行期心跳间隔与进度上限。上限留 10 的余量给后端的收尾阶段，避免「进度跑满但任务没完」。
+# 引擎二进制候选路径（容器内实际安装位置）。
+# Windows 二进制（/opt/opensca/windows/opensca-cli）在 Linux 容器里跑不了，故意不列。
+_ENGINE_BINARIES = (
+    ("opensca-cli", ("/opt/opensca/bin/opensca-cli",)),
+    ("trivy", ("/usr/local/bin/trivy",)),
+    ("semgrep", ("/usr/local/bin/semgrep",)),
+    ("osv-scanner", ("/usr/local/bin/osv-scanner",)),
+    ("jelly", ("/opt/jelly/bin/jelly",)),
+    ("guarddog", ("/usr/local/bin/guarddog",)),
+)
+# 真 OpenSCA CLI 是几十 MB 的 Go 二进制；仓库里 docker/cli/opensca-cli 只是几 KB 的说明性 shim。
+_MIN_REAL_CLI_BYTES = 1024 * 1024
+
+
+def probe_engine_binaries() -> list[dict]:
+    """探测引擎二进制的运行期可用性（供工具总览页做状态运行时推导）。
+
+    为什么需要：页面原先用手写 status（ready/configured/pending），出现过
+    “页面写 ready、实际核心 SCA 走 demo 数据”的对不上。这里返回运行期事实，
+    并区分“存在”与“真实可用”（占位 shim 记为 real=false）。
+
+    Returns:
+        [{name, path, present, real, sizeBytes}]
+    """
+    probed: list[dict] = []
+    for name, candidates in _ENGINE_BINARIES:
+        found = next((p for p in candidates if os.path.isfile(p)), "")
+        size = os.path.getsize(found) if found else 0
+        probed.append({
+            "name": name,
+            "path": found,
+            "present": bool(found),
+            # shim 判据：能存在 ≠ 真实引擎；opensca-cli 小于阈值一律当未接入
+            "real": bool(found) and (size >= _MIN_REAL_CLI_BYTES or name != "opensca-cli"),
+            "sizeBytes": size,
+        })
+    return probed
 _HEARTBEAT_INTERVAL_SECONDS = float(os.environ.get("OPENSCA_SCAN_HEARTBEAT_SECONDS", "20"))
 _HEARTBEAT_MAX_PROGRESS = 90
 
@@ -192,12 +228,18 @@ def health() -> ScannerCapabilitiesResponse:
     return ScannerCapabilitiesResponse(version=__version__)
 
 
-@router.get("/capabilities", response_model=ScannerCapabilitiesResponse)
-def capabilities() -> ScannerCapabilitiesResponse:
+@router.get("/health", response_model=ScannerCapabilitiesResponse)
+def health() -> ScannerCapabilitiesResponse:
     from opensca_scanner import __version__
 
     return ScannerCapabilitiesResponse(version=__version__)
 
+
+@router.get("/capabilities", response_model=ScannerCapabilitiesResponse)
+def capabilities() -> ScannerCapabilitiesResponse:
+    from opensca_scanner import __version__
+
+    return ScannerCapabilitiesResponse(version=__version__, engines=probe_engine_binaries())
 
 @router.post("/tasks", response_model=ScannerTaskResponse)
 def create_task(

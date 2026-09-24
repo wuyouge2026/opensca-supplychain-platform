@@ -10,7 +10,13 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from opensca_scanner.core import scan_degradations
+
 logger = logging.getLogger(__name__)
+
+# 真 OpenSCA CLI 是几十 MB 的 Go 二进制；仓库里 docker/cli/opensca-cli 只是个说明性 shim（几 KB）。
+# 小于该阈值一律当“占位/未接入”处理，而不是把 shim 当真 CLI 去跑（跑了也只会失败回退到 demo）。
+_MIN_REAL_CLI_BYTES = 1024 * 1024
 
 
 class OpenSCAWrapper:
@@ -60,14 +66,41 @@ class OpenSCAWrapper:
         """
         if self.mock:
             logger.info("Mock 模式：使用 demo 数据模拟 CLI 输出")
+            # 不再静默：核心 SCA 走 demo 数据时必须显式登记降级，随 summary/报告出给用户
+            scan_degradations.record(
+                "opensca",
+                "核心 SCA 引擎未接入真实 CLI，本次组件/漏洞结果由 demo 数据模拟",
+                f"mock=true cli_path={self.cli_path or '(empty)'}",
+                "error",
+            )
             return self._load_mock_data()
 
-        cli_path = Path(self.cli_path)
+        cli_path = Path(self.cli_path or os.environ.get("OPENSCA_CLI_PATH", ""))
         if not cli_path.exists():
             logger.warning(
                 f"CLI 二进制不存在: {self.cli_path}，回退到 mock 模式"
             )
+            scan_degradations.record(
+                "opensca",
+                "核心 SCA CLI 不存在，已回退到 demo 数据；请配置 OPENSCA_CLI_PATH 或放入真实二进制",
+                f"cli_path={self.cli_path or '(empty)'}",
+                "error",
+            )
             return self._load_mock_data()
+
+        # 占位 shim 不能被当成真 CLI（否则会先跑失败再静默回退，根因被掩盖）
+        try:
+            if cli_path.is_file() and cli_path.stat().st_size < _MIN_REAL_CLI_BYTES:
+                logger.warning("CLI 文件过小（%d B），疑似占位 shim: %s", cli_path.stat().st_size, cli_path)
+                scan_degradations.record(
+                    "opensca",
+                    "核心 SCA CLI 为占位文件（非真实二进制），本次结果由 demo 数据模拟",
+                    f"cli_path={cli_path} size={cli_path.stat().st_size}",
+                    "error",
+                )
+                return self._load_mock_data()
+        except OSError as exc:
+            logger.warning("检查 CLI 文件失败: %s", exc)
 
         cmd = self._build_command(project_path)
         logger.info(f"执行 CLI 命令: {' '.join(cmd)}")
