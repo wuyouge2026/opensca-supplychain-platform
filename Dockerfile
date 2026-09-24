@@ -69,11 +69,19 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 # 依赖版本锁定：默认使用仓库内 constraints.txt（由镜像内 pip freeze 生成）；
 # 需要临时不锁定时传 --build-arg PIP_CONSTRAINTS= 即可
 ARG PIP_CONSTRAINTS="/app/constraints.txt"
+# AI 推理运行时（ONNX 优先：onnxruntime + transformers 的 tokenizer，**不拉 torch**）。
+# 为什么默认装：「AI 恶意包检测」规则在缺依赖时每次推理都抛异常、被吞成 error，而界面上仍只显示
+# 「0 条」——用户无法区分「没跑」与「没问题」（现场实测：容器内连 torch 都没有）。
+# 不装 torch 是刻意的：推理只走 ONNX，torch 留给 INSTALL_TRAINING_DEPS（约 +1GB）。
+ARG INSTALL_AI_RUNTIME=true
 RUN --mount=type=cache,target=/root/.cache/pip \
+    set -eux; \
+    extras="postgres"; \
+    if [ "${INSTALL_AI_RUNTIME}" = "true" ]; then extras="postgres,ai"; fi; \
     pip install --no-cache-dir --target=/app/deps \
       ${PIP_CONSTRAINTS:+--constraint "${PIP_CONSTRAINTS}"} \
       ${PIP_INDEX_URL:+-i "${PIP_INDEX_URL}"} \
-      "$(ls dist/*.whl)[postgres]"
+      "$(ls dist/*.whl)[${extras}]"
 # 可选：本地微调（模型管理）所需的训练依赖（CPU 版 torch + transformers/datasets 等）。
 # 默认关闭以保持生产镜像精简（开启约 +1GB；训练很吃 CPU/内存，建议在 GPU 环境跑）。
 ARG INSTALL_TRAINING_DEPS=false

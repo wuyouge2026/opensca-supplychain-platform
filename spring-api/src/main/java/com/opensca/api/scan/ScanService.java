@@ -510,10 +510,15 @@ public class ScanService {
       // 全局 AI 配置作为默认值来源（管理员在「AI 大模型配置」中维护）；
       // 单次扫描未显式提供的参数由此回填，使全局配置真正生效。
       Map<String, Object> aiConfig = aiConfigService.effectiveConfig();
-      boolean aiEnabled = enableAi || asBoolean(aiConfig.get("ai_enabled"));
-      String aiModelPath = aiEnabled
-          ? asText(aiConfig.get("ai_model_path"), "/models/fine-tuned")
-          : "";
+      // AI 检测只在「开关打开 **且** 明确配置了模型路径」时才下发。
+      // 旧实现默认值写的是 "/models/fine-tuned"，而该路径实际是基础模型
+      // （BertForMaskedLM，没有分类头）的别名：扫描看上去“开了 AI”，运行时却因模型未微调
+      // 直接放弃判定——用户只看到一个 0 条，分不清“没查”与“没问题”。
+      // 宁可如实判为「未启用」（扫描结果里会写明），也不拿不可能生效的模型冒充已启用。
+      String configuredModelPath = asText(aiConfig.get("ai_model_path"), "");
+      boolean aiEnabled =
+          (enableAi || asBoolean(aiConfig.get("ai_enabled"))) && !configuredModelPath.isBlank();
+      String aiModelPath = aiEnabled ? configuredModelPath : "";
       boolean llmEnabled = asBoolean(aiConfig.get("llm_enabled"));
       String llmKey = asText(aiConfig.get("llm_api_key"), "");
       String llmEndpoint = asText(aiConfig.get("llm_endpoint"), "");
