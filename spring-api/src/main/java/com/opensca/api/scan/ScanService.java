@@ -172,6 +172,15 @@ public class ScanService {
   public void applyCallback(ScannerCallbackController.ScannerCallbackRequest request) {
     ScanTaskDto task = getByBusinessTaskId(request.businessTaskId());
     String status = normalizeScannerStatus(request.status());
+    // 进度口径（修复 D5/D6）：
+    //   1) 终态一律 100，避免出现 COMPLETED 但 progress≠100；
+    //   2) 扫描器上报了 progress 就用它（夹在 1..99），否则退回按状态推断。
+    // 为什么要显式收口：扫描是分钟级任务，只靠终端回调时界面上全程只能看到「排队中」，
+    // 用户无法区分「正在扫描」与「已中断」（后者见 D1 的回收任务）。
+    Integer reported = request.progress();
+    int progress = "COMPLETED".equals(status) || "FAILED".equals(status) || "CANCELLED".equals(status)
+        ? 100
+        : (reported == null ? progressFor(status) : Math.max(1, Math.min(99, reported)));
     jdbcTemplate.update(
         """
         UPDATE scan_task
@@ -180,7 +189,7 @@ public class ScanService {
         WHERE business_task_id = ?
         """,
         status,
-        progressFor(status),
+        progress,
         json.write(request.summary() == null ? Map.of() : request.summary()),
         blankToEmpty(request.resultObjectKey()),
         json.write(request.reportObjectKeys() == null ? List.of() : request.reportObjectKeys()),
@@ -474,6 +483,8 @@ public class ScanService {
         status.business_task_id(),
         status.scanner_task_id(),
         status.status(),
+        // 轮询兼容路径：把扫描器上报的进度一并带入，保证「进行中」的状态与进度能被写库（D5）
+        status.progress(),
         status.summary(),
         status.result_object_key(),
         status.report_object_keys(),

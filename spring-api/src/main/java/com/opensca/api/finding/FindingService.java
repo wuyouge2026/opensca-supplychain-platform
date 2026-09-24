@@ -61,42 +61,93 @@ public class FindingService {
    *
    * @param scanTaskId 扫描任务 ID（可空）
    */
+  /** 单页最大条数，避免客户端用超大 size 打穿服务端。 */
+  private static final int MAX_PAGE_SIZE = 500;
+
+  /** 见 {@link #listFindings(Long, String, String, Long, int, int)}，不分页（保持旧契约）。 */
   public List<FindingDto> listFindings(Long projectId, String severity, String status,
                                        Long scanTaskId) {
+    return listFindings(projectId, severity, status, scanTaskId, 0, 0).items();
+  }
+
+  /**
+   * 按项目/任务/等级/状态过滤风险发现，支持服务端分页。
+   *
+   * <p>本方法修掉了原实现的两个缺陷：
+   *
+   * <ol>
+   *   <li><b>未归属发现成为数据黑洞</b>：原 WHERE 只用
+   *       <code>f.project_id IN (本租户项目)</code>，凡 project_id 为空的发现（直接上传文件扫描、
+   *       未绑定项目的任务）在任何项目视图里都查不到。现改为「本租户项目 OR 本租户扫描任务」，
+   *       让未归属发现也能被看见；详情接口同步放宽，避免「列表里有、点不开」。
+   *   <li><b>全量返回</b>：原实现无分页，500+ 条时首屏响应体巨大。现支持 page/size；
+   *       size&lt;=0（默认）时保持旧行为，兼容既有调用方。
+   * </ol>
+   *
+   * <p>另修一个挂载缺陷：原循环用 <code>finding = attachReviewsAndRetests(finding)</code> 重新赋值
+   * 局部变量，不会回写 List，导致列表接口的 reviews/retests 永远是空数组（详情接口正常）。
+   *
+   * @param page 页码，从 0 开始（仅当 size&gt;0 生效）
+   * @param size 每页条数；&lt;=0 表示不分页；上限 {@value #MAX_PAGE_SIZE}
+   */
+  public PagedFindings listFindings(Long projectId, String severity, String status,
+                                    Long scanTaskId, int page, int size) {
+    var where = new StringBuilder("""
+         FROM finding f
+         WHERE (
+           f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
+           OR (f.project_id IS NULL AND f.scan_task_id IN (SELECT id FROM scan_task WHERE tenant_id = ?))
+         )
+        """);
+    var params = new ArrayList<>();
+    // 租户归属：无条件过滤（fail-closed），无租户绑定直接 403
+    Long tenantId = tenantScope.requireTenantId();
+    params.add(tenantId);
+    params.add(tenantId);
+    if (projectId != null) {
+      where.append(" AND f.project_id = ?");
+      params.add(projectId);
+    }
+    if (scanTaskId != null) {
+      where.append(" AND f.scan_task_id = ?");
+      params.add(scanTaskId);
+    }
+    if (severity != null && !severity.isBlank()) {
+      where.append(" AND f.severity = ?");
+      params.add(severity);
+    }
+    if (status != null && !status.isBlank()) {
+      where.append(" AND f.status = ?");
+      params.add(status);
+    }
+    long total = countFindings(where.toString(), params.toArray());
+
     var sql = new StringBuilder("""
         SELECT f.id, f.scan_task_id, f.project_id, f.title, f.severity, f.component_name,
                f.component_version, f.status,
                f.vex_status, f.vex_justification, f.vex_source, f.vex_updated_by, f.vex_updated_at,
                f.raw_json, f.created_at, f.updated_at
-         FROM finding f
-         WHERE f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
-        """);
-    var params = new ArrayList<>();
-    // 租户归属：无条件过滤（fail-closed），无租户绑定直接 403
-    params.add(tenantScope.requireTenantId());
-    if (projectId != null) {
-      sql.append(" AND f.project_id = ?");
-      params.add(projectId);
+        """).append(where).append(" ORDER BY f.created_at DESC");
+    int effectiveSize = Math.min(Math.max(size, 0), MAX_PAGE_SIZE);
+    if (effectiveSize > 0) {
+      sql.append(" LIMIT ? OFFSET ?");
+      params.add(effectiveSize);
+      params.add(Math.max(page, 0) * (long) effectiveSize);
     }
-    if (scanTaskId != null) {
-      sql.append(" AND f.scan_task_id = ?");
-      params.add(scanTaskId);
-    }
-    if (severity != null && !severity.isBlank()) {
-      sql.append(" AND f.severity = ?");
-      params.add(severity);
-    }
-    if (status != null && !status.isBlank()) {
-      sql.append(" AND f.status = ?");
-      params.add(status);
-    }
-    sql.append(" ORDER BY f.created_at DESC");
 
     List<FindingDto> findings = jdbcTemplate.query(sql.toString(), findingMapper(), params.toArray());
-    for (FindingDto finding : findings) {
-      finding = attachReviewsAndRetests(finding);
+    for (int i = 0; i < findings.size(); i++) {
+      findings.set(i, attachReviewsAndRetests(findings.get(i)));
     }
-    return findings;
+    return new PagedFindings(findings, total);
+  }
+
+  /** 分页结果包装：items + 过滤后的总条数（供 X-Total-Count 使用）。 */
+  public record PagedFindings(List<FindingDto> items, long total) {}
+
+  private long countFindings(String whereClause, Object[] params) {
+    Long total = jdbcTemplate.queryForObject("SELECT COUNT(*) " + whereClause, Long.class, params);
+    return total == null ? 0L : total;
   }
 
   public FindingDto getFinding(long id) {
@@ -109,10 +160,14 @@ public class FindingService {
                  f.vex_status, f.vex_justification, f.vex_source, f.vex_updated_by, f.vex_updated_at,
                  f.raw_json, f.created_at, f.updated_at
           FROM finding f
-          WHERE f.id = ? AND f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
+          WHERE f.id = ? AND (
+            f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
+            OR (f.project_id IS NULL AND f.scan_task_id IN (SELECT id FROM scan_task WHERE tenant_id = ?))
+          )
           """,
           findingMapper(),
           id,
+          tenantId,
           tenantId);
       return attachReviewsAndRetests(finding);
     } catch (EmptyResultDataAccessException ex) {

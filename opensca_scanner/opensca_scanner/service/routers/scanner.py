@@ -83,8 +83,11 @@ def _execute_task(scanner_task_id: str) -> None:
     if not task:
         return
     req = ScannerTaskCreateRequest(**task["request"])
+    heartbeat = _start_progress_heartbeat(req, scanner_task_id)
     try:
         _REGISTRY.update_task(scanner_task_id, status="running", progress=10)
+        # 立即上报一次 RUNNING：否则后端只在终态回调时才更新状态，界面全程显示「排队中」（缺陷 D5）
+        _notify_callback(req, scanner_task_id, _REGISTRY.tasks[scanner_task_id])
         result: ScannerTaskResult = _REGISTRY.runtime.run_task(req)
         _REGISTRY.update_task(
             scanner_task_id,
@@ -95,9 +98,11 @@ def _execute_task(scanner_task_id: str) -> None:
             report_object_keys=result.report_object_keys,
             error=result.error,
         )
+        _stop_progress_heartbeat(heartbeat)
         _notify_callback(req, scanner_task_id, _REGISTRY.tasks[scanner_task_id])
     except Exception as exc:
         logger.exception("Scanner task failed: %s", scanner_task_id)
+        _stop_progress_heartbeat(heartbeat)
         _REGISTRY.update_task(
             scanner_task_id,
             status="failed",
@@ -118,6 +123,8 @@ def _notify_callback(
         "businessTaskId": req.business_task_id,
         "scannerTaskId": scanner_task_id,
         "status": task.get("status", ""),
+        # 进度用于让后端把「进行中」也落库（修复 D5：否则界面全程显示「排队中」）
+        "progress": int(task.get("progress", 0) or 0),
         "summary": task.get("summary", {}),
         "resultObjectKey": task.get("result_object_key", ""),
         "reportObjectKeys": task.get("report_object_keys", []),
@@ -137,6 +144,45 @@ def _notify_callback(
             response.raise_for_status()
     except Exception:
         logger.exception("Scanner callback failed: %s url=%s", scanner_task_id, req.callback_url)
+
+
+# 运行期心跳间隔与进度上限。上限留 10 的余量给后端的收尾阶段，避免「进度跑满但任务没完」。
+_HEARTBEAT_INTERVAL_SECONDS = float(os.environ.get("OPENSCA_SCAN_HEARTBEAT_SECONDS", "20"))
+_HEARTBEAT_MAX_PROGRESS = 90
+
+
+def _start_progress_heartbeat(
+    req: ScannerTaskCreateRequest,
+    scanner_task_id: str,
+) -> Any:
+    """启动进度心跳线程，返回用于停止的 Event。
+
+    为什么要心跳（缺陷 D5/D1）：扫描是分钟级任务，若只在终态回调，后端与界面无法区分
+    「正在扫描」与「引擎已中断」；后端又依据 updated_at 判定陈旧任务，没有心跳时正常的长扫描
+    会被误判。心跳每隔几秒推进进度并回传，等价于一次带业务含义的存活确认。
+    """
+    import threading
+
+    stop = threading.Event()
+
+    def beat() -> None:
+        progress = 10
+        while not stop.wait(_HEARTBEAT_INTERVAL_SECONDS):
+            progress = min(_HEARTBEAT_MAX_PROGRESS, progress + 10)
+            task = _REGISTRY.tasks.get(scanner_task_id)
+            if not task or task.get("status") != "running":
+                return
+            _REGISTRY.update_task(scanner_task_id, progress=progress)
+            _notify_callback(req, scanner_task_id, _REGISTRY.tasks[scanner_task_id])
+
+    threading.Thread(target=beat, name=f"scan-hb-{scanner_task_id}", daemon=True).start()
+    return stop
+
+
+def _stop_progress_heartbeat(stop: Any) -> None:
+    """停止进度心跳（幂等）。"""
+    if stop is not None:
+        stop.set()
 
 
 @router.get("/health", response_model=ScannerCapabilitiesResponse)

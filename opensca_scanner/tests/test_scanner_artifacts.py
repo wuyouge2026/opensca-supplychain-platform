@@ -127,11 +127,21 @@ def test_internal_scanner_task_posts_callback(monkeypatch):
     )
 
     assert response.status_code == 200
+    # 行为契约（缺陷 D5/D1 修复后）：任务开始时立即上报一次 RUNNING 心跳，终态再上报一次；
+    # 两次都必须携带服务间凭据。
     assert callbacks[0][0] == "http://spring-api:8080/api/internal/scanner/callback"
     assert callbacks[0][1]["businessTaskId"] == "task_cb"
-    assert callbacks[0][1]["status"] == "completed"
+    assert callbacks[0][1]["status"] == "running"
+    assert callbacks[0][1]["progress"] == 10
+
+    final = callbacks[-1][1]
+    assert final["businessTaskId"] == "task_cb"
+    assert final["status"] == "completed"
+    assert final["progress"] == 100
     # 回调必须携带服务间凭据（后端内部接口已改为 fail-closed）
-    assert callbacks[0][2].get("X-Internal-Token") == "test-internal-token"
+    for callback_url, _, headers in callbacks:
+        assert callback_url == "http://spring-api:8080/api/internal/scanner/callback"
+        assert headers.get("X-Internal-Token") == "test-internal-token"
 
 
 def test_scanner_task_request_schema_accepts_object_storage_fields():

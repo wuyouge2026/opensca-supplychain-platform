@@ -28,6 +28,8 @@ public class ScannerCallbackController {
       @NotBlank(message = "businessTaskId 不能为空") String businessTaskId,
       String scannerTaskId,
       String status,
+      /** 扫描器上报的进度（0-100，可空）。为空时后端按状态推断，保证「进行中」也能落库。 */
+      Integer progress,
       Map<String, Object> summary,
       String resultObjectKey,
       List<String> reportObjectKeys,

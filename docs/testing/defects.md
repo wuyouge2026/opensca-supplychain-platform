@@ -183,3 +183,39 @@ WARNING opensca_scanner.core.engines.trivy_engine - trivy 依赖关系输出为�
 - **正向**：内部端点无凭据 401（`/api/internal/models/*`、`/api/internal/scanner/*`）；跨租户数据被隔离（finding 2 被过滤）；错误口令 401；伪造 token 401；空复核状态 400；重复复测 400 且提示可读（"该风险已有进行中的复测（任务 #53），请等它结束后再发起"）。
 - 扫描器容器日志：`未配置任何用户（OPENSCA_USERS 为空），/auth/login 将始终失败` —— 该服务用户登录未启用（内部调用走内部凭据），当前为 fail-closed，风险可控但配置不完整。
 - `/api/findings` 的 `page/size` 等未知参数被静默忽略（无 400 也无提示），建议对未知参数做显式校验或文档化。
+
+---
+
+# 修复状态（第二轮：缺陷完善，2026-09-24）
+
+> 验证口径分三档：**运行时已验证**（真实服务上观测到行为变化）＞ **编译/单测已验证**（`mvn -o compile` + `mvn -o test` 243 项、`pytest` 1246 项全绿）＞ 待办。
+> Java 侧改动因本机 Docker 无法拉取构建基础镜像（`public.ecr.aws` DNS 解析失败）而**未能部署**，运行期验证待部署后补跑（脚本：`scripts/qa/verify_fixes.py`）。
+
+| 缺陷 | 修复内容 | 代码位置 | 验证 |
+|---|---|---|---|
+| **D1** | 新增扫描任务回收器：`@Scheduled` 每 2 分钟扫描一次，对超过阈值（默认 30 分钟）无更新的 `CREATED/QUEUED/RUNNING` 任务判为 `FAILED` 并写入可读 `error_message`；同一事务内关闭卡住的 `finding_retest`（`FAILED`+`result=UNKNOWN`+`finished_at`）并把 finding 从 `RETESTING` 回滚到 `previous_status`；每次回收落审计。判定依据 `updated_at`，配合 D5 的心跳可避免误杀正常长扫描 | `api/scan/ScanTaskReaper.java`（新增）<br>`V17__scan_task_consistency.sql` | 编译通过 + 单测全绿；数据层等价 SQL 已执行（历史 `COMPLETED` 进度不一致 2 → 0）。**运行期待部署** |
+| **D2** | 重写客户端 IP 解析：仅当直连对端是可信代理（回环/私网/显式配置）时才采信代理头，优先级 `X-Real-IP`（nginx 用 `$remote_addr` 覆写，客户端不可控）＞ `X-Forwarded-For` **最右一跳** ＞ 直连地址；对端不可信时完全忽略代理头。阈值可配置 `opensca.rate-limit.*`，429 响应带 `Retry-After` | `api/config/RateLimitFilter.java` | 编译通过 + 单测全绿。**运行期待部署** |
+| **D3** | 登录不再豁免限流：单列更严的桶（默认 10 次/分钟），仅 `/api/health` 保留豁免（运维探针） | 同上 | 同上 |
+| **D4** | 运行期配置修复（已即时生效）：`POST /api/system/models/artifacts/{version}/activate` 激活最新微调产物 → `ai_model_path=/app/data/models/ft_20260924075454`；`PUT /api/system/ai-config` 置 `ai_enabled=true` | 运行期配置（无代码改动） | **运行时已验证**：`ai-config` 显示 `ai_enabled=true` 且路径指向 `ft_20260924075454` |
+| **D11（新发现）** | 「风险详情 → AI 建议」接口与实际训练好的模型**不是同一条链路**：`create_detector()` 恒用 `core/nlp/models/fp_detector.pkl`，完全不读平台 AI 配置，因此永远返回规则兜底 `fp_probability=0.5`（`model_version=rule-baseline-v1`）。属未训练的误报检测器缺失，非「模型未生效」。建议：训练/接入误报模型，或在界面显式标注「规则兜底」而非展示为 AI 结论 | `service/routers/internal_ai.py:28`、`service/routers/ai.py:22`、`core/nlp/false_positive_detector.py:365` | 运行时证据：激活前后该接口始终 `source=rule` |
+| **D5** | 扫描器在任务开始时**立即上报一次 `RUNNING`**，并按间隔（默认 20s，进度 10→90）持续心跳；回调负载新增 `progress`；Java 侧接受上报进度（夹在 1–99），终态强制 100 | `service/routers/scanner.py`<br>`api/scan/ScanService.java`、`ScannerCallbackController.java` | **运行时已验证**：修复后复测任务扫描期间为 `RUNNING`（修复前全程 `QUEUED/5`）。精确进度值需 Java 部署后生效 |
+| **D6** | V17 迁移幂等修复：`COMPLETED` 且 `progress<>100` → 100；补齐 `scan_task.tenant_id`；清理 7 天以上陈旧非终态任务；幂等创建 `(status, updated_at)` 索引。完成写入路径同样强制 100 | `V17__scan_task_consistency.sql`、`ScanService.applyCallback` | **运行时已验证（数据层）**：不一致任务数 2 → 0 |
+| **D7** | 列表与详情查询由「本租户项目」放宽为「本租户项目 **OR** 本租户扫描任务」，未归属（`project_id` 为空）发现可被同租户看见；两处保持一致，避免「列表有、点不开」 | `api/finding/FindingService.java` | 编译 + 单测全绿（同步更新 `FindingServiceRetestTest` 桩）。**运行期待部署** |
+| **D8** | 列表接口支持 `page`/`size`（上限 500）并返回 `X-Total-Count`；未传 `size` 时保持全量旧行为，兼容既有调用方 | `FindingController.java`、`FindingService.java` | 编译 + 单测全绿。**运行期待部署** |
+| **D9** | 未改代码。建议：Trivy 依赖解析为空时在 `summary` 标 `degraded`+原因，镜像预置 Maven/Gradle 缓存或私服代理 | — | 待办（已在第 9 节列为后续项） |
+| **D10** | 新增 `evidence_paths.public_path()`：把 `/tmp/opensca-scan-*/project/...` 等扫描临时目录前缀剥离为仓库相对路径；Semgrep 类发现链路的标题、描述与 `extra_data.file_path` 统一走该函数 | `core/evidence_paths.py`（新增）<br>`core/aggregator/result_merger.py` | **运行时已验证**：4/4 归一化用例通过（容器已重启加载新代码） |
+| **附带修复** | ①`listFindings` 循环内对局部变量重新赋值，`reviews`/`retests` 永远不会写回列表（列表接口这两字段恒为空）；②`pollScannerStatus` 按位置传参而两侧 record 字段顺序不同，导致 `error` 被当作 `summary`、`summary` 被当作 `error` 写入 | `FindingService.java`、`ScanService.java` | 编译 + 单测全绿 |
+
+## 部署与复验步骤（待网络/镜像条件具备）
+
+```bash
+cd opensca
+docker compose build spring-api && docker compose up -d spring-api   # 部署 D1/D2/D3/D5(精确进度)/D6/D7/D8
+pwsh scripts/qa/with-env.ps1 scripts/qa/verify_fixes.py               # 期望全部 PASS
+```
+
+部署后需重点复验：
+1. **D2**：耗尽本机限流桶后换伪造 `X-Forwarded-For`，应仍然收到 429；
+2. **D7**：`GET /api/findings` 返回条数应与库内同租户计数一致（含未归属发现）；
+3. **D8**：`?size=5` 只返回 5 条且带 `X-Total-Count`；
+4. **D1**：手动调用 `ScanTaskReaper.reapStaleTasks()`（或等一个调度周期），历史 `QUEUED` 任务应变为 `FAILED` 且带可读原因。

@@ -1,5 +1,6 @@
 package com.opensca.api.finding;
 
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import java.nio.charset.StandardCharsets;
@@ -33,8 +34,16 @@ public class FindingController {
       @RequestParam(required = false) Long projectId,
       @RequestParam(required = false) String severity,
       @RequestParam(required = false) String status,
-      @RequestParam(required = false) Long scanTaskId) {
-    return findingService.listFindings(projectId, severity, status, scanTaskId);
+      @RequestParam(required = false) Long scanTaskId,
+      @RequestParam(required = false, defaultValue = "0") int page,
+      @RequestParam(required = false, defaultValue = "0") int size,
+      HttpServletResponse response) {
+    FindingService.PagedFindings result =
+        findingService.listFindings(projectId, severity, status, scanTaskId, page, size);
+    // 总数放在响应头，保持返回体裁不变（前端原有 client-side 分页可无感接入）
+    response.setHeader("X-Total-Count", String.valueOf(result.total()));
+    response.setHeader("Access-Control-Expose-Headers", "X-Total-Count");
+    return result.items();
   }
 
   @GetMapping("/{id}")

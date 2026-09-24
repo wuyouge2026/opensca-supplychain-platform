@@ -86,8 +86,10 @@ class FindingServiceRetestTest {
 
   @SuppressWarnings("unchecked")
   private void stubLoad(FindingDto finding) {
+    // 详情查询现在带两个租户参数（本租户项目 OR 本租户扫描任务），见 FindingService#getFinding
     when(jdbcTemplate.queryForObject(
-        anyString(), (RowMapper<FindingDto>) any(RowMapper.class), eq(FINDING_ID), eq(TENANT_ID)))
+        anyString(), (RowMapper<FindingDto>) any(RowMapper.class), eq(FINDING_ID), eq(TENANT_ID),
+        eq(TENANT_ID)))
         .thenReturn(finding);
     when(jdbcTemplate.query(anyString(), (RowMapper<Object>) any(RowMapper.class), eq(FINDING_ID)))
         .thenReturn((List<Object>) (List<?>) List.of());

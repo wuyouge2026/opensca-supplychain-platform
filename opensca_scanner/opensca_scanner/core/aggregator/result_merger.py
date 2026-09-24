@@ -8,6 +8,8 @@ import os
 import re
 from typing import Any
 
+from opensca_scanner.core.evidence_paths import public_path
+
 logger = logging.getLogger(__name__)
 
 SEVERITY_LEVELS = {"critical", "high", "medium", "low", "info"}
@@ -379,12 +381,12 @@ class ResultMerger:
                 severity=severity,
                 description=(
                     f"[Semgrep] {item.get('description', '')} - "
-                    f"{item.get('file_path', '')}:{item.get('start_line', 0)}"
+                    f"{public_path(item.get('file_path', ''))}:{item.get('start_line', 0)}"
                 ),
                 recommendation=self._get_semgrep_recommendation(item),
                 extra_data={
                     "source": "semgrep",
-                    "file_path": item.get("file_path", ""),
+                    "file_path": public_path(item.get("file_path", "")),
                     "start_line": item.get("start_line", 0),
                     "end_line": item.get("end_line", 0),
                     "code_snippet": item.get("code_snippet", ""),
@@ -883,3 +885,4 @@ class ResultMerger:
             if isinstance(info, dict) and info.get("is_reachable"):
                 return True
         return False
+
