@@ -40,6 +40,42 @@ class AiServiceTest {
         finding(raw, "HIGH", null, null), raw);
   }
 
+  // ── fixed_version 缺失时的“文本推导候选”（用户真实碰到的场景） ─────────────────
+
+  /** 引擎常不把修复版本落进 fixed_version，但“before X”就写在标题/描述里。 */
+  @Test
+  void derivesFixedVersionHintFromText() {
+    assertEquals("5.1.6", AiService.deriveFixedVersionHint("nanoid before 5.1.6 contains a loop", ""));
+    assertEquals("4.17.21", AiService.deriveFixedVersionHint("", "fixed in 4.17.21 by upstream"));
+    assertEquals("1.2.3.4", AiService.deriveFixedVersionHint("affected prior to 1.2.3.4", ""));
+    assertEquals("2.0.1", AiService.deriveFixedVersionHint("建议升级到 2.0.1", ""));
+    assertEquals("", AiService.deriveFixedVersionHint("没有边界信息", "里面也没有"));
+  }
+
+  /**
+   * 关键的诚实性约束：结构化字段缺失就**照旧列进 missing_fields**，
+   * 不能因为推出了 hint 就假装平台有该字段。
+   */
+  @Test
+  void hintsFixedVersionWithoutPretendingItIsStructured() {
+    Map<String, Object> raw = Map.of(
+        "extra_data", Map.of("source", "osv-scanner"),
+        "description", "nanoid (Nano ID) before 5.1.6 contains an infinite loop. - nanoid@3.3.12");
+    FindingDto dto = new FindingDto(555L, 38L, 50L,
+        "[OSV-Scanner] nanoid (Nano ID) before 5.1.6 contains an infinite loop",
+        "high", "nanoid", "3.3.12", "OPEN", null, null, null, null, null,
+        raw, List.of(), List.of(), null, null);
+
+    Map<String, Object> context = AiService.buildPlatformContext(dto, raw);
+
+    assertEquals("5.1.6", context.get("fixed_version_hint"));
+    assertTrue(String.valueOf(context.get("fixed_version_hint_source")).contains("文本推导"));
+    assertTrue(String.valueOf(context.get("fixed_version_hint_note")).contains("不得表述成平台已确认"));
+    assertFalse(context.containsKey("fixed_version"), "不能把推导值当成结构化字段");
+    assertTrue(((List<?>) context.get("missing_fields")).contains("fixed_version"),
+        "结构化字段确实缺失，必须继续列出");
+  }
+
   @Test
   void splitsEngineSourcesAndFlagsMultiEngine() {
     Map<String, Object> context = contextOf(Map.of("source", "osv-scanner+trivy"));

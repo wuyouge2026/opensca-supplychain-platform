@@ -105,6 +105,8 @@ class CopilotKnowledgeTest {
       assertTrue(text.contains(section), "五段式缺少：" + section);
     }
     assertTrue(text.contains("fixed_version"), "处置套路必须指向平台已有的修复版本字段");
+    assertTrue(text.contains("fixed_version_hint"),
+        "要写明：结构化字段缺失时可用文本推导的 hint，且必须注明来源、照旧列为缺失");
     assertTrue(text.contains("不做自动修复"), "要写明平台不做自动修复，助手只给方向");
     assertTrue(text.contains("/remediation-drafts"), "结构化方案要引导到修复建议草稿");
   }

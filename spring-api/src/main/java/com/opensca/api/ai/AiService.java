@@ -7,6 +7,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 
 /**
@@ -138,6 +140,18 @@ public class AiService {
     String fixed = str(extra.get("fixed_version"));
     if (fixed.isEmpty()) {
       missing.add("fixed_version");
+      // 结构化字段缺失时，再从标题/描述里推导“修复边界”（如 before 5.1.6 ⇒ 5.1.6 已修复）。
+      // 为什么值得做：osv-scanner 的 fix 常常没落进 extra_data.fixed_version（实测项目 50：
+      // 53 条里 38 条为空串），但“before X”就写在标题里——数据明明在只读区，只因为
+      // “禁止编造版本号”这道闸，模型只能答“数据不足”。这里把它抽成**带来源标注的候选值**。
+      String hint = deriveFixedVersionHint(finding.title(), str(raw.get("description")));
+      if (!hint.isEmpty()) {
+        context.put("fixed_version_hint", hint);
+        context.put("fixed_version_hint_source", "从漏洞标题/描述文本推导（不是平台结构化字段）");
+        context.put("fixed_version_hint_note",
+            "可据此给出升级目标，但必须注明“来自文本推导、需人工核对”，并继续把 fixed_version "
+                + "列为缺失：不得表述成平台已确认的修复版本。");
+      }
     } else {
       context.put("fixed_version", fixed);
     }
@@ -184,6 +198,40 @@ public class AiService {
       return flag ? "REACHABLE" : "UNREACHABLE";
     }
     return "UNKNOWN";
+  }
+
+  /**
+   * 修复边界的常见表述（中英）：{@code before 5.1.6} / {@code prior to 1.2.3} /
+   * {@code fixed in 4.17.21} / {@code 升级到 2.0.1}。按顺序取第一个命中的。
+   */
+  private static final List<Pattern> FIXED_VERSION_HINTS = List.of(
+      Pattern.compile("(?i)\\b(?:before|prior to|earlier than)\\s+v?(\\d+(?:\\.\\d+){1,3})"),
+      Pattern.compile("(?i)\\bfixed in\\s+v?(\\d+(?:\\.\\d+){1,3})"),
+      Pattern.compile("(?:升级到|升级至|修复版本[:：]?)\\s*v?(\\d+(?:\\.\\d+){1,3})"));
+
+  /**
+   * 从标题/描述文本里推导“修复边界”。
+   *
+   * <p>为什么需要它：扫描引擎常常没把修复版本落进 {@code extra_data.fixed_version}（实测项目 50：
+   * 53 条里 38 条该字段为空串），但“before 5.1.6”这种边界就写在标题里——数据明明在只读区，
+   * 只因为多了“禁止编造版本号”这道闸，模型只能答“数据不足”。这里把它抽成**带来源标注的候选值**：
+   * 模型既能给出可执行的升级目标，又不会把推导值说成平台结论。
+   *
+   * @param title       漏洞标题（可为空）
+   * @param description 漏洞描述（可为空）
+   * @return 推导出的版本号；无匹配时返回空串
+   */
+  static String deriveFixedVersionHint(String title, String description) {
+    for (String text : new String[] {title, description}) {
+      String source = text == null ? "" : text;
+      for (Pattern pattern : FIXED_VERSION_HINTS) {
+        Matcher matcher = pattern.matcher(source);
+        if (matcher.find()) {
+          return matcher.group(1);
+        }
+      }
+    }
+    return "";
   }
 
   @SuppressWarnings("unchecked")
