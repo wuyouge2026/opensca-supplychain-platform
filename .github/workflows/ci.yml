@@ -139,11 +139,10 @@ jobs:
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
 
-      - name: Start dev server
-        run: npm run dev &
-        env:
-          CI: true
-
+      # 不在这里手工起 dev server：playwright.config.js 的 webServer 在 CI=true 时
+      # （reuseExistingServer: !process.env.CI → false）会自己启一个；预先手工起的那个
+      # 会把 5173 占住 → Playwright 启不起来、超时，表现为 “Run E2E tests” 失败。
+      # 让 Playwright 自己管 dev server 的生命周期（它会在测试结束后收掉）。
       - name: Run E2E tests
         run: npm run test:e2e
         env:
