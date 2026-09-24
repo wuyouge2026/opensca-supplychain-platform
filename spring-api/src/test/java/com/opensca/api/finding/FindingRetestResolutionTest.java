@@ -26,15 +26,24 @@ import org.springframework.jdbc.core.RowMapper;
  * 复测结论的自动收口：复测扫描跑完后，「这条问题还在不在」必须有一个可解释、可复现的判定，
  * 并据此更新状态——不再让人工去翻两次扫描结果。
  *
- * <p>判定口径：同组件名（忽略大小写），且命中同一条规则/漏洞（两边 rule_id 都非空时比 rule_id，
- * 否则退回标题相等）。**刻意不比版本**：升级后版本变了但同一漏洞仍可能命中（3.3.12 → 4.0.0
- * 仍在受影响区间），把版本算进身份会把这种情况误判成“已修复”。
+ * <p>判定身份 = 同组件名（忽略大小写）+ 同 rule_id；两边都没有 rule_id 时才退回标题相等。
+ * **rule_id 优先是现场实测逼出来的**：Semgrep 的标题尾部带容器内临时路径
+ * （{@code /tmp/opensca-scan-XXXX/.../Dockerfile:19}），随机段每轮都不同——只比标题会把
+ * 「同一个问题仍然存在」判成「已修复」（真实案例：finding 547 与复测任务的 finding 891）。
+ *
+ * <p>**刻意不比版本**：升级后版本变了但同一漏洞仍可能命中（3.3.12 → 4.0.0 仍在受影响区间），
+ * 把版本算进身份会把「仍存在」误判成「已修复」。
+ *
+ * <p>另一条硬约束来自现场事故：收口动作必须跑在扫描结果入库的事务**提交之后**——就地调用时，
+ * 这里任何一条 SQL 出错都会把事务标成 rollback-only，把整批发现一起回滚。
  */
 class FindingRetestResolutionTest {
 
   private static final long SCAN_TASK_ID = 99L;
   private static final long FINDING_ID = 547L;
   private static final long RETEST_ROW_ID = 7L;
+  private static final String DOCKERFILE_RULE =
+      "dockerfile.security.missing-user-entrypoint.missing-user-entrypoint";
 
   private JdbcTemplate jdbcTemplate;
   private AuditService auditService;
@@ -64,7 +73,7 @@ class FindingRetestResolutionTest {
   @SuppressWarnings("unchecked")
   private void stubCurrentFindings(FindingService.FindingRow... rows) {
     when(jdbcTemplate.query(
-        contains("SELECT component_name, rule_id, title FROM finding WHERE scan_task_id"),
+        contains("AS rule_id"),
         (RowMapper<Object>) any(RowMapper.class),
         eq(SCAN_TASK_ID)))
         .thenReturn((List<Object>) (List<?>) List.of(rows));
@@ -73,7 +82,7 @@ class FindingRetestResolutionTest {
   @SuppressWarnings("unchecked")
   private void stubBaseline(FindingService.FindingRow row) {
     when(jdbcTemplate.query(
-        contains("SELECT component_name, rule_id, title FROM finding WHERE id = ?"),
+        contains("WHERE id = ?"),
         (RowMapper<Object>) any(RowMapper.class),
         eq(FINDING_ID)))
         .thenReturn((List<Object>) (List<?>) (row == null ? List.of() : List.of(row)));
@@ -82,7 +91,7 @@ class FindingRetestResolutionTest {
   @Test
   void 未再检出_标记已修复() {
     stubPending("CONFIRMED");
-    // 复测这一轮完全未再检出该问题（新扫描里没有同组件的同一条发现）
+    // 复测这一轮完全未再检出该问题
     stubCurrentFindings();
     stubBaseline(new FindingService.FindingRow("axios", "CVE-2025-1111", "axios SSRF"));
 
@@ -90,8 +99,7 @@ class FindingRetestResolutionTest {
 
     assertThat(resolved).isEqualTo(1);
     verify(jdbcTemplate).update("UPDATE finding SET status = ? WHERE id = ?", "FIXED", FINDING_ID);
-    verify(jdbcTemplate).update(
-        anyString(), eq("FIXED"), anyString(), eq(RETEST_ROW_ID));
+    verify(jdbcTemplate).update(anyString(), eq("FIXED"), anyString(), eq(RETEST_ROW_ID));
   }
 
   @Test
@@ -103,6 +111,23 @@ class FindingRetestResolutionTest {
     findingService.resolveRetestsForScan(SCAN_TASK_ID);
 
     verify(jdbcTemplate).update("UPDATE finding SET status = ? WHERE id = ?", "CONFIRMED", FINDING_ID);
+    verify(jdbcTemplate).update(anyString(), eq("STILL_PRESENT"), anyString(), eq(RETEST_ROW_ID));
+  }
+
+  /** 现场假结论的护栏：标题尾部的容器临时路径每轮都变，靠 rule_id 才认得出是同一条问题。 */
+  @Test
+  void 同组件同ruleId但标题临时路径不同_必须判为仍然存在() {
+    stubPending("OPEN");
+    stubCurrentFindings(new FindingService.FindingRow(
+        "Dockerfile", DOCKERFILE_RULE,
+        "[Semgrep] By not specifying a USER ... - /tmp/opensca-scan-b9f1c2/project/spring-api/Dockerfile:19"));
+    stubBaseline(new FindingService.FindingRow(
+        "Dockerfile", DOCKERFILE_RULE,
+        "[Semgrep] By not specifying a USER ... - /tmp/opensca-scan-_u_ye4m3/project/spring-api/Dockerfile:19"));
+
+    findingService.resolveRetestsForScan(SCAN_TASK_ID);
+
+    verify(jdbcTemplate).update("UPDATE finding SET status = ? WHERE id = ?", "OPEN", FINDING_ID);
     verify(jdbcTemplate).update(anyString(), eq("STILL_PRESENT"), anyString(), eq(RETEST_ROW_ID));
   }
 
@@ -119,7 +144,7 @@ class FindingRetestResolutionTest {
 
   @Test
   void 升级后版本变了但同一漏洞仍命中_不得误判为已修复() {
-    // 基线是 3.3.12，复测里组件升到 4.0.0，但同一条规则仍然命中
+    // 基线是 3.3.12，复测里组件升到 4.0.0，rule_id 不变
     stubPending("CONFIRMED");
     stubCurrentFindings(new FindingService.FindingRow("nanoid", "CVE-2026-1", "nanoid before 5.1.6 无限循环"));
     stubBaseline(new FindingService.FindingRow("nanoid", "CVE-2026-1", "nanoid before 5.1.6 无限循环"));
@@ -130,7 +155,7 @@ class FindingRetestResolutionTest {
   }
 
   @Test
-  void 两边都没有rule_id_退回标题相等() {
+  void 两边都没有ruleId_退回标题相等() {
     stubPending("CONFIRMED");
     stubCurrentFindings(new FindingService.FindingRow("Dockerfile", "", "Dockerfile 末行是 root"));
     stubBaseline(new FindingService.FindingRow("Dockerfile", "", "Dockerfile 末行是 root"));
@@ -199,7 +224,7 @@ class FindingRetestResolutionTest {
   }
 
   @Test
-  void sameIssue_同组件同规则为真_不同规则为假() {
+  void sameIssue_同组件同ruleId为真_不同ruleId为假() {
     FindingService.FindingRow baseline = new FindingService.FindingRow("axios", "CVE-1", "标题 A");
     assertThat(FindingService.sameIssue(new FindingService.FindingRow("AXIOS", "CVE-1", "标题 B"), baseline))
         .isTrue();

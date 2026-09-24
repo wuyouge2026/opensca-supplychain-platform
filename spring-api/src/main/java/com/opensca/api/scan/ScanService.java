@@ -36,6 +36,8 @@ import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 @Service
@@ -270,20 +272,20 @@ public class ScanService {
       }
 
       // 复测收口：本任务若由「发起复测」派发，扫描完成后自动与基线比对并更新状态。
-      // 独立 try/catch：比对失败不该影响扫描结果入库，也不该让回调整体报错（scanner 会重试）。
-      try {
-        findingService.resolveRetestsForScan(task.id());
-      } catch (Exception ex) {
-        log.error("复测比对失败: scanTaskId={} {}", task.id(), ex.getMessage(), ex);
-      }
+      //
+      // 为什么放在「事务提交后」而不是就地调用：复测比对与扫描结果入库共用同一个事务，
+      // 比对那边任何 SQL 出错都会把事务标成 rollback-only——就地 try/catch 挡不住这个标记，
+      // 结果就是 finding/SBOM 全部回滚、回调 500（本轮真实环境就是这么挂的：比对 SQL 列名写错，
+      // 325 条发现一条没入库）。放到 afterCommit 后，它跑在自己的事务里，出错只影响复测状态。
+      // 另一个原因：比对的是本次刚写入的 findings，必须等它们提交后才能被另一条连接看到。
+      scheduleAfterCommit(() -> findingService.resolveRetestsForScan(task.id()), "复测比对", task.id());
     } else if ("FAILED".equals(status) || "CANCELLED".equals(status)) {
       // 复测扫描自己失败/被取消：把等它的复测记录标为失败并还原人工判定，
       // 不能让 finding 永远停在「复测中」。
-      try {
-        findingService.failRetestsForScan(task.id(), blankToEmpty(request.error()));
-      } catch (Exception ex) {
-        log.error("复测失败收口异常: scanTaskId={} {}", task.id(), ex.getMessage(), ex);
-      }
+      scheduleAfterCommit(
+          () -> findingService.failRetestsForScan(task.id(), blankToEmpty(request.error())),
+          "复测失败收口",
+          task.id());
     }
 
     auditService.record("system", "SCAN_CALLBACK", "scan_task", String.valueOf(task.id()),
@@ -702,6 +704,35 @@ public class ScanService {
   @SuppressWarnings("unchecked")
   private static Map<String, Object> asMap(Object value) {
     return value instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
+  }
+
+  /**
+   * 把与扫描结果入库无关的收口动作放到事务提交后执行。
+   *
+   * <p>为什么不就地调用：同一事务里任何 SQL 出错会把事务标成 rollback-only，就地 try/catch
+   * 挡不住这个标记，会把扫描结果一起回滚（现场事故：比对 SQL 列名写错，325 条发现全部回滚）。
+   * 也不在提交前开 REQUIRES_NEW——那样看不到本事务刚写入的 findings。
+   */
+  private void scheduleAfterCommit(Runnable action, String what, long scanTaskId) {
+    if (TransactionSynchronizationManager.isSynchronizationActive()) {
+      TransactionSynchronizationManager.registerSynchronization(
+          new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+              runQuietly(action, what, scanTaskId);
+            }
+          });
+    } else {
+      runQuietly(action, what, scanTaskId);
+    }
+  }
+
+  private void runQuietly(Runnable action, String what, long scanTaskId) {
+    try {
+      action.run();
+    } catch (Exception ex) {
+      log.error("{}失败（不影响扫描结果入库）: scanTaskId={} {}", what, scanTaskId, ex.getMessage(), ex);
+    }
   }
 
   private Long insertCreatedTask(

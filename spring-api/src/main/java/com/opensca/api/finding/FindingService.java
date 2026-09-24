@@ -389,7 +389,8 @@ public class FindingService {
 
   private List<FindingRow> findingsOfScan(long scanTaskId) {
     return jdbcTemplate.query(
-        "SELECT component_name, rule_id, title FROM finding WHERE scan_task_id = ?",
+        "SELECT component_name, COALESCE(raw_json ->> '$.rule_id', '') AS rule_id, title FROM finding"
+            + " WHERE scan_task_id = ?",
         (rs, rowNum) -> new FindingRow(
             rs.getString("component_name"), rs.getString("rule_id"), rs.getString("title")),
         scanTaskId);
@@ -397,14 +398,28 @@ public class FindingService {
 
   private FindingRow baselineOf(long findingId) {
     List<FindingRow> rows = jdbcTemplate.query(
-        "SELECT component_name, rule_id, title FROM finding WHERE id = ?",
+        "SELECT component_name, COALESCE(raw_json ->> '$.rule_id', '') AS rule_id, title FROM finding"
+            + " WHERE id = ?",
         (rs, rowNum) -> new FindingRow(
             rs.getString("component_name"), rs.getString("rule_id"), rs.getString("title")),
         findingId);
     return rows.isEmpty() ? null : rows.get(0);
   }
 
-  /** 两条发现是否指向同一个问题（同组件 + 同规则/标题）。 */
+  /**
+   * 两条发现是否指向同一个问题：同组件名（忽略大小写），且命中同一条规则/漏洞——
+   * 两边 rule_id 都非空时比 rule_id，否则退回标题相等。
+   *
+   * <p>为什么优先 rule_id：Semgrep 这类引擎的标题尾部带**容器内临时路径**
+   * （`/tmp/opensca-scan-XXXX/project/.../Dockerfile:19`），随机段每轮都变。
+   * 只比标题会把「同一个问题仍然存在」判成「已修复」——现场实测已抓到该假结论：
+   * finding 547 与复测任务的 finding 891 是同组件、同 rule_id（dockerfile.security.
+   * missing-user-entrypoint.missing-user-entrypoint），仅标题尾部的临时路径不同。
+   * rule_id 存在 raw_json 里，不是独立列。
+   *
+   * <p>为什么不比版本：升级后版本变了但同一漏洞仍可能命中（3.3.12 → 4.0.0 仍在受影响区间），
+   * 把版本算进身份会把「仍存在」误判成「已修复」。
+   */
   static boolean sameIssue(FindingRow candidate, FindingRow baseline) {
     if (!equalsIgnoreCase(candidate.componentName(), baseline.componentName())) {
       return false;
@@ -414,8 +429,8 @@ public class FindingService {
     if (leftRule != null && rightRule != null) {
       return leftRule.equals(rightRule);
     }
-    return blankToNull(candidate.title()) != null
-        && blankToNull(candidate.title()).equals(blankToNull(baseline.title()));
+    String leftTitle = blankToNull(candidate.title());
+    return leftTitle != null && leftTitle.equals(blankToNull(baseline.title()));
   }
 
   private static boolean equalsIgnoreCase(String left, String right) {
