@@ -56,6 +56,21 @@ class TestUsabilityGate:
         assert "评估未完成" in _usability_limitations({})
 
 
+class TestRecommendedThreshold:
+    """判定阈值必须随产物带走：阈值是模型相关的，沿用旧默认会把“能查出来”变成“查不出来”。"""
+
+    def test_取扫描最优点(self):
+        assert model_admin.recommended_threshold({"threshold_sweep": {"best": {"threshold": 0.5}}}) == 0.5
+
+    def test_没有扫描结果时不编一个(self):
+        assert model_admin.recommended_threshold({"f1": 0.8}) is None
+        assert model_admin.recommended_threshold({}) is None
+        assert model_admin.recommended_threshold(None) is None
+
+    def test_阈值类型异常时视为没有(self):
+        assert model_admin.recommended_threshold({"threshold_sweep": {"best": {"threshold": "0.5"}}}) is None
+
+
 class TestDatasetKind:
     def _write_dataset(self, tmp_path: Path, samples: list[dict], monkeypatch) -> None:
         directory = tmp_path / "ds_test"

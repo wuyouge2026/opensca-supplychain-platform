@@ -434,6 +434,19 @@ def copy_inference_files(source: Path, target: Path) -> tuple[list[str], list[st
 _SYNTHETIC_NAME = re.compile(r"^(?:evil|good)-pkg-\d+$", re.IGNORECASE)
 
 
+def recommended_threshold(metrics: dict[str, Any] | None) -> float | None:
+    """从评估结果里取推荐的判定阈值（阈值扫描的最优点）。
+
+    为什么必须随产物带走：判定阈值是**模型相关**的。同一个 0.8 在模板数据集上“够用”，
+    在真实数据模型上却把大半恶意包挡在门外（实测同一批留出样本：0.8 阈值 recall 0.41，
+    0.5 阈值 recall 0.76）。训练既然已经算了扫描，就把结论交给启用方，而不是让人凭感觉调。
+    """
+    sweep = (metrics or {}).get("threshold_sweep") or {}
+    best = sweep.get("best") or {}
+    value = best.get("threshold")
+    return float(value) if isinstance(value, (int, float)) else None
+
+
 def dataset_kind(dataset_id: Any) -> str:
     """判断数据集是「合成模板」还是「真实样本」；拿不准一律 unknown。
 
@@ -499,6 +512,10 @@ def register_artifact(
         # 没有泛化能力。不标注来源，界面上的「已启用」就会被读成「有真实检出能力」。
         "dataset_kind": dataset_kind(job.get("dataset_id")),
         "limitations": limitations or "",
+        # 训练作业其实已经算过阈值扫描，但一直没人用它：本模型的恶意概率整体偏低——同一批留出
+        # 样本在 0.8 下 recall 0.41，0.5 下 0.76。沿用旧默认会把“能查出来”变成“查不出来”。
+        # 把扫描出的最优阈值随产物带走，启用时照它配 ai_threshold。
+        "recommended_threshold": recommended_threshold(metrics),
         "params": job.get("params", {}),
         "base_model": job.get("base_model", ""),
         "metrics": metrics or {},
