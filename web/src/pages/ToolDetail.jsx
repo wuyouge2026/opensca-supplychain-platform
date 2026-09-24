@@ -343,7 +343,7 @@ export default function ToolDetail() {
             ) : null}
             <Box
               sx={{
-                bgcolor: '#0f172a', color: '#e2e8f0', p: 1.5, borderRadius: 1,
+                bgcolor: '#131E2C', color: '#E6E6E6', p: 1.5, borderRadius: 1,
                 fontFamily: 'monospace', fontSize: 12.5, wordBreak: 'break-all',
               }}
             >

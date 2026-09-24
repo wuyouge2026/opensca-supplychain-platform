@@ -200,7 +200,7 @@ export default function Scan() {
                   p: 3,
                   textAlign: 'center',
                   cursor: 'pointer',
-                  '&:hover': { borderColor: '#2563eb', bgcolor: '#f0f7ff' },
+                  '&:hover': { borderColor: '#2D6BE6', bgcolor: 'rgba(45, 107, 230, 0.08)' },
                 }}
               >
                 <CloudUploadIcon sx={{ fontSize: 40, color: '#bbb', mb: 1 }} />
@@ -393,7 +393,7 @@ export default function Scan() {
                 max={1.0}
                 step={0.05}
                 valueLabelDisplay="auto"
-                sx={{ color: '#2563eb' }}
+                sx={{ color: '#2D6BE6' }}
               />
               <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
                 <Typography variant="caption" sx={{ color: 'text.secondary' }}>0.5 (高召回)</Typography>
@@ -409,7 +409,7 @@ export default function Scan() {
               <Typography variant="body2" sx={{ fontWeight: 500, mb: 1 }}>扫描参数摘要</Typography>
               <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mb: 2 }}>
                 {Object.keys(formats).filter(f => formats[f]).map(f => (
-                  <Chip key={f} label={f} size="small" sx={{ bgcolor: '#eff6ff', color: '#2563eb', fontSize: 11 }} />
+                  <Chip key={f} label={f} size="small" sx={{ bgcolor: 'rgba(45, 107, 230, 0.08)', color: '#2D6BE6', fontSize: 11 }} />
                 ))}
                 {Object.entries(rules).filter(([, v]) => v).map(([k]) => (
                   <Chip key={k} label={k} size="small" variant="outlined" sx={{ fontSize: 11 }} />
@@ -437,7 +437,7 @@ export default function Scan() {
               startIcon={scanning ? null : <PlayArrowIcon />}
               onClick={handleStartScan}
               disabled={scanning || (!selectedFile && !projectPath)}
-              sx={{ bgcolor: '#2563eb', px: 4 }}
+              sx={{ bgcolor: '#2D6BE6', px: 4 }}
             >
               {scanning ? '扫描中...' : '开始扫描'}
             </Button>

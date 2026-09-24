@@ -86,8 +86,8 @@ const mockReport = {
     prohibited: [],
     unknown: [],
     details: [
-      { name: 'Apache-2.0', count: 4, status: 'permissive', status_label: '允许', color: '#16a34a' },
-      { name: 'MIT', count: 3, status: 'permissive', status_label: '允许', color: '#22c55e' },
+      { name: 'Apache-2.0', count: 4, status: 'permissive', status_label: '允许', color: '#339900' },
+      { name: 'MIT', count: 3, status: 'permissive', status_label: '允许', color: '#339900' },
     ],
   },
 }
@@ -211,13 +211,13 @@ export default function ScanReport() {
           <Card sx={{ borderRadius: 2, textAlign: 'center', py: 2 }}>
             <Typography variant="body2" sx={{ color: 'text.secondary', mb: 0.5 }}>项目名称</Typography>
             <Typography variant="h6" sx={{ fontWeight: 600 }}>{report.project_name}</Typography>
-            <Typography variant="caption" sx={{ color: '#94a3b8' }}>扫描时间: {new Date(report.scan_time).toLocaleString()}</Typography>
+            <Typography variant="caption" sx={{ color: '#999999' }}>扫描时间: {new Date(report.scan_time).toLocaleString()}</Typography>
           </Card>
         </Grid>
         <Grid item xs={6} md={3}>
           <Card sx={{ borderRadius: 2, textAlign: 'center', py: 2 }}>
             <Typography variant="body2" sx={{ color: 'text.secondary', mb: 0.5 }}>组件总数</Typography>
-            <Typography variant="h4" sx={{ fontWeight: 700, color: '#2563eb' }}>{report.total_components}</Typography>
+            <Typography variant="h4" sx={{ fontWeight: 700, color: '#2D6BE6' }}>{report.total_components}</Typography>
           </Card>
         </Grid>
         <Grid item xs={6} md={3}>
@@ -262,24 +262,24 @@ export default function ScanReport() {
                   <svg viewBox="0 0 280 280" width="280" height="280">
                     {/* Grid levels */}
                     {rad.grids.map((points, i) => (
-                      <polygon key={i} points={points} fill="none" stroke="#e2e8f0" strokeWidth="1" />
+                      <polygon key={i} points={points} fill="none" stroke="#E6E6E6" strokeWidth="1" />
                     ))}
                     {/* Axis lines */}
                     {rad.axes.map((axis, i) => (
-                      <line key={i} x1={rad.cx} y1={rad.cy} x2={axis.x2} y2={axis.y2} stroke="#e2e8f0" strokeWidth="1" />
+                      <line key={i} x1={rad.cx} y1={rad.cy} x2={axis.x2} y2={axis.y2} stroke="#E6E6E6" strokeWidth="1" />
                     ))}
                     {/* Data polygon */}
-                    <polygon points={rad.points} fill="rgba(37, 99, 235, 0.2)" stroke="#2563eb" strokeWidth="2" />
+                    <polygon points={rad.points} fill="rgba(37, 99, 235, 0.2)" stroke="#2D6BE6" strokeWidth="2" />
                     {/* Data points */}
                     {rad.points.split(' ').map((pt, i) => {
                       const [x, y] = pt.split(',').map(Number)
-                      return <circle key={i} cx={x} cy={y} r="4" fill="#2563eb" />
+                      return <circle key={i} cx={x} cy={y} r="4" fill="#2D6BE6" />
                     })}
                     {/* Labels */}
                     {rad.axes.map((axis, i) => {
                       const labelKey = Object.keys(scores)[i]
                       return (
-                        <text key={i} x={axis.lx} y={axis.ly} textAnchor="middle" dominantBaseline="middle" fontSize="11" fill="#475569">
+                        <text key={i} x={axis.lx} y={axis.ly} textAnchor="middle" dominantBaseline="middle" fontSize="11" fill="#666666">
                           {dimensionLabels[labelKey]}
                         </text>
                       )
@@ -300,7 +300,7 @@ export default function ScanReport() {
                     <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.5 }}>
                       <Typography variant="body2" sx={{ fontWeight: 500 }}>
                         {dimensionLabels[key]}
-                        <Typography variant="caption" sx={{ color: '#94a3b8', ml: 0.5 }}>(权重 {dimensionWeights[key]})</Typography>
+                        <Typography variant="caption" sx={{ color: '#999999', ml: 0.5 }}>(权重 {dimensionWeights[key]})</Typography>
                       </Typography>
                       <Typography variant="body2" sx={{ fontWeight: 600, color: severityColor[getLevelFromScore(value)] }}>
                         {formatScore(value)}
@@ -312,7 +312,7 @@ export default function ScanReport() {
                       sx={{
                         height: 8,
                         borderRadius: 4,
-                        bgcolor: '#e2e8f0',
+                        bgcolor: '#E6E6E6',
                         '& .MuiLinearProgress-bar': {
                           bgcolor: severityColor[getLevelFromScore(value)],
                           borderRadius: 4,
@@ -330,11 +330,11 @@ export default function ScanReport() {
               <CardContent>
                 <Grid container spacing={2}>
                   <Grid item xs={4} sx={{ textAlign: 'center' }}>
-                    <Typography variant="h5" sx={{ fontWeight: 700, color: '#2563eb' }}>{report.total_components}</Typography>
+                    <Typography variant="h5" sx={{ fontWeight: 700, color: '#2D6BE6' }}>{report.total_components}</Typography>
                     <Typography variant="caption" sx={{ color: 'text.secondary' }}>组件数</Typography>
                   </Grid>
                   <Grid item xs={4} sx={{ textAlign: 'center' }}>
-                    <Typography variant="h5" sx={{ fontWeight: 700, color: '#dc2626' }}>{report.total_findings}</Typography>
+                    <Typography variant="h5" sx={{ fontWeight: 700, color: '#FF3333' }}>{report.total_findings}</Typography>
                     <Typography variant="caption" sx={{ color: 'text.secondary' }}>发现数</Typography>
                   </Grid>
                   <Grid item xs={4} sx={{ textAlign: 'center' }}>
@@ -367,7 +367,7 @@ export default function ScanReport() {
               </TableHead>
               <TableBody>
                 {report.findings.map((f) => (
-                  <TableRow key={f.id} sx={{ '&:hover': { bgcolor: '#f8fafc' }, bgcolor: f.severity === 'critical' ? '#fef2f2' : 'inherit' }}>
+                  <TableRow key={f.id} sx={{ '&:hover': { bgcolor: '#F2F2F2' }, bgcolor: f.severity === 'critical' ? 'rgba(255, 51, 51, 0.10)' : 'inherit' }}>
                     <TableCell>
                       <Typography variant="body2" sx={{ fontWeight: 500, fontSize: 12 }}>{f.id}</Typography>
                     </TableCell>
@@ -385,16 +385,16 @@ export default function ScanReport() {
                     </TableCell>
                     <TableCell>
                       {f.cve ? (
-                        <Chip label={f.cve} size="small" sx={{ bgcolor: '#f0fdf4', color: '#16a34a', fontSize: 11, fontWeight: 500 }} />
+                        <Chip label={f.cve} size="small" sx={{ bgcolor: 'rgba(51, 153, 0, 0.10)', color: '#339900', fontSize: 11, fontWeight: 500 }} />
                       ) : (
-                        <Typography variant="body2" sx={{ color: '#94a3b8', fontSize: 12 }}>--</Typography>
+                        <Typography variant="body2" sx={{ color: '#999999', fontSize: 12 }}>--</Typography>
                       )}
                     </TableCell>
                     <TableCell>
                       <Typography variant="body2" sx={{ fontSize: 12, maxWidth: 200 }}>{f.description}</Typography>
                     </TableCell>
                     <TableCell>
-                      <Typography variant="body2" sx={{ fontSize: 12, maxWidth: 200, color: '#2563eb' }}>{f.recommendation}</Typography>
+                      <Typography variant="body2" sx={{ fontSize: 12, maxWidth: 200, color: '#2D6BE6' }}>{f.recommendation}</Typography>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -429,9 +429,9 @@ export default function ScanReport() {
                     <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: 1 }}>
                       <Chip label={comp.language} size="small" variant="outlined" sx={{ fontSize: 11 }} />
                       <Chip label={comp.license} size="small" variant="outlined" sx={{ fontSize: 11 }} />
-                      <Chip label={`发现: ${comp.findings_count}`} size="small" sx={{ fontSize: 11, bgcolor: comp.findings_count > 0 ? '#fef2f2' : '#f0fdf4', color: comp.findings_count > 0 ? '#dc2626' : '#16a34a' }} />
+                      <Chip label={`发现: ${comp.findings_count}`} size="small" sx={{ fontSize: 11, bgcolor: comp.findings_count > 0 ? 'rgba(255, 51, 51, 0.10)' : 'rgba(51, 153, 0, 0.10)', color: comp.findings_count > 0 ? '#FF3333' : '#339900' }} />
                     </Box>
-                    <Typography variant="caption" sx={{ color: '#94a3b8', display: 'block', wordBreak: 'break-all' }}>
+                    <Typography variant="caption" sx={{ color: '#999999', display: 'block', wordBreak: 'break-all' }}>
                       {comp.purl}
                     </Typography>
                   </CardContent>
@@ -469,10 +469,10 @@ export default function ScanReport() {
                       <Chip label={item.language} size="small" variant="outlined" sx={{ fontSize: 11 }} />
                     </TableCell>
                     <TableCell>
-                      <Chip label={item.license} size="small" sx={{ fontSize: 11, bgcolor: '#f0fdf4', color: '#16a34a' }} />
+                      <Chip label={item.license} size="small" sx={{ fontSize: 11, bgcolor: 'rgba(51, 153, 0, 0.10)', color: '#339900' }} />
                     </TableCell>
                     <TableCell>
-                      <Typography variant="body2" sx={{ fontSize: 12, color: '#64748b', maxWidth: 300, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      <Typography variant="body2" sx={{ fontSize: 12, color: '#999999', maxWidth: 300, overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         {item.purl}
                       </Typography>
                     </TableCell>
@@ -492,24 +492,24 @@ export default function ScanReport() {
             <Card sx={{ borderRadius: 2, mb: 2 }}>
               <CardHeader title="许可证分类总览" titleTypographyProps={{ variant: 'subtitle1', fontWeight: 600 }} />
               <CardContent sx={{ pt: 0 }}>
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 2, p: 2, bgcolor: '#f0fdf4', borderRadius: 2 }}>
-                  <CheckCircleIcon sx={{ color: '#16a34a', fontSize: 32 }} />
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 2, p: 2, bgcolor: 'rgba(51, 153, 0, 0.10)', borderRadius: 2 }}>
+                  <CheckCircleIcon sx={{ color: '#339900', fontSize: 32 }} />
                   <Box>
-                    <Typography variant="body2" sx={{ fontWeight: 600, color: '#16a34a' }}>允许 (Permissive)</Typography>
+                    <Typography variant="body2" sx={{ fontWeight: 600, color: '#339900' }}>允许 (Permissive)</Typography>
                     <Typography variant="body2">Apache-2.0, MIT, BSD-3-Clause</Typography>
                   </Box>
                 </Box>
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 2, p: 2, bgcolor: '#fefce8', borderRadius: 2 }}>
-                  <WarningAmberIcon sx={{ color: '#eab308', fontSize: 32 }} />
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 2, p: 2, bgcolor: 'rgba(255, 128, 0, 0.10)', borderRadius: 2 }}>
+                  <WarningAmberIcon sx={{ color: '#FF8000', fontSize: 32 }} />
                   <Box>
-                    <Typography variant="body2" sx={{ fontWeight: 600, color: '#eab308' }}>限制 (Restrictive)</Typography>
+                    <Typography variant="body2" sx={{ fontWeight: 600, color: '#FF8000' }}>限制 (Restrictive)</Typography>
                     <Typography variant="body2">GPL-2.0, LGPL-3.0</Typography>
                   </Box>
                 </Box>
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, p: 2, bgcolor: '#fef2f2', borderRadius: 2 }}>
-                  <ErrorIcon sx={{ color: '#dc2626', fontSize: 32 }} />
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, p: 2, bgcolor: 'rgba(255, 51, 51, 0.10)', borderRadius: 2 }}>
+                  <ErrorIcon sx={{ color: '#FF3333', fontSize: 32 }} />
                   <Box>
-                    <Typography variant="body2" sx={{ fontWeight: 600, color: '#dc2626' }}>禁止 (Prohibited)</Typography>
+                    <Typography variant="body2" sx={{ fontWeight: 600, color: '#FF3333' }}>禁止 (Prohibited)</Typography>
                     <Typography variant="body2">未发现</Typography>
                   </Box>
                 </Box>
@@ -523,7 +523,7 @@ export default function ScanReport() {
               <CardHeader title="许可证分布" titleTypographyProps={{ variant: 'subtitle1', fontWeight: 600 }} />
               <CardContent sx={{ pt: 0 }}>
                 {report.license_analysis.details.map((lic) => (
-                  <Box key={lic.name} sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 1.5, p: 1.5, bgcolor: '#f8fafc', borderRadius: 1 }}>
+                  <Box key={lic.name} sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 1.5, p: 1.5, bgcolor: '#F2F2F2', borderRadius: 1 }}>
                     <Box sx={{ flexGrow: 1 }}>
                       <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.5 }}>
                         <Typography variant="body2" sx={{ fontWeight: 500 }}>{lic.name}</Typography>
@@ -532,7 +532,7 @@ export default function ScanReport() {
                       <LinearProgress
                         variant="determinate"
                         value={(lic.count / report.sbom.length) * 100}
-                        sx={{ height: 6, borderRadius: 3, bgcolor: '#e2e8f0', '& .MuiLinearProgress-bar': { bgcolor: lic.color, borderRadius: 3 } }}
+                        sx={{ height: 6, borderRadius: 3, bgcolor: '#E6E6E6', '& .MuiLinearProgress-bar': { bgcolor: lic.color, borderRadius: 3 } }}
                       />
                     </Box>
                     <Chip label={lic.status_label} size="small" sx={{ bgcolor: lic.color, color: '#fff', fontSize: 11, fontWeight: 600 }} />
@@ -555,17 +555,17 @@ export default function ScanReport() {
                   </TableHead>
                   <TableBody>
                     <TableRow>
-                      <TableCell><Chip label="允许" size="small" sx={{ bgcolor: '#16a34a', color: '#fff', fontSize: 11 }} /></TableCell>
+                      <TableCell><Chip label="允许" size="small" sx={{ bgcolor: '#339900', color: '#fff', fontSize: 11 }} /></TableCell>
                       <TableCell>宽松许可，可自由使用、修改、分发</TableCell>
                       <TableCell>MIT, Apache-2.0, BSD</TableCell>
                     </TableRow>
                     <TableRow>
-                      <TableCell><Chip label="限制" size="small" sx={{ bgcolor: '#eab308', color: '#fff', fontSize: 11 }} /></TableCell>
+                      <TableCell><Chip label="限制" size="small" sx={{ bgcolor: '#FF8000', color: '#fff', fontSize: 11 }} /></TableCell>
                       <TableCell>有特定限制条件（如开源要求）</TableCell>
                       <TableCell>GPL, LGPL, MPL</TableCell>
                     </TableRow>
                     <TableRow>
-                      <TableCell><Chip label="禁止" size="small" sx={{ bgcolor: '#dc2626', color: '#fff', fontSize: 11 }} /></TableCell>
+                      <TableCell><Chip label="禁止" size="small" sx={{ bgcolor: '#FF3333', color: '#fff', fontSize: 11 }} /></TableCell>
                       <TableCell>严格禁止使用的许可证</TableCell>
                       <TableCell>AGPL, 自定义限制许可</TableCell>
                     </TableRow>

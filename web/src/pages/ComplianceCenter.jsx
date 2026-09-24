@@ -29,7 +29,7 @@ const mockControls = [
 ]
 
 const statusIcon = { '符合': <VerifiedIcon />, '部分符合': <WarningAmberIcon />, '不符合': <GppBadIcon />, '未覆盖': <HelpOutlineIcon /> }
-const statusColor = { '符合': '#52C41A', '部分符合': '#FA8C16', '不符合': '#F5222D', '未覆盖': '#8c8c8c' }
+const statusColor = { '符合': '#339900', '部分符合': '#FF8000', '不符合': '#FF3333', '未覆盖': '#999999' }
 
 export default function ComplianceCenter() {
   const navigate = useNavigate()
@@ -45,19 +45,19 @@ export default function ComplianceCenter() {
 
       <Grid container spacing={2} sx={{ mb: 2.5 }}>
         <Grid item xs={12} md={3}>
-          <Card sx={{ borderRadius: 2, bgcolor: '#f0f5ff', border: '1px solid #d6e4ff' }}>
+          <Card sx={{ borderRadius: 2, bgcolor: 'rgba(45, 107, 230, 0.08)', border: '1px solid rgba(45, 107, 230, 0.16)' }}>
             <CardContent sx={{ textAlign: 'center', py: 3 }}>
-              <Typography variant="h3" sx={{ fontWeight: 700, color: '#1677FF' }}>{passRate}%</Typography>
+              <Typography variant="h3" sx={{ fontWeight: 700, color: '#2D6BE6' }}>{passRate}%</Typography>
               <Typography variant="body2" sx={{ color: 'text.secondary', mt: 0.5 }}>合规通过率</Typography>
               <LinearProgress variant="determinate" value={passRate}
-                sx={{ mt: 1.5, height: 6, borderRadius: 3, bgcolor: '#e6f7ff', '& .MuiLinearProgress-bar': { bgcolor: '#1677FF' } }} />
+                sx={{ mt: 1.5, height: 6, borderRadius: 3, bgcolor: 'rgba(45, 107, 230, 0.10)', '& .MuiLinearProgress-bar': { bgcolor: '#2D6BE6' } }} />
             </CardContent>
           </Card>
         </Grid>
         {[
-          { label: '符合', value: compliant, color: '#52C41A', bg: '#f6ffed' },
-          { label: '部分符合', value: partial, color: '#FA8C16', bg: '#fff7e6' },
-          { label: '不符合', value: nonCompliant, color: '#F5222D', bg: '#fff1f0' },
+          { label: '符合', value: compliant, color: '#339900', bg: 'rgba(51, 153, 0, 0.10)' },
+          { label: '部分符合', value: partial, color: '#FF8000', bg: 'rgba(255, 128, 0, 0.10)' },
+          { label: '不符合', value: nonCompliant, color: '#FF3333', bg: 'rgba(255, 51, 51, 0.10)' },
         ].map((item, i) => (
           <Grid item xs={4} md={3} key={i}>
             <Card sx={{ borderRadius: 2, border: `1px solid ${item.bg}` }}>
@@ -86,15 +86,15 @@ export default function ComplianceCenter() {
             <TableBody>
               {mockControls.map((c) => (
                 <TableRow key={c.id} hover sx={{ cursor: 'pointer' }} onClick={() => navigate(`/compliance/${c.id}`)}>
-                  <TableCell><Typography variant="body2" sx={{ fontWeight: 500, color: '#1677FF' }}>{c.id}</Typography></TableCell>
+                  <TableCell><Typography variant="body2" sx={{ fontWeight: 500, color: '#2D6BE6' }}>{c.id}</Typography></TableCell>
                   <TableCell>{c.name}</TableCell>
-                  <TableCell><Chip label={c.severity} size="small" sx={{ bgcolor: '#fff1f0', color: '#CF1322', fontSize: 11 }} /></TableCell>
+                  <TableCell><Chip label={c.severity} size="small" sx={{ bgcolor: 'rgba(255, 51, 51, 0.10)', color: '#E62D2D', fontSize: 11 }} /></TableCell>
                   <TableCell>
                     <Chip icon={statusIcon[c.status]} label={c.status} size="small"
                       sx={{ bgcolor: `${statusColor[c.status]}15`, color: statusColor[c.status], fontSize: 11, fontWeight: 500 }} />
                   </TableCell>
                   <TableCell align="center">
-                    <Typography sx={{ fontWeight: 600, color: c.findingCount > 0 ? '#F5222D' : '#52C41A' }}>
+                    <Typography sx={{ fontWeight: 600, color: c.findingCount > 0 ? '#FF3333' : '#339900' }}>
                       {c.findingCount}
                     </Typography>
                   </TableCell>

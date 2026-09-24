@@ -152,7 +152,7 @@ export default function SBOMCenter() {
             </TableHead>
             <TableBody>
               {sboms.map((sbom, i) => (
-                <TableRow key={sbom.id || i} sx={{ '&:hover': { bgcolor: '#f8fafc' } }}>
+                <TableRow key={sbom.id || i} sx={{ '&:hover': { bgcolor: '#F2F2F2' } }}>
                   <TableCell>
                     <Typography variant="body2" sx={{ fontWeight: 500 }}>{sbom.project}</Typography>
                   </TableCell>
@@ -163,7 +163,7 @@ export default function SBOMCenter() {
                     <Typography variant="body2" sx={{ fontSize: 13 }}>{sbom.generated}</Typography>
                   </TableCell>
                   <TableCell>
-                    <Typography variant="body2" sx={{ fontWeight: 500, color: '#2563eb' }}>{sbom.components}</Typography>
+                    <Typography variant="body2" sx={{ fontWeight: 500, color: '#2D6BE6' }}>{sbom.components}</Typography>
                   </TableCell>
                   <TableCell>
                     <Chip

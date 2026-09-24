@@ -97,11 +97,11 @@ const VEX_STATUS_LABEL = {
   UNDER_INVESTIGATION: '调查中',
 }
 const VEX_STATUS_COLOR = {
-  NOT_STARTED: { bg: '#f5f5f5', text: '#8c8c8c' },
-  NOT_AFFECTED: { bg: '#f6ffed', text: '#52C41A' },
-  AFFECTED: { bg: '#fff1f0', text: '#CF1322' },
-  FIXED: { bg: '#e6f7ff', text: '#1677FF' },
-  UNDER_INVESTIGATION: { bg: '#fff7e6', text: '#FA8C16' },
+  NOT_STARTED: { bg: '#F2F2F2', text: '#999999' },
+  NOT_AFFECTED: { bg: 'rgba(51, 153, 0, 0.10)', text: '#339900' },
+  AFFECTED: { bg: 'rgba(255, 51, 51, 0.10)', text: '#E62D2D' },
+  FIXED: { bg: 'rgba(45, 107, 230, 0.10)', text: '#2D6BE6' },
+  UNDER_INVESTIGATION: { bg: 'rgba(255, 128, 0, 0.10)', text: '#FF8000' },
 }
 
 export default function RiskCenter() {
@@ -291,7 +291,7 @@ export default function RiskCenter() {
           <Grid container spacing={2} alignItems="center">
             <Grid item xs={12} sm={3}>
               <TextField fullWidth size="small" placeholder="搜索 CVE ID / 组件名..." value={search} onChange={(e) => setSearch(e.target.value)}
-                InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: 18, color: '#8c8c8c' }} /></InputAdornment> }} />
+                InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: 18, color: '#999999' }} /></InputAdornment> }} />
             </Grid>
             <Grid item xs={6} sm={2}>
               <FormControl fullWidth size="small">
@@ -421,7 +421,7 @@ export default function RiskCenter() {
                         onChange={() => toggleOne(f.id)}
                       />
                     </TableCell>
-                    <TableCell><Typography variant="body2" sx={{ fontWeight: 500, color: '#1677FF', fontSize: 12 }}>{f.cveId}</Typography></TableCell>
+                    <TableCell><Typography variant="body2" sx={{ fontWeight: 500, color: '#2D6BE6', fontSize: 12 }}>{f.cveId}</Typography></TableCell>
                     <TableCell><Chip label={f.severity} size="small" sx={{ bgcolor: rc.bg, color: rc.text, fontSize: 11, fontWeight: 600 }} /></TableCell>
                     <TableCell>{f.component}</TableCell>
                     <TableCell>{f.project}</TableCell>

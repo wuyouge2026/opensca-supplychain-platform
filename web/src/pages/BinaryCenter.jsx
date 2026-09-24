@@ -71,9 +71,9 @@ export default function BinaryCenter() {
 
   const getFileTypeIcon = (type) => {
     switch (type) {
-      case 'jar': return <JarIcon sx={{ color: '#e91e63' }} />
-      case 'war': return <JarIcon sx={{ color: '#ff9800' }} />
-      case 'firmware': return <FileIcon sx={{ color: '#4caf50' }} />
+      case 'jar': return <JarIcon sx={{ color: '#FF3333' }} />
+      case 'war': return <JarIcon sx={{ color: '#FF8000' }} />
+      case 'firmware': return <FileIcon sx={{ color: '#339900' }} />
       default: return <FileIcon color="action" />
     }
   }
@@ -252,7 +252,7 @@ export default function BinaryCenter() {
                     <Chip
                       label={v.severity}
                       size="small"
-                      sx={{ bgcolor: severityColor[v.severity] || '#8C8C8C', color: '#fff', minWidth: 60 }}
+                      sx={{ bgcolor: severityColor[v.severity] || '#999999', color: '#fff', minWidth: 60 }}
                     />
                     <Box sx={{ flex: 1, minWidth: 0 }}>
                       <Typography variant="body2" noWrap>{v.id}</Typography>

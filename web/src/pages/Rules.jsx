@@ -142,7 +142,7 @@ export default function Rules() {
                       <Chip
                         label={`P${rule.priority}`}
                         size="small"
-                        sx={{ fontSize: 11, fontWeight: 600, bgcolor: '#e0e7ff', color: '#4338ca' }}
+                        sx={{ fontSize: 11, fontWeight: 600, bgcolor: 'rgba(45, 107, 230, 0.12)', color: '#285FCC' }}
                       />
                       <Chip
                         label={ruleCategoryLabel[rule.category]}
@@ -177,7 +177,7 @@ export default function Rules() {
                         <Chip icon={<WarningIcon />} label="未启用（需 AI 模型）" size="small" color="warning" variant="outlined" sx={{ fontSize: 11 }} />
                       )}
                     </Box>
-                    <Typography variant="caption" sx={{ color: '#94a3b8' }}>
+                    <Typography variant="caption" sx={{ color: '#999999' }}>
                       优先级: {rule.priority}
                     </Typography>
                   </Box>
@@ -196,7 +196,7 @@ export default function Rules() {
               variant="contained"
               startIcon={<AddIcon />}
               onClick={() => navigate('/rules/custom/new')}
-              sx={{ bgcolor: '#2563eb' }}
+              sx={{ bgcolor: '#2D6BE6' }}
             >
               新建规则
             </Button>
@@ -205,11 +205,11 @@ export default function Rules() {
           {customRules.length === 0 ? (
             <Card sx={{ borderRadius: 2 }}>
               <CardContent sx={{ textAlign: 'center', py: 6 }}>
-                <CodeIcon sx={{ fontSize: 48, color: '#cbd5e1', mb: 2 }} />
+                <CodeIcon sx={{ fontSize: 48, color: '#CCCCCC', mb: 2 }} />
                 <Typography variant="body1" sx={{ color: 'text.secondary', mb: 1 }}>
                   暂无自定义规则
                 </Typography>
-                <Typography variant="body2" sx={{ color: '#94a3b8', mb: 2 }}>
+                <Typography variant="body2" sx={{ color: '#999999', mb: 2 }}>
                   点击「新建规则」创建您的第一条自定义规则
                 </Typography>
               </CardContent>
@@ -218,7 +218,7 @@ export default function Rules() {
             <Grid container spacing={2}>
               {customRules.map((rule) => (
                 <Grid item xs={12} md={6} key={rule.rule_id}>
-                  <Card sx={{ borderRadius: 2, border: '1px solid #e0e0e0' }}>
+                  <Card sx={{ borderRadius: 2, border: '1px solid #E6E6E6' }}>
                     <CardContent>
                       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 1 }}>
                         <Box>
@@ -233,12 +233,12 @@ export default function Rules() {
                           <Chip
                             label={rule.match_type}
                             size="small"
-                            sx={{ fontSize: 11, bgcolor: '#f0fdf4', color: '#16a34a' }}
+                            sx={{ fontSize: 11, bgcolor: 'rgba(51, 153, 0, 0.10)', color: '#339900' }}
                           />
                           <Chip
                             label={rule.match_mode}
                             size="small"
-                            sx={{ fontSize: 11, bgcolor: '#eff6ff', color: '#2563eb' }}
+                            sx={{ fontSize: 11, bgcolor: 'rgba(45, 107, 230, 0.08)', color: '#2D6BE6' }}
                           />
                           <Chip
                             label={severityLabel[rule.severity]}
@@ -255,7 +255,7 @@ export default function Rules() {
                       <Typography variant="body2" sx={{ color: 'text.secondary', fontSize: 13, mb: 1 }}>
                         {rule.description}
                       </Typography>
-                      <Typography variant="body2" sx={{ fontSize: 12, color: '#64748b', mb: 1.5 }}>
+                      <Typography variant="body2" sx={{ fontSize: 12, color: '#999999', mb: 1.5 }}>
                         建议: {rule.recommendation}
                       </Typography>
                       <Box sx={{ display: 'flex', gap: 0.5 }}>

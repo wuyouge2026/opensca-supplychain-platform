@@ -168,7 +168,7 @@ function AiConfigPanel() {
             <CardHeader
               title="本地模型（AI 恶意包检测）"
               titleTypographyProps={{ variant: 'subtitle1', fontWeight: 600 }}
-              avatar={<PsychologyIcon sx={{ color: '#7c3aed' }} />}
+              avatar={<PsychologyIcon sx={{ color: '#3377FF' }} />}
               action={
                 <FormControlLabel
                   control={<Switch checked={form.ai_enabled} onChange={(e) => setField('ai_enabled', e.target.checked)} />}
@@ -212,7 +212,7 @@ function AiConfigPanel() {
             <CardHeader
               title="LLM 大模型（AI 修复建议 / 智能分析）"
               titleTypographyProps={{ variant: 'subtitle1', fontWeight: 600 }}
-              avatar={<SmartToyIcon sx={{ color: '#1677FF' }} />}
+              avatar={<SmartToyIcon sx={{ color: '#2D6BE6' }} />}
               action={
                 <FormControlLabel
                   control={<Switch checked={form.llm_enabled} onChange={(e) => setField('llm_enabled', e.target.checked)} />}

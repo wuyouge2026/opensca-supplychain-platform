@@ -41,9 +41,9 @@ import {
 
 /** 结论配色：拒绝=红、需审查=橙、通过=绿。与后端 LicenseAction 一一对应。 */
 export const ACTION_STYLE = {
-  DENY: { label: '拒绝', color: '#cf1322', bg: '#fff1f0' },
-  REVIEW: { label: '需审查', color: '#d46b08', bg: '#fff7e6' },
-  ALLOW: { label: '通过', color: '#389e0d', bg: '#f6ffed' },
+  DENY: { label: '拒绝', color: '#E62D2D', bg: 'rgba(255, 51, 51, 0.10)' },
+  REVIEW: { label: '需审查', color: '#E07000', bg: 'rgba(255, 128, 0, 0.10)' },
+  ALLOW: { label: '通过', color: '#339900', bg: 'rgba(51, 153, 0, 0.10)' },
 }
 
 /**
@@ -57,7 +57,7 @@ export function buildSummaryCards(summary = {}) {
     { key: 'allow', label: '通过', value: Number(summary.allow || 0), ...ACTION_STYLE.ALLOW },
     { key: 'review', label: '需审查', value: Number(summary.review || 0), ...ACTION_STYLE.REVIEW },
     { key: 'deny', label: '拒绝', value: Number(summary.deny || 0), ...ACTION_STYLE.DENY },
-    { key: 'undeclared', label: '未声明许可证', value: Number(summary.undeclared || 0), color: '#595959', bg: '#fafafa' },
+    { key: 'undeclared', label: '未声明许可证', value: Number(summary.undeclared || 0), color: '#999999', bg: '#FAFAFA' },
   ]
 }
 

@@ -278,7 +278,7 @@ export default function ModelManagement() {
               <CardHeader
                 title="训练数据集"
                 titleTypographyProps={{ variant: 'subtitle1', fontWeight: 600 }}
-                avatar={<CloudUploadIcon sx={{ color: '#1677FF' }} />}
+                avatar={<CloudUploadIcon sx={{ color: '#2D6BE6' }} />}
                 action={
                   <>
                     <input
@@ -353,7 +353,7 @@ export default function ModelManagement() {
               <CardHeader
                 title="训练作业"
                 titleTypographyProps={{ variant: 'subtitle1', fontWeight: 600 }}
-                avatar={<PlayArrowIcon sx={{ color: '#52C41A' }} />}
+                avatar={<PlayArrowIcon sx={{ color: '#339900' }} />}
                 action={
                   <Button
                     size="small"
@@ -446,7 +446,7 @@ export default function ModelManagement() {
               <CardHeader
                 title="模型产物（启用 / 回滚）"
                 titleTypographyProps={{ variant: 'subtitle1', fontWeight: 600 }}
-                avatar={<SmartToyIcon sx={{ color: '#7c3aed' }} />}
+                avatar={<SmartToyIcon sx={{ color: '#3377FF' }} />}
                 action={
                   <Button
                     size="small"

@@ -41,8 +41,8 @@ export default function RetestCenter() {
   }, [])
 
   const stats = [
-    { label: '复测中', value: findings.filter(f => f.status === 'RETESTING').length, color: '#FA8C16' },
-    { label: '总计', value: findings.length, color: '#1677FF' },
+    { label: '复测中', value: findings.filter(f => f.status === 'RETESTING').length, color: '#FF8000' },
+    { label: '总计', value: findings.length, color: '#2D6BE6' },
   ]
 
   return (
@@ -97,10 +97,10 @@ export default function RetestCenter() {
                       </Typography>
                     </TableCell>
                     <TableCell>
-                      <Chip label={f.severity || '--'} size="small" sx={{ bgcolor: rc.bg || '#f5f5f5', color: rc.text || '#8c8c8c', fontSize: 11, fontWeight: 500 }} />
+                      <Chip label={f.severity || '--'} size="small" sx={{ bgcolor: rc.bg || '#F2F2F2', color: rc.text || '#999999', fontSize: 11, fontWeight: 500 }} />
                     </TableCell>
                     <TableCell>
-                      <Chip label={f.status || '--'} size="small" sx={{ bgcolor: f.status === 'RETESTING' ? '#fff7e6' : '#f5f5f5', color: f.status === 'RETESTING' ? '#FA8C16' : '#8c8c8c', fontSize: 11 }} />
+                      <Chip label={f.status || '--'} size="small" sx={{ bgcolor: f.status === 'RETESTING' ? 'rgba(255, 128, 0, 0.10)' : '#F2F2F2', color: f.status === 'RETESTING' ? '#FF8000' : '#999999', fontSize: 11 }} />
                     </TableCell>
                     <TableCell>
                       {/* 组件列同样要收口：长 Maven 坐标（group:artifact@version）会把整表撑出视口，

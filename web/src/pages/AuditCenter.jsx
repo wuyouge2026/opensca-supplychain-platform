@@ -72,14 +72,14 @@ export default function AuditCenter() {
 
   const actionColor = (action) => {
     const map = {
-      '登录': '#1677FF', 'LOGIN': '#1677FF',
-      '扫描': '#52C41A', 'SCAN': '#52C41A', 'SCAN_CALLBACK': '#52C41A', 'CANCEL_SCAN': '#FA8C16',
-      '复核': '#FA8C16', 'REVIEW': '#FA8C16',
-      '配置': '#722ED1',
-      '导出': '#13C2C2',
-      '取消': '#F5222D', 'CANCEL': '#F5222D',
+      '登录': '#2D6BE6', 'LOGIN': '#2D6BE6',
+      '扫描': '#339900', 'SCAN': '#339900', 'SCAN_CALLBACK': '#339900', 'CANCEL_SCAN': '#FF8000',
+      '复核': '#FF8000', 'REVIEW': '#FF8000',
+      '配置': '#3377FF',
+      '导出': '#3377FF',
+      '取消': '#FF3333', 'CANCEL': '#FF3333',
     }
-    return map[action] || '#8c8c8c'
+    return map[action] || '#999999'
   }
 
   return (
@@ -176,7 +176,7 @@ export default function AuditCenter() {
               ) : (logs.map((log) => (
                 <TableRow key={log.id} hover>
                   <TableCell>
-                    <Typography variant="body2" sx={{ fontWeight: 500, color: '#1677FF', fontSize: 12 }}>
+                    <Typography variant="body2" sx={{ fontWeight: 500, color: '#2D6BE6', fontSize: 12 }}>
                       #{log.id}
                     </Typography>
                   </TableCell>

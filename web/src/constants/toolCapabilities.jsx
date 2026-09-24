@@ -30,7 +30,7 @@ export const CAPABILITY_TOOLS = [
     category: '可达性分析',
     status: 'ready',
     icon: <AccountTreeIcon />,
-    color: '#13C2C2',
+    color: '#3377FF',
     desc: '在传统 SCA 依赖漏洞匹配之上，进一步判断漏洞函数是否被项目代码实际调用（REACHABLE），过滤"装了但没用到"的误报，直达真实可利用风险。',
     points: [
       '语言支持：Java（完整调用图）/ JavaScript / Python（静态可达）',
@@ -49,7 +49,7 @@ export const CAPABILITY_TOOLS = [
     category: '恶意包检测',
     status: 'ready',
     icon: <BugReportIcon />,
-    color: '#F5222D',
+    color: '#FF3333',
     desc: 'Datadog 开源的恶意软件包检测器（v3.2.0）。采用"能力 + 威胁指标"关联模型：仅检测到网络/进程等能力不算恶意，能力与可疑行为同文件命中才判为风险。',
     points: [
       '规则集：YARA 特征 + 73 条能力/威胁规则',
@@ -69,7 +69,7 @@ export const CAPABILITY_TOOLS = [
     category: 'SBOM 管理',
     status: 'deployed',
     icon: <FactCheckIcon />,
-    color: '#722ed1',
+    color: '#3377FF',
     desc: '事实标准的 SBOM 漏洞管理平台（v4.14.4 bundled）。与 OpenSCA 已有的 Trivy CycloneDX SBOM 输出直接对接：上传后自动解析组件清单，结合 NVD/GitHub 等漏洞数据源持续跟踪。',
     points: [
       '独立容器 opensca-dtrack 已部署；默认停着——首启会拉全量 NVD 镜像（数 GB），实测会把 Docker Desktop 拖垮，要用时再启',
@@ -89,7 +89,7 @@ export const CAPABILITY_TOOLS = [
     category: '自动修复',
     status: 'pending',
     icon: <AutorenewIcon />,
-    color: '#FA8C16',
+    color: '#FF8000',
     desc: '功能最完整的依赖更新机器人（社区最活跃）。自动升级依赖并可直接修复已知漏洞版本：安全更新（securityUpdates）+ 稳定期（stabilityDays）双保险，通过 PR 一键合并。',
     points: [
       '自托管部署：docker-compose.renovate.yml（profile=renovate 隔离）',
@@ -123,7 +123,7 @@ export const CAPABILITY_TOOLS = [
     category: '构建溯源',
     status: 'configured',
     icon: <VerifiedIcon />,
-    color: '#1677FF',
+    color: '#2D6BE6',
     desc: '为构建产物生成可验证的供应链来源证明。GitHub Actions 场景用 slsa-github-generator（SLSA Level 3）与原生 attest-build-provenance（Sigstore 签名）；灵活构建观察场景用 OpenSSF Tejolote。',
     points: [
       '.github/workflows/slsa-provenance.yml：tag v* 时生成 intoto 溯源',

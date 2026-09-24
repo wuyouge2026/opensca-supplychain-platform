@@ -43,7 +43,7 @@ import { RISK_COLORS, formatDateTime } from '../utils'
 import request from '../sdk/request'
 
 const severityMap = { critical: '极危', high: '高危', medium: '中危', low: '低危', info: '信息' }
-const severityColor = { critical: '#F5222D', high: '#FA8C16', medium: '#1677FF', low: '#52C41A', info: '#8C8C8C' }
+const severityColor = { critical: '#FF3333', high: '#FF8000', medium: '#2D6BE6', low: '#339900', info: '#999999' }
 
 // VEX 词表：与后端 FindingVex / OpenVEX 对齐，前端不自行发明取值
 const VEX_STATUS_OPTIONS = [
@@ -270,9 +270,9 @@ export default function RiskDetail() {
                 <Box sx={{ minWidth: 0 }}>
                   <Typography variant="h5" title={f.title} sx={{ fontWeight: 600, mb: 0.5, overflowWrap: 'anywhere' }}>{f.title}</Typography>
                   <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <Chip label={`#${f.id}`} size="small" sx={{ bgcolor: '#E6F7FF', color: '#1677FF', fontSize: 12 }} />
+                    <Chip label={`#${f.id}`} size="small" sx={{ bgcolor: 'rgba(45, 107, 230, 0.10)', color: '#2D6BE6', fontSize: 12 }} />
                     <Chip label={sevLabel} size="small"
-                      sx={{ bgcolor: rc.bg || '#FFF1F0', color: rc.text || '#CF1322', fontWeight: 600, fontSize: 12 }} />
+                      sx={{ bgcolor: rc.bg || 'rgba(255, 51, 51, 0.10)', color: rc.text || '#E62D2D', fontWeight: 600, fontSize: 12 }} />
                     <AiSuggestionBadge findingId={f.id} />
                     <Button
                       size="small"
@@ -434,7 +434,7 @@ export default function RiskDetail() {
                   {f.reviews.map((rv, i) => (
                     <TimelineItem key={rv.id || i} sx={{ '&::before': { display: 'none' } }}>
                       <TimelineSeparator>
-                        <TimelineDot sx={{ bgcolor: '#1677FF', m: 0 }} />
+                        <TimelineDot sx={{ bgcolor: '#2D6BE6', m: 0 }} />
                         {i < f.reviews.length - 1 && <TimelineConnector />}
                       </TimelineSeparator>
                       <TimelineContent sx={{ py: 0, px: 2, mb: 1.5 }}>

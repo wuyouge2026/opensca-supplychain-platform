@@ -35,8 +35,8 @@ import { RISK_COLORS } from '../utils'
 
 /** 严重级别 → 颜色；无风险节点用灰色（不夸大也不淹没） */
 function nodeColor(node) {
-  if (!node || (node.score || 0) <= 0) return '#8c8c8c'
-  return (RISK_COLORS[node.maxSeverity] || RISK_COLORS.medium || {}).text || '#FA8C16'
+  if (!node || (node.score || 0) <= 0) return '#999999'
+  return (RISK_COLORS[node.maxSeverity] || RISK_COLORS.medium || {}).text || '#FF8000'
 }
 
 /**
@@ -95,8 +95,8 @@ export function buildGraphOption(graph) {
           source: edge.from,
           target: edge.to,
           lineStyle: critical.has(`${edge.from}->${edge.to}`)
-            ? { width: 3, color: '#F5222D' }
-            : { width: 1, color: '#c8c8c8', curvenance: 0.05, curveness: 0.05 },
+            ? { width: 3, color: '#FF3333' }
+            : { width: 1, color: '#CCCCCC', curvenance: 0.05, curveness: 0.05 },
         })),
       },
     ],
@@ -218,18 +218,18 @@ export default function SupplyChainGraph() {
       ) : (
         <>
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: 2 }}>
-            <Chip size="small" label={`节点 ${stats.nodes ?? 0}`} sx={{ bgcolor: '#e6f7ff', color: '#1677FF' }} />
-            <Chip size="small" label={`依赖边 ${stats.edges ?? 0}`} sx={{ bgcolor: '#f6ffed', color: '#52C41A' }} />
+            <Chip size="small" label={`节点 ${stats.nodes ?? 0}`} sx={{ bgcolor: 'rgba(45, 107, 230, 0.10)', color: '#2D6BE6' }} />
+            <Chip size="small" label={`依赖边 ${stats.edges ?? 0}`} sx={{ bgcolor: 'rgba(51, 153, 0, 0.10)', color: '#339900' }} />
             <Chip size="small" label={`最大深度 ${stats.maxDepth ?? 0}`} />
             <Chip
               size="small"
               label={`未解析引用 ${stats.unresolvedDependencies ?? 0}`}
-              sx={(stats.unresolvedDependencies || 0) > 0 ? { bgcolor: '#fff7e6', color: '#FA8C16' } : {}}
+              sx={(stats.unresolvedDependencies || 0) > 0 ? { bgcolor: 'rgba(255, 128, 0, 0.10)', color: '#FF8000' } : {}}
             />
             <Chip
               size="small"
               label={`环 ${stats.cycles ?? 0}`}
-              sx={(stats.cycles || 0) > 0 ? { bgcolor: '#fff1f0', color: '#F5222D' } : {}}
+              sx={(stats.cycles || 0) > 0 ? { bgcolor: 'rgba(255, 51, 51, 0.10)', color: '#FF3333' } : {}}
             />
           </Box>
 
@@ -286,7 +286,7 @@ export default function SupplyChainGraph() {
                               <TableCell align="right">
                                 <Chip
                                   size="small" label={node.score}
-                                  sx={{ bgcolor: (RISK_COLORS[node.maxSeverity] || {}).bg || '#f5f5f5', color: nodeColor(node), fontSize: 11 }}
+                                  sx={{ bgcolor: (RISK_COLORS[node.maxSeverity] || {}).bg || '#F2F2F2', color: nodeColor(node), fontSize: 11 }}
                                 />
                               </TableCell>
                             </TableRow>

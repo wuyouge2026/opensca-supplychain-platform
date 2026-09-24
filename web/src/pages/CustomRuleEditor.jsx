@@ -237,8 +237,8 @@ export default function CustomRuleEditor() {
                   { var: '{{language}}', desc: '编程语言' },
                 ].map(tpl => (
                   <Grid item xs={6} key={tpl.var}>
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, p: 1, bgcolor: '#f8fafc', borderRadius: 1 }}>
-                      <code style={{ fontSize: 13, color: '#2563eb', fontWeight: 600 }}>{tpl.var}</code>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, p: 1, bgcolor: '#F2F2F2', borderRadius: 1 }}>
+                      <code style={{ fontSize: 13, color: '#2D6BE6', fontWeight: 600 }}>{tpl.var}</code>
                       <Typography variant="caption" sx={{ color: 'text.secondary' }}>{tpl.desc}</Typography>
                     </Box>
                   </Grid>
@@ -264,8 +264,8 @@ export default function CustomRuleEditor() {
               <Box
                 sx={{
                   p: 2,
-                  bgcolor: '#1e293b',
-                  color: '#e2e8f0',
+                  bgcolor: '#1D2939',
+                  color: '#E6E6E6',
                   borderRadius: 1,
                   fontFamily: 'monospace',
                   fontSize: 12,
@@ -306,7 +306,7 @@ export default function CustomRuleEditor() {
               variant="contained"
               startIcon={<SaveIcon />}
               onClick={handleSave}
-              sx={{ bgcolor: '#2563eb' }}
+              sx={{ bgcolor: '#2D6BE6' }}
             >
               {saved ? '✓ 已保存' : '保存规则'}
             </Button>

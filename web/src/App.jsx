@@ -132,21 +132,24 @@ export default function App() {
     return <Login onLoginSuccess={() => setAuthState('authenticated')} />
   }
 
-  // ===== Figma Design System Colors =====
+  // ===== QAXD Design System Colors（奇安信设计系统）=====
+  // 为什么改：这里原本是 Figma 旧稿的 Ant Design 色（#2D6BE6/#339900/#FF3333），
+  // 与图表基线与各页芯片用的 QAXD 色不一致；MUI 主题是芯片/按钮/卡片的根，从这里统一收益最大。
   const theme = useMemo(() => createTheme({
     palette: {
       mode,
-      primary: { main: '#1677FF' },
-      success: { main: '#52C41A' },
-      warning: { main: '#FA8C16' },
-      error: { main: '#F5222D' },
-      info: { main: '#13C2C2' },
+      primary: { main: '#2D6BE6', light: '#3377FF', dark: '#285FCC' },
+      success: { main: '#339900' },
+      warning: { main: '#FF8000' },
+      error: { main: '#FF3333' },
+      info: { main: '#2D6BE6' },
+      divider: '#E6E6E6',
       ...(mode === 'dark' ? {
-        background: { default: '#0f172a', paper: '#1e293b' },
-        text: { primary: '#e2e8f0', secondary: '#94a3b8' },
+        background: { default: '#131E2C', paper: '#1D2939' },
+        text: { primary: '#E6E6E6', secondary: '#999999' },
       } : {
-        background: { default: '#f5f7fa', paper: '#ffffff' },
-        text: { primary: '#1f2937', secondary: '#6b7280' },
+        background: { default: '#F2F2F2', paper: '#FFFFFF' },
+        text: { primary: '#333333', secondary: '#666666' },
       }),
     },
     typography: {
@@ -167,7 +170,7 @@ export default function App() {
         styleOverrides: {
           body: {
             fontFamily: '"Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-            backgroundColor: mode === 'dark' ? '#0f172a' : '#f5f7fa',
+            backgroundColor: mode === 'dark' ? '#131E2C' : '#F2F2F2',
           },
         },
       },
@@ -199,8 +202,8 @@ export default function App() {
             '& .MuiTableCell-head': {
               fontWeight: 600,
               fontSize: 13,
-              color: mode === 'dark' ? '#94a3b8' : '#6b7280',
-              backgroundColor: mode === 'dark' ? '#1e293b' : '#f9fafb',
+              color: mode === 'dark' ? '#999999' : '#666666',
+              backgroundColor: mode === 'dark' ? '#1D2939' : '#F2F2F2',
             },
           },
         },

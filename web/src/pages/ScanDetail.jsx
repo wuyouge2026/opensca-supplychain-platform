@@ -23,12 +23,12 @@ import { fetchReports, fetchScanTask, cancelScan, getReportDownloadUrl, download
 import { formatDateTime } from '../utils'
 
 const statusMeta = {
-  CREATED: { label: '已创建', bg: '#f5f5f5', color: '#8c8c8c' },
-  QUEUED: { label: '排队中', bg: '#e6f7ff', color: '#1677FF' },
-  RUNNING: { label: '扫描中', bg: '#fff7e6', color: '#FA8C16' },
-  COMPLETED: { label: '已完成', bg: '#f6ffed', color: '#52C41A' },
-  FAILED: { label: '失败', bg: '#fff1f0', color: '#F5222D' },
-  CANCELLED: { label: '已取消', bg: '#f5f5f5', color: '#8c8c8c' },
+  CREATED: { label: '已创建', bg: '#F2F2F2', color: '#999999' },
+  QUEUED: { label: '排队中', bg: 'rgba(45, 107, 230, 0.10)', color: '#2D6BE6' },
+  RUNNING: { label: '扫描中', bg: 'rgba(255, 128, 0, 0.10)', color: '#FF8000' },
+  COMPLETED: { label: '已完成', bg: 'rgba(51, 153, 0, 0.10)', color: '#339900' },
+  FAILED: { label: '失败', bg: 'rgba(255, 51, 51, 0.10)', color: '#FF3333' },
+  CANCELLED: { label: '已取消', bg: '#F2F2F2', color: '#999999' },
 }
 
 function Field({ label, value }) {
@@ -78,11 +78,11 @@ export default function ScanDetail() {
   // 为什么要它：三种完全不同的情况在界面上都是一个「0 条」，用户会把「没查」读成「没问题」。
   const detectorStatus = Object.values(summary.detector_status || summary.detectorStatus || {})
   const detectorStateStyle = (state) => ({
-    ready: { label: '已启用', color: '#52C41A' },
-    not_enabled: { label: '未启用', color: '#8C8C8C' },
-    unavailable: { label: '不可用', color: '#FA8C16' },
-  }[state] || { label: state || '未知', color: '#8C8C8C' })
-  const meta = statusMeta[scan?.status] || { label: scan?.status || '--', bg: '#f5f5f5', color: '#8c8c8c' }
+    ready: { label: '已启用', color: '#339900' },
+    not_enabled: { label: '未启用', color: '#999999' },
+    unavailable: { label: '不可用', color: '#FF8000' },
+  }[state] || { label: state || '未知', color: '#999999' })
+  const meta = statusMeta[scan?.status] || { label: scan?.status || '--', bg: '#F2F2F2', color: '#999999' }
   const reportFormats = useMemo(() => (scan?.formats || []).join(', '), [scan])
   const logs = useMemo(() => {
     if (!scan) return []
@@ -169,11 +169,11 @@ export default function ScanDetail() {
             </Grid>
             <Grid item xs={3} sm={2}>
               <Typography variant="caption" sx={{ color: 'text.secondary' }}>发现</Typography>
-              <Typography variant="body2" sx={{ fontWeight: 500, color: (summary.total_findings ?? summary.totalFindings ?? 0) > 10 ? '#F5222D' : 'inherit' }}>{summary.total_findings ?? summary.totalFindings ?? '--'}</Typography>
+              <Typography variant="body2" sx={{ fontWeight: 500, color: (summary.total_findings ?? summary.totalFindings ?? 0) > 10 ? '#FF3333' : 'inherit' }}>{summary.total_findings ?? summary.totalFindings ?? '--'}</Typography>
             </Grid>
             <Grid item xs={3} sm={2}>
               <Typography variant="caption" sx={{ color: 'text.secondary' }}>综合评分</Typography>
-              <Typography variant="body2" sx={{ fontWeight: 700, color: (summary.overall_score ?? summary.overallScore ?? 100) < 60 ? '#F5222D' : '#52C41A' }}>{summary.overall_score ?? summary.overallScore ?? '--'}</Typography>
+              <Typography variant="body2" sx={{ fontWeight: 700, color: (summary.overall_score ?? summary.overallScore ?? 100) < 60 ? '#FF3333' : '#339900' }}>{summary.overall_score ?? summary.overallScore ?? '--'}</Typography>
             </Grid>
           </Grid>
           {detectorStatus.length > 0 && (
@@ -188,7 +188,7 @@ export default function ScanDetail() {
                     <Typography variant="body2" sx={{ fontWeight: 500, fontSize: 13 }}>
                       {d.ruleName || d.rule_name || '检测器'}：
                       <Box component="span" sx={{ color: style.color, ml: 0.5, fontWeight: 600 }}>{style.label}</Box>
-                      {d.state === 'ready' ? <span style={{ color: '#8C8C8C' }}>{`　本次命中 ${d.hits || 0} 条`}</span> : null}
+                      {d.state === 'ready' ? <span style={{ color: '#999999' }}>{`　本次命中 ${d.hits || 0} 条`}</span> : null}
                     </Typography>
                     {(d.reason || (d.state === 'ready' && !(d.hits > 0))) && (
                       <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', wordBreak: 'break-all' }}>
@@ -250,7 +250,7 @@ export default function ScanDetail() {
           <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1.5 }}>扫描日志</Typography>
           <List dense sx={{ bgcolor: '#FAFAFA', borderRadius: 1, maxHeight: 300, overflow: 'auto' }}>
             {logs.map((log, i) => (
-              <ListItem key={i} sx={{ py: 0.3, borderBottom: '1px solid #f0f0f0' }}>
+              <ListItem key={i} sx={{ py: 0.3, borderBottom: '1px solid #F2F2F2' }}>
                 <ListItemText primary={<Typography variant="caption" sx={{ fontFamily: 'monospace', fontSize: 12 }}>[{formatDateTime(log.time)}] {log.msg}</Typography>} />
               </ListItem>
             ))}

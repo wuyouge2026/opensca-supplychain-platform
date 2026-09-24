@@ -43,10 +43,10 @@ export default function ReviewCenter() {
 
   const reviewed = findings.filter(f => f.status !== 'OPEN' && f.status !== null)
   const stats = [
-    { label: '待处理', value: findings.filter(f => f.status === 'OPEN').length, color: '#8C8C8C' },
-    { label: '已确认', value: findings.filter(f => f.status === 'CONFIRMED').length, color: '#1677FF' },
-    { label: '复测中', value: findings.filter(f => f.status === 'RETESTING').length, color: '#FA8C16' },
-    { label: '已关闭', value: findings.filter(f => ['FIXED', 'FALSE_POSITIVE', 'WONT_FIX'].includes(f.status)).length, color: '#52C41A' },
+    { label: '待处理', value: findings.filter(f => f.status === 'OPEN').length, color: '#999999' },
+    { label: '已确认', value: findings.filter(f => f.status === 'CONFIRMED').length, color: '#2D6BE6' },
+    { label: '复测中', value: findings.filter(f => f.status === 'RETESTING').length, color: '#FF8000' },
+    { label: '已关闭', value: findings.filter(f => ['FIXED', 'FALSE_POSITIVE', 'WONT_FIX'].includes(f.status)).length, color: '#339900' },
   ]
 
   return (
@@ -101,11 +101,11 @@ export default function ReviewCenter() {
                       </Typography>
                     </TableCell>
                     <TableCell>
-                      <Chip label={f.severity || '--'} size="small" sx={{ bgcolor: rc.bg || '#f5f5f5', color: rc.text || '#8c8c8c', fontSize: 11, fontWeight: 500 }} />
+                      <Chip label={f.severity || '--'} size="small" sx={{ bgcolor: rc.bg || '#F2F2F2', color: rc.text || '#999999', fontSize: 11, fontWeight: 500 }} />
                     </TableCell>
                     <TableCell>
                       <Chip label={statusLabel[f.status] || f.status || '--'} size="small"
-                        sx={{ bgcolor: STATUS_COLORS?.[f.status]?.bg || '#f5f5f5', color: STATUS_COLORS?.[f.status]?.text || '#8c8c8c', fontSize: 11 }} />
+                        sx={{ bgcolor: STATUS_COLORS?.[f.status]?.bg || '#F2F2F2', color: STATUS_COLORS?.[f.status]?.text || '#999999', fontSize: 11 }} />
                     </TableCell>
                     <TableCell>
                       {/* 组件列必须收口：Maven 坐标（org.apache.tomcat.embed:tomcat-embed-core@10.1.31）

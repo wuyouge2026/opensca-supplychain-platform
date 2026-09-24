@@ -88,8 +88,8 @@ describe('供应链拓扑页', () => {
     const root = data.find((n) => n.id === 'pkg:generic/project:root')
 
     expect(axios.symbolSize).toBeGreaterThan(root.symbolSize)
-    expect(axios.itemStyle.color).not.toBe('#8c8c8c')
-    expect(root.itemStyle.color).toBe('#8c8c8c')
+    expect(axios.itemStyle.color).not.toBe('#999999')
+    expect(root.itemStyle.color).toBe('#999999')
   })
 
   it('加载失败时展示可读错误', async () => {

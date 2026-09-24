@@ -100,7 +100,7 @@ export default function AssetCenter() {
           <Grid container spacing={2} alignItems="center">
             <Grid item xs={12} sm={6}>
               <TextField fullWidth size="small" placeholder="搜索组件名称..." value={search} onChange={(e) => setSearch(e.target.value)}
-                InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: 18, color: '#8c8c8c' }} /></InputAdornment> }} />
+                InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: 18, color: '#999999' }} /></InputAdornment> }} />
             </Grid>
             <Grid item xs={6} sm={3}>
               <Button fullWidth variant="outlined" startIcon={<FileDownloadIcon />} aria-label="asset-export-csv" onClick={handleExportCsv} sx={{ textTransform: 'none', borderRadius: 6 }}>导出 CSV</Button>
@@ -156,8 +156,8 @@ export default function AssetCenter() {
                     <TableCell><Typography variant="body2" sx={{ fontWeight: 500 }}>{a.name}</Typography></TableCell>
                     <TableCell><Typography variant="caption">{a.version}</Typography></TableCell>
                     <TableCell><Chip label={a.ecosystem} size="small" variant="outlined" sx={{ fontSize: 11 }} /></TableCell>
-                    <TableCell><Typography sx={{ fontWeight: 600, color: a.vulns > 5 ? '#F5222D' : 'inherit' }}>{a.vulns}</Typography></TableCell>
-                    <TableCell><Typography sx={{ fontWeight: 700, color: a.critical > 0 ? '#F5222D' : 'inherit' }}>{a.critical}</Typography></TableCell>
+                    <TableCell><Typography sx={{ fontWeight: 600, color: a.vulns > 5 ? '#FF3333' : 'inherit' }}>{a.vulns}</Typography></TableCell>
+                    <TableCell><Typography sx={{ fontWeight: 700, color: a.critical > 0 ? '#FF3333' : 'inherit' }}>{a.critical}</Typography></TableCell>
                     <TableCell><Chip label={a.score} size="small" sx={{ bgcolor: rc.bg, color: rc.text, fontWeight: 600, fontSize: 12 }} /></TableCell>
                     <TableCell><Typography variant="caption">{a.license}</Typography></TableCell>
                     <TableCell align="center">

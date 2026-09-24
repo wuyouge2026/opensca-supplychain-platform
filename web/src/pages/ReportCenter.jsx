@@ -78,9 +78,9 @@ export default function ReportCenter() {
   }
 
   const statusColor = (status) => {
-    if (status === '已完成' || status === 'ready') return { bg: '#f0fdf4', color: '#16a34a' }
-    if (status === '生成中') return { bg: '#eff6ff', color: '#2563eb' }
-    return { bg: '#f1f5f9', color: '#64748b' }
+    if (status === '已完成' || status === 'ready') return { bg: 'rgba(51, 153, 0, 0.10)', color: '#339900' }
+    if (status === '生成中') return { bg: 'rgba(45, 107, 230, 0.08)', color: '#2D6BE6' }
+    return { bg: '#F2F2F2', color: '#999999' }
   }
 
   const normalizeReport = (report) => ({

@@ -110,10 +110,10 @@ export default function BatchScan() {
   }
 
   const ProjectStatusIcon = ({ status, score }) => {
-    if (status === 'pending') return <PendingIcon sx={{ color: '#9e9e9e', fontSize: 20 }} />
-    if (status === 'running') return <Box sx={{ width: 20, height: 20, borderRadius: '50%', border: '2px solid #2563eb', borderTopColor: 'transparent', animation: 'spin 1s linear infinite' }} />
-    if (status === 'completed') return <CheckCircleIcon sx={{ color: severityColor[getLevelFromScore(score)] || '#16a34a', fontSize: 20 }} />
-    return <ErrorIcon sx={{ color: '#dc2626', fontSize: 20 }} />
+    if (status === 'pending') return <PendingIcon sx={{ color: '#999999', fontSize: 20 }} />
+    if (status === 'running') return <Box sx={{ width: 20, height: 20, borderRadius: '50%', border: '2px solid #2D6BE6', borderTopColor: 'transparent', animation: 'spin 1s linear infinite' }} />
+    if (status === 'completed') return <CheckCircleIcon sx={{ color: severityColor[getLevelFromScore(score)] || '#339900', fontSize: 20 }} />
+    return <ErrorIcon sx={{ color: '#FF3333', fontSize: 20 }} />
   }
 
   return (
@@ -264,41 +264,41 @@ export default function BatchScan() {
         <Grid item xs={12} md={5}>
           {/* Batch Result */}
           {batchResult ? (
-            <Card sx={{ borderRadius: 2, mb: 2, border: '1px solid #e0e0e0' }}>
+            <Card sx={{ borderRadius: 2, mb: 2, border: '1px solid #E6E6E6' }}>
               <CardHeader
                 title="批量扫描结果"
                 titleTypographyProps={{ variant: 'subtitle1', fontWeight: 600 }}
-                avatar={<CheckCircleIcon sx={{ color: '#16a34a' }} />}
+                avatar={<CheckCircleIcon sx={{ color: '#339900' }} />}
               />
               <CardContent sx={{ pt: 0 }}>
                 <Grid container spacing={2}>
                   <Grid item xs={6}>
-                    <Box sx={{ textAlign: 'center', py: 1.5, bgcolor: '#f8fafc', borderRadius: 2 }}>
-                      <Typography variant="h4" sx={{ fontWeight: 700, color: '#2563eb' }}>
+                    <Box sx={{ textAlign: 'center', py: 1.5, bgcolor: '#F2F2F2', borderRadius: 2 }}>
+                      <Typography variant="h4" sx={{ fontWeight: 700, color: '#2D6BE6' }}>
                         {batchResult.total_projects}
                       </Typography>
                       <Typography variant="caption" sx={{ color: 'text.secondary' }}>项目总数</Typography>
                     </Box>
                   </Grid>
                   <Grid item xs={6}>
-                    <Box sx={{ textAlign: 'center', py: 1.5, bgcolor: '#f8fafc', borderRadius: 2 }}>
-                      <Typography variant="h4" sx={{ fontWeight: 700, color: '#16a34a' }}>
+                    <Box sx={{ textAlign: 'center', py: 1.5, bgcolor: '#F2F2F2', borderRadius: 2 }}>
+                      <Typography variant="h4" sx={{ fontWeight: 700, color: '#339900' }}>
                         {batchResult.average_score}
                       </Typography>
                       <Typography variant="caption" sx={{ color: 'text.secondary' }}>平均评分</Typography>
                     </Box>
                   </Grid>
                   <Grid item xs={6}>
-                    <Box sx={{ textAlign: 'center', py: 1.5, bgcolor: '#f8fafc', borderRadius: 2 }}>
-                      <Typography variant="h4" sx={{ fontWeight: 700, color: '#f97316' }}>
+                    <Box sx={{ textAlign: 'center', py: 1.5, bgcolor: '#F2F2F2', borderRadius: 2 }}>
+                      <Typography variant="h4" sx={{ fontWeight: 700, color: '#FF8000' }}>
                         {batchResult.total_components}
                       </Typography>
                       <Typography variant="caption" sx={{ color: 'text.secondary' }}>组件总数</Typography>
                     </Box>
                   </Grid>
                   <Grid item xs={6}>
-                    <Box sx={{ textAlign: 'center', py: 1.5, bgcolor: '#f8fafc', borderRadius: 2 }}>
-                      <Typography variant="h4" sx={{ fontWeight: 700, color: '#dc2626' }}>
+                    <Box sx={{ textAlign: 'center', py: 1.5, bgcolor: '#F2F2F2', borderRadius: 2 }}>
+                      <Typography variant="h4" sx={{ fontWeight: 700, color: '#FF3333' }}>
                         {batchResult.total_findings}
                       </Typography>
                       <Typography variant="caption" sx={{ color: 'text.secondary' }}>发现总数</Typography>
@@ -315,13 +315,13 @@ export default function BatchScan() {
               </CardContent>
             </Card>
           ) : (
-            <Card sx={{ borderRadius: 2, mb: 2, bgcolor: '#f8fafc' }}>
+            <Card sx={{ borderRadius: 2, mb: 2, bgcolor: '#F2F2F2' }}>
               <CardContent sx={{ textAlign: 'center', py: 6 }}>
-                <FolderOpenIcon sx={{ fontSize: 48, color: '#cbd5e1', mb: 2 }} />
+                <FolderOpenIcon sx={{ fontSize: 48, color: '#CCCCCC', mb: 2 }} />
                 <Typography variant="body2" sx={{ color: 'text.secondary' }}>
                   等待执行批量扫描...
                 </Typography>
-                <Typography variant="caption" sx={{ color: '#94a3b8' }}>
+                <Typography variant="caption" sx={{ color: '#999999' }}>
                   添加项目后点击「开始批量扫描」
                 </Typography>
               </CardContent>
@@ -340,8 +340,8 @@ export default function BatchScan() {
                 <AlertTitle sx={{ fontSize: 13, fontWeight: 600 }}>JSON 格式</AlertTitle>
                 ["/path/a", "/path/b"]
               </Alert>
-              <Box sx={{ mt: 2, p: 1.5, bgcolor: '#f8fafc', borderRadius: 1, fontFamily: 'monospace', fontSize: 12 }}>
-                <Typography variant="caption" sx={{ display: 'block', color: '#64748b', mb: 0.5 }}>
+              <Box sx={{ mt: 2, p: 1.5, bgcolor: '#F2F2F2', borderRadius: 1, fontFamily: 'monospace', fontSize: 12 }}>
+                <Typography variant="caption" sx={{ display: 'block', color: '#999999', mb: 0.5 }}>
                   输出目录结构示例:
                 </Typography>
                 batch_results/<br />
@@ -363,7 +363,7 @@ export default function BatchScan() {
               startIcon={<PlayArrowIcon />}
               onClick={handleStartBatch}
               disabled={scanning || projects.length === 0}
-              sx={{ bgcolor: '#2563eb', py: 1.5 }}
+              sx={{ bgcolor: '#2D6BE6', py: 1.5 }}
             >
               {scanning ? '扫描中...' : '开始批量扫描'}
             </Button>

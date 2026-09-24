@@ -1,48 +1,51 @@
 // ============================================================
-// Figma Design System — OpenSCA Supply Chain Security Platform
+// QAXD 设计系统色 — OpenSCA Supply Chain Security Platform
 // ============================================================
+// 色表**不再在本文件重复维护**：统一从 ./design-tokens（QAXD token）派生，
+// 否则同一个语义（如“危险”）会在 tokens 与 utils 两处各写一份、再逐渐走偏。
+import { Risk, Status } from './design-tokens'
 
 // ---- Brand Colors ----
 export const COLORS = {
-  primary: '#1677FF',
-  success: '#52C41A',
-  warning: '#FA8C16',
-  danger: '#F5222D',
-  info: '#13C2C2',
+  primary: '#2D6BE6',
+  success: '#339900',
+  warning: '#FF8000',
+  danger: '#FF3333',
+  info: '#2D6BE6',
   // Backgrounds
-  bgLight: '#f5f7fa',
-  bgDark: '#0f172a',
-  cardLight: '#ffffff',
-  cardDark: '#1e293b',
+  bgLight: '#F2F2F2',
+  bgDark: '#131E2C',
+  cardLight: '#FFFFFF',
+  cardDark: '#1D2939',
   // Text
-  textPrimary: '#1f2937',
-  textSecondary: '#6b7280',
-  textTertiary: '#9ca3af',
-  border: '#e5e7eb',
+  textPrimary: '#333333',
+  textSecondary: '#666666',
+  textTertiary: '#999999',
+  border: '#E6E6E6',
 }
 
-// ---- Risk Level Colors (Figma spec) ----
+// ---- Risk Level Colors（QAXD）----
 export const RISK_COLORS = {
-  critical: { text: '#A8071A', bg: '#fff1f0', border: '#ffa39e' },
-  high:     { text: '#CF1322', bg: '#fff2f0', border: '#ffbb96' },
-  medium:   { text: '#FA8C16', bg: '#fff7e6', border: '#ffd591' },
-  low:      { text: '#52C41A', bg: '#f6ffed', border: '#b7eb8f' },
-  info:     { text: '#1677FF', bg: '#e6f7ff', border: '#91d5ff' },
-  none:     { text: '#8c8c8c', bg: '#f5f5f5', border: '#d9d9d9' },
+  critical: Risk.critical,
+  high: Risk.high,
+  medium: Risk.medium,
+  low: Risk.low,
+  info: Risk.info,
+  none: Risk.none,
 }
 
-// ---- Status Colors (Figma spec) ----
+// ---- Status Colors（QAXD；键名保持原有 snake_case，避免影响调用方）----
 export const STATUS_COLORS = {
-  pending:      { text: '#8C8C8C', bg: '#f5f5f5', label: '待处理' },
-  confirmed:    { text: '#1677FF', bg: '#e6f7ff', label: '已确认' },
-  remediating:  { text: '#FA8C16', bg: '#fff7e6', label: '整改中' },
-  retested:     { text: '#52C41A', bg: '#f6ffed', label: '已复测' },
-  closed:       { text: '#237804', bg: '#f6ffed', label: '已关闭' },
-  open:         { text: '#CF1322', bg: '#fff2f0', label: '待确认' },
-  in_review:    { text: '#1677FF', bg: '#e6f7ff', label: '复核中' },
-  resolved:     { text: '#52C41A', bg: '#f6ffed', label: '已解决' },
-  false_positive: { text: '#8C8C8C', bg: '#f5f5f5', label: '误报' },
-  accepted:     { text: '#FA8C16', bg: '#fff7e6', label: '已接受' },
+  pending: Status.pending,
+  confirmed: Status.confirmed,
+  remediating: Status.remediating,
+  retested: Status.retested,
+  closed: Status.closed,
+  open: Status.open,
+  in_review: Status.inReview,
+  resolved: Status.resolved,
+  false_positive: Status.falsePositive,
+  accepted: Status.accepted,
 }
 
 // ---- Severity labels (backward compatible) ----
@@ -52,13 +55,13 @@ export const severityLabel = {
 }
 
 export const severityColor = {
-  critical: '#CF1322', high: '#FA8C16', medium: '#FA8C16',
-  low: '#52C41A', safe: '#52C41A', none: '#52C41A'
+  critical: '#E62D2D', high: '#FF8000', medium: '#FF8000',
+  low: '#339900', safe: '#339900', none: '#339900'
 }
 
 export const severityBg = {
-  critical: '#fff1f0', high: '#fff7e6', medium: '#fff7e6',
-  low: '#f6ffed', safe: '#f6ffed', none: '#f6ffed'
+  critical: 'rgba(255, 51, 51, 0.10)', high: 'rgba(255, 128, 0, 0.10)', medium: 'rgba(255, 128, 0, 0.10)',
+  low: 'rgba(51, 153, 0, 0.10)', safe: 'rgba(51, 153, 0, 0.10)', none: 'rgba(51, 153, 0, 0.10)'
 }
 
 // ---- Scan status ----
@@ -67,7 +70,7 @@ export const scanStatusLabel = {
 }
 
 export const scanStatusColor = {
-  pending: '#8C8C8C', running: '#1677FF', completed: '#52C41A', failed: '#F5222D'
+  pending: '#999999', running: '#2D6BE6', completed: '#339900', failed: '#FF3333'
 }
 
 // ---- Rule categories ----
@@ -80,9 +83,9 @@ export const ruleCategoryLabel = {
 }
 
 export const ruleCategoryColor = {
-  vulnerability: '#F5222D', malicious: '#FA8C16', source_risk: '#13C2C2',
-  version_policy: '#1677FF', license: '#52C41A', dast: '#722ed1',
-  compliance: '#eb2f96', lifecycle: '#faad14', code_quality: '#8c8c8c'
+  vulnerability: '#FF3333', malicious: '#FF8000', source_risk: '#3377FF',
+  version_policy: '#2D6BE6', license: '#339900', dast: '#3377FF',
+  compliance: '#FF3333', lifecycle: '#FF8000', code_quality: '#999999'
 }
 
 // 引擎清单已统一到 constants/toolInventory.js
@@ -130,7 +133,7 @@ export function getRiskColor(level) {
 
 /** Get status color config by status string */
 export function getStatusColor(status) {
-  return STATUS_COLORS[status] || { text: '#8C8C8C', bg: '#f5f5f5', label: status }
+  return STATUS_COLORS[status] || { text: '#999999', bg: '#F2F2F2', label: status }
 }
 
 /** Format datetime */

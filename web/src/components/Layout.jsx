@@ -183,10 +183,10 @@ export default function Layout({ children, mode, onToggleTheme }) {
             transition: 'all 0.15s ease',
             minHeight: 36,
             '&.Mui-selected': {
-              bgcolor: effectiveTheme === 'dark' ? 'rgba(22,119,255,0.15)' : '#e6f7ff',
-              color: '#1677FF',
-              '&:hover': { bgcolor: effectiveTheme === 'dark' ? 'rgba(22,119,255,0.2)' : '#bae7ff' },
-              '& .MuiListItemIcon-root': { color: '#1677FF' },
+              bgcolor: effectiveTheme === 'dark' ? 'rgba(22,119,255,0.15)' : 'rgba(45, 107, 230, 0.10)',
+              color: '#2D6BE6',
+              '&:hover': { bgcolor: effectiveTheme === 'dark' ? 'rgba(22,119,255,0.2)' : 'rgba(45, 107, 230, 0.16)' },
+              '& .MuiListItemIcon-root': { color: '#2D6BE6' },
               '&::before': {
                 content: '""',
                 position: 'absolute',
@@ -196,7 +196,7 @@ export default function Layout({ children, mode, onToggleTheme }) {
                 width: 3,
                 height: 18,
                 borderRadius: '0 3px 3px 0',
-                bgcolor: '#1677FF',
+                bgcolor: '#2D6BE6',
               },
             },
             '&:hover:not(.Mui-selected)': {
@@ -207,7 +207,7 @@ export default function Layout({ children, mode, onToggleTheme }) {
           <ListItemIcon
             sx={{
               minWidth: depth > 0 ? 28 : 36,
-              color: active ? '#1677FF' : '#8c8c8c',
+              color: active ? '#2D6BE6' : '#999999',
               '& .MuiSvgIcon-root': { fontSize: depth > 0 ? 16 : 20 },
             }}
           >
@@ -241,11 +241,11 @@ export default function Layout({ children, mode, onToggleTheme }) {
         }}
         onClick={() => navigate('/')}
       >
-        <Avatar sx={{ bgcolor: '#1677FF', width: 34, height: 34, fontSize: 15, fontWeight: 700 }}>
+        <Avatar sx={{ bgcolor: '#2D6BE6', width: 34, height: 34, fontSize: 15, fontWeight: 700 }}>
           S
         </Avatar>
         <Box>
-          <Typography sx={{ fontWeight: 700, color: '#1677FF', fontSize: 15, lineHeight: 1.2, letterSpacing: '-0.02em' }}>
+          <Typography sx={{ fontWeight: 700, color: '#2D6BE6', fontSize: 15, lineHeight: 1.2, letterSpacing: '-0.02em' }}>
             OpenSCA
           </Typography>
           <Typography sx={{ fontSize: 10, color: 'text.secondary', lineHeight: 1.2 }}>
@@ -305,15 +305,15 @@ export default function Layout({ children, mode, onToggleTheme }) {
       <Divider />
       {/* User */}
       <Box sx={{ px: 2, py: 1.5, display: 'flex', alignItems: 'center', gap: 1 }}>
-        <Avatar sx={{ width: 32, height: 32, bgcolor: '#722ed1', fontSize: 13, cursor: 'pointer' }}>
+        <Avatar sx={{ width: 32, height: 32, bgcolor: '#3377FF', fontSize: 13, cursor: 'pointer' }}>
           A
         </Avatar>
         <Box sx={{ flexGrow: 1 }}>
           <Typography variant="body2" sx={{ fontWeight: 600, fontSize: 13 }}>admin</Typography>
-          <Chip label="管理员" size="small" sx={{ height: 16, fontSize: 9, bgcolor: '#f0f5ff', color: '#1677FF' }} />
+          <Chip label="管理员" size="small" sx={{ height: 16, fontSize: 9, bgcolor: 'rgba(45, 107, 230, 0.08)', color: '#2D6BE6' }} />
         </Box>
         <Tooltip title="主题">
-          <IconButton size="small" onClick={(e) => setThemeMenuAnchor(e.currentTarget)} sx={{ color: '#8c8c8c' }}>
+          <IconButton size="small" onClick={(e) => setThemeMenuAnchor(e.currentTarget)} sx={{ color: '#999999' }}>
             {themeMode === 'system' ? <SettingsBrightnessIcon fontSize="small" /> :
              themeMode === 'dark' ? <DarkModeIcon fontSize="small" /> : <LightModeIcon fontSize="small" />}
           </IconButton>
@@ -336,7 +336,7 @@ export default function Layout({ children, mode, onToggleTheme }) {
           </MenuItem>
           <Divider />
           <MenuItem onClick={() => { localStorage.removeItem('token'); localStorage.removeItem('user'); window.location.href = '/login'; }}>
-            <span style={{ color: '#F5222D' }}>退出登录</span>
+            <span style={{ color: '#FF3333' }}>退出登录</span>
           </MenuItem>
         </Menu>
       </Box>
@@ -344,18 +344,18 @@ export default function Layout({ children, mode, onToggleTheme }) {
   )
 
   return (
-    <Box sx={{ display: 'flex', minHeight: '100vh', bgcolor: effectiveTheme === 'dark' ? '#0f172a' : '#f5f7fa' }}>
+    <Box sx={{ display: 'flex', minHeight: '100vh', bgcolor: effectiveTheme === 'dark' ? '#131E2C' : '#F2F2F2' }}>
       {/* Mobile header */}
       <AppBar position="fixed" elevation={0} sx={{
         display: { md: 'none' },
-        bgcolor: effectiveTheme === 'dark' ? '#1e293b' : '#fff',
+        bgcolor: effectiveTheme === 'dark' ? '#1D2939' : '#fff',
         borderBottom: '1px solid', borderColor: 'divider',
       }}>
         <Toolbar sx={{ gap: 1 }}>
-          <IconButton edge="start" onClick={() => setMobileOpen(true)} sx={{ color: '#1677FF' }}>
+          <IconButton edge="start" onClick={() => setMobileOpen(true)} sx={{ color: '#2D6BE6' }}>
             <MenuIcon />
           </IconButton>
-          <Typography sx={{ color: '#1677FF', fontWeight: 600, flexGrow: 1, fontSize: 15 }}>
+          <Typography sx={{ color: '#2D6BE6', fontWeight: 600, flexGrow: 1, fontSize: 15 }}>
             OpenSCA 安全扫描
           </Typography>
           <TextField
@@ -364,10 +364,10 @@ export default function Layout({ children, mode, onToggleTheme }) {
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             onKeyDown={handleSearch}
-            sx={{ width: 140, '& .MuiOutlinedInput-root': { bgcolor: '#f5f5f5', borderRadius: 2, fontSize: 13, '& fieldset': { border: 'none' } } }}
-            InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: 16, color: '#8c8c8c' }} /></InputAdornment> }}
+            sx={{ width: 140, '& .MuiOutlinedInput-root': { bgcolor: '#F2F2F2', borderRadius: 2, fontSize: 13, '& fieldset': { border: 'none' } } }}
+            InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: 16, color: '#999999' }} /></InputAdornment> }}
           />
-          <IconButton size="small" sx={{ color: '#8c8c8c' }}>
+          <IconButton size="small" sx={{ color: '#999999' }}>
             <Badge badgeContent={3} color="error" variant="dot"><NotificationsIcon fontSize="small" /></Badge>
           </IconButton>
         </Toolbar>
@@ -380,7 +380,7 @@ export default function Layout({ children, mode, onToggleTheme }) {
 
       <Drawer variant="permanent" sx={{
         display: { xs: 'none', md: 'block' }, width: drawerWidth, flexShrink: 0,
-        '& .MuiDrawer-paper': { width: drawerWidth, bgcolor: effectiveTheme === 'dark' ? '#1e293b' : '#fff', borderRight: '1px solid', borderColor: 'divider' },
+        '& .MuiDrawer-paper': { width: drawerWidth, bgcolor: effectiveTheme === 'dark' ? '#1D2939' : '#fff', borderRight: '1px solid', borderColor: 'divider' },
       }}>
         {drawer}
       </Drawer>
@@ -399,12 +399,12 @@ export default function Layout({ children, mode, onToggleTheme }) {
               size="small" placeholder="搜索组件、CVE、项目..." fullWidth
               value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)}
               onKeyDown={handleSearch}
-              sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#f5f5f5', borderRadius: 3, fontSize: 13, transition: 'all 0.2s', '&:hover': { bgcolor: '#ebebeb' }, '&.Mui-focused': { bgcolor: '#fff', boxShadow: '0 0 0 2px rgba(22,119,255,0.15)' }, '& fieldset': { border: 'none' } } }}
-              InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: 18, color: '#8c8c8c' }} /></InputAdornment> }}
+              sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#F2F2F2', borderRadius: 3, fontSize: 13, transition: 'all 0.2s', '&:hover': { bgcolor: '#E6E6E6' }, '&.Mui-focused': { bgcolor: '#fff', boxShadow: '0 0 0 2px rgba(22,119,255,0.15)' }, '& fieldset': { border: 'none' } } }}
+              InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: 18, color: '#999999' }} /></InputAdornment> }}
             />
           </Box>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-            <Tooltip title="通知"><IconButton size="small" sx={{ color: '#8c8c8c' }}>
+            <Tooltip title="通知"><IconButton size="small" sx={{ color: '#999999' }}>
               <Badge badgeContent={3} color="error"><NotificationsIcon fontSize="small" /></Badge>
             </IconButton></Tooltip>
             <Typography variant="caption" sx={{ color: 'text.secondary', mx: 0.5 }}>v3.0.0</Typography>
