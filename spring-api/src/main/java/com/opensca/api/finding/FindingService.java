@@ -13,6 +13,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -148,6 +149,66 @@ public class FindingService {
   private long countFindings(String whereClause, Object[] params) {
     Long total = jdbcTemplate.queryForObject("SELECT COUNT(*) " + whereClause, Long.class, params);
     return total == null ? 0L : total;
+  }
+
+  /**
+   * 列表统计（供前端分页后的统计卡使用）。
+   *
+   * <p>为什么要单独给接口：列表改为服务端分页后，前端手里只有当前一页，
+   * 再用它去算「极危/高危/…」会严重失真；而重新拉全量又与分页目的相悖。
+   * 这里用一次 GROUP BY 给出准确口径（与列表同租户、同过滤条件）。
+   *
+   * @return {total, bySeverity: {critical, high, medium, low, info}}
+   */
+  public Map<String, Object> stats(Long projectId, String severity, String status, Long scanTaskId) {
+    var where = new StringBuilder("""
+         FROM finding f
+         WHERE (
+           f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
+           OR (f.project_id IS NULL AND f.scan_task_id IN (SELECT id FROM scan_task WHERE tenant_id = ?))
+         )
+        """);
+    var params = new ArrayList<>();
+    Long tenantId = tenantScope.requireTenantId();
+    params.add(tenantId);
+    params.add(tenantId);
+    if (projectId != null) {
+      where.append(" AND f.project_id = ?");
+      params.add(projectId);
+    }
+    if (scanTaskId != null) {
+      where.append(" AND f.scan_task_id = ?");
+      params.add(scanTaskId);
+    }
+    if (severity != null && !severity.isBlank()) {
+      where.append(" AND f.severity = ?");
+      params.add(severity);
+    }
+    if (status != null && !status.isBlank()) {
+      where.append(" AND f.status = ?");
+      params.add(status);
+    }
+
+    Map<String, Object> bySeverity = new LinkedHashMap<>();
+    for (String key : List.of("critical", "high", "medium", "low", "info")) {
+      bySeverity.put(key, 0L);
+    }
+    long total = 0L;
+    for (Map<String, Object> row : jdbcTemplate.queryForList(
+        "SELECT f.severity AS severity, COUNT(*) AS c " + where + " GROUP BY f.severity", params.toArray())) {
+      String key = row.get("severity") == null ? "" : String.valueOf(row.get("severity")).toLowerCase(Locale.ROOT);
+      long count = ((Number) row.get("c")).longValue();
+      total += count;
+      if (key.isEmpty()) {
+        continue;
+      }
+      // 未知等级（历史/外部写入）也计入 total，并与具名严重度分开展示
+      bySeverity.put(key, ((Number) bySeverity.getOrDefault(key, 0L)).longValue() + count);
+    }
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("total", total);
+    result.put("bySeverity", bySeverity);
+    return result;
   }
 
   public FindingDto getFinding(long id) {

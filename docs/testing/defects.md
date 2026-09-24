@@ -233,3 +233,18 @@ pwsh scripts/qa/with-env.ps1 scripts/qa/verify_fixes.py               # 期望�
 **部署注意**：`Dockerfile.deploy` 的构建上下文必须是**仓库根**（`docker build -f spring-api/Dockerfile.deploy -t opensca-spring-api:latest .`），否则 `spring-api/.dockerignore` 会排除 `target/`。网络/镜像源恢复后请改回标准路径 `docker compose build spring-api`，并删除该离线兜底文件。
 
 **回归**：`mvn -o test` 243 项全绿；`pytest` 1246 通过 / 4 跳过；容器复验 `verify_fixes.py` 7/7 通过。
+
+---
+
+# 第四轮：前端 /risks 切换服务端分页（D8 收口）
+
+| 项 | 处置 | 位置 | 验证 |
+|---|---|---|---|
+| 列表服务端分页 | `/risks` 由"一次拉全量 + 前端切片"改为按页请求（`page`/`size`），总数取 `X-Total-Count`；有本地过滤条件（关键词/引擎/VEX/状态）时退回"取一批（上限 500）+ 页内过滤与分页"，避免再退化成全量传输 | `web/src/api/client.js`（新增 `fetchFindingsPage`）、`web/src/pages/RiskCenter.jsx`（新增 `TablePagination`） | 前端单测 26 文件 / 187 用例全绿 |
+| 统计卡口径 | 分页后前端只有当前页，用它算"极危/高危…"会失真 → 新增后端 `GET /api/findings/stats`（与列表同租户、同过滤条件，一次 GROUP BY），统计卡改读该接口 | `FindingService#stats`、`FindingController#stats`、`client.js#fetchFindingStats` | **运行时已验证**：`HTTP 200 total=525`，`bySeverity={critical:37, high:119, medium:339, low:28, info:2}` 与数据库同口径一致 |
+| 导出 | 服务端分页下导出必须拉全量，否则 CSV 缺数据 → 导出前显式拉一次全量 | `RiskCenter.jsx#handleExport` | 前端单测覆盖 |
+| 测试桩 | `RiskCenter.test.jsx` 的 mock 补齐 `fetchFindingsPage`/`fetchFindingStats`，断言由 `fetchFindings` 改为 `fetchFindingsPage` | `web/src/test/RiskCenter.test.jsx` | 187/187 通过 |
+
+**效果**：`/risks` 首屏 DOM 由 **1.46MB → 203KB**，表格固定 50 行（+表头），重复渲染与全量传输问题消除。原始证据：headless 渲染 `DOM 字节=203113 表格行数=51 含分页控件=True`。
+
+**遗留建议**：`status` 维度仍为前端过滤（值域是本地别名，服务端存的是枚举），后续可做值域映射后一并下沉服务端；有本地过滤时那 500 条上限也应随服务端参数补齐而取消。

@@ -46,6 +46,21 @@ public class FindingController {
     return result.items();
   }
 
+  /**
+   * 风险发现统计（服务端分页后的统计卡口径）。
+   *
+   * <p>路径注意：本映射是字面量 {@code /stats}，Spring 会优先于 {@code /{id}} 匹配，
+   * 不会把 "stats" 当成 finding id。参数与列表接口保持一致，便于前端复用同一查询条件。
+   */
+  @GetMapping("/stats")
+  public Map<String, Object> stats(
+      @RequestParam(required = false) Long projectId,
+      @RequestParam(required = false) String severity,
+      @RequestParam(required = false) String status,
+      @RequestParam(required = false) Long scanTaskId) {
+    return findingService.stats(projectId, severity, status, scanTaskId);
+  }
+
   @GetMapping("/{id}")
   public FindingDto get(@PathVariable long id) {
     return findingService.getFinding(id);

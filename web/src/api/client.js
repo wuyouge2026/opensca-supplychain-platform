@@ -56,6 +56,10 @@ async function request(url, options = {}) {
       responseType: options.responseType || 'json',
     })
     if (options.responseType === 'blob') return res
+    // withMeta：需要响应头（如列表分页的 X-Total-Count）时调用方显式索取
+    if (options.withMeta) {
+      return { data: res.data, total: readTotalCount(res.headers), headers: res.headers }
+    }
     return res.data
   } catch (err) {
     // 保留 HTTP 状态：页面需要据此区分“无权限(403)”“未登录(401)”与普通错误
@@ -546,6 +550,50 @@ export async function fetchFindings(filters = {}) {
   const data = await request(url)
   if (data) return data
   return shouldUseMockData() ? MOCK_DATA.findings : []
+}
+
+/**
+ * 解析 X-Total-Count。兼容 Headers 实例与普通对象两种响应头形态，
+ * 避免因 SDK 实现差异拿到 undefined 而回退到“当前页长度”这种错误总数。
+ */
+function readTotalCount(headers) {
+  if (!headers) return null
+  const raw = typeof headers.get === 'function' ? headers.get('x-total-count') : headers['x-total-count']
+  if (raw === undefined || raw === null || raw === '') return null
+  const value = Number(raw)
+  return Number.isFinite(value) ? value : null
+}
+
+/**
+ * GET /findings — 服务端分页版本（修复 D8：此前列表全量返回，500+ 条时首屏响应体巨大）。
+ *
+ * @param {object} params page 从 0 开始；size 每页条数（服务端上限 500）
+ * @returns {Promise<{items: Array, total: number|null}>} total 来自 X-Total-Count，读不到时为 null
+ */
+export async function fetchFindingsPage(params = {}) {
+  const query = new URLSearchParams()
+  if (params.page !== undefined) query.set('page', String(params.page))
+  if (params.size !== undefined) query.set('size', String(params.size))
+  if (params.severity) query.set('severity', params.severity)
+  if (params.status) query.set('status', params.status)
+  if (params.scanTaskId) query.set('scanTaskId', params.scanTaskId)
+  const qs = query.toString()
+  const result = await request(`/findings${qs ? '?' + qs : ''}`, { withMeta: true })
+  if (result && Array.isArray(result.data)) {
+    return { items: result.data, total: result.total }
+  }
+  return { items: shouldUseMockData() ? MOCK_DATA.findings : [], total: null }
+}
+
+/** GET /findings/stats — 列表统计（分页后的统计卡口径，避免用当前页算总数） */
+export async function fetchFindingStats(params = {}) {
+  const query = new URLSearchParams()
+  if (params.projectId) query.set('projectId', params.projectId)
+  if (params.scanTaskId) query.set('scanTaskId', params.scanTaskId)
+  if (params.severity) query.set('severity', params.severity)
+  if (params.status) query.set('status', params.status)
+  const qs = query.toString()
+  return request(`/findings/stats${qs ? '?' + qs : ''}`)
 }
 
 /** GET /findings/:id — 获取发现详情 */

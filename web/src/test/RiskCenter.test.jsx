@@ -4,12 +4,14 @@ import { MemoryRouter } from 'react-router-dom'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import RiskCenter, { BATCH_STATUS_OPTIONS, normalizeSeverity, findingCveId } from '../pages/RiskCenter'
 import {
-  fetchFindings, bulkUpdateFindingStatus, getVexSummary,
+  fetchFindings, fetchFindingsPage, fetchFindingStats, bulkUpdateFindingStatus, getVexSummary,
   exportOpenVex, importOpenVex, getVexAppendixUrl, downloadWithAuth,
 } from '../api/client'
 
 vi.mock('../api/client', () => ({
   fetchFindings: vi.fn(),
+  fetchFindingsPage: vi.fn(),
+  fetchFindingStats: vi.fn(),
   bulkUpdateFindingStatus: vi.fn(),
   getVexSummary: vi.fn(),
   exportOpenVex: vi.fn(),
@@ -40,6 +42,9 @@ describe('风险中心 · 批量处理 / 导出', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     fetchFindings.mockResolvedValue(FINDINGS)
+    // 列表已改为服务端分页（缺陷 D8）：页面用 fetchFindingsPage 取数，统计卡用 fetchFindingStats
+    fetchFindingsPage.mockResolvedValue({ items: FINDINGS, total: FINDINGS.length })
+    fetchFindingStats.mockResolvedValue({ total: 2, bySeverity: { critical: 1, high: 1, medium: 0, low: 0 } })
     getVexSummary.mockResolvedValue({ total: 2, exempted: 1, effective: 1, byStatus: { NOT_STARTED: 1, NOT_AFFECTED: 1 } })
     URL.createObjectURL = vi.fn(() => 'blob:mock')
     URL.revokeObjectURL = vi.fn()
@@ -68,7 +73,7 @@ describe('风险中心 · 批量处理 / 导出', () => {
     await waitFor(() => expect(bulkUpdateFindingStatus).toHaveBeenCalledTimes(1))
     expect(bulkUpdateFindingStatus.mock.calls[0]).toEqual([[11], 'CONFIRMED', '已核对'])
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    await waitFor(() => expect(fetchFindings).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(fetchFindingsPage).toHaveBeenCalledTimes(2))
     expect(screen.getByText(/已处理 1 条风险/)).toBeTruthy()
   })
 
@@ -129,7 +134,7 @@ describe('风险中心 · 批量处理 / 导出', () => {
   })
 
   it('列表加载失败时展示可读错误', async () => {
-    fetchFindings.mockRejectedValue(new Error('风险数据加载失败'))
+    fetchFindingsPage.mockRejectedValue(new Error('风险数据加载失败'))
 
     renderPage()
 

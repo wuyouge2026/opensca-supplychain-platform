@@ -8,6 +8,7 @@ import Table from '@mui/material/Table'
 import TableBody from '@mui/material/TableBody'
 import TableCell from '@mui/material/TableCell'
 import TableContainer from '@mui/material/TableContainer'
+import TablePagination from '@mui/material/TablePagination'
 import TableHead from '@mui/material/TableHead'
 import TableRow from '@mui/material/TableRow'
 import Button from '@mui/material/Button'
@@ -28,7 +29,7 @@ import DialogContent from '@mui/material/DialogContent'
 import DialogActions from '@mui/material/DialogActions'
 import SearchIcon from '@mui/icons-material/Search'
 import { RISK_COLORS, STATUS_COLORS, formatDateTime, exportCsv, severityLabel } from '../utils'
-import { fetchFindings, bulkUpdateFindingStatus, getVexSummary, exportOpenVex, importOpenVex, getVexAppendixUrl, downloadWithAuth } from '../api/client'
+import { fetchFindings, fetchFindingsPage, fetchFindingStats, bulkUpdateFindingStatus, getVexSummary, exportOpenVex, importOpenVex, getVexAppendixUrl, downloadWithAuth } from '../api/client'
 import EnginePanels, { findingSource } from '../components/EnginePanels'
 
 /** 批量处理可选的目标状态：与后端 submitReview 能真正改状态的值对齐。 */
@@ -104,6 +105,12 @@ const VEX_STATUS_COLOR = {
   UNDER_INVESTIGATION: { bg: 'rgba(255, 128, 0, 0.10)', text: '#FF8000' },
 }
 
+/**
+ * 有本地过滤条件（关键词/引擎/VEX/状态）时，服务端没有对应查询参数：
+ * 取这一批后在页内过滤与分页。上限是刻意的——避免又退化成全量传输。
+ */
+const CLIENT_FILTER_FETCH_SIZE = 500
+
 export default function RiskCenter() {
   const navigate = useNavigate()
   const [search, setSearch] = useState('')
@@ -125,21 +132,47 @@ export default function RiskCenter() {
   const [submitting, setSubmitting] = useState(false)
   const [batchError, setBatchError] = useState('')
   const [notice, setNotice] = useState('')
+  // 服务端分页状态（缺陷 D8）：以前一次拉全量（500+ 条时首屏 DOM 1.4MB）再由前端切片，
+  // 现改为按页请求 + X-Total-Count；有本地过滤条件时退回“取一批 + 前端分页”（见 loadFindings）
+  const [page, setPage] = useState(0)
+  const [pageSize, setPageSize] = useState(50)
+  const [total, setTotal] = useState(0)
+  const [statData, setStatData] = useState(null)
 
-  const loadFindings = useCallback(async () => {
+  const loadFindings = useCallback(async (targetPage = 0) => {
     setLoading(true)
     try {
-      const data = await fetchFindings()
-      setFindings((data || []).map(normalizeFinding))
+      // search / vex / 引擎 / 状态 这些维度服务端没有对应参数，先用一批（有限上限）后在页内过滤；
+      // 其余情况走真正的服务端分页，避免全量传输与全量渲染。
+      const clientOnly = Boolean(search || vexFilter || engineFilter || statusFilter)
+      const pageToLoad = clientOnly ? 0 : targetPage
+      const { items, total: serverTotal } = await fetchFindingsPage({
+        page: pageToLoad,
+        size: clientOnly ? CLIENT_FILTER_FETCH_SIZE : pageSize,
+        severity: severityFilter ? severityLabelRev[severityFilter] : undefined,
+      })
+      const rows = (items || []).map(normalizeFinding)
+      setFindings(rows)
+      setTotal(clientOnly ? rows.length : (serverTotal ?? rows.length))
       setError('')
     } catch (err) {
       setError(err.message || '风险数据加载失败')
     } finally {
       setLoading(false)
     }
+  }, [pageSize, search, vexFilter, engineFilter, statusFilter, severityFilter])
+
+  const loadStats = useCallback(async () => {
+    try {
+      setStatData(await fetchFindingStats())
+    } catch {
+      // 统计拿不到不影响列表可用性；卡片会退化为当前页口径
+      setStatData(null)
+    }
   }, [])
 
-  useEffect(() => { loadFindings() }, [loadFindings])
+  useEffect(() => { loadFindings(page) }, [loadFindings, page])
+  useEffect(() => { loadStats() }, [loadStats])
 
   /**
    * 拉取 VEX 双口径统计（含豁免 / 不含豁免）。
@@ -226,19 +259,34 @@ export default function RiskCenter() {
     return true
   })
 
-  const onlySelectedOnPage = filtered.length > 0 && filtered.every(f => selected.includes(f.id))
+  const clientOnlyFilterActive = Boolean(search || vexFilter || engineFilter || statusFilter)
+  const pageRows = clientOnlyFilterActive
+    ? filtered.slice(page * pageSize, page * pageSize + pageSize)
+    : filtered
+
+  const onlySelectedOnPage = pageRows.length > 0 && pageRows.every(f => selected.includes(f.id))
 
   const toggleOne = (id) => {
     setSelected(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]))
   }
 
   const toggleAll = () => {
-    setSelected(onlySelectedOnPage ? [] : filtered.map(f => f.id))
+    setSelected(onlySelectedOnPage ? [] : pageRows.map(f => f.id))
   }
 
-  const handleExport = () => {
+  const handleExport = async () => {
+    // 服务端分页下 filtered 只是当前页，导出必须拉全量，否则导出的 CSV 会缺数据
+    let source = filtered
+    if (!clientOnlyFilterActive && total > filtered.length) {
+      try {
+        source = (await fetchFindings()).map(normalizeFinding)
+      } catch (err) {
+        setNotice(err.message || '导出前拉取全量风险失败')
+        return
+      }
+    }
     const headers = ['CVE ID', '严重程度', '组件', '项目', '状态', '发现时间']
-    const rows = filtered.map(f => [
+    const rows = source.map(f => [
       f.cveId, f.severity, f.component, f.project,
       (STATUS_COLORS[f.status] || {}).label || f.status,
       formatDateTime(f.createdAt),
@@ -265,9 +313,10 @@ export default function RiskCenter() {
   }
 
   const stats = [
-    { label: '极危', value: findings.filter(f => f.severity === '极危').length, color: RISK_COLORS.critical.text },    { label: '高危', value: findings.filter(f => f.severity === '高危').length, color: RISK_COLORS.high.text },
-    { label: '中危', value: findings.filter(f => f.severity === '中危').length, color: RISK_COLORS.medium.text },
-    { label: '低危', value: findings.filter(f => f.severity === '低危').length, color: RISK_COLORS.low.text },
+    { label: '极危', value: statData ? (statData.bySeverity?.critical ?? 0) : findings.filter(f => f.severity === '极危').length, color: RISK_COLORS.critical.text },
+    { label: '高危', value: statData ? (statData.bySeverity?.high ?? 0) : findings.filter(f => f.severity === '高危').length, color: RISK_COLORS.high.text },
+    { label: '中危', value: statData ? (statData.bySeverity?.medium ?? 0) : findings.filter(f => f.severity === '中危').length, color: RISK_COLORS.medium.text },
+    { label: '低危', value: statData ? (statData.bySeverity?.low ?? 0) : findings.filter(f => f.severity === '低危').length, color: RISK_COLORS.low.text },
   ]
 
   return (
@@ -363,6 +412,18 @@ export default function RiskCenter() {
 
       <Card sx={{ borderRadius: 2 }}>
         <TableContainer>
+          <TablePagination
+            component="div"
+            count={clientOnlyFilterActive ? filtered.length : total}
+            page={page}
+            onPageChange={(event, nextPage) => setPage(nextPage)}
+            rowsPerPage={pageSize}
+            onRowsPerPageChange={(event) => { setPageSize(Number(event.target.value)); setPage(0) }}
+            rowsPerPageOptions={[20, 50, 100]}
+            labelRowsPerPage="每页条数"
+            labelDisplayedRows={({ from, to, count }) => `${from}-${to} / ${count}`}
+            data-testid="risk-pagination"
+          />
           <Table size="small">
             <TableHead>
               <TableRow>
@@ -407,7 +468,7 @@ export default function RiskCenter() {
                   </TableCell>
                 </TableRow>
               )}
-              {!loading && !error && filtered.map((f) => {
+              {!loading && !error && pageRows.map((f) => {
                 const rc = RISK_COLORS[severityLabelRev[f.severity]] || {}
                 const sc = STATUS_COLORS[f.status] || {}
                 return (
