@@ -56,6 +56,14 @@ class Pipeline:
         else:
             logger.debug(f"未找到要移除的规则: {rule_id}")
 
+    #: 最近一次 run() 的规则上下文（含各检测器的启用/可用状态）。类属性只是默认值，
+    #: 每次 run 都会覆盖为本次实例的上下文；引擎在扫描结束后读它并随结果上报。
+    last_context: dict = {}
+
+    def detector_status(self) -> dict:
+        """本次扫描中各检测器的状态（未启用 / 不可用+原因 / 已启用+命中数）。"""
+        return dict(self.last_context.get("detector_status", {}))
+
     def run(
         self, opensca_result: OpenSCAResult
     ) -> tuple[list[EnhancedComponent], list[Finding]]:
@@ -74,6 +82,9 @@ class Pipeline:
             (增强后的组件列表, 所有发现的 Finding 列表)
         """
         context = self._create_context(opensca_result)
+        # 留给引擎读：规则把「检测器启用/可用状态」写在 context 里（见 core/nlp/health.py），
+        # 扫描结束后必须随结果上报——否则三种完全不同的情况在界面上都是一个「0 条」。
+        self.last_context = context
         enhanced_components: list[EnhancedComponent] = []
         all_findings: list[Finding] = []
 

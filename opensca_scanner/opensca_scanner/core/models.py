@@ -130,3 +130,12 @@ class Report(BaseModel):
         default=None,
         description="等保合规检查结果",
     )
+    detector_status: dict[str, Any] = Field(
+        default_factory=dict,
+        description=(
+            "各检测器的启用/可用状态与命中数（AI 恶意包、恶意包黑名单等）："
+            "未启用/不可用带 reason 与探针证据，hits 为本次命中数。"
+            "为什么要它：未启用、不可用、已启用但零命中在界面上都是「0 条」，必须能区分，"
+            "否则用户会把「没查」读成「没问题」。"
+        ),
+    )

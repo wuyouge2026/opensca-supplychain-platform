@@ -166,6 +166,9 @@ class ScannerRuntime:
                     "overall_level": report.overall_level,
                     "total_components": report.total_components,
                     "total_findings": len(report.all_findings),
+                    # 检测器状态随 summary 入库（scan_task.summary_json），给「0 条」提供上下文：
+                    # 未启用 / 不可用（带原因与探针证据）/ 已启用但零命中 / 已启用且命中 N 条。
+                    "detector_status": report.detector_status,
                 },
                 result_object_key=result_object.key,
                 report_object_keys=report_object_keys,

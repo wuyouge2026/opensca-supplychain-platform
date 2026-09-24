@@ -9,6 +9,7 @@ from typing import Any
 
 from opensca_scanner.core.models import Component, Finding
 from opensca_scanner.core.nlp.detector import MaliciousDetector
+from opensca_scanner.core.nlp.health import probe_detector
 from opensca_scanner.core.rules.base import BaseRule
 
 logger = logging.getLogger(__name__)
@@ -58,6 +59,8 @@ class AIMaliciousRule(BaseRule):
         # 是否启用 ONNX 推理（默认开启；无 onnx/model.onnx 时检测器自动回退 PyTorch）
         self._use_onnx = _use_onnx_enabled()
         self._detector: MaliciousDetector | None = None
+        # 加载失败原因：写入扫描结果供用户看到「为什么没查」（否则只剩一个 0 条）
+        self._load_error: str | None = None
 
     @property
     def detector(self) -> MaliciousDetector | None:
@@ -74,11 +77,58 @@ class AIMaliciousRule(BaseRule):
                     logger.warning(
                         f"AI 模型路径不存在或模型文件不完整: {self._model_path}"
                     )
+                    self._load_error = f"模型目录缺失或不完整: {self._model_path}"
                     self._detector = None
             except Exception as e:
                 logger.warning(f"AI 模型加载失败: {e}")
+                self._load_error = f"模型加载失败: {e}"
                 self._detector = None
         return self._detector
+
+    def status(self) -> dict[str, Any]:
+        """本检测器的启用/可用状态（**不依赖是否被调用过**）。
+
+        为什么要它：mock 模式（容器内未配 opensca-cli）下，组件是扫描后由 findings 反推的，
+        pipeline 阶段一个组件都没有——规则一次都不会被调用；若状态只在 analyze 里写，
+        这类扫描的「检测器状态」就是空的，用户又回到「分不清没查与没问题」。
+        调用方只在上下文里取不到状态时才用它（此时本就零命中，hits=0 是正确的）。
+        """
+        return self._status_entry({})
+
+    def _status_entry(self, context: dict[str, Any]) -> dict[str, Any]:
+        """把本检测器的启用/可用状态与证据写进扫描上下文（每轮扫描只探一次）。
+
+        为什么必须上报：AI 检测在「未启用 / 依赖缺失 / 模型无判别力」三种情况下都是
+        “一个都不报”，界面上长得一模一样。把状态与探针数值一起交出去，用户才能区分
+        「没查」与「没问题」，并知道下一步该做什么。
+        """
+        store = context.setdefault("detector_status", {})
+        entry = store.get(self.rule_id)
+        if entry is not None:
+            return entry
+
+        entry: dict[str, Any] = {
+            "rule_id": self.rule_id,
+            "rule_name": self.rule_name,
+            "kind": "ai",
+            "model": self._model_path,
+            "threshold": self._threshold,
+            "state": "unavailable",
+            "reason": None,
+            "hits": 0,
+            "samples": [],
+        }
+        if self.detector is None:
+            entry["reason"] = self._load_error or "AI 模型不可用（未配置或加载失败）"
+        else:
+            probe = probe_detector(self.detector)
+            entry["probe"] = probe
+            if probe.get("available"):
+                entry["state"] = "ready"
+            else:
+                entry["reason"] = probe.get("reason")
+        store[self.rule_id] = entry
+        return entry
 
     def analyze(
         self, component: Component, context: dict[str, Any]
@@ -92,6 +142,7 @@ class AIMaliciousRule(BaseRule):
         Returns:
             检测到恶意行为时返回 Finding 列表，否则空列表
         """
+        status = self._status_entry(context)
         if self.detector is None:
             return []
 
@@ -118,6 +169,15 @@ class AIMaliciousRule(BaseRule):
 
         if result.get("is_malicious", False):
             malicious_prob = result["malicious_prob"]
+            # 命中计数随状态一起上报：“已启用且命中 N 条”与“已启用但零命中”不是一回事
+            status["hits"] = int(status.get("hits", 0)) + 1
+            samples = status.setdefault("samples", [])
+            if len(samples) < 5:
+                samples.append({
+                    "name": component.name,
+                    "version": component.version or "",
+                    "probability": round(float(malicious_prob), 4),
+                })
 
             # 根据概率确定严重级别
             if malicious_prob > 0.95:

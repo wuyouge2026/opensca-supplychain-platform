@@ -74,6 +74,14 @@ export default function ScanDetail() {
   }, [load, scan])
 
   const summary = scan?.summary || {}
+  // 检测器状态：未启用 / 不可用（带原因）/ 已启用（含命中数）。
+  // 为什么要它：三种完全不同的情况在界面上都是一个「0 条」，用户会把「没查」读成「没问题」。
+  const detectorStatus = Object.values(summary.detector_status || summary.detectorStatus || {})
+  const detectorStateStyle = (state) => ({
+    ready: { label: '已启用', color: '#52C41A' },
+    not_enabled: { label: '未启用', color: '#8C8C8C' },
+    unavailable: { label: '不可用', color: '#FA8C16' },
+  }[state] || { label: state || '未知', color: '#8C8C8C' })
   const meta = statusMeta[scan?.status] || { label: scan?.status || '--', bg: '#f5f5f5', color: '#8c8c8c' }
   const reportFormats = useMemo(() => (scan?.formats || []).join(', '), [scan])
   const logs = useMemo(() => {
@@ -168,6 +176,30 @@ export default function ScanDetail() {
               <Typography variant="body2" sx={{ fontWeight: 700, color: (summary.overall_score ?? summary.overallScore ?? 100) < 60 ? '#F5222D' : '#52C41A' }}>{summary.overall_score ?? summary.overallScore ?? '--'}</Typography>
             </Grid>
           </Grid>
+          {detectorStatus.length > 0 && (
+            <Box sx={{ mt: 1.5, pt: 1.5, borderTop: '1px dashed #eee' }}>
+              <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                检测器状态（解释「0 条」到底意味着什么）
+              </Typography>
+              {detectorStatus.map((d, i) => {
+                const style = detectorStateStyle(d.state)
+                return (
+                  <Box key={d.ruleId || d.rule_id || i} sx={{ mt: 0.75 }}>
+                    <Typography variant="body2" sx={{ fontWeight: 500, fontSize: 13 }}>
+                      {d.ruleName || d.rule_name || '检测器'}：
+                      <Box component="span" sx={{ color: style.color, ml: 0.5, fontWeight: 600 }}>{style.label}</Box>
+                      {d.state === 'ready' ? <span style={{ color: '#8C8C8C' }}>{`　本次命中 ${d.hits || 0} 条`}</span> : null}
+                    </Typography>
+                    {(d.reason || (d.state === 'ready' && !(d.hits > 0))) && (
+                      <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', wordBreak: 'break-all' }}>
+                        {d.reason || '已启用但没有命中：仅代表本次扫描未发现恶意包，不能推断没有风险。'}
+                      </Typography>
+                    )}
+                  </Box>
+                )
+              })}
+            </Box>
+          )}
         </CardContent>
       </Card>
       <Card sx={{ borderRadius: 2, mb: 2.5 }}>

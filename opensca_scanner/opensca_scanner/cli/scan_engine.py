@@ -223,6 +223,8 @@ class ScanEngine:
         self.sbom_sign_key = sbom_sign_key
         self.dedup_strategy = dedup_strategy
         self.enable_summary = enable_summary
+        # 各检测器的启用/可用状态（pipeline 在规则执行时写入，构建 Report 时附上）
+        self._detector_status: dict[str, Any] = {}
         self.enable_compliance = enable_compliance
         self.enable_container_check = enable_container_check
         self.enable_lifecycle_check = enable_lifecycle_check
@@ -289,6 +291,30 @@ class ScanEngine:
         # 3. pipeline.run → enhanced_components, all_findings
         pipeline = self._create_pipeline()
         enhanced_components, all_findings = pipeline.run(opensca_result)
+        # 检测器状态：规则在 context 里写下「启用/可用/命中数」（见 core/nlp/health.py）。
+        # 未启用 AI 时规则不会被注册，这里必须显式补一条「未启用」——否则界面上
+        # 「AI 恶意包检测：0 条」会把「根本没查」伪装成「查了没问题」。
+        self._detector_status = pipeline.detector_status()
+        # 规则可能一次都没被调用（mock 模式下组件由 findings 反推、pipeline 阶段还没有组件），
+        # 这时状态仍必须给出：直接问规则本身，别让「检测器状态」变成一片空白。
+        for rule in pipeline.rules:
+            rule_id = getattr(rule, "rule_id", "")
+            status = getattr(rule, "status", None)
+            if rule_id and rule_id not in self._detector_status and callable(status):
+                try:
+                    self._detector_status[rule_id] = status()
+                except Exception as exc:  # 状态探测失败不能拖垮扫描
+                    logger.warning("检测器状态探测失败 [%s]: %s", rule_id, exc)
+        if not any(getattr(rule, "rule_id", "") == "AI_MALICIOUS" for rule in pipeline.rules):
+            self._detector_status["AI_MALICIOUS"] = {
+                "rule_id": "AI_MALICIOUS",
+                "rule_name": "AI 恶意包检测",
+                "kind": "ai",
+                "state": "not_enabled",
+                "reason": "未启用：未配置模型路径或总开关关闭（系统设置 → AI 大模型配置）",
+                "hits": 0,
+                "samples": [],
+            }
 
         # 增强：版本范围提取（从漏洞描述中提取影响版本区间）
         try:
@@ -840,6 +866,8 @@ class ScanEngine:
             dimension_scores=dimension_scores,
             overall_level=overall_level,
         )
+        # 检测器状态附到报告上：随 result.json / 回调 summary 一起交给平台与前端
+        report.detector_status = dict(self._detector_status)
 
         # 5a. 生成执行摘要（可选）— 附加到已构建的 Report 对象
         if self.enable_summary:
