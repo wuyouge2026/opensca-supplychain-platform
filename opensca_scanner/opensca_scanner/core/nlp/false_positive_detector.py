@@ -406,11 +406,15 @@ def create_detector_from_config(
         （空串表示模型可用）。
     """
     config = ai_config or {}
-    model_path = str(config.get("ai_model_path") or "").strip()
+    # 误报模型 ≠ 恶意包模型：后者是 transformer 目录，前者是本模块的 pickle 模型。
+    # 因此优先取平台显式下发的 fp_model_path，缺省时回落到本模块内置默认路径。
+    candidates = [str(config.get("fp_model_path") or "").strip(), str(DEFAULT_MODEL_PATH)]
+    model_path = next((p for p in candidates if p and Path(p).is_file()), "")
     if not model_path:
-        return None, "平台未配置误报检测模型，以下结果由规则兜底给出（不代表 AI 判定）"
-    if not Path(model_path).exists():
-        return None, f"误报检测模型路径不存在：{model_path}，已退回规则兜底"
+        return None, (
+            "未接入误报检测模型（平台未下发 fp_model_path，内置默认路径也无模型文件），"
+            "以下结果由规则兜底给出（不代表 AI 判定）"
+        )
 
     import time as _time
 

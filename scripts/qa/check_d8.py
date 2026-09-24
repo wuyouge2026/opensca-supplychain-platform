@@ -36,9 +36,18 @@ def main():
     arr = jload(body)
     arr = arr if isinstance(arr, list) else []
     total_hdr = hdr.get("X-Total-Count")
-    ok_page = st == 200 and len(arr) == 5 and total_hdr == stats.get("total")
+    # X-Total-Count 是字符串、stats.total 是数字：统一转 int 再比
+    # （此前直接 == 比较类型不同，会误报 FAIL，实际数据一致）
+    def _as_int(value):
+        try:
+            return int(str(value).strip())
+        except (TypeError, ValueError):
+            return None
+
+    ok_page = (st == 200 and len(arr) == 5 and _as_int(total_hdr) is not None
+               and _as_int(total_hdr) == _as_int(stats.get("total")))
     print(f"[{'PASS' if ok_page else 'FAIL'}] GET /api/findings?page=0&size=5 HTTP {st} -> {len(arr)} 条, "
-          f"X-Total-Count={total_hdr}（应与 stats.total 一致）")
+          f"X-Total-Count={total_hdr}（应与 stats.total={stats.get('total')} 一致）")
 
     st, hdr, body, _ = http("GET", f"{SPRING}/api/findings?page=1&size=5", tok, headers=H, timeout=60)
     arr2 = jload(body)

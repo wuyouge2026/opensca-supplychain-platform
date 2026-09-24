@@ -248,3 +248,18 @@ pwsh scripts/qa/with-env.ps1 scripts/qa/verify_fixes.py               # 期望�
 **效果**：`/risks` 首屏 DOM 由 **1.46MB → 203KB**，表格固定 50 行（+表头），重复渲染与全量传输问题消除。原始证据：headless 渲染 `DOM 字节=203113 表格行数=51 含分页控件=True`。
 
 **遗留建议**：`status` 维度仍为前端过滤（值域是本地别名，服务端存的是枚举），后续可做值域映射后一并下沉服务端；有本地过滤时那 500 条上限也应随服务端参数补齐而取消。
+
+---
+
+# 第五轮：D11 训练接入（含数据充分性门禁）+ 断言修正
+
+| 项 | 处置 | 位置 | 验证 |
+|---|---|---|---|
+| 训练接入流水线 | 新增 `fp_model_pipeline.py`：从平台库导出人工标注（复核 `FALSE_POSITIVE`→误报 / `CONFIRMED`→真实；复测 `FIXED`/`STILL_PRESENT`→真实）→ 统计 → 分层留出集训练评估 → **门禁：样本 ≥200 且留出集 F1 ≥0.60 才写模型**，否则拒绝启用并说明缺口 | `scripts/qa/fp_model_pipeline.py` | 实跑：**现有标注 23 条（真实 17 / 误报 6；来源 review 20 + retest 3），距门禁还差 177 条 → 未启用**（拒绝上线无判别力模型） |
+| 检测器解析修正 | 误报模型（pickle）与恶意包模型（transformer 目录）不是同一类：解析顺序改为 `ai_config.fp_model_path` → 内置默认路径（`core/nlp/models/fp_detector.pkl`），不再误用 `ai_model_path` | `core/nlp/false_positive_detector.py#create_detector_from_config` | 运行时：未接入时 reason=「未接入误报检测模型（平台未下发 fp_model_path，内置默认路径也无模型文件），以下结果由规则兜底给出（不代表 AI 判定）」 |
+| 链路冒烟（用完即撤） | 容器内用同镜像依赖训练（23 条样本，acc=0.783）→ 落盘到默认路径 → 调接口 → 撤回 | `scripts/qa/smoke-d11.ps1`、`smoke-d11-b.ps1`、`export_samples.py`、`smoke_once.py` | **双向证据**：模型就位 → `degraded=False`、`model_version` 回传实际路径（证明加载并使用了训练产物）；撤回 → `degraded=True` + 上述原因 |
+| 断言修正 | `check_d8.py` 中 `X-Total-Count`（字符串）与 `stats.total`（数字）直接比较导致误报 FAIL，改为统一转 int | `scripts/qa/check_d8.py` | 逻辑修正，值一致（525 = 525） |
+
+**如实说明**：冒烟所用模型仅 23 条样本，接口返回的 `source` 仍为 `rule`——说明 `predict()` 的 ML 分支在这条样本上未定夺，**不能据此宣称「AI 判定已生效」**。正式启用需按门禁补齐标注（≥200 条）并执行 `python scripts/qa/fp_model_pipeline.py --train`，届时再复核 `source=ml` 与留出集 F1。
+
+**后续（数据侧，非代码）**：在平台内对风险持续做人工复核/复测即可累积标注；达到门禁后训练产物默认写入检测器默认路径，重启扫描器容器即生效。
