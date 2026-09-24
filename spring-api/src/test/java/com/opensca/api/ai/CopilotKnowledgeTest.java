@@ -1,5 +1,6 @@
 package com.opensca.api.ai;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -39,6 +40,46 @@ class CopilotKnowledgeTest {
   void keepsWithinSizeCap() {
     assertTrue(knowledge.text().length() <= CopilotKnowledge.MAX_CHARS,
         "知识库超出上限会被截断，口径可能被切一半——请精简或拆分");
+  }
+
+  // ── 常驻/按需拆分：守住“系统消息不得再被知识库撑爆”（实测 400 事故） ──────────
+
+  /**
+   * 常驻部分必须带够红线，否则模型会漏规则；且必须显著小于整本知识库。
+   *
+   * <p>回归背景：知识库整本下发时，系统消息 = 固定提示 + 知识库 + 工具协议；实测 6436 字符
+   * 的知识库再加一条规则就把第一条消息顶过网关上限 8000，助手直接 400 不可用。
+   */
+  @Test
+  void briefCarriesResidentRulesAndSectionIndex() {
+    String brief = knowledge.brief();
+
+    assertTrue(brief.contains("禁止编造"), "硬规则必须常驻");
+    assertTrue(brief.contains("VEX"), "平台口径必须常驻（VEX 是权威判定）");
+    assertTrue(brief.contains("逐字引用"), "包名/版本逐字引用这条红线必须常驻");
+    assertFalse(brief.contains("## 1. 平台在做什么"), "非红线章节不该整节常驻");
+    assertTrue(brief.contains("- 9. 界面地图"), "索引里必须列出可按需取的章节：" + brief);
+    assertTrue(brief.length() * 2 < knowledge.text().length(),
+        "常驻部分应显著小于整本知识库：brief=" + brief.length() + " text=" + knowledge.text().length());
+  }
+
+  @Test
+  void sectionResolvesByNumberTitleAndSubstring() {
+    assertTrue(knowledge.section("5.4").contains("来源串"), "按编号取节");
+    assertTrue(knowledge.section("界面地图").contains("界面地图"), "按标题子串取节");
+    assertTrue(knowledge.section("2. 硬规则（回答时必须遵守，优先于本文件其它内容）").contains("禁止编造"),
+        "带编号的完整标题也要能取到");
+    assertEquals("", knowledge.section("这节不存在"));
+    assertEquals("", knowledge.section(null));
+  }
+
+  @Test
+  void everySectionIsReachableByItsIndexKey() {
+    // 索引与解析不一致时，模型会照着索引一直取到空——每个索引项都必须真能取到正文
+    for (String key : knowledge.sections().keySet()) {
+      assertFalse(knowledge.section(key).isBlank(), "索引项取不到正文：" + key);
+    }
+    assertTrue(knowledge.sections().size() >= 8, "章节数异常：" + knowledge.sections().keySet());
   }
 
   /**

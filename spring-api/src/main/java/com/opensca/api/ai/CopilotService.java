@@ -85,10 +85,19 @@ public class CopilotService {
   /** 每用户的滑动窗口计数（单实例内存；多副本场景需换集中式限流）。 */
   private final Map<String, Deque<Long>> rateWindows = new ConcurrentHashMap<>();
 
-  /** 知识库 + 工具协议：与固定系统提示一并作为 system 消息发出。 */
-  private String systemContent() {
-    return SYSTEM_PROMPT + "\n\n" + knowledge.text() + "\n\n" + toolProtocol();
+  /**
+   * 常驻知识 + 工具协议：与固定系统提示一并作为 system 消息发出。
+   *
+   * <p>这里发 {@code knowledge.brief()}（常驻红线 + 章节索引）而不是 {@code knowledge.text()}
+   * （整本知识库）：扫描服务的 LLM 网关按「单条消息 ≤ 8000 字符」校验（实测知识库 6436
+   * 字符时再加一条规则就 400「第 1 条消息过长」），其余章节由模型用 knowledge.read 按需取。
+   */
+  String systemContent() {
+    return SYSTEM_PROMPT + "\n\n" + knowledge.brief() + "\n\n" + toolProtocol();
   }
+
+  /** 系统消息预算上限（给工具结果/历史/问题留 2000 字符余量）；由单测守住，防再写胖。 */
+  static final int MAX_SYSTEM_CHARS = 6_000;
 
   /**
    * 解析模型输出里的工具调用（容忍 ```json 围栏与前后空白）。

@@ -164,7 +164,8 @@ class CopilotGoldenTest {
 
     CopilotService service = new CopilotService(scanner, findingService, projectService, scanService,
         auditService, aiConfigService, json, conversations, new CopilotKnowledge(), new CopilotTools(
-            findingService, scanService, mock(com.opensca.api.checklist.ChecklistAssessmentService.class), json));
+            findingService, scanService, mock(com.opensca.api.checklist.ChecklistAssessmentService.class), json,
+            new CopilotKnowledge()));
     TenantContext.set(new AuthService.SessionUser(1L, "eval", "Evaluator", "ADMIN", 0L, 1L));
 
     Map<String, Object> context = asMap(item.get("context"));

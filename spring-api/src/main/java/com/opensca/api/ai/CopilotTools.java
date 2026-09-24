@@ -64,6 +64,7 @@ public class CopilotTools {
   private static final String CONTEXT_TOOL = "findings.context";
   private static final String CHECKLIST_TOOL = "checklist.summary";
   private static final String SCANS_TOOL = "scans.recent";
+  private static final String KNOWLEDGE_TOOL = "knowledge.read";
 
   /** 聚合里"按组件 Top"的条数：给排名，不给全量（全量是列表工具的活）。 */
   static final int TOP_COMPONENTS = 10;
@@ -91,22 +92,30 @@ public class CopilotTools {
       Map.of(
           "name", SCANS_TOOL,
           "args", "projectId（必填）、limit（可选，默认 5，上限 20）",
-          "desc", "某个项目最近的扫描任务及其状态"));
+          "desc", "某个项目最近的扫描任务及其状态"),
+      Map.of(
+          "name", KNOWLEDGE_TOOL,
+          "args", "section（可选；不带则列出全部章节）",
+          "desc", "取知识库章节正文（平台口径 / 引擎与检测器 / 处置套路 / 五段式 / 回答配方 / 界面地图）："
+              + "系统消息里只常驻硬规则与平台口径，细节一律现取，不要凭记忆答"));
 
   private final FindingService findingService;
   private final ScanService scanService;
   private final ChecklistAssessmentService assessmentService;
   private final JsonSupport json;
+  private final CopilotKnowledge knowledge;
 
   public CopilotTools(
       FindingService findingService,
       ScanService scanService,
       ChecklistAssessmentService assessmentService,
-      JsonSupport json) {
+      JsonSupport json,
+      CopilotKnowledge knowledge) {
     this.findingService = findingService;
     this.scanService = scanService;
     this.assessmentService = assessmentService;
     this.json = json;
+    this.knowledge = knowledge;
   }
 
   /** 工具名清单（提示词与错误信息共用）。 */
@@ -130,6 +139,7 @@ public class CopilotTools {
         case CONTEXT_TOOL -> findingsContext(safeArgs);
         case CHECKLIST_TOOL -> checklistSummary(safeArgs);
         case SCANS_TOOL -> scansRecent(safeArgs);
+        case KNOWLEDGE_TOOL -> knowledgeRead(safeArgs);
         default -> fail(tool, "未知工具；可用：" + String.join("、", names()));
       };
     } catch (RuntimeException e) {
@@ -359,6 +369,24 @@ public class CopilotTools {
   }
 
   // ── 结果包装：只读、有界、可读 ──────────────────────────────────────
+
+  private Map<String, Object> knowledgeRead(Map<String, Object> args) {
+    // 注意先把 null 挡住：text(null) 会得到字符串 "null"（非空），会被当成“取名为 null 的章节”
+    Object raw = args.get("section");
+    String key = raw == null ? "" : text(raw);
+    if (key.isBlank()) {
+      return ok(KNOWLEDGE_TOOL, Map.of(
+          "sections", new ArrayList<>(knowledge.sections().keySet()),
+          "hint", "带 section 参数取该节正文：可用编号（如 5.4）或标题子串"));
+    }
+    String content = knowledge.section(key);
+    if (content.isBlank()) {
+      return fail(KNOWLEDGE_TOOL,
+          "没有该章节；可用章节：" + String.join("、", knowledge.sections().keySet()));
+    }
+    return ok(KNOWLEDGE_TOOL, Map.of(
+        "section", key, "content", content, "version", knowledge.version()));
+  }
 
   private Map<String, Object> ok(String tool, Object data) {
     Map<String, Object> body = new LinkedHashMap<>();

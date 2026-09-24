@@ -194,6 +194,27 @@ class CopilotServiceTest {
   }
 
   /**
+   * 系统消息必须留在预算内。
+   *
+   * <p>这是本轮最重要的一条：扫描服务的 LLM 网关按「单条消息 ≤ 8000 字符」校验
+   * （internal_copilot.MAX_MESSAGE_CHARS）。旧实现把**整本**知识库拼进系统消息，实测知识库
+   * 6436 字符时再加一条规则就 HTTP 400「第 1 条消息过长」——助手直接不可用，而且报错离
+   * “知识库写胖了”这个真因很远。现在只发常驻红线 + 章节索引，本用例把预算钉死。
+   */
+  @Test
+  void systemMessageStaysWithinBudget() {
+    String content = service.systemContent();
+
+    assertEquals(6000, CopilotService.MAX_SYSTEM_CHARS, "预算常量是契约，改动需同步本用例");
+    assertTrue(content.length() <= CopilotService.MAX_SYSTEM_CHARS,
+        "系统消息 " + content.length() + " 字符超出预算 " + CopilotService.MAX_SYSTEM_CHARS
+            + "：知识库常驻部分或工具协议又变胖了");
+    assertTrue(CopilotService.MAX_SYSTEM_CHARS < 8000,
+        "必须给工具结果/对话历史/用户问题留余量（网关上限是 8000）");
+    assertTrue(content.contains("knowledge.read"), "要告诉模型细节章节靠 knowledge.read 取");
+  }
+
+  /**
    * 单条发现的上下文必须带「平台口径」。
    *
    * <p>为什么这条最要紧：这是“这条问题什么风险、怎么修”的全部依据（引擎来源/可达性/VEX/

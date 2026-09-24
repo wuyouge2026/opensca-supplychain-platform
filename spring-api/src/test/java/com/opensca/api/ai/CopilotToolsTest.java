@@ -50,7 +50,8 @@ class CopilotToolsTest {
     assessmentService = mock(ChecklistAssessmentService.class);
     // 用真实序列化：长度上限是按真实结果长度算的
     tools = new CopilotTools(findingService, scanService, assessmentService,
-        new JsonSupport(new ObjectMapper()));
+        new JsonSupport(new ObjectMapper()),
+        new CopilotKnowledge());
   }
 
   private static FindingDto finding(long id, String severity, String status, String source,
@@ -327,7 +328,43 @@ class CopilotToolsTest {
   @Test
   void toolNamesMatchDefinitions() {
     assertEquals(
-        List.of("findings.stats", "findings.list", "findings.context", "checklist.summary", "scans.recent"),
+        List.of("findings.stats", "findings.list", "findings.context", "checklist.summary", "scans.recent",
+            "knowledge.read"),
         CopilotTools.names());
+  }
+
+  // ── knowledge.read：知识库改成“常驻红线 + 按需取章节”后的取节入口 ────────────
+
+  @Test
+  void knowledgeReadListsSectionsWhenNoArgument() {
+    Map<String, Object> result = tools.execute("knowledge.read", Map.of());
+
+    assertEquals(Boolean.TRUE, result.get("ok"));
+    @SuppressWarnings("unchecked")
+    Map<String, Object> data = (Map<String, Object>) result.get("data");
+    @SuppressWarnings("unchecked")
+    List<String> sections = (List<String>) data.get("sections");
+    assertTrue(sections.stream().anyMatch(title -> title.startsWith("9.")),
+        "要能列出章节（含界面地图）：" + sections);
+  }
+
+  @Test
+  void knowledgeReadReturnsRequestedSection() {
+    Map<String, Object> result = tools.execute("knowledge.read", Map.of("section", "5.4"));
+
+    assertEquals(Boolean.TRUE, result.get("ok"));
+    @SuppressWarnings("unchecked")
+    Map<String, Object> data = (Map<String, Object>) result.get("data");
+    assertTrue(String.valueOf(data.get("content")).contains("来源串"), "取到的应是 5.4 节正文");
+    assertFalse(String.valueOf(data.get("version")).isBlank(), "带上知识库版本便于事后归因");
+  }
+
+  @Test
+  void knowledgeReadUnknownSectionTellsWhatExists() {
+    Map<String, Object> result = tools.execute("knowledge.read", Map.of("section", "不存在的章节"));
+
+    assertEquals(Boolean.FALSE, result.get("ok"));
+    assertTrue(String.valueOf(result.get("error")).contains("可用章节"),
+        "取不到时要给出可用章节清单，而不是让模型瞎猜");
   }
 }
