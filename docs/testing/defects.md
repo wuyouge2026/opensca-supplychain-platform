@@ -219,3 +219,17 @@ pwsh scripts/qa/with-env.ps1 scripts/qa/verify_fixes.py               # 期望�
 2. **D7**：`GET /api/findings` 返回条数应与库内同租户计数一致（含未归属发现）；
 3. **D8**：`?size=5` 只返回 5 条且带 `X-Total-Count`；
 4. **D1**：手动调用 `ScanTaskReaper.reapStaleTasks()`（或等一个调度周期），历史 `QUEUED` 任务应变为 `FAILED` 且带可读原因。
+
+---
+
+# 第三轮：剩余三项收尾（D9 / 容器部署 / D11）
+
+| 项 | 处置 | 代码位置 | 验证 |
+|---|---|---|---|
+| **D9** 依赖解析失败静默降级 | 新增进程内降级收集器 `scan_degradations`；Trivy 依赖解析在「进程异常 / 输出为空 / 无法解析」三处登记降级项，其中含 429 时给出「被上游仓库限流，建议配置私服或预置依赖缓存」的可读原因；扫描结束时随 `report.detector_status["degradations"]` 上报给平台/报告/前端 | `core/scan_degradations.py`（新增）、`core/engines/trivy_engine.py`、`cli/scan_engine.py` | 单测 1246 全绿；去重与快照已单测验证（容器已重启加载） |
+| **容器镜像部署** | 本机 Docker 无法解析 `public.ecr.aws`（DNS 失败），`docker compose build` 拉不到 maven/temurin 基础镜像。改为以**本地已有镜像**为基础构建部署镜像（`Dockerfile.deploy`，仅替换 `/app/app.jar`，运行契约不变），再 `docker compose up -d --force-recreate spring-api` 重建容器；扫描器容器直接 `docker restart`（源码为挂载） | `spring-api/Dockerfile.deploy`（新增）<br>脚本：`scripts/qa/deploy-containers.ps1` | **容器 8080 上复验 7/7 通过**：D2 伪造 XFF 仍 429、D7 孤儿可见（525/526）、D8 分页 + `X-Total-Count=525`、D6 进度一致、D1 无陈旧任务、D4 配置生效 |
+| **D11** AI 建议走未训练检测器 | ①Java 把平台 AI 配置（`ai_enabled`/`ai_model_path`/`ai_threshold`）随负载下发给扫描服务；②扫描服务按配置解析检测器（30s TTL 缓存，不再在导入期固定），加载失败/未配置时**显式返回 `degraded=true` + 可读 `reason`**，不再把恒定的 0.5 当作 AI 结论；③`model_version` 改为回报实际模型路径 | `api/ai/AiService.java`、`service/routers/internal_ai.py`、`core/nlp/false_positive_detector.py` | **运行时已验证**（容器 8080）：`HTTP 200`，`degraded=true`，`reason="误报检测模型加载失败，已退回规则兜底：[Errno 21] Is a directory: '/app/data/models/ft_20260924075454'"` —— 证实误报检测与恶意包模型不是同一条链路，需另行训练/接入误报模型 |
+
+**部署注意**：`Dockerfile.deploy` 的构建上下文必须是**仓库根**（`docker build -f spring-api/Dockerfile.deploy -t opensca-spring-api:latest .`），否则 `spring-api/.dockerignore` 会排除 `target/`。网络/镜像源恢复后请改回标准路径 `docker compose build spring-api`，并删除该离线兜底文件。
+
+**回归**：`mvn -o test` 243 项全绿；`pytest` 1246 通过 / 4 跳过；容器复验 `verify_fixes.py` 7/7 通过。

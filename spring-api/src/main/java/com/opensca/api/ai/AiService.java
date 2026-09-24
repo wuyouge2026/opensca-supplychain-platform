@@ -3,12 +3,15 @@ package com.opensca.api.ai;
 import com.opensca.api.finding.FindingDto;
 import com.opensca.api.finding.FindingService;
 import com.opensca.api.scanner.ScannerBusinessClient;
+import com.opensca.api.system.AiConfigService;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 /**
@@ -31,10 +34,15 @@ public class AiService {
 
   private final FindingService findingService;
   private final ScannerBusinessClient scanner;
+  private final AiConfigService aiConfigService;
 
-  public AiService(FindingService findingService, ScannerBusinessClient scanner) {
+  private static final Logger log = LoggerFactory.getLogger(AiService.class);
+
+  public AiService(FindingService findingService, ScannerBusinessClient scanner,
+      AiConfigService aiConfigService) {
     this.findingService = findingService;
     this.scanner = scanner;
+    this.aiConfigService = aiConfigService;
   }
 
   /**
@@ -45,7 +53,37 @@ public class AiService {
    */
   public Map<String, Object> suggestForFinding(long findingId) {
     FindingDto finding = findingService.getFinding(findingId);
-    return scanner.postMap("/internal/ai/suggestion", buildPayload(finding));
+    Map<String, Object> payload = buildPayload(finding);
+    attachAiConfig(payload);
+    return scanner.postMap("/internal/ai/suggestion", payload);
+  }
+
+  /**
+   * 把平台 AI 配置随负载下发给扫描服务（修复缺陷 D11）。
+   *
+   * <p>为什么必须下发：扫描服务侧原实现在导入期就固定了检测器，既不读平台配置也不随配置更新，
+   * 于是「风险详情 AI 建议」永远返回规则兜底的 0.5，而界面把它当成 AI 结论展示。
+   * 配置随负载传递后，扫描服务能按当前激活的模型解析检测器，并在不可用时显式告知原因。
+   */
+  private void attachAiConfig(Map<String, Object> payload) {
+    if (aiConfigService == null) {
+      return;
+    }
+    try {
+      Map<String, Object> config = aiConfigService.effectiveConfig();
+      Map<String, Object> subset = new LinkedHashMap<>();
+      for (String key : List.of("ai_enabled", "ai_model_path", "ai_threshold")) {
+        if (config.containsKey(key)) {
+          subset.put(key, config.get(key));
+        }
+      }
+      if (!subset.isEmpty()) {
+        payload.put("ai_config", subset);
+      }
+    } catch (Exception ex) {
+      // 配置读取失败不能阻断分析：扫描服务会退回规则兜底并说明原因
+      log.warn("读取 AI 配置失败，本次不下发 ai_config: {}", ex.getMessage());
+    }
   }
 
   /**

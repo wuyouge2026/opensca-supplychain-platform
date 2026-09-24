@@ -1,0 +1,7 @@
+# 离线部署用：以本地已有的 opensca-spring-api:latest 为基础镜像，仅替换应用 jar。
+# 为什么需要：本机 Docker 无法解析 public.ecr.aws，compose build 拉不到 maven/temurin 基础镜像。
+# 运行契约不变（入口仍为 java -jar /app/app.jar）。
+# 用法（注意上下文必须是仓库根，否则 spring-api/.dockerignore 会排除 target/）：
+#   docker build -f spring-api/Dockerfile.deploy -t opensca-spring-api:latest .
+FROM opensca-spring-api:latest
+COPY spring-api/target/spring-api-0.1.0.jar /app/app.jar

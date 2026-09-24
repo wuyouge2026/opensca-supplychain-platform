@@ -31,6 +31,7 @@ from opensca_scanner.core.report.json_renderer import JSONRenderer
 from opensca_scanner.core.report.pdf_renderer import PDFRenderer
 from opensca_scanner.core.report.renderer import ReportRenderer
 from opensca_scanner.core.scoring.calculator import ScoreCalculator
+from opensca_scanner.core import scan_degradations
 
 logger = logging.getLogger(__name__)
 
@@ -868,6 +869,14 @@ class ScanEngine:
         )
         # 检测器状态附到报告上：随 result.json / 回调 summary 一起交给平台与前端
         report.detector_status = dict(self._detector_status)
+        # 降级项（缺陷 D9）：依赖解析被上游限流/失败时，报告必须显式说明结果可能不完整，
+        # 而不是让用户以为「扫到了、没问题」
+        degradations = scan_degradations.snapshot()
+        if degradations:
+            report.detector_status["degradations"] = degradations
+            logger.warning(
+                "本次扫描存在降级项: %s", [d.get("reason") for d in degradations]
+            )
 
         # 5a. 生成执行摘要（可选）— 附加到已构建的 Report 对象
         if self.enable_summary:

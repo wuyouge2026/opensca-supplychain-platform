@@ -380,3 +380,54 @@ def train_and_save(
     detector.train(findings, labels)
     detector.save_model(model_path or DEFAULT_MODEL_PATH)
     return detector
+
+# ---------------------------------------------------------------------------
+# 平台配置驱动的检测器解析（修复缺陷 D11）
+# ---------------------------------------------------------------------------
+# 背景：原实现只在模块导入时 create_detector()，恒用未训练的 DEFAULT_MODEL_PATH，
+# 既不读平台 AI 配置、也不随配置更新——接口因此永远返回规则兜底的 0.5，
+# 却被界面当作「AI 判定」展示。此处按平台下发的配置解析，并把「为什么走了规则兜底」
+# 显式返回给调用方。
+_CONFIGURED: dict[str, object] = {"key": None, "detector": None, "at": 0.0}
+_CONFIG_TTL_SECONDS = 30.0
+
+
+def create_detector_from_config(
+    ai_config: dict[str, Any] | None,
+) -> tuple["FalsePositiveDetector | None", str]:
+    """按平台 AI 配置解析误报检测器（带 TTL 缓存）。
+
+    Args:
+        ai_config: 平台下发的 AI 配置，键为 ``ai_enabled``/``ai_model_path``/``ai_threshold``；
+            缺省或为空时视为「未配置模型」。
+
+    Returns:
+        ``(detector, reason)``：detector 为 None 表示只能走规则兜底，reason 为面向用户的原因说明
+        （空串表示模型可用）。
+    """
+    config = ai_config or {}
+    model_path = str(config.get("ai_model_path") or "").strip()
+    if not model_path:
+        return None, "平台未配置误报检测模型，以下结果由规则兜底给出（不代表 AI 判定）"
+    if not Path(model_path).exists():
+        return None, f"误报检测模型路径不存在：{model_path}，已退回规则兜底"
+
+    import time as _time
+
+    threshold = str(config.get("ai_threshold") or "")
+    key = (model_path, threshold)
+    now = _time.time()
+    cached = _CONFIGURED["detector"]
+    if (
+        cached is None
+        or _CONFIGURED["key"] != key
+        or now - float(_CONFIGURED["at"]) > _CONFIG_TTL_SECONDS
+    ):
+        try:
+            detector = create_detector(model_path)
+        except Exception as exc:  # noqa: BLE001 - 模型加载失败必须降级且可解释
+            logger.warning("误报检测模型加载失败: %s (%s)", model_path, exc)
+            return None, f"误报检测模型加载失败，已退回规则兜底：{exc}"
+        _CONFIGURED.update(key=key, detector=detector, at=now)
+        logger.info("误报检测器已按平台配置加载: %s", model_path)
+    return _CONFIGURED["detector"], ""

@@ -13,7 +13,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends
 
-from opensca_scanner.core.nlp.false_positive_detector import create_detector
+from opensca_scanner.core.nlp.false_positive_detector import create_detector_from_config
 from opensca_scanner.service.auth import require_internal_token
 
 logger = logging.getLogger(__name__)
@@ -25,7 +25,8 @@ router = APIRouter(
     dependencies=[Depends(require_internal_token)],
 )
 
-detector = create_detector()
+# 注：不再在导入期创建检测器。模型可用性由每次请求携带的 ai_config 决定
+# （修复缺陷 D11：导入期创建会让平台切换模型后本进程永远用旧模型，且失败只能静默兜底）。
 
 
 @router.post("/suggestion")
@@ -40,10 +41,29 @@ def analyze_finding(payload: dict[str, Any]) -> dict[str, Any]:
     Returns:
         含 ``finding_id``、``suggestion``、``model_version`` 的字典。
     """
-    suggestion = detector.predict(payload)
+    detector, reason = create_detector_from_config(payload.get("ai_config"))
     finding_id = payload.get("finding_id") or payload.get("id") or ""
+    if detector is None:
+        # 无可用模型：明确标记为规则兜底，不把恒定的 0.5 伪装成 AI 结论（缺陷 D11）
+        return {
+            "finding_id": str(finding_id),
+            "suggestion": {
+                "is_fp": False,
+                "fp_probability": 0.5,
+                "explanation": reason or "规则兜底",
+                "source": "rule",
+            },
+            "model_version": "rule-baseline-v1",
+            "degraded": True,
+            "reason": reason,
+        }
+    suggestion = detector.predict(payload)
+    # 即使模型可用，也把「实际用了哪个模型」告诉调用方，便于界面/报告展示
+    model_path = str((payload.get("ai_config") or {}).get("ai_model_path") or "fp-detector")
     return {
         "finding_id": str(finding_id),
         "suggestion": suggestion,
-        "model_version": "rule-baseline-v1",
+        "model_version": model_path,
+        "degraded": bool(reason),
+        "reason": reason,
     }

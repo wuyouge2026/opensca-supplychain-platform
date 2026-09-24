@@ -6,6 +6,7 @@
 import json
 import logging
 import subprocess
+from opensca_scanner.core import scan_degradations
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -194,15 +195,30 @@ class TrivyEngine:
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
         except (OSError, subprocess.SubprocessError) as exc:
             logger.warning("trivy 依赖关系获取失败: %s", exc)
+            scan_degradations.record(
+                "trivy", "依赖解析未执行：trivy 进程异常终止，依赖清单可能不完整", str(exc), "error"
+            )
             return {}
         stdout = proc.stdout or ""
         if not stdout.strip():
-            logger.warning("trivy 依赖关系输出为空: %s", (proc.stderr or "").strip()[:300])
+            stderr = (proc.stderr or "").strip()
+            logger.warning("trivy 依赖关系输出为空: %s", stderr[:300])
+            # 缺陷 D9：上游仓库限流（如 Maven Central 429）时 trivy 会返回空结果，
+            # 之前只是 warning 日志，任务仍算成功、报告也不提示 → 这里登记为降级项
+            reason = (
+                "依赖解析被上游仓库限流，依赖清单不完整（建议配置私服或预置依赖缓存）"
+                if "429" in stderr or "Too Many Requests" in stderr
+                else "依赖解析无输出，依赖清单可能不完整"
+            )
+            scan_degradations.record("trivy", reason, stderr, "warning")
             return {}
         try:
             return json.loads(stdout)
         except json.JSONDecodeError as exc:
             logger.warning("trivy 依赖关系输出无法解析: %s", exc)
+            scan_degradations.record(
+                "trivy", "依赖解析结果无法解析，依赖清单可能不完整", str(exc), "warning"
+            )
             return {}
 
     def _parse_output(self, stdout: str) -> list[dict[str, Any]]:
