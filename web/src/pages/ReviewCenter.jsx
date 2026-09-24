@@ -96,7 +96,7 @@ export default function ReviewCenter() {
                   <TableRow key={f.id} hover sx={{ cursor: 'pointer' }} onClick={() => navigate('/risks/' + f.id)}>
                     <TableCell><Typography variant="caption" sx={{ fontFamily: 'monospace', fontSize: 11 }}>#{f.id}</Typography></TableCell>
                     <TableCell>
-                      <Typography variant="body2" sx={{ fontWeight: 500, maxWidth: 250, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <Typography variant="body2" title={f.title} sx={{ fontWeight: 500, maxWidth: 250, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {f.title}
                       </Typography>
                     </TableCell>
@@ -107,9 +107,16 @@ export default function ReviewCenter() {
                       <Chip label={statusLabel[f.status] || f.status || '--'} size="small"
                         sx={{ bgcolor: STATUS_COLORS?.[f.status]?.bg || '#f5f5f5', color: STATUS_COLORS?.[f.status]?.text || '#8c8c8c', fontSize: 11 }} />
                     </TableCell>
-                    <TableCell><Typography variant="caption">{f.componentName || '--'}@{f.componentVersion || '--'}</Typography></TableCell>
-                    <TableCell><Typography variant="caption">{f.createdAt ? formatDateTime(f.createdAt) : '--'}</Typography></TableCell>
-                    <TableCell align="center">
+                    <TableCell>
+                      {/* 组件列必须收口：Maven 坐标（org.apache.tomcat.embed:tomcat-embed-core@10.1.31）
+                          会把这一列撑到 800px+，整张表溢出视口，把「操作」列挤出屏幕（实测）。 */}
+                      <Typography variant="caption" title={`${f.componentName || '--'}@${f.componentVersion || '--'}`}
+                        sx={{ display: 'block', maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {f.componentName || '--'}@{f.componentVersion || '--'}
+                      </Typography>
+                    </TableCell>
+                    <TableCell><Typography variant="caption" sx={{ whiteSpace: 'nowrap' }}>{f.createdAt ? formatDateTime(f.createdAt) : '--'}</Typography></TableCell>
+                    <TableCell align="center" sx={{ whiteSpace: 'nowrap' }}>
                       <Button size="small" variant="outlined" onClick={(e) => { e.stopPropagation(); navigate('/risks/' + f.id) }}
                         sx={{ textTransform: 'none', fontSize: 12 }}>
                         查看

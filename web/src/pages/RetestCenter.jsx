@@ -102,9 +102,16 @@ export default function RetestCenter() {
                     <TableCell>
                       <Chip label={f.status || '--'} size="small" sx={{ bgcolor: f.status === 'RETESTING' ? '#fff7e6' : '#f5f5f5', color: f.status === 'RETESTING' ? '#FA8C16' : '#8c8c8c', fontSize: 11 }} />
                     </TableCell>
-                    <TableCell><Typography variant="caption">{f.componentName || '--'}@{f.componentVersion || '--'}</Typography></TableCell>
-                    <TableCell><Typography variant="caption">{f.createdAt ? formatDateTime(f.createdAt) : '--'}</Typography></TableCell>
-                    <TableCell align="center">
+                    <TableCell>
+                      {/* 组件列同样要收口：长 Maven 坐标（group:artifact@version）会把整表撑出视口，
+                          把「操作」列挤出屏幕 */}
+                      <Typography variant="caption" title={`${f.componentName || '--'}@${f.componentVersion || '--'}`}
+                        sx={{ display: 'block', maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {f.componentName || '--'}@{f.componentVersion || '--'}
+                      </Typography>
+                    </TableCell>
+                    <TableCell><Typography variant="caption" sx={{ whiteSpace: 'nowrap' }}>{f.createdAt ? formatDateTime(f.createdAt) : '--'}</Typography></TableCell>
+                    <TableCell align="center" sx={{ whiteSpace: 'nowrap' }}>
                       <Button size="small" variant="outlined" sx={{ textTransform: 'none', fontSize: 12, borderRadius: 6 }}
                         onClick={(e) => { e.stopPropagation(); navigate('/risks/' + f.id) }}>
                         查看
