@@ -383,6 +383,51 @@ class TestResultMergerOSVScanner:
         assert "[NOT_CALLED]" not in findings[0].description
         assert findings[0].extra_data["source"] == "osv-scanner"
 
+    def test_merge_to_findings_空修复版本_升级建议不得留半截话(self):
+        """上游没给修复版本时，建议必须是完整、可执行的句子。
+
+        回归背景：模板写成 ``item.get('fixed_version', '最新版本')``，字典默认值只兜住
+        “键不存在”，兜不住“键存在但值为空串”——OSV 大量发现正是后者，渲染出来是
+        “升级 react-router 6.30.4 至 ”这种没有宾语的话；AI 助手只能据实回答
+        “recommendation 目标版本为空，无法确定应升级到哪个版本”（实测 finding 537）。
+        """
+        from opensca_scanner.core.aggregator.result_merger import ResultMerger
+        from opensca_scanner.core.scoring.calculator import ScoreCalculator
+
+        findings = ResultMerger().merge_to_findings_osvscanner(
+            [
+                {
+                    "id": "GHSA-wrjc-x8rr-h8h6",
+                    "title": "react router follow up",
+                    "description": "follow up",
+                    "severity": "medium",
+                    "package_name": "react-router",
+                    "package_version": "6.30.4",
+                    "fixed_version": "",
+                    "ecosystem": "npm",
+                    "source": "osv-scanner",
+                    "osv_id": "GHSA-wrjc-x8rr-h8h6",
+                    "is_called": None,
+                    "references": [],
+                }
+            ],
+            ScoreCalculator(),
+        )
+
+        recommendation = findings[0].recommendation
+        assert recommendation.startswith("升级 react-router 6.30.4 至")
+        assert not recommendation.rstrip().endswith("至")
+        assert "上游未提供版本号" in recommendation
+        # 未知不得被说成“最新版本”：那是凭空断言
+        assert "最新版本" not in recommendation
+
+    def test_upgrade_recommendation_有版本号时原样保留约束式写法(self):
+        """fixed_version 可能是约束式（如 <3.1.3 / >=2.32.0），有值时必须原样保留。"""
+        from opensca_scanner.core.aggregator.result_merger import upgrade_recommendation
+
+        assert upgrade_recommendation("pkg-a", "<3.1.3", "1.0.0") == "升级 pkg-a 1.0.0 至 <3.1.3"
+        assert upgrade_recommendation("pkg-a", "") == "升级 pkg-a 至上游修复版本（上游未提供版本号，请查该组件对应 advisory / CHANGELOG 确认）"
+
     def test_merge_to_findings_called(self):
         """called=True 标记。"""
         from opensca_scanner.core.aggregator.result_merger import ResultMerger

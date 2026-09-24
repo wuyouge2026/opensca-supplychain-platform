@@ -53,6 +53,24 @@ def normalize_severity(value: Any) -> str:
     return "low"
 
 
+def upgrade_recommendation(pkg_name: str, fixed_version: Any, pkg_version: str = "") -> str:
+    """生成升级建议文案。
+
+    为什么不用 {@code item.get('fixed_version', '最新版本')}：字典默认值只兜住“键不存在”，
+    兜不住“键在但值是空串”——OSV / Trivy 大量发现正是后者（实测 finding 537：component
+    react-router 6.30.4，fixed_version=""），渲染出来就是“升级 react-router 6.30.4 至 ”
+    这种没有宾语的半截话；AI 助手只能据实回答“目标版本为空，无法确定应升级到哪个版本”。
+    旧默认值“最新版本”更糟：它把一个**未知**说成了“最新”，属于凭空断言。
+
+    修法：显式判空；上游没给版本号时输出一句完整、可执行的下一步，而不是留白。
+    """
+    target = str(fixed_version or "").strip()
+    head = f"升级 {pkg_name} {pkg_version}".strip() if pkg_version else f"升级 {pkg_name}"
+    if target:
+        return f"{head} 至 {target}"
+    return f"{head} 至上游修复版本（上游未提供版本号，请查该组件对应 advisory / CHANGELOG 确认）"
+
+
 class ResultMerger:
     """结果合并器。
 
@@ -307,8 +325,9 @@ class ResultMerger:
                     f"{item.get('package_name', '')}@{item.get('package_version', '')}"
                 ),
                 recommendation=(
-                    f"升级 {item.get('package_name', '')} "
-                    f"至 {item.get('fixed_version', '最新版本')}"
+                    upgrade_recommendation(
+                        item.get("package_name", ""), item.get("fixed_version", "")
+                    )
                 ),
                 extra_data={
                     "source": "trivy",
@@ -444,8 +463,7 @@ class ResultMerger:
                 severity=severity,
                 description=description,
                 recommendation=(
-                    f"升级 {pkg_name} {pkg_version} "
-                    f"至 {item.get('fixed_version', '最新版本')}"
+                    upgrade_recommendation(pkg_name, item.get("fixed_version", ""), pkg_version)
                 ),
                 extra_data={
                     "source": "depreach",
@@ -513,8 +531,7 @@ class ResultMerger:
                 severity=severity,
                 description=description,
                 recommendation=(
-                    f"升级 {pkg_name} {pkg_version} "
-                    f"至 {item.get('fixed_version', '最新版本')}"
+                    upgrade_recommendation(pkg_name, item.get("fixed_version", ""), pkg_version)
                 ),
                 extra_data={
                     "source": "osv-scanner",

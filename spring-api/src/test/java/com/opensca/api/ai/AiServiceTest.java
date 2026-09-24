@@ -43,6 +43,78 @@ class AiServiceTest {
   // ── fixed_version 缺失时的“文本推导候选”（用户真实碰到的场景） ─────────────────
 
   /** 引擎常不把修复版本落进 fixed_version，但“before X”就写在标题/描述里。 */
+  // ── 上游引用链接里的修复版本（真实现场：#537） ──────────────────────────────
+
+  /**
+   * release tag 是可解析的修复版本来源。
+   *
+   * <p>实测 finding 537：extra_data.fixed_version 是空串，标题只写
+   * “the fix there was in - react-router@6.30.4”（那是**当前已安装版本**，当升级目标等于让用户
+   * 原地不动），而 references 里的 releases/tag/react-router@7.18.0 才指向真正的修复版本。
+   */
+  @Test
+  void derivesFixedVersionFromReleaseTag() {
+    List<String> refs = List.of(
+        "https://github.com/remix-run/react-router/security/advisories/GHSA-wrjc-x8rr-h8h6",
+        "https://github.com/remix-run/react-router/releases/tag/react-router@7.18.0");
+    assertEquals("7.18.0", AiService.deriveFixedVersionFromReferences(refs));
+    // 不带包名的 tag 也认（常见形式）
+    assertEquals("1.2.3", AiService.deriveFixedVersionFromReferences(List.of("x/releases/tag/v1.2.3")));
+    // 没有 release tag 就不能凭 CHANGELOG 锚点猜：v7180 到底是 7.18.0 还是 7.1.80 无法判定
+    assertEquals("", AiService.deriveFixedVersionFromReferences(
+        List.of("https://github.com/remix-run/react-router/blob/main/CHANGELOG.md#v7180")));
+    assertEquals("", AiService.deriveFixedVersionFromReferences(null));
+    assertEquals("", AiService.deriveFixedVersionFromReferences("not-a-list"));
+  }
+
+  /** 有 release tag 时，上下文给出带来源标注的候选值，并且照旧把 fixed_version 列进缺失。 */
+  @Test
+  void hintsFixedVersionFromReferencesWhenTextHasNoBoundary() {
+    Map<String, Object> extra = Map.of(
+        "source", "osv-scanner+trivy",
+        "fixed_version", "",
+        "references", List.of("https://github.com/remix-run/react-router/releases/tag/react-router@7.18.0"));
+    Map<String, Object> context = contextOf(extra);
+
+    assertEquals("7.18.0", context.get("fixed_version_hint"));
+    assertTrue(String.valueOf(context.get("fixed_version_hint_source")).contains("release tag"));
+    assertTrue(((List<?>) context.get("missing_fields")).contains("fixed_version"));
+    assertFalse(context.containsKey("fixed_version_gap"), "有候选值就不再说“给不出来”");
+  }
+
+  /**
+   * 确实给不出修复版本时，必须说清缺口在哪 + 下一步去哪找，而不是留一句“无法确定”。
+   */
+  @Test
+  void explainsFixedVersionGapInsteadOfDeadEnd() {
+    Map<String, Object> raw = new java.util.HashMap<>();
+    raw.put("extra_data", Map.of("source", "osv-scanner", "fixed_version", ""));
+    raw.put("recommendation", "升级 react-router 6.30.4 至 ");
+
+    Map<String, Object> context = AiService.buildPlatformContext(finding(raw, "medium", null, null), raw);
+
+    assertFalse(context.containsKey("fixed_version_hint"), "没有线索就不能编一个候选值");
+    String gap = String.valueOf(context.get("fixed_version_gap"));
+    assertTrue(gap.contains("上游未回填修复版本"), gap);
+    assertTrue(gap.contains("目标位为空"), "要点明半截句的出处：“升级 X 至 ” 缺了宾语：" + gap);
+    assertTrue(gap.contains("advisory"), "必须给出下一步动作：" + gap);
+    assertTrue(String.valueOf(context.get("fixed_version_gap_note")).contains("不得止于"),
+        "要明确禁止把“无法确定”当结论");
+  }
+
+  @Test
+  void fixedVersionGapOmitsTemplateClauseWhenRecommendationIsFine() {
+    Map<String, Object> raw = Map.of(
+        "extra_data", Map.of("source", "osv-scanner", "fixed_version", ""),
+        "recommendation", "升级 lodash 至 4.17.21 或更高版本");
+
+    String gap = AiService.fixedVersionGap(raw);
+
+    assertTrue(gap.contains("上游未回填修复版本"));
+    assertFalse(gap.contains("目标位为空"), "建议句本身是完整的，就不要跟用户说模板有问题：" + gap);
+  }
+
+  /** 引擎常不把修复版本落进 fixed_version，但“before X”就写在标题/描述里。 */
   @Test
   void derivesFixedVersionHintFromText() {
     assertEquals("5.1.6", AiService.deriveFixedVersionHint("nanoid before 5.1.6 contains a loop", ""));
