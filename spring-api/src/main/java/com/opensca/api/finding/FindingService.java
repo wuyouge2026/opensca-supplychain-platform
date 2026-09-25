@@ -121,6 +121,9 @@ public class FindingService {
       where.append(" AND f.status = ?");
       params.add(status);
     }
+    if (scanTaskId == null) {
+      where.append(PREVIEW_EXCLUDE_SQL);
+    }
     long total = countFindings(where.toString(), params.toArray());
 
     var sql = new StringBuilder("""
@@ -160,6 +163,19 @@ public class FindingService {
    *
    * @return {total, bySeverity: {critical, high, medium, low, info}}
    */
+  /**
+   * 口径 3（决定 7）：把“预览扫描”（CI 的 PR 分支）的发现排除在默认列表与统计之外。
+   *
+   * <p>为什么用相关子查询而不是 JOIN：两个查询构造器共享同一条 {@code where} 字符串，
+   * JOIN 必须插在 FROM 之后、而那里已是固定文本；相关子查询按 scan_task 主键探测，
+   * 列页（≤200 行）代价可忽略。
+   *
+   * <p>只看某次扫描时（传 scanTaskId）不做该过滤 —— 用户点进去就是要看它的全部结果。
+   */
+  private static final String PREVIEW_EXCLUDE_SQL =
+      " AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT("
+          + "(SELECT s.dispatch_json FROM scan_task s WHERE s.id = f.scan_task_id), '$.preview')), 'false') <> 'true'";
+
   public Map<String, Object> stats(Long projectId, String severity, String status, Long scanTaskId) {
     var where = new StringBuilder("""
          FROM finding f
@@ -187,6 +203,9 @@ public class FindingService {
     if (status != null && !status.isBlank()) {
       where.append(" AND f.status = ?");
       params.add(status);
+    }
+    if (scanTaskId == null) {
+      where.append(PREVIEW_EXCLUDE_SQL);
     }
 
     Map<String, Object> bySeverity = new LinkedHashMap<>();

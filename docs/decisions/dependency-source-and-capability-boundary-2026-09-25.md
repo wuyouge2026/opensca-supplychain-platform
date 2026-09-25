@@ -151,3 +151,19 @@
 | 5 | 门禁（可选） | 若要"升级 PR 未过安全门禁则不许合并"，需接 PR 内联注释 / Commit Status（见差距清单 B1，尚未实现） |
 
 **当前状态**：策略文件与 token 脚本已就绪（`renovate.json` 含 vulnerabilityAlerts 随时提 PR、patch/minor 合并、major 逐个、锁文件月维护）；**只差第 1–3 步的凭据与联网**。
+
+---
+
+### 决定 7 实施状态（2026-09-25 落地）
+
+| 口径 | 实施位置 | 状态 |
+|---|---|---|
+| 1 租户归属：必须指定 `projectId` | `ScanService.createRepoTask` 入口校验（缺失即 400） | ✅ 已实现 + 用例 |
+| 2 并发配额：每项目仓库扫描 ≤ 2 | `ScanService.requireRepoScanQuota`（只统计 `dispatch_json.repoUrl` 非空且状态 QUEUED/RUNNING；超限 **429** + 可读消息） | ✅ 已实现 + 用例 |
+| 3 PR 分支不计入风险统计 | 请求新增 `preview`（由 CI 按事件类型传，平台不猜默认分支）；`ScanService.markPreviewIfNeeded` 写入 `dispatch_json.preview`；`FindingService` 的**列表与统计**默认排除预览（`PREVIEW_EXCLUDE_SQL`），**显式按 scanTaskId 查看某次扫描时不过滤** | ✅ 已实现（列表/统计；UI 角标待补） |
+| 4 自动复测仅限仓库扫描 | `FindingService.bindRetestsToScan` + `ScanService.autoBindRetestsForRepoScan` | ✅ 早已实现（端到端验证过） |
+| 5 FAILED / 降级 → 门禁不通过 | `ci/gitlab-ci.opensca.yml` + `ci/github-actions.opensca.yml`：有降级项即 exit 1，可用 `OPENSCA_ALLOW_DEGRADED=true` 显式放行；`FAIL_LEVEL=None` 视为整体放弃门禁、不拦 | ✅ 已实现 |
+
+**未做的补充（记录为后续）**：
+- 风险列表 UI 上的「预览」角标与筛选开关（当前只有后端过滤；按 scanTaskId 查看扫描详情时仍可见全部发现）；
+- 口径 2 的配额值目前是常量（`MAX_REPO_SCANS_PER_PROJECT = 2`），若需按项目配置再抽到配置项。

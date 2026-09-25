@@ -167,7 +167,12 @@ public class ScanController {
       String iastReportPath,
       boolean enableFuzzing,
       String fuzzingPath,
-      String fuzzingCorpusPath) {}
+      String fuzzingCorpusPath,
+      /**
+       * 是否标为“预览”（PR 分支的扫描）：true 时不计入风险统计与列表（口径 3，决定 7）。
+       * 为 null 视为 false（向后兼容：不传就不改变现有行为）。
+       */
+      Boolean preview) {}
 
   /**
    * 单次扫描的开关集合（规则级 + 引擎级）。

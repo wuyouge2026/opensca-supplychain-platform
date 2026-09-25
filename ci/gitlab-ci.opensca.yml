@@ -78,6 +78,12 @@ opensca-scan:
       case "${OPENSCA_FAIL_LEVEL}" in
         None|none) echo "未启用门禁，仅报告"; exit 0;;
       esac
+      # 口径 5（决定 7）：结果不完整（有降级项）时按“不通过”处理——宁可拦住，也不给假绿。
+      # 确认可接受的团队可显式设 OPENSCA_ALLOW_DEGRADED=true 放行。
+      if [ "$DEGRADED" != "0" ] && [ "${OPENSCA_ALLOW_DEGRADED:-false}" != "true" ]; then
+        echo "✗ 本次扫描存在降级项，结果不完整，门禁按不通过处理（可设 OPENSCA_ALLOW_DEGRADED=true 显式放行）"
+        exit 1
+      fi
       FAIL=0
       case "${OPENSCA_FAIL_LEVEL}" in
         Critical) [ "$LEVEL" = "Critical" ] && FAIL=1;;

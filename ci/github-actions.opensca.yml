@@ -75,6 +75,11 @@ jobs:
             echo "$TASK" | jq -r '.summary.detector_status.degradations[]?.reason'
           fi
           if [ "${OPENSCA_FAIL_LEVEL}" = "None" ]; then echo "未启用门禁，仅报告"; exit 0; fi
+          # 口径 5（决定 7）：有降级项（结果不完整）时按“不通过”处理，除非显式放行
+          if [ "$DEGRADED" != "0" ] && [ "${OPENSCA_ALLOW_DEGRADED:-false}" != "true" ]; then
+            echo "::error::本次扫描存在降级项，结果不完整，门禁按不通过处理（可设 OPENSCA_ALLOW_DEGRADED=true 显式放行）"
+            exit 1
+          fi
           case "${OPENSCA_FAIL_LEVEL}" in
             Critical) FAIL=$([ "$LEVEL" = "Critical" ] && echo 1 || echo 0);;
             High)     FAIL=$([ "$LEVEL" = "Critical" ] || [ "$LEVEL" = "High" ] && echo 1 || echo 0);;

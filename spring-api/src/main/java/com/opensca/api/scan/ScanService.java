@@ -13,6 +13,8 @@ import io.minio.BucketExistsArgs;
 import io.minio.MakeBucketArgs;
 import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import java.io.InputStream;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -43,6 +45,14 @@ import org.springframework.web.multipart.MultipartFile;
 @Service
 public class ScanService {
   private static final Logger log = LoggerFactory.getLogger(ScanService.class);
+
+  /**
+   * 每个项目同时运行的「仓库扫描」上限（口径 2，见 docs/decisions 决定 7）。
+   *
+   * <p>为什么给保守值：CI 多人推送会瞬时把扫描器打满，而仓库扫描比上传扫描更贵
+   * （要 clone + 全量检测）。先用 2，按实测再调。
+   */
+  private static final long MAX_REPO_SCANS_PER_PROJECT = 2L;
   private final JdbcTemplate jdbcTemplate;
   private final JsonSupport json;
   private final ScannerClient scannerClient;
@@ -548,28 +558,76 @@ public class ScanService {
     if (request.repoUrl() == null || request.repoUrl().isBlank()) {
       throw new IllegalArgumentException("repoUrl 不能为空");
     }
+    // 口径 1（决定 7）：仓库扫描的结果会进风险中心与报告，归属错了等于把 A 团队的风险算到 B 团队，
+    // 因此必须显式指定项目，不接受“落到默认租户”。
+    if (request.projectId() == null) {
+      throw new IllegalArgumentException("仓库扫描必须指定 projectId（结果要归属到具体项目）");
+    }
+    requireRepoScanQuota(request.projectId());
     String businessTaskId = "scan_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
     ScanController.ScanFlags flags = request.flags() == null ? defaultScanFlags() : request.flags();
-    return createAndDispatch(
-        businessTaskId,
-        request.projectId(),
-        request.projectName(),
-        "", // 没有上传制品：扫描器按 repoUrl clone
-        request.repoUrl(),
-        request.formats(),
-        request.reportTemplate(),
-        request.enableAi(),
-        flags,
-        request.dastUrl(),
-        request.dastPath(),
-        request.repoUrl(),
-        request.repoBranch(),
-        request.enableIast(),
-        request.iastPath(),
-        request.iastReportPath(),
-        request.enableFuzzing(),
-        request.fuzzingPath(),
-        request.fuzzingCorpusPath());
+    ScanTaskDto task =
+        createAndDispatch(
+            businessTaskId,
+            request.projectId(),
+            request.projectName(),
+            "", // 没有上传制品：扫描器按 repoUrl clone
+            request.repoUrl(),
+            request.formats(),
+            request.reportTemplate(),
+            request.enableAi(),
+            flags,
+            request.dastUrl(),
+            request.dastPath(),
+            request.repoUrl(),
+            request.repoBranch(),
+            request.enableIast(),
+            request.iastPath(),
+            request.iastReportPath(),
+            request.enableFuzzing(),
+            request.fuzzingPath(),
+            request.fuzzingCorpusPath());
+    markPreviewIfNeeded(task, request);
+    return task;
+  }
+
+  /**
+   * 口径 2（决定 7）：每个项目的仓库扫描并发上限。
+   *
+   * <p>注意只统计“仓库扫描”（dispatch_json 里有 repoUrl），上传扫描不受影响——
+   * 后者由用户手工发起，不会像 CI 那样瞬时并发。
+   */
+  private void requireRepoScanQuota(Long projectId) {
+    Long running = jdbcTemplate.queryForObject(
+        """
+        SELECT COUNT(*) FROM scan_task
+        WHERE project_id = ? AND status IN ('QUEUED', 'RUNNING')
+          AND JSON_UNQUOTE(JSON_EXTRACT(dispatch_json, '$.repoUrl')) IS NOT NULL
+        """,
+        Long.class,
+        projectId);
+    if (running != null && running >= MAX_REPO_SCANS_PER_PROJECT) {
+      throw new ResponseStatusException(
+          HttpStatus.TOO_MANY_REQUESTS,
+          "该项目正在运行的仓库扫描已达上限 " + MAX_REPO_SCANS_PER_PROJECT + "，请稍后重试");
+    }
+  }
+
+  /**
+   * 口径 3（决定 7）：PR 分支的扫描标为“预览”，默认不计入风险统计与列表。
+   *
+   * <p>为什么由调用方显式指定而不是猜默认分支：平台不知道目标仓库的默认分支是什么，
+   * 猜错会把“主干扫描”当预览藏起来（更危险的错）。CI 侧知道事件类型，由它传 preview。
+   * 标记存在 dispatch_json 里（不动表结构）；读取侧的过滤见 FindingService。
+   */
+  private void markPreviewIfNeeded(ScanTaskDto task, ScanController.CreateRepoScanRequest request) {
+    if (!Boolean.TRUE.equals(request.preview())) {
+      return;
+    }
+    jdbcTemplate.update(
+        "UPDATE scan_task SET dispatch_json = JSON_SET(COALESCE(dispatch_json, JSON_OBJECT()), '$.preview', true) WHERE id = ?",
+        task.id());
+    log.info("仓库扫描已标记为预览（PR 分支，不计入风险统计）: task={} branch={}", task.id(), request.repoBranch());
   }
 
   private ScanTaskDto createAndDispatch(
