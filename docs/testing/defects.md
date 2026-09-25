@@ -281,3 +281,19 @@ pwsh scripts/qa/with-env.ps1 scripts/qa/verify_fixes.py               # 期望�
 **遗留（环境/资产，非代码）**：放入真实 Linux OpenSCA CLI（或设 `OPENSCA_CLI_PATH`）后，核心 SCA 才会产出真实结果并把状态恢复为 ready；在此之前扫描结果里会带着“核心 SCA 走 demo”的降级标注。
 
 **回归**：`pytest` 1246 passed / 4 skipped；`npm test` 26 文件 / 189 用例全绿。
+
+---
+
+# 第七轮：引擎启用级排查（三条待确认 + 能力矩阵）
+
+排查方法、运行期证据与完整矩阵见 `docs/testing/engine-enable-matrix.md`（可复跑：`scripts/qa/engine-enable-sweep.ps1`，本次 `scan_task id=55`）。
+
+**结论**：多数"看起来没有"的能力其实**已实现但 0 产出**——`core/engines/` 17 个引擎模块、`core/rules/` 13 个规则模块均在库；本次开满 13 个平台开关后实际产出仅 `semgrep 6 / zizmor 5 / code-clone 1 / secret-builtin 1`。最大杠杆是**依赖解析**：trivy/osv 拿不到依赖图时，depreach/license/version/source_risk/activity/lifecycle 等一批规则集体无输入。
+
+**本轮新增三条待确认（均为首次观测，未修）**：
+
+1. **`docker-entrypoint.sh` 的 `OPEN_SCA_CLI_PATH` 自动导出未落到进程**：降级明细为 `mock=true cli_path=(empty)`（走 mock 分支，说明进程内两个变量名皆空）。影响：核心 SCA 必然走 demo，即使 shim 可执行、entrypoint 有导出逻辑。
+2. **评分口径异常**：scan 55 有 14 条 finding（含 2 条 high）但 `overall_score=0.0`、`overall_level="None"`；对照 scan 45 为 `Critical`。疑似仅统计 `vulnerability` 类别（本次为 IaC/CI-CD/code_quality），需确认是有意口径还是缺陷。
+3. **`container_config` 有输入不产出**：`enableContainerCheck=true` + 目标含无 `USER` 的 Dockerfile（规则实现里有该条目），产出 0；同目标 Semgrep 的 `dockerfile.security.missing-user` 命中，证明文件已进入扫描范围。
+
+**另需收敛的口径**：平台入口（Java `ScanController`）仅 13 个开关，扫描器 `ScannerTaskCreateRequest` 支持 19 项；`dast_url` / `enable_iast` / `enable_fuzzing` / `enable_llm` / `enable_summary` / `enable_compliance` 六项在 Java 侧无透传（DAST/IAST/模糊测试因此属"引擎已实现、接入通道缺失"）。

@@ -75,14 +75,14 @@ class OpenSCAWrapper:
             )
             return self._load_mock_data()
 
-        cli_path = Path(self.cli_path or os.environ.get("OPENSCA_CLI_PATH", ""))
+        cli_path = Path(self.cli_path or os.environ.get("OPEN_SCA_CLI_PATH", "") or os.environ.get("OPENSCA_CLI_PATH", ""))
         if not cli_path.exists():
             logger.warning(
                 f"CLI 二进制不存在: {self.cli_path}，回退到 mock 模式"
             )
             scan_degradations.record(
                 "opensca",
-                "核心 SCA CLI 不存在，已回退到 demo 数据；请配置 OPENSCA_CLI_PATH 或放入真实二进制",
+                "核心 SCA CLI 不存在，已回退到 demo 数据；请配置 OPEN_SCA_CLI_PATH 或放入真实二进制",
                 f"cli_path={self.cli_path or '(empty)'}",
                 "error",
             )

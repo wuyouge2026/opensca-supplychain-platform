@@ -689,11 +689,14 @@ def _run_scan_task(
             _storage.update(scan_id, {"status": "running", "started_at": _now()})
 
         engine = ScanEngine(
-            # 默认不再“空路径就静默走 demo”：允许用 OPENSCA_CLI_PATH 注入真实 CLI；
+            # 默认不再“空路径就静默走 demo”：允许用 OPEN_SCA_CLI_PATH 注入真实 CLI（与
+            # scanner_runtime / docker-entrypoint.sh 的既有约定保持一致，兼容旧名 OPENSCA_CLI_PATH）；
             # 仍为空时保留 mock，但包装层会登记降级项（详见 opensca_wrapper），
             # 避免“页面写 ready、实际产出 demo 数据”这种对不上又看不出来的情况。
-            cli_path=req.cli_path or os.environ.get("OPENSCA_CLI_PATH", ""),
-            mock=not bool(req.cli_path or os.environ.get("OPENSCA_CLI_PATH", "")),
+            cli_path=req.cli_path or os.environ.get("OPEN_SCA_CLI_PATH", "") or os.environ.get("OPENSCA_CLI_PATH", ""),
+            mock=not bool(
+                req.cli_path or os.environ.get("OPEN_SCA_CLI_PATH", "") or os.environ.get("OPENSCA_CLI_PATH", "")
+            ),
             db_demo_path="",
             config_path="",
             enable_cn_vuln=req.enable_cn_vuln,

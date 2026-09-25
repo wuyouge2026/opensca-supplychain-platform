@@ -39,6 +39,54 @@ logger = logging.getLogger(__name__)
 _COMPONENT_SOURCES = {"trivy", "osv-scanner", "depreach"}
 
 
+def component_findings_from_dependency_document(
+    dependency_document: dict[str, Any] | None,
+) -> list[Finding]:
+    """把 Trivy 的 CycloneDX 依赖文档转成「组件占位发现」，以复用既有的组件反推逻辑。
+
+    为什么需要：现有反推逻辑（见下）从 trivy/osv 的**漏洞结果**倒推组件，一旦目标没有已知 CVE
+    （或依赖解析被上游限流），组件清单就为空，随之 license / version_policy / lifecycle /
+    activity / source_risk 这批「依赖类」规则全部无输入（实测：开满开关仍 0 产出）。
+    依赖文档是**依赖清单本身**，与漏洞命中无关，是更可靠的组件来源。
+
+    约定：这些记录**只用于补齐组件清单**（调用方不并入 all_findings），不会作为风险出现在报告里；
+    ``extra_data.source`` 故意写 ``trivy``——既有反推函数只接受
+    :data:`_COMPONENT_SOURCES` 里的来源。
+
+    Args:
+        dependency_document: CycloneDX 文档（trivy fs --format cyclonedx 的输出），可空。
+
+    Returns:
+        组件占位发现列表（用于 backfill_components_from_findings）。
+    """
+    findings: list[Finding] = []
+    for item in (dependency_document or {}).get("components", []) or []:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        version = str(item.get("version") or "").strip()
+        if not name:
+            continue
+        findings.append(
+            Finding(
+                rule_id="DEPENDENCY_COMPONENT",
+                rule_name="依赖清单组件（非风险项）",
+                category="dependency",
+                severity="info",
+                description=f"依赖清单组件 {name} {version}".strip(),
+                component_name=name,
+                component_version=version,
+                extra_data={
+                    "source": "trivy",
+                    "language": str(item.get("type") or ""),
+                    "purl": str(item.get("purl") or ""),
+                    "from_dependency_document": True,
+                },
+            )
+        )
+    return findings
+
+
 def backfill_components_from_findings(
     enhanced_components: list[EnhancedComponent],
     all_findings: list[Finding],
@@ -820,6 +868,44 @@ class ScanEngine:
         # 否则会出现「有风险、没组件」——资产/SBOM 组件数恒为 0
         enhanced_components = backfill_components_from_findings(enhanced_components, all_findings)
 
+        # 依赖清单补齐：trivy 的 CycloneDX 依赖文档是【依赖清单本身】，不依赖漏洞命中。
+        # 此前它只用于 SBOM 依赖边，组件清单仍只从「漏洞结果」反推——目标无已知 CVE 或依赖解析被限流时，
+        # 组件清单为空 → license/version_policy/lifecycle/activity/source_risk 这批依赖类规则集体无输入。
+        dependency_document_cache: dict[str, Any] | None = None
+        if self.trivy_path:
+            try:
+                from opensca_scanner.core import runtime_mode as _runtime_mode
+                from opensca_scanner.core.engines.trivy_engine import TrivyEngine as _TrivyEngine
+
+                dependency_document_cache = _TrivyEngine(
+                    trivy_path=self.trivy_path,
+                    offline=_runtime_mode.is_offline(),
+                    cache_dir=_runtime_mode.trivy_cache_dir(),
+                ).dependency_document(project_path)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("依赖文档获取失败: %s", exc)
+        if dependency_document_cache:
+            try:
+                synthetic = component_findings_from_dependency_document(dependency_document_cache)
+                before = len(enhanced_components)
+                enhanced_components = backfill_components_from_findings(
+                    enhanced_components, all_findings + synthetic
+                )
+                logger.info(
+                    "依赖清单补齐组件：%d -> %d（来自 CycloneDX 依赖文档）",
+                    before,
+                    len(enhanced_components),
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("依赖清单补齐组件失败: %s", exc)
+        else:
+            scan_degradations.record(
+                "dependency",
+                "未取到依赖清单（缺少锁文件或上游仓库不可达），依赖类规则（许可证/版本策略/生命周期/活跃度/来源风险）不会有结果",
+                f"trivy_path={self.trivy_path or '(empty)'}",
+                "warning",
+            )
+
         # 4b-2b. 严重程度归一：部分引擎（OSV-Scanner/DepReach）给的是 CVSS 分值，
         # 直接入库会让「严重程度」显示成数字、统计卡与筛选失真
         for finding in all_findings:
@@ -943,11 +1029,14 @@ class ScanEngine:
                     from opensca_scanner.core import runtime_mode as runtime_mode_mod
                     from opensca_scanner.core.engines.trivy_engine import TrivyEngine
 
-                    trivy_dependencies = TrivyEngine(
-                        trivy_path=self.trivy_path,
-                        offline=runtime_mode_mod.is_offline(),
-                        cache_dir=runtime_mode_mod.trivy_cache_dir(),
-                    ).dependency_document(project_path)
+                    # 复用前面为组件清单取过的依赖文档（同一次扫描同一目标，不必重复跑 Trivy）
+                    trivy_dependencies = dependency_document_cache
+                    if trivy_dependencies is None:
+                        trivy_dependencies = TrivyEngine(
+                            trivy_path=self.trivy_path,
+                            offline=runtime_mode_mod.is_offline(),
+                            cache_dir=runtime_mode_mod.trivy_cache_dir(),
+                        ).dependency_document(project_path)
                     if not trivy_dependencies:
                         logger.warning(
                             "未取到依赖关系：SBOM 将不含依赖边（供应链拓扑只能显示孤立节点）"

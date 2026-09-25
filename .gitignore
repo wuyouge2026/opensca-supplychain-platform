@@ -77,3 +77,8 @@ prebuilt/jelly/
 prebuilt/trivy_linux_*
 prebuilt/wheels/
 prebuilt/jelly-*.tar.gz
+# QA 脚本的临时产物（凭据/探针夹具/打包件），绝不入库
+scripts/qa/login.json
+scripts/qa/probe-target/
+scripts/qa/*.zip
+scripts/qa/*-samples.json

@@ -35,7 +35,7 @@ Get-Content (Join-Path $repo '.env') -Encoding UTF8 | ForEach-Object {
     if ($line -eq '' -or $line.StartsWith('#') -or -not $line.Contains('=')) { return }
     $kv = $line.Split('=', 2); $envMap[$kv[0].Trim()] = $kv[1].Trim().Trim('"').Trim("'")
 }
-$loginFile = Join-Path $here 'login.json'
+$loginFile = Join-Path $env:TEMP ('d8-login-' + [Guid]::NewGuid().ToString('N').Substring(0,8) + '.json')
 Set-Content -Path $loginFile -Encoding UTF8 -Value (@{ username = $envMap['OPENSCA_ADMIN_USERNAME']; password = $envMap['OPENSCA_ADMIN_PASSWORD'] } | ConvertTo-Json -Compress)
 $token = ((& curl.exe -s -X POST 'http://127.0.0.1:8080/api/auth/login' -H 'Content-Type: application/json' -d "@$loginFile") | ConvertFrom-Json).token
 $shimPath = Join-Path $repo 'web\dist\__d8check.html'
@@ -52,3 +52,4 @@ $hasTotal = $html -match '1\s*-\s*50\s*/\s*52' -or $html -match '/\s*52'
 Write-Output ("DOM 字节={0} 表格行数={1} 含分页控件={2} 含总数文案={3}" -f $html.Length, $rows, $hasPager, $hasTotal)
 Write-Output ("{0} /risks 服务端分页渲染" -f $(if ($hasPager -and $rows -le 60) { '[PASS]' } else { '[FAIL]' }))
 Write-Output 'D8_FINAL_DONE'
+
