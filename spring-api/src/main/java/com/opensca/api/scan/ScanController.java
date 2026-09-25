@@ -56,6 +56,9 @@ public class ScanController {
       @RequestParam(required = false, defaultValue = "false") boolean enableContainerCheck,
       @RequestParam(required = false, defaultValue = "false") boolean enableLifecycleCheck,
       @RequestParam(required = false, defaultValue = "false") boolean enableActivityCheck,
+      // 动态测试接入通道：这两个参数此前完全缺失，web 提交的同名字段被静默丢弃
+      @RequestParam(required = false, defaultValue = "") String dastUrl,
+      @RequestParam(required = false, defaultValue = "") String dastPath,
       @RequestPart("file") MultipartFile file) {
     return scanService.createTask(new CreateScanRequest(
         projectId,
@@ -76,6 +79,8 @@ public class ScanController {
             enableLifecycleCheck,
             enableActivityCheck,
             enableCicdCheck),
+        dastUrl,
+        dastPath,
         file));
   }
 
@@ -91,6 +96,8 @@ public class ScanController {
       String reportTemplate,
       boolean enableAi,
       ScanFlags flags,
+      String dastUrl,
+      String dastPath,
       MultipartFile file) {}
 
   public record CreateObjectScanRequest(
@@ -101,7 +108,9 @@ public class ScanController {
       String formats,
       String reportTemplate,
       boolean enableAi,
-      ScanFlags flags) {}
+      ScanFlags flags,
+      String dastUrl,
+      String dastPath) {}
 
   /**
    * 单次扫描的开关集合（规则级 + 引擎级）。

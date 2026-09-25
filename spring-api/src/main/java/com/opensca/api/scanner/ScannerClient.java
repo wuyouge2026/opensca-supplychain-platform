@@ -117,7 +117,9 @@ public class ScannerClient {
       boolean enable_code_clone,
       boolean enable_container_check,
       boolean enable_lifecycle_check,
-      boolean enable_activity_check) {}
+      boolean enable_activity_check,
+      String dast_url,
+      String dast_path) {}
 
   /**
    * 计算供应链依赖拓扑（扫描服务内部图接口）。

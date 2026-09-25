@@ -130,7 +130,9 @@ public class ScanService {
         request.formats(),
         request.reportTemplate(),
         request.enableAi(),
-        request.flags());
+        request.flags(),
+        request.dastUrl(),
+        request.dastPath());
   }
 
   @Transactional
@@ -145,7 +147,9 @@ public class ScanService {
         request.formats(),
         request.reportTemplate(),
         request.enableAi(),
-        request.flags());
+        request.flags(),
+        request.dastUrl(),
+        request.dastPath());
   }
 
   @Transactional
@@ -501,7 +505,9 @@ public class ScanService {
       String formatsText,
       String reportTemplate,
       boolean enableAi,
-      ScanController.ScanFlags flags) {
+      ScanController.ScanFlags flags,
+      String dastUrl,
+      String dastPath) {
     List<String> formats = parseFormats(formatsText);
     String resolvedProjectName = resolveProjectName(projectId, projectName);
     String outputPrefix = "results/" + businessTaskId;
@@ -515,7 +521,7 @@ public class ScanService {
         formats);
 
     // 引擎开关与报告模板落库：复测据此复用原任务的引擎配置（见 persistDispatchConfig）
-    persistDispatchConfig(id, reportTemplate, enableAi, flags);
+    persistDispatchConfig(id, reportTemplate, enableAi, flags, dastUrl, dastPath);
 
     try {
       // 全局 AI 配置作为默认值来源（管理员在「AI 大模型配置」中维护）；
@@ -567,7 +573,11 @@ public class ScanService {
               flags.codeClone(),
               flags.containerCheck(),
               flags.lifecycleCheck(),
-              flags.activityCheck()));
+              flags.activityCheck(),
+              // 动态测试接入通道：web 早已按 dast_url/dast_path 提交，而 Java 侧此前没有这两个字段，
+              // 请求被静默丢弃 → DAST/IAST/模糊测试永远跑不起来（扫描器与 web 两侧其实都已支持）
+              blankToEmpty(dastUrl),
+              blankToEmpty(dastPath)));
       jdbcTemplate.update(
           "UPDATE scan_task SET scanner_task_id = ?, status = 'QUEUED', progress = 5 WHERE id = ?",
           scannerResponse == null ? "" : scannerResponse.scanner_task_id(),
@@ -620,7 +630,9 @@ public class ScanService {
         String.join(",", source.formats()),
         asText(dispatch.get("reportTemplate"), "default"),
         asBoolean(dispatch.get("enableAi")),
-        dispatchFlags(dispatch));
+        dispatchFlags(dispatch),
+        asText(dispatch.get("dastUrl"), ""),
+        asText(dispatch.get("dastPath"), ""));
     return new RetestDispatch(task, configRecorded);
   }
 
@@ -671,7 +683,12 @@ public class ScanService {
    * <p>**不写任何密钥**：llm_api_key / endpoint / 模型路径每次派发时从全局 AI 配置重新解析。
    */
   private void persistDispatchConfig(
-      Long taskId, String reportTemplate, boolean enableAi, ScanController.ScanFlags flags) {
+      Long taskId,
+      String reportTemplate,
+      boolean enableAi,
+      ScanController.ScanFlags flags,
+      String dastUrl,
+      String dastPath) {
     Map<String, Object> detectors = new LinkedHashMap<>();
     detectors.put("cnVuln", flags.cnVuln());
     detectors.put("malicious", flags.malicious());
@@ -689,6 +706,9 @@ public class ScanService {
     config.put("reportTemplate", blankToDefault(reportTemplate, "default"));
     config.put("enableAi", enableAi);
     config.put("detectors", detectors);
+    // 动态测试参数也落库：否则复测会静默丢掉 DAST（“复测通过”于是变得不可信）
+    config.put("dastUrl", blankToEmpty(dastUrl));
+    config.put("dastPath", blankToEmpty(dastPath));
     jdbcTemplate.update(
         "UPDATE scan_task SET dispatch_json = CAST(? AS JSON) WHERE id = ?",
         json.write(config),

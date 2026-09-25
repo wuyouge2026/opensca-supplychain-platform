@@ -48,17 +48,18 @@ class ScannerClientTest {
         "/usr/local/bin/semgrep",
         "auto",
          "/usr/local/bin/osv-scanner",
-         false,
-         false,
-         false,
-         false,
-         false,
-         false,
-         false);  }
+         false, // cicdCheck
+         false, // secretScan
+         false, // provenanceCheck
+        false, // codeClone
+        false, // containerCheck
+        false, // lifecycleCheck
+        false, // activityCheck
+        "", // dast_url（动态测试目标）
+        "");  }
 
   @Test
-  void createTaskShouldPostJsonWithInternalToken() {
-    AppProperties properties = new AppProperties();
+  void createTaskShouldPostJsonWithInternalToken() {    AppProperties properties = new AppProperties();
     properties.getScanner().setBaseUrl(BASE_URL);
     // 内部接口已改为 fail-closed：调用方必须携带服务间共享凭据
     properties.getScanner().setInternalToken(INTERNAL_TOKEN);

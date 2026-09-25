@@ -701,7 +701,21 @@ class ScanEngine:
                 logger.warning(f"Jelly 扫描失败: {e}")
 
         # 3h. DAST 扫描（可选）
-        if self.dast_path and self.dast_url:
+        # “没跑”必须可区分（否则都是 0 条，会被读成“没漏洞”）：
+        #   ① 只给了工具路径没给 URL ② 工具不可用（本地 CLI 与 Docker 均不可用）③ 执行报错
+        # 注：门槛只看 URL —— 本地无 nuclei/ZAP 时引擎本来就会走 Docker 镜像模式，
+        # 之前要求 dast_path 也非空，等于把“镜像通道”堵死了（只能填个假路径才能绕）。
+        if self.dast_url:
+            if not self.dast_path:
+                logger.info("DAST 未指定本地工具路径，尝试 Docker 镜像模式")
+        elif self.dast_path:
+            scan_degradations.record(
+                "dast",
+                "DAST 仅提供了工具路径、未提供目标 URL，本次未执行",
+                "dast_url=(empty)",
+                "warning",
+            )
+        if self.dast_url:
             try:
                 from opensca_scanner.core.engines.dast_engine import DASTEngine
 
@@ -730,10 +744,19 @@ class ScanEngine:
                             f"DAST 扫描完成: {len(dast_results)} 个发现"
                         )
                 else:
+                    scan_degradations.record(
+                        "dast",
+                        "DAST 工具不可用（本地 CLI 与 Docker 均不可用），本次未执行",
+                        f"dast_path={self.dast_path}",
+                        "warning",
+                    )
                     logger.warning(
                         f"DAST 工具不可用，已跳过: {self.dast_path}"
                     )
             except Exception as e:
+                scan_degradations.record(
+                    "dast", "DAST 执行失败，本次无动态测试结果", str(e), "error"
+                )
                 logger.warning(f"DAST 扫描失败: {e}")
 
         # IAST 结果接入（可选）

@@ -63,6 +63,9 @@ export default function Scan() {
   const [reportTemplate, setReportTemplate] = useState('default')
   const [enableLlm, setEnableLlm] = useState(false)
   const [enableCicdCheck, setEnableCicdCheck] = useState(false)
+  // DAST（动态测试）：目标 URL + 工具路径；两者都填才会真正执行（后端 ScanController 已透传）
+  const [dastUrl, setDastUrl] = useState('')
+  const [dastPath, setDastPath] = useState('')
   const [engineFlags, setEngineFlags] = useState(
     Object.fromEntries(engineSwitches.map((s) => [s.key, false])),
   )
@@ -116,6 +119,9 @@ export default function Scan() {
         engineSwitches.forEach((s) => {
           upload.append(s.field, String(Boolean(engineFlags[s.key])))
         })
+        // DAST 参数：此前 Java 侧没有这两个字段，前端传了也被丢弃；现在逐字透传到扫描器
+        if (dastUrl.trim()) upload.append('dastUrl', dastUrl.trim())
+        if (dastPath.trim()) upload.append('dastPath', dastPath.trim())
         const task = await submitScan(upload)
         setScanning(false)
         navigate(`/scans/${task.id}`)
@@ -310,6 +316,29 @@ export default function Scan() {
                     />
                   </Grid>
                 ))}
+              </Grid>
+
+              <Grid container spacing={1} sx={{ mt: 1 }}>
+                <Grid item xs={12} sm={6}>
+                  <TextField
+                    fullWidth
+                    size="small"
+                    label="DAST 目标 URL（如 http://app:8080）"
+                    value={dastUrl}
+                    onChange={(event) => setDastUrl(event.target.value)}
+                    helperText="填了才会执行动态测试；本地无 nuclei/ZAP 时自动走 Docker 镜像"
+                  />
+                </Grid>
+                <Grid item xs={12} sm={6}>
+                  <TextField
+                    fullWidth
+                    size="small"
+                    label="DAST 工具路径（可选，如 /usr/local/bin/nuclei）"
+                    value={dastPath}
+                    onChange={(event) => setDastPath(event.target.value)}
+                    helperText="留空则用 Docker 镜像；两者都不具备时扫描会登记降级项"
+                  />
+                </Grid>
               </Grid>
 
               <Divider sx={{ my: 2 }} />
