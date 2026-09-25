@@ -1,0 +1,78 @@
+{
+  "_comment": [
+    "多生态「依赖文档」样例集，用于钉住主路径：依赖清单 → 组件 → 依赖类规则产出。",
+    "形状依据 CycloneDX 规范与 trivy `fs --format cyclonedx` 的实际输出字段",
+    "（components[{bom-ref,name,version,type,purl}] + dependencies[{ref,dependsOn}]）。",
+    "⚠️ 这些是**手写样例**（不是从某次真实扫描抓取的产物）：目的是让主路径的字段契约、",
+    "去重与「无依赖即无产出」的红线可在完全离线的环境里被回归。",
+    "真实链路的端到端验证见 scan 57/58（见 docs/decisions 与差距评估）。"
+  ],
+  "npm": {
+    "bomFormat": "CycloneDX",
+    "specVersion": "1.5",
+    "components": [
+      {"bom-ref": "pkg:npm/app@1.0.0", "name": "app", "version": "1.0.0", "type": "application"},
+      {"bom-ref": "pkg:npm/axios@0.21.1", "name": "axios", "version": "0.21.1", "type": "npm", "purl": "pkg:npm/axios@0.21.1"},
+      {"bom-ref": "pkg:npm/lodash@4.17.11", "name": "lodash", "version": "4.17.11", "type": "npm", "purl": "pkg:npm/lodash@4.17.11"}
+    ],
+    "dependencies": [
+      {"ref": "pkg:npm/app@1.0.0", "dependsOn": ["pkg:npm/axios@0.21.1", "pkg:npm/lodash@4.17.11"]},
+      {"ref": "pkg:npm/axios@0.21.1", "dependsOn": []},
+      {"ref": "pkg:npm/lodash@4.17.11", "dependsOn": []}
+    ]
+  },
+  "pypi": {
+    "bomFormat": "CycloneDX",
+    "specVersion": "1.5",
+    "components": [
+      {"bom-ref": "pkg:pypi/requests@2.28.0", "name": "requests", "version": "2.28.0", "type": "python", "purl": "pkg:pypi/requests@2.28.0"},
+      {"bom-ref": "pkg:pypi/urllib3@1.26.5", "name": "urllib3", "version": "1.26.5", "type": "python", "purl": "pkg:pypi/urllib3@1.26.5"}
+    ],
+    "dependencies": [
+      {"ref": "pkg:pypi/requests@2.28.0", "dependsOn": ["pkg:pypi/urllib3@1.26.5"]}
+    ]
+  },
+  "maven": {
+    "bomFormat": "CycloneDX",
+    "specVersion": "1.5",
+    "components": [
+      {"bom-ref": "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1", "name": "org.apache.logging.log4j:log4j-core", "version": "2.14.1", "type": "jar", "purl": "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1"}
+    ],
+    "dependencies": []
+  },
+  "golang": {
+    "bomFormat": "CycloneDX",
+    "specVersion": "1.5",
+    "components": [
+      {"bom-ref": "pkg:golang/golang.org/x/net@0.16.0", "name": "golang.org/x/net", "version": "0.16.0", "type": "golang", "purl": "pkg:golang/golang.org/x/net@0.16.0"}
+    ],
+    "dependencies": []
+  },
+  "cargo": {
+    "bomFormat": "CycloneDX",
+    "specVersion": "1.5",
+    "components": [
+      {"bom-ref": "pkg:cargo/time@0.2.25", "name": "time", "version": "0.2.25", "type": "cargo", "purl": "pkg:cargo/time@0.2.25"}
+    ],
+    "dependencies": []
+  },
+  "edge_cases": {
+    "_comment": "边界：无版本、无 purl、非 dict 项、空清单——都不应造出组件，也不应抛异常",
+    "bomFormat": "CycloneDX",
+    "specVersion": "1.5",
+    "components": [
+      {"name": "no-version-pkg", "type": "npm"},
+      {"name": "no-purl-pkg", "version": "1.0.0", "type": "npm"},
+      "not-a-dict",
+      {"name": "", "version": "9.9.9"},
+      {"name": "keep-me", "version": "2.0.0", "type": "npm", "purl": "pkg:npm/keep-me@2.0.0"}
+    ],
+    "dependencies": []
+  },
+  "empty": {
+    "bomFormat": "CycloneDX",
+    "specVersion": "1.5",
+    "components": [],
+    "dependencies": []
+  }
+}

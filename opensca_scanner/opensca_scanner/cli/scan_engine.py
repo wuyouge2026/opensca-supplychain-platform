@@ -77,6 +77,10 @@ def component_findings_from_dependency_document(
                 component_version=version,
                 extra_data={
                     "source": "trivy",
+                    # 生态必须按 backfill 读取的字段名落库：写入侧曾写 language、读取侧找 pkg_type，
+                    # 结果是组件 language 恒为空（实测），进而让注册表许可证查询按“未知生态”直接放弃。
+                    # 两个键都写：pkg_type 是反推逻辑的契约，language 保留给其它消费者。
+                    "pkg_type": str(item.get("type") or ""),
                     "language": str(item.get("type") or ""),
                     "purl": str(item.get("purl") or ""),
                     "from_dependency_document": True,
@@ -139,7 +143,7 @@ def backfill_components_from_findings(
                 component=Component(
                     name=(first.component_name or "").strip(),
                     version=str(first.component_version or "").strip() or "unknown",
-                    language=str(extra.get("pkg_type") or extra.get("ecosystem") or ""),
+                    language=str(extra.get("pkg_type") or extra.get("ecosystem") or extra.get("language") or ""),
                     paths=[path] if path else [],
                     purl=str(extra.get("purl") or ""),
                     raw_metadata={
