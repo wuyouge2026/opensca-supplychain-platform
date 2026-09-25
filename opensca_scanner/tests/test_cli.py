@@ -593,3 +593,54 @@ class TestScanDataReadinessReporting:
 
         degradations = report.detector_status.get("degradations", [])
         assert any(item["engine"] == "license" for item in degradations)
+
+
+class TestDependencyComponentInjection:
+    """依赖清单必须在规则**之前**注入组件清单。
+
+    为什么值得测试：组件为空时规则是"逐组件"驱动的，依赖类规则一次都不会被调用；
+    此前组件只在 pipeline 之后由引擎结果反推（实测 scan 57：EOL 表已加载 22 条，
+    规则阶段组件仍为 0 → 0 产出）。顺序错了不报错，只表现为"规则 0 产出"。
+    """
+
+    def test_dependency_components_injected_before_pipeline_run(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from opensca_scanner.core.pipeline import Pipeline
+
+        order: list[str] = []
+        seen: dict[str, int] = {}
+        doc = {
+            "components": [
+                {"name": "lodash", "version": "4.17.11", "purl": "pkg:npm/lodash@4.17.11"}
+            ]
+        }
+
+        def fake_collect(self, project_path):
+            order.append("collect_dependency_document")
+            return doc
+
+        real_run = Pipeline.run
+
+        def spy_run(self, opensca_result):
+            order.append("pipeline.run")
+            seen["components_at_pipeline"] = len(opensca_result.components)
+            return real_run(self, opensca_result)
+
+        monkeypatch.setattr(ScanEngine, "_collect_dependency_document", fake_collect)
+        monkeypatch.setattr(Pipeline, "run", spy_run)
+
+        engine = ScanEngine(mock=True)
+        with patch("opensca_scanner.cli.scan_engine.OpenSCAWrapper") as mock_wrapper:
+            # 目标本身不产出任何组件（模拟"核心 SCA 走 demo"）
+            mock_wrapper.return_value.scan.return_value = {"info": {}, "depends": []}
+
+            report = engine.run(
+                project_path=str(tmp_path),
+                output_formats=["json"],
+                output_dir=str(tmp_path),
+            )
+
+        assert order[:2] == ["collect_dependency_document", "pipeline.run"]
+        assert seen["components_at_pipeline"] == 1
+        assert report.total_components >= 1

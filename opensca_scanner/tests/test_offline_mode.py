@@ -240,3 +240,54 @@ def test_snapshot_cache_invalidates_on_file_change(tmp_path: Path, monkeypatch: 
     os.utime(path, (1_800_000_000, 1_800_000_000))
 
     assert lookup_snapshot_license("lodash", "4.17.20", "npm") == ("Apache-2.0", "Apache-2.0")
+
+
+# ── trivy 漏洞库：本地优先（不依赖 mirror 可达）─────────────────
+
+def _make_trivy_cache(root: Path, with_db: bool = True) -> Path:
+    cache = root / "trivy"
+    (cache / "db").mkdir(parents=True, exist_ok=True)
+    if with_db:
+        (cache / "db" / "trivy.db").write_bytes(b"fake-db")
+    return cache
+
+
+def test_trivy_cache_dir_prefers_libpack_when_local_db_exists(tmp_path, monkeypatch):
+    """online 模式：libpack 里有可用 DB 时也要用它（mirror 不可达时这是唯一可用库）。"""
+    libpack = tmp_path / "libpack"
+    _make_trivy_cache(libpack, with_db=True)
+    monkeypatch.setenv("OPENSCA_LIBPACK_ROOT", str(libpack))
+    monkeypatch.setenv("OPENSCA_NETWORK_MODE", "online")
+
+    assert runtime_mode.trivy_cache_dir() == str(libpack / "trivy")
+
+
+def test_trivy_cache_dir_falls_back_when_libpack_has_no_db(tmp_path, monkeypatch):
+    """libpack 没有 DB 就不要硬用它：此时应允许联网下载（走默认缓存目录）。"""
+    libpack = tmp_path / "libpack"
+    _make_trivy_cache(libpack, with_db=False)
+    monkeypatch.setenv("OPENSCA_LIBPACK_ROOT", str(libpack))
+    monkeypatch.setenv("OPENSCA_NETWORK_MODE", "online")
+    monkeypatch.setenv("OPENSCA_TRIVY_CACHE_DIR", str(tmp_path / "cache"))
+
+    assert runtime_mode.trivy_cache_dir() == str(tmp_path / "cache")
+
+
+def test_trivy_engine_skips_db_update_when_local_db_present(tmp_path):
+    """有本地库就不去联网更新——实测内网下 mirror 不可达会让 trivy 整体 FATAL、无输出。"""
+    cache = _make_trivy_cache(tmp_path, with_db=True)
+
+    engine = TrivyEngine(trivy_path="trivy", offline=False, cache_dir=str(cache))
+    cmd = engine._build_command(str(tmp_path))
+
+    assert "--skip-db-update" in cmd
+    assert "--skip-java-db-update" in cmd
+
+
+def test_trivy_engine_allows_db_update_when_no_local_db(tmp_path):
+    """没有本地库时保持原行为（允许更新），避免把在线部署锁死在陈旧库上。"""
+    cache = _make_trivy_cache(tmp_path, with_db=False)
+
+    engine = TrivyEngine(trivy_path="trivy", offline=False, cache_dir=str(cache))
+
+    assert "--skip-db-update" not in engine._build_command(str(tmp_path))

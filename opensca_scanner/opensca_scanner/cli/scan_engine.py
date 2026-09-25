@@ -339,6 +339,32 @@ class ScanEngine:
         parser = OpenSCAResultParser()
         opensca_result = parser.parse(raw_data)
 
+        # 2a. 依赖清单预注入（必须在规则之前）
+        # 为什么顺序关键：规则是「逐组件」驱动的，组件为空时 license/version_policy/lifecycle/
+        # source_risk/activity 这批依赖类规则一次都不会被调用；而组件清单此前只在 pipeline **之后**
+        # 由引擎结果反推，于是元数据铺得再全也看不到产出（实测 scan 57：EOL 表已加载 22 条，
+        # 但规则阶段组件=0 → 0 产出）。CycloneDX 依赖文档是【依赖清单本身】，与漏洞命中无关，
+        # 可以在规则前取得。backfill 自身幂等（按 name@version 跳过已知），所以后方再调一次不会重复。
+        dependency_document_cache = self._collect_dependency_document(project_path)
+        if dependency_document_cache:
+            try:
+                injected = backfill_components_from_findings(
+                    [], component_findings_from_dependency_document(dependency_document_cache)
+                )
+                # 只取 component：占位 finding 不并入 all_findings（它们不是风险）
+                opensca_result.components.extend(ec.component for ec in injected)
+                if injected:
+                    logger.info("依赖清单预注入组件：%d 个（规则前）", len(injected))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("依赖清单预注入失败: %s", exc)
+        else:
+            scan_degradations.record(
+                "dependency",
+                "未取到依赖清单（缺少锁文件或上游仓库不可达），依赖类规则（许可证/版本策略/生命周期/活跃度/来源风险）不会有结果",
+                f"trivy_path={self.trivy_path or '(empty)'}",
+                "warning",
+            )
+
         # 2b. 许可证字段预补全（必须在规则之前）
         # 为什么顺序关键：许可证规则读的是 component.license_spdx_id / license_name。
         # 补全若发生在 pipeline.run 之后（历史上的顺序），规则永远看不到快照 / 本地 LICENSE /
@@ -902,19 +928,7 @@ class ScanEngine:
         # 依赖清单补齐：trivy 的 CycloneDX 依赖文档是【依赖清单本身】，不依赖漏洞命中。
         # 此前它只用于 SBOM 依赖边，组件清单仍只从「漏洞结果」反推——目标无已知 CVE 或依赖解析被限流时，
         # 组件清单为空 → license/version_policy/lifecycle/activity/source_risk 这批依赖类规则集体无输入。
-        dependency_document_cache: dict[str, Any] | None = None
-        if self.trivy_path:
-            try:
-                from opensca_scanner.core import runtime_mode as _runtime_mode
-                from opensca_scanner.core.engines.trivy_engine import TrivyEngine as _TrivyEngine
-
-                dependency_document_cache = _TrivyEngine(
-                    trivy_path=self.trivy_path,
-                    offline=_runtime_mode.is_offline(),
-                    cache_dir=_runtime_mode.trivy_cache_dir(),
-                ).dependency_document(project_path)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("依赖文档获取失败: %s", exc)
+        # 依赖文档已在步骤 2a 采集（用于规则前注入组件），这里直接复用，不再重复跑一次 trivy
         if dependency_document_cache:
             try:
                 synthetic = component_findings_from_dependency_document(dependency_document_cache)
@@ -1156,6 +1170,26 @@ class ScanEngine:
         renderer = JSONRenderer()
         data = renderer.render_to_dict(report)
         return json.dumps(data, ensure_ascii=False, indent=2)
+
+    def _collect_dependency_document(self, project_path: str) -> dict[str, Any] | None:
+        """取 trivy 的 CycloneDX 依赖文档（依赖清单本身，与漏洞命中无关）。
+
+        抽成方法的原因：这份文档要在**规则之前**用（注入组件清单），
+        而它原先只在 pipeline 之后采集，导致规则阶段没有组件可分析。
+        """
+        if not self.trivy_path:
+            return None
+        try:
+            from opensca_scanner.core.engines.trivy_engine import TrivyEngine as _TrivyEngine
+
+            return _TrivyEngine(
+                trivy_path=self.trivy_path,
+                offline=runtime_mode.is_offline(),
+                cache_dir=runtime_mode.trivy_cache_dir(),
+            ).dependency_document(project_path)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("依赖文档获取失败: %s", exc)
+            return None
 
     def _create_pipeline(self) -> Pipeline:
         """创建并配置管线。

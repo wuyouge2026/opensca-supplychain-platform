@@ -89,15 +89,23 @@ def trivy_cache_dir() -> str:
     为什么总是显式指定：容器里 HOME 可能被宿主机环境污染（实测 HOME=C:Users...），
     此时 trivy 会把库下到不可预期的位置——既不进卷，也无法被离线包替换。
 
+    为什么要“本地库优先”：内网/受限网络下 ``mirror.gcr.io`` 往往不可达，trivy 会因
+    「下载漏洞库失败」直接 FATAL 且无任何输出；而 libpack 里通常已带着可用的 trivy.db。
+
     Returns:
-        offline 且 libpack 有 trivy 目录时用包内目录；否则用
-        ``OPENSCA_TRIVY_CACHE_DIR`` 或默认 ``/app/.cache/trivy``
+        含可用本地库的 libpack ``trivy/`` 目录；否则 ``OPENSCA_TRIVY_CACHE_DIR`` 或默认值
     """
-    if is_offline():
-        from_libpack = libpack_dir("trivy")
-        if from_libpack:
-            return from_libpack
+    from_libpack = libpack_dir("trivy")
+    if from_libpack and (is_offline() or trivy_db_present(from_libpack)):
+        return from_libpack
     return (os.environ.get("OPENSCA_TRIVY_CACHE_DIR") or "/app/.cache/trivy").strip()
+
+
+def trivy_db_present(cache_dir: str) -> bool:
+    """缓存目录里是否已有可用的 trivy 漏洞库（``db/trivy.db``）。"""
+    if not cache_dir:
+        return False
+    return (Path(cache_dir) / "db" / "trivy.db").is_file()
 
 
 def semgrep_config(requested: str = "auto") -> str:

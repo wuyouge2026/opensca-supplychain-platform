@@ -6,8 +6,9 @@
 import json
 import logging
 import subprocess
-from opensca_scanner.core import scan_degradations
 from typing import Any
+
+from opensca_scanner.core import scan_degradations
 
 logger = logging.getLogger(__name__)
 
@@ -159,7 +160,7 @@ class TrivyEngine:
                 cmd.extend(["--vuln-type", "os"])
 
         # 离线（断网）模式：禁止更新库，并指定缓存目录（库由离线包提供）
-        if self.offline:
+        if self._prefer_local_db():
             cmd.extend(["--skip-db-update", "--skip-java-db-update"])
         if self.cache_dir:
             cmd.extend(["--cache-dir", self.cache_dir])
@@ -170,6 +171,19 @@ class TrivyEngine:
         cmd.extend(["--format", "json"])
 
         return cmd
+
+    def _prefer_local_db(self) -> bool:
+        """是否直接用本地已就绪的漏洞库（不联网更新）。
+
+        为什么不能只看 offline：内网/受限网络下 ``mirror.gcr.io`` 常常不可达，trivy 会因
+        「下载漏洞库失败」直接 FATAL、整个扫描无输出（实测）；而 libpack 里通常已带着可用的
+        trivy.db。所以判据是“本地有没有库”，而不是“是不是离线模式”：有库就用库，缺库才联网下。
+        """
+        if self.offline:
+            return True
+        from opensca_scanner.core.runtime_mode import trivy_db_present
+
+        return trivy_db_present(self.cache_dir or "")
 
     def dependency_document(self, target: str) -> dict[str, Any]:
         """用 CycloneDX 输出取依赖关系（供应链拓扑的边来源）。
@@ -186,7 +200,7 @@ class TrivyEngine:
             绝不用推断出来的“假边”充数）。
         """
         cmd = [self.trivy_path, "fs", "--format", "cyclonedx", "--quiet", target]
-        if self.offline:
+        if self._prefer_local_db():
             cmd.extend(["--skip-db-update", "--skip-java-db-update"])
         if self.cache_dir:
             cmd.extend(["--cache-dir", self.cache_dir])
