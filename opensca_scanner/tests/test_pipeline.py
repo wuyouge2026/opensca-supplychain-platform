@@ -128,3 +128,50 @@ class TestPipelineRun:
                 assert len(ec.matched_vulnerabilities) == 0
                 assert ec.risk_score == 0
                 assert ec.risk_level == "none"
+
+
+class TestDataReadiness:
+    """规则数据文件就绪诊断（C6）。
+
+    文件缺失时规则只会静默 0 产出（`_load_json_db` 打 warning 后返回空表），
+    对外与"扫了但没风险"完全一致——所以必须能把"哪张表没到位"显式讲出来。
+    """
+
+    def test_describe_data_files_marks_present_and_missing(self, tmp_path):
+        from opensca_scanner.core.pipeline import describe_data_files
+
+        present = tmp_path / "ok.json"
+        present.write_text("[]", encoding="utf-8")
+
+        readiness = describe_data_files(
+            {"ok": str(present), "gone": str(tmp_path / "gone.json"), "unset": ""}
+        )
+
+        assert readiness["ok"]["present"] is True
+        assert readiness["ok"]["sizeBytes"] == 2
+        assert readiness["ok"]["mtime"]
+        assert readiness["gone"]["present"] is False
+        assert readiness["gone"]["sizeBytes"] == 0
+        assert readiness["gone"]["mtime"] == ""
+        assert readiness["unset"]["present"] is False
+
+    def test_default_pipeline_exposes_readiness(self, tmp_path, monkeypatch):
+        (tmp_path / "license_db.json").write_text("[]", encoding="utf-8")
+        monkeypatch.setenv("OPENSCA_RULES_DIR", str(tmp_path))
+
+        from opensca_scanner.core.pipeline import create_default_pipeline
+
+        readiness = create_default_pipeline(enable_lifecycle_check=True).data_readiness
+
+        assert readiness["license_db"]["present"] is True
+        assert readiness["license_db"]["sizeBytes"] == 2
+        assert readiness["cn_vuln_db"]["present"] is False
+        # 启用生命周期后，EOL 表也纳入诊断（它是可随 libpack 更新的外部文件）
+        assert readiness["eol_db"]["present"] is False
+
+    def test_eol_not_tracked_when_lifecycle_disabled(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("OPENSCA_RULES_DIR", str(tmp_path))
+
+        from opensca_scanner.core.pipeline import create_default_pipeline
+
+        assert "eol_db" not in create_default_pipeline(enable_lifecycle_check=False).data_readiness

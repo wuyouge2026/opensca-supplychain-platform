@@ -5,6 +5,8 @@
 """
 
 import logging
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from opensca_scanner.core.models import (
@@ -18,6 +20,38 @@ from opensca_scanner.core.rules.base import BaseRule
 
 logger = logging.getLogger(__name__)
 
+
+def describe_data_files(paths: dict[str, str]) -> dict[str, dict[str, Any]]:
+    """规则数据文件的就绪情况（存在 / 体积 / mtime）。
+
+    为什么需要它：文件缺失时 ``BaseRule._load_json_db`` 只打 warning 后返回空表，
+    规则随之 0 产出 —— 对外表现与"扫了但没风险"完全一致，是最难从现象反推的一类故障。
+
+    为什么放在报告层而不是做成 Finding：Finding 会进评分与去重，会把"引擎没数据"
+    伪装成"项目有风险"。也不让规则感知 ``is_offline()``：online 但内网不通同样没数据，
+    模式判定 ≠ 数据可用性 —— 数据可不可用只该由"文件在不在"回答。
+
+    Args:
+        paths: 数据名 → 文件路径
+
+    Returns:
+        数据名 → ``{path, present, sizeBytes, mtime}``（不可用时体积为 0、mtime 为空串）
+    """
+    readiness: dict[str, dict[str, Any]] = {}
+    for name, path in paths.items():
+        entry: dict[str, Any] = {"path": str(path or ""), "present": False, "sizeBytes": 0, "mtime": ""}
+        readiness[name] = entry
+        # 空路径必须算“未就绪”：Path("") 会解析成当前目录且 stat 成功，会误报就绪
+        if not path:
+            continue
+        try:
+            stat = Path(path).stat()
+        except OSError:
+            continue
+        entry["present"] = True
+        entry["sizeBytes"] = stat.st_size
+        entry["mtime"] = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
+    return readiness
 
 class Pipeline:
     """增强管线编排器。
@@ -59,6 +93,10 @@ class Pipeline:
     #: 最近一次 run() 的规则上下文（含各检测器的启用/可用状态）。类属性只是默认值，
     #: 每次 run 都会覆盖为本次实例的上下文；引擎在扫描结束后读它并随结果上报。
     last_context: dict = {}
+
+    #: 规则所依赖的数据文件就绪情况（存在/体积/mtime），由 create_default_pipeline 填充。
+    #: 文件缺失时规则只会静默 0 产出，因此必须让引擎能把它随报告上报出去。
+    data_readiness: dict[str, Any] = {}
 
     def detector_status(self) -> dict:
         """本次扫描中各检测器的状态（未启用 / 不可用+原因 / 已启用+命中数）。"""
@@ -279,24 +317,29 @@ def create_default_pipeline(
 
     rules_dir = _resolve_rules_dir()
 
+    # 规则所依赖的数据文件：单一事实源。既用于注册，也用于「数据就绪」诊断——
+    # 否则两处各拼一遍路径，改一处漏一处时只会表现为“某个规则静默 0 产出”。
+    data_files = {
+        "cn_vuln_db": os.path.join(rules_dir, "cn_vuln_db.json"),
+        "malicious_packages": os.path.join(rules_dir, "malicious_packages.json"),
+        "source_risk_domains": os.path.join(rules_dir, "source_risk_domains.json"),
+        "license_db": os.path.join(rules_dir, "license_db.json"),
+    }
+    if enable_lifecycle_check:
+        data_files["eol_db"] = os.path.join(rules_dir, "eol-db.json")
+
     pipeline = Pipeline()
     pipeline.register_rule(
         CNVulnRule(
-            db_path=os.path.join(rules_dir, "cn_vuln_db.json"),
+            db_path=data_files["cn_vuln_db"],
             sqlite_db_path=cn_vuln_db,
         )
     )
     pipeline.register_rule(
-        MaliciousRule(
-            blacklist_path=os.path.join(rules_dir, "malicious_packages.json")
-        )
+        MaliciousRule(blacklist_path=data_files["malicious_packages"])
     )
     pipeline.register_rule(
-        SourceRiskRule(
-            domain_list_path=os.path.join(
-                rules_dir, "source_risk_domains.json"
-            )
-        )
+        SourceRiskRule(domain_list_path=data_files["source_risk_domains"])
     )
     pipeline.register_rule(VersionPolicyRule())
 
@@ -306,14 +349,12 @@ def create_default_pipeline(
         # EOL 表外置：断网现场可随 libpack 的 platform/eol-db.json 更新，不必发版重建镜像；
         # 文件缺失/损坏时规则内部回落内置表（行为与改动前一致）
         pipeline.register_rule(
-            ComponentLifecycleRule(eol_db_path=os.path.join(rules_dir, "eol-db.json"))
+            ComponentLifecycleRule(eol_db_path=data_files["eol_db"])
         )
         logger.info("组件生命周期检测已启用")
 
     pipeline.register_rule(
-        LicenseCheckRule(
-            license_db_path=os.path.join(rules_dir, "license_db.json")
-        )
+        LicenseCheckRule(license_db_path=data_files["license_db"])
     )
 
     # 多许可证兼容性检测规则（默认启用）
@@ -352,5 +393,15 @@ def create_default_pipeline(
             logger.info(f"AI 恶意包检测已启用，模型: {model_path}")
         else:
             logger.warning(f"AI 模型路径不存在: {model_path}")
+
+    # 数据就绪诊断：缺失的数据文件必须显式可查，否则现场只会看到“某规则 0 产出”
+    pipeline.data_readiness = describe_data_files(data_files)
+    missing = sorted(name for name, info in pipeline.data_readiness.items() if not info["present"])
+    if missing:
+        logger.warning(
+            "以下规则数据文件未就绪，对应规则将无产出: %s（rules_dir=%s）",
+            ", ".join(missing),
+            rules_dir,
+        )
 
     return pipeline

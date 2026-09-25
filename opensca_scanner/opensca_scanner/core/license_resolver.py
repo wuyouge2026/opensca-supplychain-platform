@@ -488,6 +488,7 @@ def resolve_license_fields(
     components: list[Any],
     project_path: str | Path,
     max_lookups: int = MAX_LOOKUPS,
+    stats: dict[str, int] | None = None,
 ) -> int:
     """为缺少许可证的**普通组件**补齐 license_name / license_spdx_id。
 
@@ -504,12 +505,16 @@ def resolve_license_fields(
         components: 普通组件清单
         project_path: 解压后的项目目录（用于本地 LICENSE 证据）
         max_lookups: 单次扫描最多做多少次注册表查询
+        stats: 可选出参；回填 resolved / skipped_due_to_cap / skipped_offline，
+            供调用方把"降级"显式上报（否则现场只会看到"许可证全是未声明"）
 
     Returns:
         实际补齐的组件数
     """
     pending = [c for c in components if not (c.license_spdx_id or c.license_name)]
     if not pending:
+        if stats is not None:
+            stats.update({"resolved": 0, "skipped_due_to_cap": 0, "skipped_offline": 0})
         return 0
 
     registry_allowed = _registry_lookup_allowed()
@@ -556,6 +561,14 @@ def resolve_license_fields(
             "离线模式且未配置内网镜像，跳过包注册表查询：%d 个组件"
             "（可提供 license-snapshot.json，或配 OPENSCA_NPM_REGISTRY/OPENSCA_PYPI_MIRROR/OPENSCA_MAVEN_MIRROR）",
             skipped_offline,
+        )
+    if stats is not None:
+        stats.update(
+            {
+                "resolved": resolved,
+                "skipped_due_to_cap": skipped_due_to_cap,
+                "skipped_offline": skipped_offline,
+            }
         )
     return resolved
 

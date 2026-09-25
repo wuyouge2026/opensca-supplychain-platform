@@ -495,9 +495,14 @@ class TestLicenseResolutionOrder:
 
         real_resolve = license_resolver.resolve_license_fields
 
-        def spy_resolve(components, project_path, max_lookups=license_resolver.MAX_LOOKUPS):
+        def spy_resolve(
+            components,
+            project_path,
+            max_lookups=license_resolver.MAX_LOOKUPS,
+            **kwargs,
+        ):
             order.append("resolve_license_fields")
-            return real_resolve(components, project_path, max_lookups)
+            return real_resolve(components, project_path, max_lookups, **kwargs)
 
         real_run = Pipeline.run
 
@@ -523,3 +528,68 @@ class TestLicenseResolutionOrder:
         # 只能锚定「首次补全」：4b-3 的幂等兜底调用也走同一函数（跳过已有许可证的组件），
         # 故 order 里 expect 会出现两次 resolve —— 关键是第一次必须在 pipeline.run 之前。
         assert order[:2] == ["resolve_license_fields", "pipeline.run"]
+
+
+class TestScanDataReadinessReporting:
+    """数据就绪与许可证通道降级必须随报告露出（C6）。
+
+    为什么值得专门测：这两种情况都不报错、不影响 COMPLETED，只表现为"某类规则 0 产出"，
+    是最容易让现场误判成"扫了没问题"的一类。
+    """
+
+    def test_report_carries_data_readiness(
+        self, sample_opensca_json: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # 空规则目录 → 所有数据表都未就绪
+        monkeypatch.setenv("OPENSCA_RULES_DIR", str(tmp_path))
+
+        engine = ScanEngine(mock=True)
+        with patch("opensca_scanner.cli.scan_engine.OpenSCAWrapper") as mock_wrapper:
+            mock_wrapper.return_value.scan.return_value = sample_opensca_json
+
+            report = engine.run(
+                project_path=str(tmp_path),
+                output_formats=["json"],
+                output_dir=str(tmp_path),
+            )
+
+        readiness = report.detector_status["dataReadiness"]
+        assert readiness["license_db"]["present"] is False
+        assert readiness["license_db"]["path"].endswith("license_db.json")
+
+    def test_offline_registry_skip_is_recorded_as_degradation(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from opensca_scanner.core import scan_degradations
+
+        scan_degradations.reset()
+        monkeypatch.setenv("OPENSCA_NETWORK_MODE", "offline")
+        for env in ("OPENSCA_NPM_REGISTRY", "OPENSCA_PYPI_MIRROR", "OPENSCA_MAVEN_MIRROR"):
+            monkeypatch.delenv(env, raising=False)
+        monkeypatch.setenv("OPENSCA_RULES_DIR", str(tmp_path))
+
+        # 组件不带许可证 → 走注册表通道 → 离线应被跳过并记降级
+        scan_json = {
+            "info": {"tool": "opensca-cli", "version": "v3.0.11", "time": "2025-07-18T14:30:00Z"},
+            "depends": [
+                {
+                    "name": "no-license-pkg",
+                    "version": "1.0.0",
+                    "language": "npm",
+                    "path": ["/project/package.json"],
+                }
+            ],
+        }
+
+        engine = ScanEngine(mock=True)
+        with patch("opensca_scanner.cli.scan_engine.OpenSCAWrapper") as mock_wrapper:
+            mock_wrapper.return_value.scan.return_value = scan_json
+
+            report = engine.run(
+                project_path=str(tmp_path),
+                output_formats=["json"],
+                output_dir=str(tmp_path),
+            )
+
+        degradations = report.detector_status.get("degradations", [])
+        assert any(item["engine"] == "license" for item in degradations)

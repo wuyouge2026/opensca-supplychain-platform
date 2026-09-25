@@ -273,6 +273,9 @@ class ScanEngine:
         self.enable_summary = enable_summary
         # 各检测器的启用/可用状态（pipeline 在规则执行时写入，构建 Report 时附上）
         self._detector_status: dict[str, Any] = {}
+        # 规则数据文件的就绪情况（存在/体积/mtime）：文件缺失时规则会静默 0 产出，
+        # 必须让它与检测器状态一起露面
+        self._data_readiness: dict[str, Any] = {}
         self.enable_compliance = enable_compliance
         self.enable_container_check = enable_container_check
         self.enable_lifecycle_check = enable_lifecycle_check
@@ -345,17 +348,29 @@ class ScanEngine:
         try:
             from opensca_scanner.core.license_resolver import resolve_license_fields
 
+            license_stats: dict[str, int] = {}
             resolved_before_rules = resolve_license_fields(
-                opensca_result.components, project_path
+                opensca_result.components, project_path, stats=license_stats
             )
             if resolved_before_rules:
                 logger.info("许可证预补全（规则前）：%d 个组件", resolved_before_rules)
+            # 离线跳过注册表不能只停在日志里（与依赖清单缺失同一处理口径）
+            if license_stats.get("skipped_offline"):
+                scan_degradations.record(
+                    "license",
+                    "离线模式且未配置内网镜像：跳过包注册表查询，未命中的组件许可证会显示为未声明",
+                    f"skippedOffline={license_stats['skipped_offline']}",
+                    "info",
+                )
         except Exception as e:
             logger.warning(f"许可证预补全失败（继续执行）: {e}")
 
         # 3. pipeline.run → enhanced_components, all_findings
         pipeline = self._create_pipeline()
         enhanced_components, all_findings = pipeline.run(opensca_result)
+        # 规则数据就绪（存在/体积/mtime）：与检测器状态同一去处——
+        # 数据表没到位时规则只会静默 0 产出，不露面就与“扫了没风险”无法区分
+        self._data_readiness = dict(getattr(pipeline, "data_readiness", {}) or {})
         # 检测器状态：规则在 context 里写下「启用/可用/命中数」（见 core/nlp/health.py）。
         # 未启用 AI 时规则不会被注册，这里必须显式补一条「未启用」——否则界面上
         # 「AI 恶意包检测：0 条」会把「根本没查」伪装成「查了没问题」。
@@ -971,6 +986,9 @@ class ScanEngine:
         )
         # 检测器状态附到报告上：随 result.json / 回调 summary 一起交给平台与前端
         report.detector_status = dict(self._detector_status)
+        # 规则数据就绪：把"哪张表没到位"与"哪个检测器没跑"放在同一处，
+        # 否则两者都表现为"0 条"，界面无法区分
+        report.detector_status["dataReadiness"] = dict(self._data_readiness)
         # 降级项（缺陷 D9）：依赖解析被上游限流/失败时，报告必须显式说明结果可能不完整，
         # 而不是让用户以为「扫到了、没问题」
         degradations = scan_degradations.snapshot()
