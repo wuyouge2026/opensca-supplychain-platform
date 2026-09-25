@@ -17,11 +17,13 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.LinkedHashMap;
+import com.opensca.api.common.RedisRateLimiter;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -82,8 +84,14 @@ public class CopilotService {
   private final CopilotConversationService conversationService;
   private final CopilotKnowledge knowledge;
   private final CopilotTools tools;
-  /** 每用户的滑动窗口计数（单实例内存；多副本场景需换集中式限流）。 */
-  private final Map<String, Deque<Long>> rateWindows = new ConcurrentHashMap<>();
+  /**
+   * 限流器：Redis 固定窗口；Redis 未配置/不可用时自动降级为进程内窗口。
+   *
+   * <p>字段注入（而不是加构造参数）的原因：本类构造参数已很多，再加一个会牵动所有单测夹具；
+   * 且限流是横切关注点，缺失时用默认实例兑底即可（行为与旧实现一致）。
+   */
+  @Autowired(required = false)
+  private RedisRateLimiter rateLimiter = new RedisRateLimiter();
 
   /**
    * 常驻知识 + 工具协议：与固定系统提示一并作为 system 消息发出。
@@ -440,20 +448,13 @@ public class CopilotService {
     return Long.parseLong(text);
   }
 
-  /** 每用户滑动窗口限流（超限 → 429）。 */
+  /** 每用户限流（Redis 固定窗口；Redis 不可用时降级为进程内窗口），超限 → 429。 */
   private void requireRateLimit(String username) {
-    long now = Instant.now().toEpochMilli();
-    Deque<Long> window = rateWindows.computeIfAbsent(username, key -> new ArrayDeque<>());
-    synchronized (window) {
-      while (!window.isEmpty() && now - window.peekFirst() > RATE_WINDOW_MS) {
-        window.pollFirst();
-      }
-      if (window.size() >= RATE_LIMIT_PER_MINUTE) {
-        throw new ResponseStatusException(
-            HttpStatus.TOO_MANY_REQUESTS,
-            "请求过于频繁（每分钟最多 " + RATE_LIMIT_PER_MINUTE + " 次），请稍后再试");
-      }
-      window.addLast(now);
+    String key = "copilot:rate:" + (username == null || username.isBlank() ? "anonymous" : username);
+    if (!rateLimiter.tryAcquire(key, RATE_LIMIT_PER_MINUTE, RATE_WINDOW_MS)) {
+      throw new ResponseStatusException(
+          HttpStatus.TOO_MANY_REQUESTS,
+          "请求过于频繁（每分钟最多 " + RATE_LIMIT_PER_MINUTE + " 次），请稍后再试");
     }
   }
 

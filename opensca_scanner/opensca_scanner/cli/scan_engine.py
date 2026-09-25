@@ -1115,6 +1115,24 @@ class ScanEngine:
             except Exception as e:
                 logger.warning(f"SBOM 生成失败: {e}")
 
+        # 7b. SPDX SBOM（另一种交付格式：部分招标/开源合规流程只收 SPDX）
+        # 与 CycloneDX 共用同一份组件清单与依赖边，不重复取数；失败只告警，不影响报告
+        if "spdx" in output_formats:
+            try:
+                from opensca_scanner.core.report.sbom.spdx_ext import generate_spdx_sbom
+
+                spdx_data = generate_spdx_sbom(
+                    project_name=report.project_name,
+                    components=enhanced_components,
+                    trivy_dependencies=dependency_document_cache,
+                )
+                spdx_path = os.path.join(output_dir, f"{Path(project_path).stem}_sbom.spdx.json")
+                with open(spdx_path, "w", encoding="utf-8") as f:
+                    json.dump(spdx_data, f, ensure_ascii=False, indent=2)
+                logger.info(f"SPDX SBOM 已生成: {spdx_path}")
+            except Exception as e:
+                logger.warning(f"SPDX SBOM 生成失败: {e}")
+
         # 8. 审计日志
         if self.audit_log:
             try:
