@@ -134,7 +134,13 @@ public class ScanService {
         request.dastUrl(),
         request.dastPath(),
         "",
-        "");
+        "",
+        false, // enableIast
+        "", // iastPath
+        "", // iastReportPath
+        false, // enableFuzzing
+        "", // fuzzingPath
+        ""); // fuzzingCorpusPath
   }
 
   @Transactional
@@ -154,7 +160,13 @@ public class ScanService {
         request.dastUrl(),
         request.dastPath(),
         "",
-        "");
+        "",
+        request.enableIast(),
+        request.iastPath(),
+        request.iastReportPath(),
+        request.enableFuzzing(),
+        request.fuzzingPath(),
+        request.fuzzingCorpusPath());
   }
 
   @Transactional
@@ -551,7 +563,13 @@ public class ScanService {
         request.dastUrl(),
         request.dastPath(),
         request.repoUrl(),
-        request.repoBranch());
+        request.repoBranch(),
+        request.enableIast(),
+        request.iastPath(),
+        request.iastReportPath(),
+        request.enableFuzzing(),
+        request.fuzzingPath(),
+        request.fuzzingCorpusPath());
   }
 
   private ScanTaskDto createAndDispatch(
@@ -567,7 +585,13 @@ public class ScanService {
       String dastUrl,
       String dastPath,
       String repoUrl,
-      String repoBranch) {
+      String repoBranch,
+      boolean enableIast,
+      String iastPath,
+      String iastReportPath,
+      boolean enableFuzzing,
+      String fuzzingPath,
+      String fuzzingCorpusPath) {
     List<String> formats = parseFormats(formatsText);
     String resolvedProjectName = resolveProjectName(projectId, projectName);
     String outputPrefix = "results/" + businessTaskId;
@@ -581,7 +605,21 @@ public class ScanService {
         formats);
 
     // 引擎开关与报告模板落库：复测据此复用原任务的引擎配置（见 persistDispatchConfig）
-    persistDispatchConfig(id, reportTemplate, enableAi, flags, dastUrl, dastPath, repoUrl, repoBranch);
+    persistDispatchConfig(
+        id,
+        reportTemplate,
+        enableAi,
+        flags,
+        dastUrl,
+        dastPath,
+        repoUrl,
+        repoBranch,
+        enableIast,
+        iastPath,
+        iastReportPath,
+        enableFuzzing,
+        fuzzingPath,
+        fuzzingCorpusPath);
 
     try {
       // 全局 AI 配置作为默认值来源（管理员在「AI 大模型配置」中维护）；
@@ -640,7 +678,14 @@ public class ScanService {
               blankToEmpty(dastPath),
               // 仓库来源（CI/PR 触发时为空）——扫描器按 repo_url 优先 clone，结果照常回调本服务
               blankToEmpty(repoUrl),
-              blankToEmpty(repoBranch)));
+              blankToEmpty(repoBranch),
+              // IAST / 模糊测试通道：web 早已提交，而 Java 侧此前没有这些字段 → 被静默丢弃
+              enableIast,
+              blankToEmpty(iastPath),
+              blankToEmpty(iastReportPath),
+              enableFuzzing,
+              blankToEmpty(fuzzingPath),
+              blankToEmpty(fuzzingCorpusPath)));
       jdbcTemplate.update(
           "UPDATE scan_task SET scanner_task_id = ?, status = 'QUEUED', progress = 5 WHERE id = ?",
           scannerResponse == null ? "" : scannerResponse.scanner_task_id(),
@@ -699,7 +744,14 @@ public class ScanService {
         asText(dispatch.get("dastUrl"), ""),
         asText(dispatch.get("dastPath"), ""),
         retestRepoUrl,
-        asText(dispatch.get("repoBranch"), ""));
+        asText(dispatch.get("repoBranch"), ""),
+        // 复测沿用原任务的动态测试配置（不再让用户重新填）
+        asBoolean(dispatch.get("enableIast")),
+        asText(dispatch.get("iastPath"), ""),
+        asText(dispatch.get("iastReportPath"), ""),
+        asBoolean(dispatch.get("enableFuzzing")),
+        asText(dispatch.get("fuzzingPath"), ""),
+        asText(dispatch.get("fuzzingCorpusPath"), ""));
     return new RetestDispatch(task, configRecorded);
   }
 
@@ -813,7 +865,13 @@ public class ScanService {
       String dastUrl,
       String dastPath,
       String repoUrl,
-      String repoBranch) {
+      String repoBranch,
+      boolean enableIast,
+      String iastPath,
+      String iastReportPath,
+      boolean enableFuzzing,
+      String fuzzingPath,
+      String fuzzingCorpusPath) {
     Map<String, Object> detectors = new LinkedHashMap<>();
     detectors.put("cnVuln", flags.cnVuln());
     detectors.put("malicious", flags.malicious());
@@ -837,6 +895,13 @@ public class ScanService {
     // 仓库来源也落库：复测据此复用，否则仓库扫描的复测会被误判为“没有可复用输入”
     config.put("repoUrl", blankToEmpty(repoUrl));
     config.put("repoBranch", blankToEmpty(repoBranch));
+    // 动态测试通道（DAST/IAST/模糊测试）一并落库：复测据此复用，否则复测会静默丢掉这些开关
+    config.put("enableIast", enableIast);
+    config.put("iastPath", blankToEmpty(iastPath));
+    config.put("iastReportPath", blankToEmpty(iastReportPath));
+    config.put("enableFuzzing", enableFuzzing);
+    config.put("fuzzingPath", blankToEmpty(fuzzingPath));
+    config.put("fuzzingCorpusPath", blankToEmpty(fuzzingCorpusPath));
     jdbcTemplate.update(
         "UPDATE scan_task SET dispatch_json = CAST(? AS JSON) WHERE id = ?",
         json.write(config),

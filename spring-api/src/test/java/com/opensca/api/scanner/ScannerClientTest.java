@@ -58,6 +58,12 @@ class ScannerClientTest {
         "", // dast_url（动态测试目标）
         "", // dast_path（动态测试工具）
         "", // repo_url（按仓库扫描；CI/PR 触发）
+        "",
+        false, // enable_iast
+        "", // iast_path
+        "", // iast_report_path
+        false, // enable_fuzzing
+        "", // fuzzing_path
         "");  }
 
   @Test

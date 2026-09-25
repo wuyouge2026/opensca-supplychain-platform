@@ -66,6 +66,13 @@ export default function Scan() {
   // DAST（动态测试）：目标 URL + 工具路径；两者都填才会真正执行（后端 ScanController 已透传）
   const [dastUrl, setDastUrl] = useState('')
   const [dastPath, setDastPath] = useState('')
+  // IAST / 模糊测试（与 DAST 同一“外部工具接入”口径）：平台只负责下发参数与接收产物
+  const [enableIast, setEnableIast] = useState(false)
+  const [iastPath, setIastPath] = useState('')
+  const [iastReportPath, setIastReportPath] = useState('')
+  const [enableFuzzing, setEnableFuzzing] = useState(false)
+  const [fuzzingPath, setFuzzingPath] = useState('')
+  const [fuzzingCorpusPath, setFuzzingCorpusPath] = useState('')
   const [engineFlags, setEngineFlags] = useState(
     Object.fromEntries(engineSwitches.map((s) => [s.key, false])),
   )
@@ -122,6 +129,13 @@ export default function Scan() {
         // DAST 参数：此前 Java 侧没有这两个字段，前端传了也被丢弃；现在逐字透传到扫描器
         if (dastUrl.trim()) upload.append('dastUrl', dastUrl.trim())
         if (dastPath.trim()) upload.append('dastPath', dastPath.trim())
+        // IAST / 模糊测试参数（与 DAST 同一通道）：Java 侧原先没有这些字段，web 发了也被丢弃
+        upload.append('enableIast', String(enableIast))
+        if (iastPath.trim()) upload.append('iastPath', iastPath.trim())
+        if (iastReportPath.trim()) upload.append('iastReportPath', iastReportPath.trim())
+        upload.append('enableFuzzing', String(enableFuzzing))
+        if (fuzzingPath.trim()) upload.append('fuzzingPath', fuzzingPath.trim())
+        if (fuzzingCorpusPath.trim()) upload.append('fuzzingCorpusPath', fuzzingCorpusPath.trim())
         const task = await submitScan(upload)
         setScanning(false)
         navigate(`/scans/${task.id}`)
@@ -338,6 +352,37 @@ export default function Scan() {
                     onChange={(event) => setDastPath(event.target.value)}
                     helperText="留空则用 Docker 镜像；两者都不具备时扫描会登记降级项"
                   />
+                </Grid>
+              </Grid>
+
+              <Divider sx={{ my: 2 }} />
+              <Typography variant="body2" sx={{ fontWeight: 500, mb: 1 }}>
+                IAST / 模糊测试（需外部探针或工具；未接入时扫描会登记降级项）
+              </Typography>
+              <FormControlLabel
+                control={<Switch size="small" checked={enableIast} onChange={() => setEnableIast(!enableIast)} />}
+                label={<Typography variant="body2">接入 IAST 运行时探针产物</Typography>}
+              />
+              <FormControlLabel
+                control={<Switch size="small" checked={enableFuzzing} onChange={() => setEnableFuzzing(!enableFuzzing)} />}
+                label={<Typography variant="body2">接入模糊测试结果</Typography>}
+              />
+              <Grid container spacing={1} sx={{ mt: 0.5 }}>
+                <Grid item xs={12} sm={6}>
+                  <TextField fullWidth size="small" label="IAST 探针报告路径（如 /data/iast/report.json）"
+                    value={iastReportPath} onChange={(event) => setIastReportPath(event.target.value)} />
+                </Grid>
+                <Grid item xs={12} sm={6}>
+                  <TextField fullWidth size="small" label="IAST 工具路径（可选）"
+                    value={iastPath} onChange={(event) => setIastPath(event.target.value)} />
+                </Grid>
+                <Grid item xs={12} sm={6}>
+                  <TextField fullWidth size="small" label="模糊测试工具路径（如 /usr/local/bin/atheris）"
+                    value={fuzzingPath} onChange={(event) => setFuzzingPath(event.target.value)} />
+                </Grid>
+                <Grid item xs={12} sm={6}>
+                  <TextField fullWidth size="small" label="模糊测试语料目录"
+                    value={fuzzingCorpusPath} onChange={(event) => setFuzzingCorpusPath(event.target.value)} />
                 </Grid>
               </Grid>
 

@@ -122,7 +122,14 @@ public class ScannerClient {
       String dast_path,
       // 按仓库扫描（CI/PR 触发）：两个都为空时扫描器按 input_object_key 取制品
       String repo_url,
-      String repo_branch) {}
+      String repo_branch,
+      // IAST（运行时探针产物回传）与模糊测试（工具 + 语料）的接入通道
+      boolean enable_iast,
+      String iast_path,
+      String iast_report_path,
+      boolean enable_fuzzing,
+      String fuzzing_path,
+      String fuzzing_corpus_path) {}
 
   /**
    * 计算供应链依赖拓扑（扫描服务内部图接口）。

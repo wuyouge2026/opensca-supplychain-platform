@@ -59,6 +59,13 @@ public class ScanController {
       // 动态测试接入通道：这两个参数此前完全缺失，web 提交的同名字段被静默丢弃
       @RequestParam(required = false, defaultValue = "") String dastUrl,
       @RequestParam(required = false, defaultValue = "") String dastPath,
+      // IAST（运行时探针产物回传）与模糊测试（工具 + 语料）的接入通道
+      @RequestParam(required = false, defaultValue = "false") boolean enableIast,
+      @RequestParam(required = false, defaultValue = "") String iastPath,
+      @RequestParam(required = false, defaultValue = "") String iastReportPath,
+      @RequestParam(required = false, defaultValue = "false") boolean enableFuzzing,
+      @RequestParam(required = false, defaultValue = "") String fuzzingPath,
+      @RequestParam(required = false, defaultValue = "") String fuzzingCorpusPath,
       @RequestPart("file") MultipartFile file) {
     return scanService.createTask(new CreateScanRequest(
         projectId,
@@ -81,6 +88,12 @@ public class ScanController {
             enableCicdCheck),
         dastUrl,
         dastPath,
+        enableIast,
+        iastPath,
+        iastReportPath,
+        enableFuzzing,
+        fuzzingPath,
+        fuzzingCorpusPath,
         file));
   }
 
@@ -111,6 +124,12 @@ public class ScanController {
       ScanFlags flags,
       String dastUrl,
       String dastPath,
+      boolean enableIast,
+      String iastPath,
+      String iastReportPath,
+      boolean enableFuzzing,
+      String fuzzingPath,
+      String fuzzingCorpusPath,
       MultipartFile file) {}
 
   public record CreateObjectScanRequest(
@@ -123,7 +142,13 @@ public class ScanController {
       boolean enableAi,
       ScanFlags flags,
       String dastUrl,
-      String dastPath) {}
+      String dastPath,
+      boolean enableIast,
+      String iastPath,
+      String iastReportPath,
+      boolean enableFuzzing,
+      String fuzzingPath,
+      String fuzzingCorpusPath) {}
 
   /** 按代码仓库创建扫描（CI/PR 触发；平台不拿代码，由扫描器 clone 后照常回调平台）。 */
   public record CreateRepoScanRequest(
@@ -136,7 +161,13 @@ public class ScanController {
       boolean enableAi,
       ScanFlags flags,
       String dastUrl,
-      String dastPath) {}
+      String dastPath,
+      boolean enableIast,
+      String iastPath,
+      String iastReportPath,
+      boolean enableFuzzing,
+      String fuzzingPath,
+      String fuzzingCorpusPath) {}
 
   /**
    * 单次扫描的开关集合（规则级 + 引擎级）。
