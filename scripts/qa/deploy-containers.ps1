@@ -49,6 +49,24 @@ Set-Location $repo
 docker compose up -d --force-recreate spring-api 2>&1 | Select-Object -Last 4
 docker restart opensca-api 2>&1 | Out-Null
 
+# f) 扫描器镜像补 git（“按仓库扫描”要 clone；2026-09-25 端到端实测暴露）
+#    与 d) 同一思路：本机拉不到公网基础镜像，故以已有 opensca-scanner:latest 为基础分层重建；
+#    仅当镜像里还没有 git 时才重建，避免每次部署都重跑。
+$scannerHasGit = docker run --rm --entrypoint sh opensca-scanner:latest -c "command -v git >/dev/null 2>&1 && echo yes || echo no"
+if ($scannerHasGit -ne 'yes') {
+  docker tag opensca-scanner:latest opensca-scanner:pre-git 2>&1 | Out-Null
+  Set-Content -Path (Join-Path $repo 'Dockerfile.scanner-deploy') -Encoding UTF8 -Value @'
+# 本地分层重建：以已有 opensca-scanner:latest 为基础，仅补 git（按仓库扫描要 clone）
+FROM opensca-scanner:latest
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+'@
+  docker build -f (Join-Path $repo 'Dockerfile.scanner-deploy') -t opensca-scanner:latest $repo 2>&1 | Select-Object -Last 3
+  docker compose up -d --force-recreate api worker 2>&1 | Select-Object -Last 2
+} else {
+  Write-Output '[deploy] 扫描器镜像已含 git，跳过重建'
+}
+
 Write-Output '=== 等待 8080 就绪 ==='
 $ok = $false
 $end = (Get-Date).AddMinutes(3)

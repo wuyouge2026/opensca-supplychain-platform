@@ -87,3 +87,6 @@ scripts/qa/*-samples.json
 spring-api/deploy/
 scripts/qa/verify-fixes.json
 
+# 扫描器镜像分层重建的临时 Dockerfile（由 scripts/qa/deploy-containers.ps1 生成）
+Dockerfile.scanner-deploy
+

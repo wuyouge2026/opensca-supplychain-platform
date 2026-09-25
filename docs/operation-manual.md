@@ -955,3 +955,86 @@ celery -A opensca_scanner.service.celery_app beat --loglevel=info
 5. 项目交付前导出证据包并归档。
 6. 生产环境必须关闭默认账号、设置强 JWT 密钥并启用强制认证。
 7. 高危风险必须经过人工复核、整改记录和复测记录后再关闭。
+
+---
+
+## 附：SCM 接入（按仓库扫描 / 私有仓库 / Webhook）—— 2026-09-25 新增
+
+> 口径与边界见 `docs/decisions/dependency-source-and-capability-boundary-2026-09-25.md`（决定 1–7）。
+> 一句话：**平台能被 CI/PR 事件触发扫描、支持内网与私有仓库，并自动做复测；但尚不能反向操作 SCM（建 PR / 回写门禁）。**
+
+### 1. 按仓库扫描（CI/PR 触发的推荐方式）
+
+平台不需要先拿到代码——只下发仓库地址，由扫描器 clone 后走与手动扫描完全相同的流程（含回调），因此 findings 会**正常落平台库**，参与风险中心、报告、复测联动。
+
+```bash
+# 1) 登录取令牌
+TOKEN=$(curl -s -X POST http://<平台>:8080/api/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"<口令>"}' | jq -r .token)
+
+# 2) 按仓库创建扫描（repoBranch 留空则用仓库默认分支）
+curl -s -X POST http://<平台>:8080/api/scans/repo \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"projectId":50,"repoUrl":"http://gitlab.intranet/group/proj.git","repoBranch":"main",
+       "formats":"json,html",
+       "flags":{"cnVuln":true,"malicious":true,"sourceRisk":true,"versionPolicy":true,
+                "licenseCheck":true,"secretScan":true,"cicdCheck":true}}'
+```
+
+- `flags` 可省略：省略时按 multipart 接口的默认值（规则级开、引擎级关）。
+- **必须指定 `projectId`**：结果会归属该项目（见决定 7 口径 1，状态待确认）。
+
+### 2. 私有仓库凭据
+
+| 变量 | 说明 |
+|---|---|
+| `OPENSCA_SCM_TOKEN` | 私有仓库令牌（GitLab 默认用户名 `oauth2`；GitHub 用 `x-access-token`） |
+| `OPENSCA_SCM_USERNAME` | 需要时显式指定用户名 |
+
+- 令牌**只经环境变量**注入 git（`GIT_CONFIG_* → http.extraHeader`），**不出现在命令行、不落日志**；
+- **非 https 地址一律拒绝注入**凭据（避免明文泄露）；
+- 未配置令牌时仅能扫公开仓库。
+
+### 3. 内网仓库（自建 GitLab / GitHub Enterprise）
+
+出站默认只允许公网地址；把内网主机名加进白名单即可：
+
+```ini
+# .env
+OPENSCA_ALLOWED_OUTBOUND_HOSTS=spring-api,gitlab.intranet
+```
+
+改完重建扫描器容器：`docker compose up -d --force-recreate api worker`。
+
+### 4. Webhook 自动触发（GitLab / GitHub）
+
+- 端点：`POST /webhooks/gitlab`、`POST /webhooks/github`；**fail-closed 验签**（未配密钥 → 401，禁用 → 403）；
+- 配置：`GET/POST /webhooks/configs`、`DELETE /webhooks/configs/{id}`（密钥在列表中已屏蔽）；
+- **配置已持久化**（写入存储层 `configs` 区），重启/多副本不会丢；
+- 支持 `branch_filter` 分支过滤、`auto_scan`、`scan_formats`。
+
+### 5. 自动复测（CI 闭环）
+
+仓库扫描完成后，平台会自动：取"**同项目 + 同 repoUrl + 同 repoBranch 的上一次 COMPLETED 扫描**"里未关闭的发现 → 登记复测 → 与本次结果比对（口径：同组件名 + 同 rule_id）→ 自动置「已修复」或「仍存在」。
+
+- 仅对**仓库扫描**生效（手动上传扫描没有稳定的仓库身份）；
+- 只登记、不派发新扫描（避免"扫描→复测→再扫描"自我循环）。
+
+### 6. 动态测试（DAST / IAST / 模糊测试）
+
+三者均为**接入通道**：引擎适配已就绪，但需外部工具或探针；扫描页可填目标 URL、工具路径、IAST 探针报告路径、模糊测试工具与语料目录。
+
+- 未接入时扫描会记录**降级项**（不是"没漏洞"）——请以报告里的降级列表为准；
+- DAST 本地无 nuclei/ZAP 时自动尝试 Docker 镜像模式。
+
+### 7. Renovate（自动升级 PR）
+
+见决策文档中的「Renovate 启用清单」：脚本 `scripts/set-renovate-token.ps1` 已就绪，需提供 PAT；
+策略在仓库根 `renovate.json`（安全告警随时提 PR、patch/minor 合并、major 逐个评审、锁文件月维护）。
+
+### 8. 已知限制
+
+- 不能创建 PR/MR、不能发内联评论、不能回写 Commit Status / Check Run（门禁需靠 CI 脚本自行判定）；
+- 凭据是**服务级单一令牌**，非按仓库粒度；
+- 扫描器镜像需包含 `git`（Dockerfile 已加；就地重建见 `scripts/qa/deploy-containers.ps1` 的 f) 段）。
