@@ -82,3 +82,8 @@ scripts/qa/login.json
 scripts/qa/probe-target/
 scripts/qa/*.zip
 scripts/qa/*-samples.json
+
+# 部署镜像分层的 jar 暂存（61MB，勿入库）
+spring-api/deploy/
+scripts/qa/verify-fixes.json
+

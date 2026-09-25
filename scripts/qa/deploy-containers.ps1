@@ -27,12 +27,17 @@ Set-Location $repo
 & '.venv/Scripts/python.exe' -m pytest opensca_scanner/tests -q --no-header 2>&1 | Select-Object -Last 4
 
 # d) 构建部署镜像：以本地已有镜像为基础，仅替换 jar（本机无法访问 public.ecr.aws）
+# ⚠️ spring-api/.dockerignore 里有 `target/`：直接 `COPY target/*.jar` 会报
+#    “/target/spring-api-0.1.0.jar: not found”（实测踩过）。先把 jar 落到未被忽略的 deploy/ 再 COPY。
+New-Item -ItemType Directory -Force -Path (Join-Path $repo 'spring-api\deploy') | Out-Null
+Copy-Item (Join-Path $repo 'spring-api\target\spring-api-0.1.0.jar') (Join-Path $repo 'spring-api\deploy\app.jar') -Force
 Set-Content -Path (Join-Path $repo 'spring-api\Dockerfile.deploy') -Encoding UTF8 -Value @'
 # 离线部署用：以本地已有的 opensca-spring-api:latest 为基础镜像，仅替换应用 jar。
 # 为什么需要它：本机 Docker 无法解析 public.ecr.aws，docker compose build 拉不到 maven/temurin 基础镜像；
 # 该文件不改变运行契约（入口仍为 java -jar /app/app.jar），仅用于把最新构建产物装进镜像。
+# 注：jar 先落到 deploy/ —— target/ 被 .dockerignore 排除，直接 COPY 会 not found。
 FROM opensca-spring-api:latest
-COPY target/spring-api-0.1.0.jar /app/app.jar
+COPY deploy/app.jar /app/app.jar
 '@
 docker tag opensca-spring-api:latest opensca-spring-api:pre-d9d11 2>&1 | Out-Null
 Set-Location (Join-Path $repo 'spring-api')

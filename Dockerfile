@@ -183,6 +183,7 @@ RUN set -eux; \
     ca-certificates \
     tar \
     gzip \
+    git \
     tini \
     && rm -rf /var/lib/apt/lists/*
 

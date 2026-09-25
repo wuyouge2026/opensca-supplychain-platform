@@ -140,6 +140,7 @@ public class ScanService {
   @Transactional
   public ScanTaskDto createObjectTask(ScanController.CreateObjectScanRequest request) {
     String businessTaskId = "scan_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+    ScanController.ScanFlags flags = request.flags() == null ? defaultScanFlags() : request.flags();
     return createAndDispatch(
         businessTaskId,
         request.projectId(),
@@ -149,7 +150,7 @@ public class ScanService {
         request.formats(),
         request.reportTemplate(),
         request.enableAi(),
-        request.flags(),
+        flags,
         request.dastUrl(),
         request.dastPath(),
         "",
@@ -513,6 +514,17 @@ public class ScanService {
   }
 
   /**
+   * JSON 创建接口的默认开关：与 multipart 接口的 defaultValue 保持一致（规则级开、引擎级关）。
+   *
+   * <p>为什么必须显式兑底：JSON 体里可以不传 flags，Jackson 会把它映射成 null，下游
+   * persistDispatchConfig 直接 NPE → 500（实测）。原先只有 multipart 接口带默认值。
+   */
+  private static ScanController.ScanFlags defaultScanFlags() {
+    return new ScanController.ScanFlags(
+        true, true, true, true, true, false, false, false, false, false, false, false);
+  }
+
+  /**
    * 按代码仓库创建扫描。
    *
    * <p>为什么需要：CI/PR 触发时平台本地没有制品，但扫描结果必须回流平台
@@ -525,6 +537,7 @@ public class ScanService {
       throw new IllegalArgumentException("repoUrl 不能为空");
     }
     String businessTaskId = "scan_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+    ScanController.ScanFlags flags = request.flags() == null ? defaultScanFlags() : request.flags();
     return createAndDispatch(
         businessTaskId,
         request.projectId(),
@@ -534,7 +547,7 @@ public class ScanService {
         request.formats(),
         request.reportTemplate(),
         request.enableAi(),
-        request.flags(),
+        flags,
         request.dastUrl(),
         request.dastPath(),
         request.repoUrl(),

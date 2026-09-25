@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 from typing import Any
 from urllib.parse import urlparse
@@ -256,26 +257,40 @@ def clone_repo(
         env["GIT_CONFIG_COUNT"] = "1"
         env["GIT_CONFIG_KEY_0"] = "http.extraHeader"
         env["GIT_CONFIG_VALUE_0"] = auth_header
-    cmd += ["clone", "--depth", "1"]
+    root_cmd = ["git", "-c", "credential.helper="]
+    branch_args: list[str] = []
     if (branch or "").strip():
         # 分支为空时不传 --branch：让 git 用仓库默认分支
         # （硬编码 main 会在默认分支为 master 的仓库上直接失败）
-        cmd += ["--branch", branch.strip()]
-    cmd += [repo_url, target_dir]
+        branch_args = ["--branch", branch.strip()]
 
+    # 先试浅克隆（快），失败再退完整 clone：并非所有服务端都支持 shallow ——
+    # dumb HTTP 会直接报 “dumb http transport does not support shallow capabilities”（实测），
+    # 内网代理/自建服务也有类似限制。直接失败会把“本来能用的仓库”判成不可用。
+    attempts = [
+        root_cmd + ["clone", "--depth", "1", *branch_args, repo_url, target_dir],
+        root_cmd + ["clone", *branch_args, repo_url, target_dir],
+    ]
     try:
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=300,
-            env=env,
-        )
-        if result.returncode != 0:
-            logger.error("git clone 失败: %s", result.stderr[:500])
-            return False
-        logger.info("git clone 成功: %s -> %s", repo_url, target_dir)
-        return True
+        last_error = ""
+        for index, cmd in enumerate(attempts):
+            if index > 0:
+                shutil.rmtree(target_dir, ignore_errors=True)  # 清掉上一次的半成品
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=300,
+                env=env,
+            )
+            if result.returncode == 0:
+                if index > 0:
+                    logger.warning("浅克隆不被服务端支持，已退回完整 clone: %s", repo_url)
+                logger.info("git clone 成功: %s -> %s", repo_url, target_dir)
+                return True
+            last_error = (result.stderr or "")[-500:]
+        logger.error("git clone 失败: %s", last_error)
+        return False
     except FileNotFoundError:
         logger.error("git 未安装，无法 clone")
         return False
