@@ -125,3 +125,46 @@ def test_dry_run_does_not_write_output(tmp_path: Path) -> None:
     packer.main(["--out", str(out), "--dry-run"])
 
     assert not out.exists()
+
+
+def test_activity_snapshot_uses_its_own_data_date(tmp_path: Path) -> None:
+    """活跃度快照的 dataDate 必须取快照自带的采集日，而不是打包日。
+
+    活跃度是实时量，快照必然陈旧——清单里的日期就是现场判断"数据有多旧"的唯一依据，
+    填打包日会把陈旧数据伪装成当天数据。
+    """
+    snapshot = tmp_path / "activity.json"
+    snapshot.write_text(
+        json.dumps({"dataDate": "2026-08-01", "repos": {"acme/x": {"stars": 1}}}),
+        encoding="utf-8",
+    )
+    out = tmp_path / "pkg-activity"
+
+    packer.main(
+        [
+            "--out",
+            str(out),
+            "--package-version",
+            "2026.09.25-3",
+            "--data-date",
+            "2026-09-25",
+            "--activity-snapshot",
+            str(snapshot),
+        ]
+    )
+
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    entry = next(item for item in manifest["components"] if item["name"] == "activity-snapshot")
+    assert entry["dataDate"] == "2026-08-01"
+    assert entry["path"] == "platform/activity-snapshot.json"
+    payload = out / "platform" / "activity-snapshot.json"
+    assert hashlib.sha256(payload.read_bytes()).hexdigest() == entry["sha256"]
+
+
+def test_activity_snapshot_without_data_date_is_rejected(tmp_path: Path) -> None:
+    """缺 dataDate 的活跃度快照必须拒绝打包（无法判定陈旧度）。"""
+    snapshot = tmp_path / "activity.json"
+    snapshot.write_text(json.dumps({"repos": {"acme/x": {"stars": 1}}}), encoding="utf-8")
+
+    with pytest.raises(SystemExit, match="缺少 dataDate"):
+        packer.main(["--out", str(tmp_path / "pkg"), "--activity-snapshot", str(snapshot)])

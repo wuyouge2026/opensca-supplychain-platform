@@ -8,7 +8,9 @@
 - 最后提交距今时间
 
 所有查询具有 LRU 缓存 + SQLite 持久化缓存，避免重复 API 调用。
-提供降级策略：API 不可用时使用内置静态数据。
+降级策略：API 不可用 → 离线快照（libpack `platform/activity-snapshot.json`）→ 内置样例表；
+**三者都没命中就不产出结论** —— 不再用"默认中等活跃度"编造数据（那会凭空产出
+"维护活跃度一般（评分 43/100）"这类无依据结论，比不产出更危险）。
 """
 
 import contextlib
@@ -223,6 +225,7 @@ class ActivityScoreRule(BaseRule):
         github_token: str = "",
         cache_path: str = "",
         enable_api: bool = False,
+        snapshot_path: str = "",
     ):
         """初始化活跃度评分规则。
 
@@ -230,15 +233,47 @@ class ActivityScoreRule(BaseRule):
             github_token: GitHub API Token（可选）
             cache_path: SQLite 缓存路径（可选）
             enable_api: 是否启用 GitHub API 查询
+            snapshot_path: 离线快照路径（可选，断网现场由 libpack 提供）
         """
         self.github_token = github_token or os.environ.get("GITHUB_TOKEN", "")
         self.enable_api = enable_api and bool(self.github_token)
+        self._snapshot, self._snapshot_data_date = self._load_snapshot(snapshot_path)
 
         if not cache_path:
             cache_path = str(Path.home() / ".opensca" / "activity_cache.sqlite")
         self._cache_path = cache_path
         self._cache_conn: sqlite3.Connection | None = None
         self._init_cache()
+
+    @staticmethod
+    def _load_snapshot(snapshot_path: str) -> tuple[dict[str, dict[str, Any]], str]:
+        """加载活跃度离线快照（断网可选数据源）。
+
+        格式：``{"dataDate": "2026-09-20", "repos": {"owner/repo": {stars,
+        last_commit_days, open_issues, archived, recent_releases_180d}}}``。
+
+        为什么必须有 ``dataDate``：活跃度指标的语义就是"此刻"，快照必然陈旧；
+        不标注日期等于把"过时"包装成"实时"。缺失/损坏时返回空表，不阻断扫描。
+        """
+        if not snapshot_path or not Path(snapshot_path).is_file():
+            return {}, ""
+        try:
+            payload = json.loads(Path(snapshot_path).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            logger.warning("活跃度快照读取失败（继续执行）: %s", exc)
+            return {}, ""
+        repos = payload.get("repos") if isinstance(payload, dict) else None
+        if not isinstance(repos, dict):
+            logger.warning("活跃度快照格式异常（期望 {dataDate, repos:{}}）: %s", snapshot_path)
+            return {}, ""
+        table = {str(k): dict(v) for k, v in repos.items() if isinstance(v, dict)}
+        data_date = str(payload.get("dataDate") or "")
+        if not data_date:
+            # 没有采集日的快照无法判定陈旧度：宁可不用，也不把"未知有多旧"当成实时
+            logger.warning("活跃度快照缺少 dataDate，已忽略: %s", snapshot_path)
+            return {}, ""
+        logger.info("活跃度快照已加载：%d 条（dataDate=%s）", len(table), data_date)
+        return table, data_date
 
     def _init_cache(self) -> None:
         """初始化 SQLite 缓存。"""
@@ -321,7 +356,10 @@ class ActivityScoreRule(BaseRule):
                     "last_commit_days": repo_info.get("last_commit_days", 0),
                     "recent_releases_180d": repo_info.get("recent_releases_180d", 0),
                     "stars": repo_info.get("stars", 0),
-                    "source": "github_api" if self.enable_api else "builtin_cache",
+                    # 数据来源必须可区分：实时 API / 离线快照（附 dataDate）/ 内置样例表。
+                    # 早先这里只写 github_api|builtin_cache 二元，无法区分"表命中"与"编造值"。
+                    "source": repo_info.get("source", "unknown"),
+                    "dataDate": repo_info.get("dataDate", ""),
                 },
             ))
 
@@ -373,27 +411,34 @@ class ActivityScoreRule(BaseRule):
             try:
                 info = self._call_github_api(repo)
                 if info:
-                    self._set_cache(repo, info)
-                    return info
+                    enriched = {**info, "source": "github_api"}
+                    self._set_cache(repo, enriched)
+                    return enriched
             except Exception as e:
                 logger.warning(f"GitHub API 查询失败 {repo}: {e}")
 
-        # 3. 降级到内置缓存
+        # 3. 降级到离线快照（现场采集，带 dataDate）
+        snapshot_info = self._snapshot.get(repo)
+        if snapshot_info:
+            enriched = {**snapshot_info, "source": "libpack-snapshot"}
+            if self._snapshot_data_date:
+                enriched["dataDate"] = self._snapshot_data_date
+            self._set_cache(repo, enriched)
+            return enriched
+
+        # 4. 降级到内置样例表
         info = BUILTIN_REPO_CACHE.get(repo)
         if info:
-            self._set_cache(repo, info)
-            return info
+            enriched = {**info, "source": "builtin_cache"}
+            self._set_cache(repo, enriched)
+            return enriched
 
-        # 4. 最后降级：生成默认中等活跃度
-        default = {
-            "stars": 0,
-            "last_commit_days": 180,
-            "open_issues": 0,
-            "archived": False,
-            "recent_releases_180d": 1,
-        }
-        self._set_cache(repo, default)
-        return default
+        # 5. 没有任何数据源命中：不产出结论（而不是编造默认值）
+        # 曾经的"默认中等活跃度"（stars=0 / 180 天 / 1 次发版）会凭空算出约 43/100，
+        # 产出"维护活跃度一般"这类**无数据支撑**的 Finding；把"没数据"讲成"有结论"
+        # 比不产出危险得多。
+        logger.debug("活跃度无数据源命中，不产出结论: %s", repo)
+        return None
 
     def _call_github_api(self, repo: str) -> dict[str, Any] | None:
         """调用 GitHub REST API 获取仓库信息。

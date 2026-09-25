@@ -17,6 +17,7 @@
       platform/spdx-license-list.json     # SPDX ID 清单（端点与策略校验用）
       platform/eol-db.json                # EOL 日历（组件生命周期规则用）
       license-snapshot.json               # 许可证快照（可缺省；见 --license-snapshot）
+      platform/activity-snapshot.json     # 活跃度快照（可缺省；见 --activity-snapshot）
 
 `manifest.json` 的 `components[]` 每项含 `{name, version, dataDate, path, sha256}` ——
 `apply-libpack.sh` 按 `sha256` 逐条强校验，`LibpackService` 按 `version`/`dataDate` 展示。
@@ -115,7 +116,7 @@ def build_package(args: argparse.Namespace) -> tuple[list[dict], dict[str, int]]
     out = Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     components: list[dict] = []
-    stats = {"eol_entries": 0, "license_snapshot_entries": 0}
+    stats = {"eol_entries": 0, "license_snapshot_entries": 0, "activity_snapshot_repos": 0}
 
     # 1) EOL 日历
     eol_source = Path(args.eol_db).resolve() if args.eol_db else None
@@ -190,6 +191,31 @@ def build_package(args: argparse.Namespace) -> tuple[list[dict], dict[str, int]]
             file=sys.stderr,
         )
 
+    # 4) 活跃度快照（可缺省 —— 无它时活跃度规则不产出结论，而不是编造分数）
+    if args.activity_snapshot:
+        source = Path(args.activity_snapshot).resolve()
+        if not source.exists():
+            raise SystemExit(f"活跃度快照不存在: {source}")
+        payload = _load_json(source)
+        if not isinstance(payload, dict) or not isinstance(payload.get("repos"), dict):
+            raise SystemExit(f"活跃度快照格式异常（期望 {{dataDate, repos:{{}}}}）: {source}")
+        snapshot_date = str(payload.get("dataDate") or "")
+        if not snapshot_date:
+            raise SystemExit("活跃度快照缺少 dataDate：无法判定陈旧度，拒绝打包（活跃度是实时量）")
+        stats["activity_snapshot_repos"] = len(payload["repos"])
+        activity_dest = out / "platform" / "activity-snapshot.json"
+        shutil.copyfile(source, activity_dest)
+        components.append(
+            {
+                "name": "activity-snapshot",
+                "version": args.package_version,
+                # 用快照自带采集日（而非打包日）：这才是“数据有多新”的真实依据
+                "dataDate": snapshot_date,
+                "path": "platform/activity-snapshot.json",
+                "sha256": sha256_file(activity_dest),
+            }
+        )
+
     manifest = {
         "packageVersion": args.package_version,
         "generatedAt": datetime.now(timezone.utc).isoformat(),
@@ -219,6 +245,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--spdx-list", default="", help="SPDX 清单 JSON（缺省用仓库内快照）")
     parser.add_argument(
         "--license-snapshot", default="", help="许可证快照 JSON（联网环境预先采集；缺省则不打入）"
+    )
+    parser.add_argument(
+        "--activity-snapshot",
+        default="",
+        help="活跃度快照 JSON（联网环境采集，必须含 dataDate；缺省则不打入）",
     )
     parser.add_argument(
         "--min-eol-entries",

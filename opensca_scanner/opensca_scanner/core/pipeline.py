@@ -327,6 +327,8 @@ def create_default_pipeline(
     }
     if enable_lifecycle_check:
         data_files["eol_db"] = os.path.join(rules_dir, "eol-db.json")
+    if enable_activity_check:
+        data_files["activity_snapshot"] = os.path.join(rules_dir, "activity-snapshot.json")
 
     pipeline = Pipeline()
     pipeline.register_rule(
@@ -366,9 +368,12 @@ def create_default_pipeline(
     # 组件维护活跃度评分规则（默认关闭，需显式启用 enable_activity_check）
     if enable_activity_check:
         from opensca_scanner.core.rules.activity_score import ActivityScoreRule
+        # 取数：实时 GitHub API 需 token，默认关闭（enable_api=False）；
+        # 断网现场靠 platform/activity-snapshot.json（带 dataDate）出数，两者都没命中就不产出结论
         pipeline.register_rule(ActivityScoreRule(
             github_token=os.environ.get("GITHUB_TOKEN", ""),
             enable_api=False,
+            snapshot_path=data_files["activity_snapshot"],
         ))
         logger.debug("组件维护活跃度评分已注册")
 
