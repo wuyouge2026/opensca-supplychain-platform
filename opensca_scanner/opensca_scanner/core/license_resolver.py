@@ -95,6 +95,26 @@ def _base_url(env_name: str, default: str) -> str:
 
 
 _SNAPSHOT_CACHE: dict[str, tuple[str, str]] | None = None
+# 缓存键 (快照路径, mtime)：libpack 原子切换或直接替换文件后 mtime 变化即失效，
+# 不必重启扫描进程（文档声称“下一次扫描即生效”，此前对快照并不成立）
+_SNAPSHOT_CACHE_KEY: tuple[str, float] | None = None
+
+
+def _snapshot_cache_key() -> tuple[str, float]:
+    """快照的缓存键：路径 + mtime。
+
+    读不到文件时返回 ``(path, 0.0)`` —— 仍缓存空表，但键里带着路径，
+    等文件到位后下一次调用就会重新加载。
+    """
+    from opensca_scanner.core.runtime_mode import license_snapshot_path
+
+    path = license_snapshot_path()
+    if not path:
+        return "", 0.0
+    try:
+        return path, Path(path).stat().st_mtime
+    except OSError:
+        return path, 0.0
 
 
 def load_license_snapshot(path: str = "") -> dict[str, tuple[str, str]]:
@@ -160,9 +180,11 @@ def lookup_snapshot_license(name: str, version: str, ecosystem: str) -> tuple[st
     Returns:
         (license_name, spdx)；未命中返回两个空串
     """
-    global _SNAPSHOT_CACHE
-    if _SNAPSHOT_CACHE is None:
+    global _SNAPSHOT_CACHE, _SNAPSHOT_CACHE_KEY
+    key = _snapshot_cache_key()
+    if _SNAPSHOT_CACHE is None or key != _SNAPSHOT_CACHE_KEY:
         _SNAPSHOT_CACHE = load_license_snapshot()
+        _SNAPSHOT_CACHE_KEY = key
     if not _SNAPSHOT_CACHE:
         return "", ""
     eco = _ECOSYSTEM_ALIASES.get((ecosystem or "").strip().lower(), (ecosystem or "").strip().lower())

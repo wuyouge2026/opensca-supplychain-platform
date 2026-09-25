@@ -156,7 +156,7 @@ def test_osv_offline_command_disables_network():
 
 # ── 许可证：离线快照优先 ───────────────────────────────
 
-def test_load_and_lookup_license_snapshot(tmp_path):
+def test_load_and_lookup_license_snapshot(tmp_path, monkeypatch):
     snapshot = tmp_path / "license-snapshot.json"
     snapshot.write_text(json.dumps({
         "npm|lodash@4.17.20": "MIT",
@@ -167,7 +167,12 @@ def test_load_and_lookup_license_snapshot(tmp_path):
 
     assert table["npm|lodash@4.17.20"] == ("MIT", "MIT")
 
-    license_resolver._SNAPSHOT_CACHE = table
+    # 走真实通路（环境变量 → 查找）而不是直接给私有缓存赋值：
+    # 缓存自 C5a 起按 (路径, mtime) 失效，直接注入的缓存会在下次查找时被覆盖
+    monkeypatch.setenv("OPENSCA_LICENSE_SNAPSHOT", str(snapshot))
+    monkeypatch.setattr(license_resolver, "_SNAPSHOT_CACHE", None)
+    monkeypatch.setattr(license_resolver, "_SNAPSHOT_CACHE_KEY", None)
+
     assert lookup_snapshot_license("lodash", "4.17.20", "npm") == ("MIT", "MIT")
     # 生态大小写不敏感；未命中的返回空
     assert lookup_snapshot_license("flask", "0.12.2", "PyPI") == ("BSD-3-Clause", "BSD-3-Clause")
@@ -202,3 +207,36 @@ def test_resolve_uses_snapshot_without_touching_network(tmp_path, monkeypatch):
     assert component.component.license_spdx_id == "MIT"
     assert component.component.raw_metadata["license_source"] == "libpack-snapshot"
     assert network_calls["n"] == 0
+
+
+def test_snapshot_cache_invalidates_on_file_change(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """替换快照文件后必须重新加载（不重启扫描进程也算数）。
+
+    为什么值得一条专门的测试：`_SNAPSHOT_CACHE` 曾是进程级一次性缓存 —— 现场按文档
+    「apply 后下一次扫描即生效」换了快照，结果读到的还是旧表，表现为"替换了却看起来没生效"，
+    属于最难归因的一类故障（快照本身合法、日志也不会报错）。
+    """
+    import os
+
+    path = tmp_path / "license-snapshot.json"
+    path.write_text(
+        json.dumps([{"ecosystem": "npm", "name": "lodash", "version": "4.17.20", "license": "MIT"}]),
+        encoding="utf-8",
+    )
+    os.utime(path, (1_700_000_000, 1_700_000_000))
+    monkeypatch.setenv("OPENSCA_LICENSE_SNAPSHOT", str(path))
+    monkeypatch.setattr(license_resolver, "_SNAPSHOT_CACHE", None)
+    monkeypatch.setattr(license_resolver, "_SNAPSHOT_CACHE_KEY", None)
+
+    assert lookup_snapshot_license("lodash", "4.17.20", "npm") == ("MIT", "MIT")
+
+    # 换一份内容并推进 mtime（模拟 libpack 原子切换）
+    path.write_text(
+        json.dumps(
+            [{"ecosystem": "npm", "name": "lodash", "version": "4.17.20", "license": "Apache-2.0"}]
+        ),
+        encoding="utf-8",
+    )
+    os.utime(path, (1_800_000_000, 1_800_000_000))
+
+    assert lookup_snapshot_license("lodash", "4.17.20", "npm") == ("Apache-2.0", "Apache-2.0")
