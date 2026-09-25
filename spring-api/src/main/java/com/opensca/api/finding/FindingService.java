@@ -410,7 +410,6 @@ public class FindingService {
     }, keyHolder);
     return keyHolder.getKey().longValue();
   }
-
   private static String nvl(String value) {
     return value == null || value.isBlank() ? "未知原因" : value;
   }
@@ -489,6 +488,42 @@ public class FindingService {
       failed++;
     }
     return failed;
+  }
+
+  /**
+   * 把「本次扫描」直接登记为这些发现的复测结果（**不派发新扫描**）。
+   *
+   * <p>为什么不能复用 {@link #submitRetest}：它会再派发一次重扫——而 CI/PR 触发的仓库扫描
+   * 本身就是“改动后的新一次扫描”，再派发会形成自我循环（扫描 → 复测 → 再扫描 → …）。
+   * 这里只落“复测记录 + 绑定本次扫描 + 置 RETESTING”，随后由
+   * {@link #resolveRetestsForScan} 统一比对收口（同一套判定口径：同组件 + 同 rule_id）。
+   *
+   * <p>previous_status 用 INSERT ... SELECT 直接从 finding 取，避免多一次查询与竞态。
+   *
+   * @param findingIds 基线发现（上一次同仓库同分支扫描里的未关闭项）
+   * @param scanTaskId 本次扫描（作为复测扫描）
+   * @param comment 复测备注（会出现在风险详情的时间线里）
+   * @return 实际登记的条数
+   */
+  public int bindRetestsToScan(List<Long> findingIds, long scanTaskId, String comment) {
+    if (findingIds == null || findingIds.isEmpty()) {
+      return 0;
+    }
+    int bound = 0;
+    for (Long findingId : findingIds) {
+      if (findingId == null) {
+        continue;
+      }
+      jdbcTemplate.update(
+          """
+          INSERT INTO finding_retest (finding_id, scan_task_id, status, comment, previous_status)
+          SELECT id, ?, 'RUNNING', ?, status FROM finding WHERE id = ?
+          """,
+          scanTaskId, comment, findingId);
+      jdbcTemplate.update("UPDATE finding SET status = 'RETESTING' WHERE id = ?", findingId);
+      bound++;
+    }
+    return bound;
   }
 
   private List<PendingRetest> pendingRetests(long scanTaskId) {

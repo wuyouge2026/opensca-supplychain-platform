@@ -295,7 +295,19 @@ public class ScanService {
       // 结果就是 finding/SBOM 全部回滚、回调 500（本轮真实环境就是这么挂的：比对 SQL 列名写错，
       // 325 条发现一条没入库）。放到 afterCommit 后，它跑在自己的事务里，出错只影响复测状态。
       // 另一个原因：比对的是本次刚写入的 findings，必须等它们提交后才能被另一条连接看到。
-      scheduleAfterCommit(() -> findingService.resolveRetestsForScan(task.id()), "复测比对", task.id());
+      scheduleAfterCommit(
+          () -> {
+            // 仓库扫描（CI/PR 触发）：先为“上次同仓库同分支”的未关闭发现登记复测，再统一比对收口。
+            // 顺序不能反——resolve 只处理“已登记的待复测”。
+            try {
+              autoBindRetestsForRepoScan(task);
+            } catch (Exception ex) {
+              log.warn("仓库扫描自动复测登记失败（不影响扫描结果入库）: {}", ex.getMessage());
+            }
+            findingService.resolveRetestsForScan(task.id());
+          },
+          "复测比对",
+          task.id());
     } else if ("FAILED".equals(status) || "CANCELLED".equals(status)) {
       // 复测扫描自己失败/被取消：把等它的复测记录标为失败并还原人工判定，
       // 不能让 finding 永远停在「复测中」。
@@ -679,6 +691,62 @@ public class ScanService {
   }
 
   /** 复测派发结果：新任务 + 是否复用了原任务记录的引擎开关。 */
+  /**
+   * 仓库扫描完成后，自动为「上一次同仓库同分支扫描」里未关闭的发现登记复测。
+   *
+   * <p>只对**仓库扫描**生效：这是 CI/PR 触发的扫描，天然构成“改动前后的两次扫描”；
+   * 手动上传的扫描没有稳定的仓库+分支身份，自动复测会张冠李戴。
+   * 只登记不派发（见 {@code FindingService.bindRetestsToScan}），由既有的
+   * {@code resolveRetestsForScan} 统一比对收口。
+   *
+   * @return 实际登记的条数
+   */
+  private int autoBindRetestsForRepoScan(ScanTaskDto task) {
+    String repoUrl = dispatchFieldOf(task.id(), "repoUrl");
+    if (repoUrl.isBlank()) {
+      return 0;
+    }
+    String repoBranch = dispatchFieldOf(task.id(), "repoBranch");
+    List<Long> previous = jdbcTemplate.query(
+        """
+        SELECT id FROM scan_task
+        WHERE project_id = ? AND id < ? AND status = 'COMPLETED'
+          AND JSON_UNQUOTE(JSON_EXTRACT(dispatch_json, '$.repoUrl')) = ?
+          AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(dispatch_json, '$.repoBranch')), '') = ?
+        ORDER BY id DESC LIMIT 1
+        """,
+        (rs, rowNum) -> rs.getLong(1),
+        task.projectId(),
+        task.id(),
+        repoUrl,
+        repoBranch);
+    if (previous.isEmpty()) {
+      return 0;
+    }
+    long baselineTaskId = previous.get(0);
+    List<Long> findingIds = jdbcTemplate.query(
+        "SELECT id FROM finding WHERE scan_task_id = ? AND LOWER(status) NOT IN ('fixed', 'closed')",
+        (rs, rowNum) -> rs.getLong(1),
+        baselineTaskId);
+    int bound =
+        findingService.bindRetestsToScan(
+            findingIds, task.id(), "CI 自动复测（同仓库同分支，基线任务 #" + baselineTaskId + "）");
+    if (bound > 0) {
+      log.info("仓库扫描自动复测已登记 {} 条（基线 #{} → 本次 #{}）", bound, baselineTaskId, task.id());
+    }
+    return bound;
+  }
+
+  /** 读 scan_task.dispatch_json 里的字段值（仓库扫描的 repoUrl/repoBranch 存在这里）。 */
+  private String dispatchFieldOf(long scanTaskId, String field) {
+    List<String> values = jdbcTemplate.query(
+        "SELECT COALESCE(JSON_UNQUOTE(JSON_EXTRACT(dispatch_json, ?)), '') FROM scan_task WHERE id = ?",
+        (rs, rowNum) -> rs.getString(1),
+        "$." + field,
+        scanTaskId);
+    return values.isEmpty() ? "" : blankToEmpty(values.get(0));
+  }
+
   public record RetestDispatch(ScanTaskDto task, boolean configRecorded) {}
 
   /** 复测输入：只取重扫必需且可复用的事实。 */
