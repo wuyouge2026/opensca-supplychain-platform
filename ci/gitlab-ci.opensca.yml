@@ -1,0 +1,91 @@
+# OpenSCA 扫描接入 GitLab CI（最小可用路径：调用已发布 REST，不依赖任何平台改造）
+#
+# 用法（在项目 .gitlab-ci.yml 里）：
+#   include:
+#     - project: <承载本文件的仓库>
+#       file: ci/gitlab-ci.opensca.yml
+#
+# 必需 CI/CD 变量（建议设为 masked）：
+#   OPENSCA_BASE_URL     平台地址，如 http://opensca.example.com:8080
+#   OPENSCA_TOKEN        登录取得（POST /api/auth/login），不要写进仓库
+#   OPENSCA_PROJECT_ID   平台项目数字 ID
+# 可选：
+#   OPENSCA_FAIL_LEVEL   门禁阈值，默认 High（可选 Critical / High / Medium / None 表示不阻断）
+#
+# 设计取舍：
+#   - 只用 curl+jq，不引入平台专属 runner 或插件，任何镜像都能跑；
+#   - 轮询而非回调：CI 侧拿结论最省事（回调更适合平台侧异步通知）；
+#   - 门禁判"整体等级"而非"漏洞条数"：条数阈值容易随目标规模漂移，等级是平台评分口径。
+
+stages:
+  - security
+
+opensca-scan:
+  stage: security
+  image: alpine:3.20
+  variables:
+    OPENSCA_FAIL_LEVEL: "High"
+    # 默认开满平台开关；按需删减可缩短扫描时间
+    OPENSCA_FLAGS: "enableAi=true&enableCnVuln=true&enableMalicious=true&enableSourceRisk=true&enableVersionPolicy=true&enableLicenseCheck=true&enableSecretScan=true&enableCicdCheck=true"
+  rules:
+    # MR 与主干都跑；其它分支不跑，避免刷爆平台队列
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  timeout: 40m
+  script:
+    - apk add --no-cache curl zip jq
+    # 1) 打包待扫内容。注意：**必须带上锁文件**（package-lock.json / pom.xml / requirements.txt …），
+    #    否则依赖类规则（许可证/版本策略/生命周期/来源风险）没有输入
+    - zip -qr /tmp/opensca-src.zip . -x '.git/*' 'node_modules/*' 'target/*' 'dist/*'
+    - |
+      echo "== 创建扫描 =="
+      CREATE=$(curl -sf -X POST \
+        "${OPENSCA_BASE_URL}/api/scans?projectId=${OPENSCA_PROJECT_ID}&formats=json,html&${OPENSCA_FLAGS}" \
+        -H "Authorization: Bearer ${OPENSCA_TOKEN}" \
+        -F "file=@/tmp/opensca-src.zip")
+      echo "$CREATE" | jq -c '{id,status,progress}'
+      TASK_ID=$(echo "$CREATE" | jq -r '.id // empty')
+      if [ -z "$TASK_ID" ]; then echo "创建扫描失败：$CREATE"; exit 1; fi
+      echo "TASK_ID=$TASK_ID" > /tmp/opensca-task.env
+    - |
+      . /tmp/opensca-task.env
+      echo "== 轮询到终态 =="
+      for i in $(seq 1 120); do
+        TASK=$(curl -sf "${OPENSCA_BASE_URL}/api/scans/${TASK_ID}" -H "Authorization: Bearer ${OPENSCA_TOKEN}")
+        STATUS=$(echo "$TASK" | jq -r '.status')
+        echo "[$i] status=$STATUS progress=$(echo "$TASK" | jq -r '.progress')"
+        case "$STATUS" in COMPLETED|FAILED|CANCELLED) break;; esac
+        sleep 10
+      done
+      echo "$TASK" >> /tmp/opensca-task.json
+    - |
+      . /tmp/opensca-task.env
+      echo "== 取结论 =="
+      TASK=$(curl -sf "${OPENSCA_BASE_URL}/api/scans/${TASK_ID}" -H "Authorization: Bearer ${OPENSCA_TOKEN}")
+      echo "$TASK" | jq -c '.summary'
+      STATUS=$(echo "$TASK" | jq -r '.status')
+      if [ "$STATUS" != "COMPLETED" ]; then echo "扫描未完成：$STATUS（$(echo "$TASK" | jq -r '.errorMessage // ""')）"; exit 1; fi
+      LEVEL=$(echo "$TASK" | jq -r '.summary.overall_level // "None"')
+      SCORE=$(echo "$TASK" | jq -r '.summary.overall_score // "0"')
+      TOTAL=$(echo "$TASK" | jq -r '.summary.total_findings // "0"')
+      DEGRADED=$(echo "$TASK" | jq -r '(.summary.detector_status.degradations // []) | length')
+      echo "overall_level=$LEVEL score=$SCORE findings=$TOTAL degradations=$DEGRADED"
+      # 结果不完整必须显式暴露（否则"降级导致的空结果"会被读成"没问题"）
+      if [ "$DEGRADED" != "0" ]; then
+        echo "⚠️ 本次扫描存在降级项：" && echo "$TASK" | jq -r '.summary.detector_status.degradations[]?.reason'
+      fi
+      # 2) 门禁
+      case "${OPENSCA_FAIL_LEVEL}" in
+        None|none) echo "未启用门禁，仅报告"; exit 0;;
+      esac
+      FAIL=0
+      case "${OPENSCA_FAIL_LEVEL}" in
+        Critical) [ "$LEVEL" = "Critical" ] && FAIL=1;;
+        High)     [ "$LEVEL" = "Critical" ] || [ "$LEVEL" = "High" ] && FAIL=1;;
+        Medium)   [ "$LEVEL" = "Critical" ] || [ "$LEVEL" = "High" ] || [ "$LEVEL" = "Medium" ] && FAIL=1;;
+      esac
+      if [ "$FAIL" = "1" ]; then
+        echo "✗ 门禁未通过：整体等级 $LEVEL ≥ 阈值 $OPENSCA_FAIL_LEVEL（扫描 #$TASK_ID）"
+        exit 1
+      fi
+      echo "✓ 门禁通过（扫描 #$TASK_ID）"

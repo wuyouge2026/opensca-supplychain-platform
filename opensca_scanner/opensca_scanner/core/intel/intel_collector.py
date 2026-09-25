@@ -39,6 +39,18 @@ VULN_SOURCES = {
         "base_url": "https://api.osv.dev/v1/query",
         "enabled": True,
     },
+    "epss": {
+        "name": "EPSS (FIRST)",
+        # 公开接口；**再分发与使用条款需自行确认**（参见 docs/decisions 与差距评估）
+        "base_url": "https://api.first.org/data/v1/epss",
+        "enabled": True,
+    },
+    "kev": {
+        "name": "CISA KEV",
+        # 已知在野利用目录；公开数据，条款同样需确认
+        "base_url": "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
+        "enabled": True,
+    },
 }
 
 
@@ -220,6 +232,107 @@ class IntelCollector:
                 failed += 1
 
         return {"sent": sent, "failed": failed}
+
+    # ── 利用情报（EPSS / CISA KEV）──────────────
+
+    def fetch_epss_scores(self, cve_ids: list[str]) -> dict[str, float]:
+        """批量取 EPSS 评分（未来 30 天被利用概率，0~1）。
+
+        为什么要它：CVSS 只回答“有多严重”，EPSS/KEV 才回答“**现在该先修哪个**”。
+        取数失败返回已取到的部分（调用方据此保留原排序），不抛异常。
+
+        Args:
+            cve_ids: CVE 编号列表（大小写不敏感）
+
+        Returns:
+            ``{"CVE-2021-44228": 0.97, ...}``
+        """
+        source = VULN_SOURCES.get("epss") or {}
+        if not source.get("enabled") or not cve_ids:
+            return {}
+        scores: dict[str, float] = {}
+        normalized = [str(c).strip().upper() for c in cve_ids if str(c).strip()]
+        for chunk in _chunks(normalized, 100):
+            try:
+                resp = self._http_client.get(source["base_url"], params={"cve": ",".join(chunk)})
+                resp.raise_for_status()
+                payload = resp.json()
+            except Exception as exc:  # noqa: BLE001 - 情报取数不能影响扫描
+                logger.warning("EPSS 取数失败（保留原排序）: %s", exc)
+                return scores
+            for item in payload.get("data") or []:
+                cve = str(item.get("cve") or "").strip().upper()
+                try:
+                    score = float(item.get("epss"))
+                except (TypeError, ValueError):
+                    continue
+                if cve:
+                    scores[cve] = score
+        return scores
+
+    def fetch_kev_cves(self) -> set[str]:
+        """取 CISA KEV（已知在野利用）CVE 集合；失败返回空集合。"""
+        source = VULN_SOURCES.get("kev") or {}
+        if not source.get("enabled"):
+            return set()
+        try:
+            resp = self._http_client.get(source["base_url"])
+            resp.raise_for_status()
+            payload = resp.json()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("KEV 取数失败（保留原排序）: %s", exc)
+            return set()
+        return {
+            str(item.get("cveID") or "").strip().upper()
+            for item in (payload.get("vulnerabilities") or [])
+            if item.get("cveID")
+        }
+
+    def enrich_with_exploit_intel(
+        self, findings: list[dict[str, Any]], cve_key: str = "cve_id"
+    ) -> dict[str, int]:
+        """给 findings 补 ``epss_score`` / ``known_exploited`` / ``priority_hint``。
+
+        为什么只补事实字段、不做硬排序：排序权重要涉及可达性、资产重要性等口径，
+        属产品决策；把未定口径的权重写死在数据管道里，后续很难改。
+
+        Args:
+            findings: 漏洞类 finding 字典列表（就地补充）
+            cve_key: finding 里 CVE 编号的字段名
+
+        Returns:
+            ``{"enriched": n, "kev_hits": m}``
+        """
+        stats = {"enriched": 0, "kev_hits": 0}
+        if not findings:
+            return stats
+        cve_ids = [str(f.get(cve_key) or "").strip().upper() for f in findings]
+        cve_ids = [c for c in cve_ids if c]
+        if not cve_ids:
+            return stats
+        epss = self.fetch_epss_scores(cve_ids)
+        kev = self.fetch_kev_cves()
+        for finding in findings:
+            cve = str(finding.get(cve_key) or "").strip().upper()
+            if not cve:
+                continue
+            score = epss.get(cve)
+            exploited = cve in kev
+            if score is None and not exploited:
+                continue
+            if score is not None:
+                finding["epss_score"] = score
+            finding["known_exploited"] = exploited
+            if exploited:
+                finding["priority_hint"] = "critical"  # 在野利用 → 最优先
+                stats["kev_hits"] += 1
+            elif score is not None and score >= 0.1:
+                finding["priority_hint"] = "high"
+            else:
+                finding["priority_hint"] = "normal"
+            stats["enriched"] += 1
+        logger.info("利用情报补全：%d 条（其中在野利用 %d 条）", stats["enriched"], stats["kev_hits"])
+        return stats
 
     def cleanup(self):
         """清理资源。"""
@@ -636,3 +749,8 @@ def _persist_intel_findings(findings: list[dict[str, Any]]) -> None:
         logger.info("已将 %d 条情报发现入库", len(findings))
     except Exception as e:
         logger.error("情报发现入库失败: %s", e)
+
+
+def _chunks(items: list[str], size: int) -> list[list[str]]:
+    """按 size 切块：EPSS 的 ``cve=`` 参数走 URL，批量过大会撞长度限制。"""
+    return [items[i : i + size] for i in range(0, len(items), size)]
