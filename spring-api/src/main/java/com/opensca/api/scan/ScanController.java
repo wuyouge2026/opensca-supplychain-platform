@@ -89,6 +89,19 @@ public class ScanController {
     return scanService.createObjectTask(request);
   }
 
+  /**
+   * 按仓库创建扫描：CI/PR 触发的场景，平台本地没有制品。
+   *
+   * <p>平台不拿代码，只下仓库地址；扫描器 clone 后走与手动扫描完全相同的流程（含回调），
+   * 这样 findings 才能进平台库并参与风险中心/报告/门禁/复测。
+   * 仓库地址仍受扫描器侧 SSRF 护栏与白名单约束（内网仓库需在扫描器侧放行）。
+   */
+  @PostMapping(value = "/repo", consumes = MediaType.APPLICATION_JSON_VALUE)
+  public ScanTaskDto createFromRepo(
+      @Valid @org.springframework.web.bind.annotation.RequestBody CreateRepoScanRequest request) {
+    return scanService.createRepoTask(request);
+  }
+
   public record CreateScanRequest(
       Long projectId,
       String projectName,
@@ -105,6 +118,19 @@ public class ScanController {
       String projectName,
       @NotBlank(message = "inputObjectKey 不能为空") String inputObjectKey,
       String sourceObjectName,
+      String formats,
+      String reportTemplate,
+      boolean enableAi,
+      ScanFlags flags,
+      String dastUrl,
+      String dastPath) {}
+
+  /** 按代码仓库创建扫描（CI/PR 触发；平台不拿代码，由扫描器 clone 后照常回调平台）。 */
+  public record CreateRepoScanRequest(
+      Long projectId,
+      String projectName,
+      @NotBlank(message = "repoUrl 不能为空") String repoUrl,
+      String repoBranch,
       String formats,
       String reportTemplate,
       boolean enableAi,

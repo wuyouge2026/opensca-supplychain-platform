@@ -119,7 +119,10 @@ public class ScannerClient {
       boolean enable_lifecycle_check,
       boolean enable_activity_check,
       String dast_url,
-      String dast_path) {}
+      String dast_path,
+      // 按仓库扫描（CI/PR 触发）：两个都为空时扫描器按 input_object_key 取制品
+      String repo_url,
+      String repo_branch) {}
 
   /**
    * 计算供应链依赖拓扑（扫描服务内部图接口）。

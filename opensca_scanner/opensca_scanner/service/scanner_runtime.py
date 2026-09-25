@@ -110,16 +110,43 @@ class ScannerRuntime:
         destination = work_dir / Path(object_key).name
         return self.artifact_store.download_file(object_key, destination)
 
+    def _clone_repo_input(self, req: ScannerTaskCreateRequest, work_dir: Path) -> Path:
+        """把代码仓库 clone 到工作目录并作为扫描目标。
+
+        为什么需要：CI/PR 触发时平台上没有上传制品，但扫描结果必须回流平台
+        （风险中心/报告/门禁/自动复测才看得到），所以“按仓库扫描”要与手动扫描走
+        **完全同一条**流程。地址仍走同一套 SSRF 护栏与凭据注入（见 ``clone_repo``）。
+
+        失败直接抛错：让任务以可读原因失败，绝不能静默去扫一个空目录。
+        """
+        from opensca_scanner.core.analysis.webhook_handler import clone_repo
+
+        target = work_dir / "repo"
+        target.mkdir(parents=True, exist_ok=True)
+        if not clone_repo(req.repo_url, req.repo_branch, str(target)):
+            raise ValueError(
+                f"代码仓库 clone 失败：{req.repo_url}（分支 {req.repo_branch or '默认'}）"
+            )
+        logger.info("代码仓库已 clone：%s（分支 %s）", req.repo_url, req.repo_branch or "默认")
+        return target
+
     def run_task(self, req: ScannerTaskCreateRequest) -> ScannerTaskResult:
         with tempfile.TemporaryDirectory(prefix="opensca-scan-") as tmpdir:
             work_dir = Path(tmpdir)
-            input_file = self._download_input(req.input_object_key, work_dir)
-            project_path = input_file
             output_dir = work_dir / "output"
             output_dir.mkdir(parents=True, exist_ok=True)
 
-            if input_file.suffix.lower() in {".zip", ".jar", ".war", ".tgz", ".gz", ".tar"}:
-                project_path = self._extract_archive(input_file, work_dir / "project")
+            # 输入来源二选一：代码仓库（CI/PR 触发）或上传制品（平台手动扫描）
+            if req.repo_url:
+                project_path = self._clone_repo_input(req, work_dir)
+            elif req.input_object_key:
+                input_file = self._download_input(req.input_object_key, work_dir)
+                project_path = input_file
+                if input_file.suffix.lower() in {".zip", ".jar", ".war", ".tgz", ".gz", ".tar"}:
+                    project_path = self._extract_archive(input_file, work_dir / "project")
+            else:
+                # 既没有制品也没有仓库：扫出来只会是“0 条”，毫无意义
+                raise ValueError("扫描任务缺少输入：input_object_key 与 repo_url 至少提供一个")
 
             engine = self._build_engine(req, str(output_dir))
             report = engine.run(str(project_path), req.formats, str(output_dir))

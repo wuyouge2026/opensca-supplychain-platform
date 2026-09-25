@@ -256,7 +256,12 @@ def clone_repo(
         env["GIT_CONFIG_COUNT"] = "1"
         env["GIT_CONFIG_KEY_0"] = "http.extraHeader"
         env["GIT_CONFIG_VALUE_0"] = auth_header
-    cmd += ["clone", "--depth", "1", "--branch", branch, repo_url, target_dir]
+    cmd += ["clone", "--depth", "1"]
+    if (branch or "").strip():
+        # 分支为空时不传 --branch：让 git 用仓库默认分支
+        # （硬编码 main 会在默认分支为 master 的仓库上直接失败）
+        cmd += ["--branch", branch.strip()]
+    cmd += [repo_url, target_dir]
 
     try:
         result = subprocess.run(

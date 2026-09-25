@@ -56,6 +56,8 @@ class ScannerClientTest {
         false, // lifecycleCheck
         false, // activityCheck
         "", // dast_url（动态测试目标）
+        "", // dast_path（动态测试工具）
+        "", // repo_url（按仓库扫描；CI/PR 触发）
         "");  }
 
   @Test

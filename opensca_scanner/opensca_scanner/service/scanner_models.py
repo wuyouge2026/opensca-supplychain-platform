@@ -32,7 +32,12 @@ class ScannerTaskCreateRequest(BaseModel):
     business_task_id: str
     project_id: str = ""
     project_name: str = ""
-    input_object_key: str
+    # 二选一的输入来源：MinIO 制品 key（平台上传）或代码仓库（CI/PR 触发）。
+    # 为什么允许“按仓库扫描”：CI 触发时平台没有上传制品，但扫描结果必须回流到平台，
+    # 才能进风险中心/报告/门禁，并让“升级 PR → 自动复测”闭环成立（见 docs/decisions 决定 6）。
+    input_object_key: str = ""
+    repo_url: str = ""
+    repo_branch: str = ""
     output_prefix: str
     report_template: str = "default"
     formats: list[str] = Field(default_factory=lambda: ["json"])

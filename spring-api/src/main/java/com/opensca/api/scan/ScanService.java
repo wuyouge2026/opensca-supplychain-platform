@@ -132,7 +132,9 @@ public class ScanService {
         request.enableAi(),
         request.flags(),
         request.dastUrl(),
-        request.dastPath());
+        request.dastPath(),
+        "",
+        "");
   }
 
   @Transactional
@@ -149,7 +151,9 @@ public class ScanService {
         request.enableAi(),
         request.flags(),
         request.dastUrl(),
-        request.dastPath());
+        request.dastPath(),
+        "",
+        "");
   }
 
   @Transactional
@@ -496,6 +500,35 @@ public class ScanService {
     return getTask(id);
   }
 
+  /**
+   * 按代码仓库创建扫描。
+   *
+   * <p>为什么需要：CI/PR 触发时平台本地没有制品，但扫描结果必须回流平台
+   * （风险中心/报告/门禁/自动复测才看得到）。平台不拿代码，只下仓库地址，
+   * 由扫描器 clone 并走与手动扫描完全相同的流程（含回调）。
+   */
+  @Transactional
+  public ScanTaskDto createRepoTask(ScanController.CreateRepoScanRequest request) {
+    if (request.repoUrl() == null || request.repoUrl().isBlank()) {
+      throw new IllegalArgumentException("repoUrl 不能为空");
+    }
+    String businessTaskId = "scan_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+    return createAndDispatch(
+        businessTaskId,
+        request.projectId(),
+        request.projectName(),
+        "", // 没有上传制品：扫描器按 repoUrl clone
+        request.repoUrl(),
+        request.formats(),
+        request.reportTemplate(),
+        request.enableAi(),
+        request.flags(),
+        request.dastUrl(),
+        request.dastPath(),
+        request.repoUrl(),
+        request.repoBranch());
+  }
+
   private ScanTaskDto createAndDispatch(
       String businessTaskId,
       Long projectId,
@@ -507,7 +540,9 @@ public class ScanService {
       boolean enableAi,
       ScanController.ScanFlags flags,
       String dastUrl,
-      String dastPath) {
+      String dastPath,
+      String repoUrl,
+      String repoBranch) {
     List<String> formats = parseFormats(formatsText);
     String resolvedProjectName = resolveProjectName(projectId, projectName);
     String outputPrefix = "results/" + businessTaskId;
@@ -521,7 +556,7 @@ public class ScanService {
         formats);
 
     // 引擎开关与报告模板落库：复测据此复用原任务的引擎配置（见 persistDispatchConfig）
-    persistDispatchConfig(id, reportTemplate, enableAi, flags, dastUrl, dastPath);
+    persistDispatchConfig(id, reportTemplate, enableAi, flags, dastUrl, dastPath, repoUrl, repoBranch);
 
     try {
       // 全局 AI 配置作为默认值来源（管理员在「AI 大模型配置」中维护）；
@@ -577,7 +612,10 @@ public class ScanService {
               // 动态测试接入通道：web 早已按 dast_url/dast_path 提交，而 Java 侧此前没有这两个字段，
               // 请求被静默丢弃 → DAST/IAST/模糊测试永远跑不起来（扫描器与 web 两侧其实都已支持）
               blankToEmpty(dastUrl),
-              blankToEmpty(dastPath)));
+              blankToEmpty(dastPath),
+              // 仓库来源（CI/PR 触发时为空）——扫描器按 repo_url 优先 clone，结果照常回调本服务
+              blankToEmpty(repoUrl),
+              blankToEmpty(repoBranch)));
       jdbcTemplate.update(
           "UPDATE scan_task SET scanner_task_id = ?, status = 'QUEUED', progress = 5 WHERE id = ?",
           scannerResponse == null ? "" : scannerResponse.scanner_task_id(),
@@ -611,13 +649,15 @@ public class ScanService {
       throw new IllegalArgumentException(
           "原扫描任务尚未结束，无法发起复测：" + source.status());
     }
-    if (source.inputObjectKey() == null || source.inputObjectKey().isBlank()) {
-      throw new IllegalArgumentException("原扫描任务没有可复用的输入制品，无法自动复测");
-    }
-
     Map<String, Object> dispatch = source.dispatchJson() == null || source.dispatchJson().isBlank()
         ? Map.of()
         : json.readMap(source.dispatchJson());
+    String retestRepoUrl = asText(dispatch.get("repoUrl"), "");
+    boolean hasObjectInput = source.inputObjectKey() != null && !source.inputObjectKey().isBlank();
+    // 仓库扫描没有制品 key，但有 repoUrl：两者任一即可复用复测
+    if (!hasObjectInput && retestRepoUrl.isBlank()) {
+      throw new IllegalArgumentException("原扫描任务没有可复用的输入制品，无法自动复测");
+    }
     boolean configRecorded = !asMap(dispatch.get("detectors")).isEmpty();
 
     String businessTaskId = "scan_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
@@ -632,7 +672,9 @@ public class ScanService {
         asBoolean(dispatch.get("enableAi")),
         dispatchFlags(dispatch),
         asText(dispatch.get("dastUrl"), ""),
-        asText(dispatch.get("dastPath"), ""));
+        asText(dispatch.get("dastPath"), ""),
+        retestRepoUrl,
+        asText(dispatch.get("repoBranch"), ""));
     return new RetestDispatch(task, configRecorded);
   }
 
@@ -688,7 +730,9 @@ public class ScanService {
       boolean enableAi,
       ScanController.ScanFlags flags,
       String dastUrl,
-      String dastPath) {
+      String dastPath,
+      String repoUrl,
+      String repoBranch) {
     Map<String, Object> detectors = new LinkedHashMap<>();
     detectors.put("cnVuln", flags.cnVuln());
     detectors.put("malicious", flags.malicious());
@@ -709,6 +753,9 @@ public class ScanService {
     // 动态测试参数也落库：否则复测会静默丢掉 DAST（“复测通过”于是变得不可信）
     config.put("dastUrl", blankToEmpty(dastUrl));
     config.put("dastPath", blankToEmpty(dastPath));
+    // 仓库来源也落库：复测据此复用，否则仓库扫描的复测会被误判为“没有可复用输入”
+    config.put("repoUrl", blankToEmpty(repoUrl));
+    config.put("repoBranch", blankToEmpty(repoBranch));
     jdbcTemplate.update(
         "UPDATE scan_task SET dispatch_json = CAST(? AS JSON) WHERE id = ?",
         json.write(config),
