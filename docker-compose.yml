@@ -156,6 +156,9 @@ services:
       # online=按原行为联网自更新；offline=只用 libpack 内的库（断网）
       OPENSCA_NETWORK_MODE: ${OPENSCA_NETWORK_MODE:-online}
       OPENSCA_LIBPACK_ROOT: ${OPENSCA_LIBPACK_ROOT:-/opt/opensca/libpack/current}
+      # 私有仓库 clone 凭据（可选）；内网仓库需同时在 OPENSCA_ALLOWED_OUTBOUND_HOSTS 里放行
+      OPENSCA_SCM_TOKEN: ${OPENSCA_SCM_TOKEN:-}
+      OPENSCA_SCM_USERNAME: ${OPENSCA_SCM_USERNAME:-}
       # 容器内 HOME 必须固定：宿主机 HOME 会渗进来（实测为 Windows 路径），导致引擎缓存路径错乱
       HOME: /app
       # 让挂载的源码优先于镜像内安装副本（否则 console script 会导入旧代码）
@@ -230,6 +233,9 @@ services:
       # 离线库包信息（只读挂载 + 运行模式），供「规则库与特征库」页面展示
       OPENSCA_NETWORK_MODE: ${OPENSCA_NETWORK_MODE:-online}
       OPENSCA_LIBPACK_ROOT: ${OPENSCA_LIBPACK_ROOT:-/opt/opensca/libpack/current}
+      # 私有仓库 clone 凭据（可选）；内网仓库需同时在 OPENSCA_ALLOWED_OUTBOUND_HOSTS 里放行
+      OPENSCA_SCM_TOKEN: ${OPENSCA_SCM_TOKEN:-}
+      OPENSCA_SCM_USERNAME: ${OPENSCA_SCM_USERNAME:-}
       MINIO_ENDPOINT: http://minio:9000
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-opensca}
       MINIO_SECRET_KEY: "${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}"
@@ -289,6 +295,9 @@ services:
       # online=按原行为联网自更新；offline=只用 libpack 内的库（断网）
       OPENSCA_NETWORK_MODE: ${OPENSCA_NETWORK_MODE:-online}
       OPENSCA_LIBPACK_ROOT: ${OPENSCA_LIBPACK_ROOT:-/opt/opensca/libpack/current}
+      # 私有仓库 clone 凭据（可选）；内网仓库需同时在 OPENSCA_ALLOWED_OUTBOUND_HOSTS 里放行
+      OPENSCA_SCM_TOKEN: ${OPENSCA_SCM_TOKEN:-}
+      OPENSCA_SCM_USERNAME: ${OPENSCA_SCM_USERNAME:-}
       # 容器内 HOME 必须固定：宿主机 HOME 会渗进来（实测为 Windows 路径），导致引擎缓存路径错乱
       HOME: /app
       # 让挂载的源码优先于镜像内安装副本（否则 console script 会导入旧代码）

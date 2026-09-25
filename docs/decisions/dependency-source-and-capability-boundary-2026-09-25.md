@@ -58,3 +58,29 @@
 | 对外材料/销售话术 | 需按决定 1/2 修订：SCA 主路径 = trivy；DAST/IAST/fuzzing 标注"需外部接入" |
 | 后续接入真实 OpenSCA CLI | 不再作为 P0 阻塞项，降级为"可选增强" |
 | 待补的工程项 | DAST 平台开关与镜像通道（P1-12）、SPDX SBOM 导出、EPSS/KEV 优先级、CI 原生集成 |
+
+---
+
+## 决定 5：SCM 接入的能力边界（2026-09-25 补充）
+
+**背景**：差距清单里 P0-1（CI 集成）与 P1-6（自动修复 PR）都要 SCM 交互能力，此前口径模糊（"有 webhook"与"能操作 SCM"是两回事）。这里一次说清。
+
+### 已具备（均在扫描器侧，含护栏）
+
+| 能力 | 证据 |
+|---|---|
+| GitLab/GitHub 事件接收 | `POST /webhooks/gitlab`、`/webhooks/github`，**fail-closed 验签**（GitLab token / GitHub HMAC），未配密钥即 401、禁用即 403 |
+| 真实 `git clone` | `clone_repo()`：`git clone --depth 1 --branch <branch>`，300s 超时 + 可读失败原因 |
+| 出站 SSRF 护栏 + **内网白名单** | 默认只允许公网地址；内网 GitLab 需把主机名加进 `OPENSCA_ALLOWED_OUTBOUND_HOSTS`（`.env.example` 与 `docker-compose.yml` 已含该变量） |
+| **Webhook 配置持久化（本次修复）** | 配置写入存储层 `configs` 区（FileStorage 落 JSON、PostgresStorage 落表），重启/多副本不丢；此前是进程内 dict，重启即丢且验签 fail-closed → 事件静默 401 |
+| **私有仓库凭据（本次新增）** | `OPENSCA_SCM_TOKEN` / `OPENSCA_SCM_USERNAME`；令牌经 `GIT_CONFIG_*` 环境变量注入 `http.extraHeader`，**不进 argv、不落日志**；非 https 一律拒绝注入；`GIT_TERMINAL_PROMPT=0` + `credential.helper=` 置空 |
+
+### 仍不具备（对外不得宣称）
+
+- **无 SCM REST API 客户端** → 不能创建 PR/MR、不能发内联评论、不能回写 Check Run / Commit Status（这是 P0-1 深化与 P1-6 的共同前置）
+- **无安装态授权**（GitHub App / GitLab OAuth）；凭据是**服务级单一令牌**，非按仓库粒度
+- **自动修复 PR 未启用**：选型为开源 **Renovate**（仓库内已有 `scripts/set-renovate-token.ps1` 与 `RENOVATE_TOKEN` 约定，矩阵记为 "Renovate pending"），尚未完成"升级 → PR → 自动复测"闭环
+
+### 一句话口径
+
+**"能被 CI 事件触发扫描，并支持内网/私有仓库"** —— 但**尚不能反向操作 SCM**（无 PR/门禁回写）。

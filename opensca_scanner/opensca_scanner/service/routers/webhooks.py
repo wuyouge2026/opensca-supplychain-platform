@@ -34,8 +34,12 @@ WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "")
 SCAN_WORK_DIR = os.getenv("SCAN_WORK_DIR", tempfile.gettempdir())
 MAX_CONCURRENT_SCANS = int(os.getenv("MAX_CONCURRENT_WEBHOOK_SCANS", "5"))
 
-# 内存存储：Webhook 配置列表
+# Webhook 配置：写透到持久化存储（FileStorage 落 JSON 文件 / PostgresStorage 落 configs 表）。
+# 此前是纯内存 dict —— 应用重启/多副本部署下配置直接消失，现场表现为“配了 webhook，重启后又没了”，
+# 而验签是 fail-closed，于是 CI 事件静默 401。
+WEBHOOK_CONFIG_KEY = "webhooks.configs"
 _webhook_configs: dict[str, dict[str, Any]] = {}
+_configs_loaded = False
 
 # 活跃 Webhook 触发扫描数
 _active_webhook_scans: int = 0
@@ -56,6 +60,42 @@ class WebhookConfig(BaseModel):
 def _get_storage():
     from opensca_scanner.service.db import create_storage
     return create_storage()
+
+
+def _ensure_configs_loaded() -> None:
+    """首次访问时从持久化存储加载配置（重启/多副本下不丢）。
+
+    读失败按空表继续并告警：配置读不出来不应该让 webhook 端点整体 5xx——
+    验签本身是 fail-closed，空表下的表现是 401，已足够安全且可诊断。
+    """
+    global _configs_loaded
+    if _configs_loaded:
+        return
+    _configs_loaded = True
+    try:
+        payload = _get_storage().get_config(WEBHOOK_CONFIG_KEY) or {}
+    except Exception as exc:  # noqa: BLE001 - 存储不可用不应阻断端点
+        logger.warning("读取 Webhook 配置失败（按空表继续）: %s", exc)
+        return
+    configs = payload.get("configs") if isinstance(payload, dict) else None
+    if isinstance(configs, dict):
+        _webhook_configs.update(
+            {str(key): dict(value) for key, value in configs.items() if isinstance(value, dict)}
+        )
+        logger.info("已从持久化存储加载 Webhook 配置 %d 条", len(_webhook_configs))
+
+
+def _persist_configs() -> None:
+    """写回持久化存储。
+
+    失败只告警不回滚：改动已在当前进程生效，回滚反而会让用户以为“保存失败”，
+    真实情况是“本次生效但重启会丢”——如实写在日志里比静默丢更可诊断。
+    注意：secret 必须落库（验签要用），因此存储文件/表的读取权限必须收紧。
+    """
+    try:
+        _get_storage().set_config(WEBHOOK_CONFIG_KEY, {"configs": dict(_webhook_configs)})
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("保存 Webhook 配置失败（本次生效，但重启后会丢）: %s", exc)
 
 
 @router.post("/gitlab")
@@ -86,6 +126,7 @@ async def _handle_webhook(
     Raises:
         HTTPException: 401 —— 未登记含密钥的配置或签名不匹配；403 —— 配置已禁用。
     """
+    _ensure_configs_loaded()
     config, payload = select_verified_webhook_config(
         list(_webhook_configs.values()), provider, body, headers, parse_payload
     )
@@ -212,6 +253,7 @@ def list_webhook_configs(
     user: dict[str, Any] | None = Depends(require_auth if is_auth_required() else lambda: None),
 ) -> list[dict[str, Any]]:
     """获取 Webhook 配置列表（密钥已屏蔽）。"""
+    _ensure_configs_loaded()
     return [_masked(cfg) for cfg in _webhook_configs.values()]
 
 
@@ -220,7 +262,8 @@ def upsert_webhook_config(
     config: WebhookConfig,
     user: dict[str, Any] | None = Depends(require_auth if is_auth_required() else lambda: None),
 ) -> dict[str, Any]:
-    """创建或更新 Webhook 配置。"""
+    """创建或更新 Webhook 配置（写透到持久化存储）。"""
+    _ensure_configs_loaded()
     cfg_id = config.name.lower().replace(" ", "-")
     _webhook_configs[cfg_id] = {
         "id": cfg_id,
@@ -233,6 +276,7 @@ def upsert_webhook_config(
         "branch_filter": config.branch_filter,
         "scan_formats": config.scan_formats,
     }
+    _persist_configs()
     return {"status": "ok", "config": _masked(_webhook_configs[cfg_id])}
 
 
@@ -241,7 +285,9 @@ def delete_webhook_config(
     config_id: str,
     user: dict[str, Any] | None = Depends(require_auth if is_auth_required() else lambda: None),
 ) -> dict[str, str]:
-    """删除 Webhook 配置。"""
+    """删除 Webhook 配置（同步持久化存储）。"""
+    _ensure_configs_loaded()
     if config_id in _webhook_configs:
         del _webhook_configs[config_id]
+        _persist_configs()
     return {"status": "ok"}

@@ -3,13 +3,16 @@
 支持 GitLab / GitHub 推送事件，自动 clone 代码并触发扫描。
 """
 
+import base64
 import hashlib
 import hmac
 import json
 import logging
+import os
 import re
 import subprocess
 from typing import Any
+from urllib.parse import urlparse
 
 from opensca_scanner.core.scan_guard import UnsafeInputError, assert_safe_outbound_url
 
@@ -193,13 +196,40 @@ def extract_repo_path(repo_url: str) -> str | None:
     return repo_url.strip().rstrip("/").split("/")[-2] if "/" in repo_url else repo_url
 
 
-def clone_repo(repo_url: str, branch: str, target_dir: str) -> bool:
+def _basic_auth_header(repo_url: str, *, token: str, username: str) -> str:
+    """按需构造 Basic 鉴权头（无令牌、或非 https 时返回空串）。
+
+    为什么非 https 不带凭据：明文 http 上发 Authorization 等于把令牌交出去。
+    为什么不额外校验 host 是否在白名单：公开托管（github.com）上的私有仓库同样需要令牌，
+    而“出站是否安全”已由 :func:`assert_safe_outbound_url` 单独把关。
+    """
+    resolved_token = (token or os.environ.get("OPENSCA_SCM_TOKEN", "")).strip()
+    if not resolved_token:
+        return ""
+    if (urlparse(repo_url).scheme or "").lower() != "https":
+        logger.warning("仓库地址非 https，已跳过凭据注入（避免明文泄露令牌）")
+        return ""
+    # 默认用户名按 GitLab 约定用 oauth2；GitHub 可显式用 OPENSCA_SCM_USERNAME=x-access-token
+    resolved_user = (username or os.environ.get("OPENSCA_SCM_USERNAME", "") or "oauth2").strip()
+    raw = f"{resolved_user}:{resolved_token}".encode()
+    return "Authorization: Basic " + base64.b64encode(raw).decode()
+
+
+def clone_repo(
+    repo_url: str,
+    branch: str,
+    target_dir: str,
+    token: str = "",
+    username: str = "",
+) -> bool:
     """clone 远程仓库到本地目录。
 
     Args:
         repo_url: 仓库 URL
         branch: 分支名
         target_dir: 目标目录
+        token: 私有仓库令牌；为空时取 ``OPENSCA_SCM_TOKEN``
+        username: 令牌对应用户名；为空时取 ``OPENSCA_SCM_USERNAME``，再退到 ``oauth2``
 
     Returns:
         clone 是否成功
@@ -214,12 +244,27 @@ def clone_repo(repo_url: str, branch: str, target_dir: str) -> bool:
         logger.error("拒绝 clone 不安全的仓库地址: %s", exc)
         return False
 
+    env = dict(os.environ)
+    # GIT_TERMINAL_PROMPT=0：需要凭据而没配时立即失败，而不是在无 tty 的容器里挂到超时
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    auth_header = _basic_auth_header(repo_url, token=token, username=username)
+    # credential.helper= 置空：不借用宿主机缓存的凭据、也不触发交互式辅助程序
+    cmd = ["git", "-c", "credential.helper="]
+    if auth_header:
+        # 令牌走环境变量（GIT_CONFIG_*）而不是命令行参数：argv 对同机任意用户 ps 可见，
+        # 而这里带的是 Authorization 头，泄露即等于泄露凭据。
+        env["GIT_CONFIG_COUNT"] = "1"
+        env["GIT_CONFIG_KEY_0"] = "http.extraHeader"
+        env["GIT_CONFIG_VALUE_0"] = auth_header
+    cmd += ["clone", "--depth", "1", "--branch", branch, repo_url, target_dir]
+
     try:
         result = subprocess.run(
-            ["git", "clone", "--depth", "1", "--branch", branch, repo_url, target_dir],
+            cmd,
             capture_output=True,
             text=True,
             timeout=300,
+            env=env,
         )
         if result.returncode != 0:
             logger.error("git clone 失败: %s", result.stderr[:500])
