@@ -475,3 +475,51 @@ class TestCLIJsonStdout:
             assert result.exit_code == 0
             # stdout 应包含 JSON
             assert result.output.strip().startswith("{")
+
+
+class TestLicenseResolutionOrder:
+    """许可证补全必须发生在规则之前（否则规则永远看不到补全结果）。
+
+    为什么值得一条专门的顺序测试：这个顺序错了不会报错、不会有异常，只会让
+    "许可证类规则产出恒为 0"——把离线快照/本地 LICENSE 铺好也毫无变化，
+    是最难从现象反推的一类缺陷。
+    """
+
+    def test_license_fields_resolved_before_pipeline_run(
+        self, sample_opensca_json: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        order: list[str] = []
+
+        from opensca_scanner.core import license_resolver
+        from opensca_scanner.core.pipeline import Pipeline
+
+        real_resolve = license_resolver.resolve_license_fields
+
+        def spy_resolve(components, project_path, max_lookups=license_resolver.MAX_LOOKUPS):
+            order.append("resolve_license_fields")
+            return real_resolve(components, project_path, max_lookups)
+
+        real_run = Pipeline.run
+
+        def spy_run(self, opensca_result):
+            order.append("pipeline.run")
+            return real_run(self, opensca_result)
+
+        monkeypatch.setattr(license_resolver, "resolve_license_fields", spy_resolve)
+        monkeypatch.setattr(Pipeline, "run", spy_run)
+
+        engine = ScanEngine(mock=True)
+        with patch("opensca_scanner.cli.scan_engine.OpenSCAWrapper") as mock_wrapper:
+            mock_instance = MagicMock()
+            mock_instance.scan.return_value = sample_opensca_json
+            mock_wrapper.return_value = mock_instance
+
+            engine.run(
+                project_path=str(tmp_path),
+                output_formats=["json"],
+                output_dir=str(tmp_path),
+            )
+
+        # 只能锚定「首次补全」：4b-3 的幂等兜底调用也走同一函数（跳过已有许可证的组件），
+        # 故 order 里 expect 会出现两次 resolve —— 关键是第一次必须在 pipeline.run 之前。
+        assert order[:2] == ["resolve_license_fields", "pipeline.run"]

@@ -2,10 +2,15 @@
 
 检测已知停服（EOL）、过旧（Outdated）、废弃（Deprecated）的组件。
 基于内置 EOL 数据库 + 可选 libraries.io API 查询。
+
+EOL 表可由外部文件覆盖（离线场景走 libpack 的 ``platform/eol-db.json``），
+这样刷新 EOL 数据不必改代码、不必重建镜像；文件不可用时回落内置表。
 """
 
+import json
 import logging
 import re
+from pathlib import Path
 
 from opensca_scanner.core.models import Component, Finding
 from opensca_scanner.core.rules.base import BaseRule
@@ -51,6 +56,41 @@ BUILTIN_EOL_DB = [
     {"ecosystem": "cargo", "package": "time", "max_safe_version": "0.3.0", "eol_date": "2023-12", "reason": "time 0.2.x 存在高危漏洞 CVE-2023-26444"},
     {"ecosystem": "cargo", "package": "openssl-sys", "max_safe_version": "0.9.80", "eol_date": "2024-03", "reason": "OpenSSL 1.1.1 已结束支持"},
 ]
+
+def _load_eol_db_file(path: str) -> list[dict]:
+    """从外部文件加载 EOL 表；未配置或不可用时回落内置表。
+
+    判定口径（与 libpack 的"数据到位"语义对齐）：
+
+    - 未配置路径 / 文件不存在 / 解析失败 / 不是 JSON 数组 → 回落 ``BUILTIN_EOL_DB`` 并告警；
+    - 文件可读且是数组（**包括空数组**）→ 以文件为准，不回落。
+
+    为什么"空数组不回落"：空数组是显式声明"没有已知 EOL 条目"（典型成因是库包生成/裁剪出错）。
+    静默回落内置表会让这种包问题表现成"看起来正常"，是最难排查的一类现场故障。
+
+    Args:
+        path: EOL 数据库文件路径；空串表示未配置
+
+    Returns:
+        EOL 条目列表
+    """
+    if not path:
+        return BUILTIN_EOL_DB
+    file_path = Path(path)
+    if not file_path.exists():
+        logger.warning("EOL 数据库文件不存在，回落内置表: %s", path)
+        return BUILTIN_EOL_DB
+    try:
+        data = json.loads(file_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError) as exc:
+        logger.warning("EOL 数据库加载失败，回落内置表: %s - %s", path, exc)
+        return BUILTIN_EOL_DB
+    if not isinstance(data, list):
+        logger.warning("EOL 数据库格式异常（期望 JSON 数组），回落内置表: %s", path)
+        return BUILTIN_EOL_DB
+    logger.info("已加载 EOL 数据库: %s (%d 条)", path, len(data))
+    return data
+
 
 # 版本比较缓存
 _version_cache: dict[tuple[str, str], bool] = {}
@@ -99,14 +139,23 @@ class ComponentLifecycleRule(BaseRule):
     rule_name = "组件生命周期检测"
     priority = 45
 
-    def __init__(self, eol_db: list[dict] | None = None, enable_api: bool = False):
+    def __init__(
+        self,
+        eol_db: list[dict] | None = None,
+        enable_api: bool = False,
+        eol_db_path: str = "",
+    ):
         """初始化组件生命周期规则。
 
         Args:
-            eol_db: 自定义 EOL 数据库（可选，覆盖内置）
+            eol_db: 自定义 EOL 数据库。显式传入时优先（**空列表也算显式**，不再回落内置表）
             enable_api: 是否启用 libraries.io API 查询
+            eol_db_path: 外部 EOL 数据库文件路径（JSON 数组，元素同 ``BUILTIN_EOL_DB``）；
+                未配置或不可用时回落内置表
         """
-        self.eol_db = eol_db or BUILTIN_EOL_DB
+        # 用 `is not None` 而不是 `or`：显式传空列表表达的是"没有已知 EOL 条目"，
+        # 静默回落内置表会把上游（库包/调用方）的问题藏起来，现场表现为"换了数据结果却不变"
+        self.eol_db = eol_db if eol_db is not None else _load_eol_db_file(eol_db_path)
         self.enable_api = enable_api
 
     def analyze(self, component: Component, context: dict) -> list[Finding]:

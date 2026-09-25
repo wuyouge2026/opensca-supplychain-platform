@@ -303,7 +303,11 @@ def create_default_pipeline(
     # 组件生命周期检测规则（可选）
     if enable_lifecycle_check:
         from opensca_scanner.core.rules.component_lifecycle import ComponentLifecycleRule
-        pipeline.register_rule(ComponentLifecycleRule())
+        # EOL 表外置：断网现场可随 libpack 的 platform/eol-db.json 更新，不必发版重建镜像；
+        # 文件缺失/损坏时规则内部回落内置表（行为与改动前一致）
+        pipeline.register_rule(
+            ComponentLifecycleRule(eol_db_path=os.path.join(rules_dir, "eol-db.json"))
+        )
         logger.info("组件生命周期检测已启用")
 
     pipeline.register_rule(

@@ -7,6 +7,10 @@
 
 数据源：`rules/spdx-license-list.json`（SPDX 官方清单离线快照，来源与版本见文件头；
 分发与更新走 libpack，见 `docs/offline-deployment-checklist.md §12.5`）。
+
+查找顺序（为什么要有回落）：优先规则目录（libpack 的 `platform/` 或 `OPENSCA_RULES_DIR`），
+其次包内 `rules/`。**包内回落必须保留** —— `rules_dir()` 优先看 `OPENSCA_RULES_DIR`，
+现场若只配了该变量而目录内无本文件，硬切会让端点从"可用"倒退成"未就绪"。
 """
 
 from __future__ import annotations
@@ -24,8 +28,20 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/license", tags=["许可证"])
 
-_SPDX_LIST_PATH = Path(__file__).resolve().parents[1] / "rules" / "spdx-license-list.json"
+# 显式覆盖（测试/特殊部署用）；为空时按 _resolve_spdx_list_path() 解析
+_SPDX_LIST_PATH: Path | None = None
 _CACHE: dict[str, Any] = {}
+
+
+def _resolve_spdx_list_path() -> Path:
+    """解析 SPDX 清单路径：规则目录优先，回落包内 ``rules/``。"""
+    if _SPDX_LIST_PATH is not None:
+        return _SPDX_LIST_PATH
+    packaged = Path(__file__).resolve().parents[1] / "rules" / "spdx-license-list.json"
+    from opensca_scanner.core.runtime_mode import rules_dir
+
+    candidate = Path(rules_dir()) / "spdx-license-list.json"
+    return candidate if candidate.exists() else packaged
 
 
 def _load_list() -> dict[str, Any] | None:
@@ -34,17 +50,18 @@ def _load_list() -> dict[str, Any] | None:
     文件缺失返回 None —— 调用方必须据此返回明确的"清单未就绪"，而不是空列表
     （空列表会被前端读成"没有任何合法许可证"）。
     """
+    path = _resolve_spdx_list_path()
     try:
-        mtime = _SPDX_LIST_PATH.stat().st_mtime
+        mtime = path.stat().st_mtime
     except OSError:
         return None
-    if _CACHE.get("key") != (str(_SPDX_LIST_PATH), mtime):
+    if _CACHE.get("key") != (str(path), mtime):
         try:
-            _CACHE["data"] = json.loads(_SPDX_LIST_PATH.read_text(encoding="utf-8"))
+            _CACHE["data"] = json.loads(path.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError) as exc:
             logger.warning("SPDX 清单读取失败: %s", exc)
             _CACHE["data"] = None
-        _CACHE["key"] = (str(_SPDX_LIST_PATH), mtime)
+        _CACHE["key"] = (str(path), mtime)
     return _CACHE.get("data")
 
 
@@ -60,7 +77,7 @@ def spdx_ids(
     if payload is None:
         return {
             "available": False,
-            "notice": "SPDX 许可证清单未就绪（rules/spdx-license-list.json 缺失或损坏）："
+            "notice": "SPDX 许可证清单未就绪（规则目录与包内 rules/spdx-license-list.json 均缺失或损坏）："
             "请从 libpack 安装或重新生成，不要据此判定许可证 ID 合法性",
             "licenses": [],
         }

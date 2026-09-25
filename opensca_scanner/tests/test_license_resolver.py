@@ -14,6 +14,7 @@ from opensca_scanner.core.license_resolver import (
     lookup_registry_license,
     normalize_spdx,
     resolve_component_licenses,
+    resolve_license_fields,
 )
 from opensca_scanner.core.models import Component, EnhancedComponent
 
@@ -171,3 +172,108 @@ def test_resolve_component_licenses_respects_lookup_cap(tmp_path: Path, monkeypa
     resolve_component_licenses(components, tmp_path, max_lookups=2)
 
     assert calls["n"] == 2
+
+
+def test_resolve_license_fields_accepts_plain_components(tmp_path: Path, monkeypatch):
+    """普通 Component 列表也能补全（这是"能在规则之前调用"的前提）。"""
+    package_dir = tmp_path / "node_modules" / "lodash"
+    package_dir.mkdir(parents=True)
+    (package_dir / "LICENSE").write_text("MIT License", encoding="utf-8")
+    monkeypatch.setattr(
+        "opensca_scanner.core.license_resolver.lookup_snapshot_license",
+        lambda name, version, eco: ("", ""),
+    )
+    monkeypatch.setattr(
+        "opensca_scanner.core.license_resolver.lookup_registry_license",
+        lambda name, version, eco: ("", ""),
+    )
+
+    components = [Component(name="lodash", version="4.17.20", language="npm")]
+
+    resolved = resolve_license_fields(components, tmp_path)
+
+    assert resolved == 1
+    assert components[0].license_spdx_id == "MIT"
+    assert components[0].raw_metadata["license_source"] == "local-license-file"
+
+
+def test_resolve_license_fields_is_idempotent(tmp_path: Path, monkeypatch):
+    """可重复调用：已有许可证的组件不再查询、不被覆盖（故可"规则前后各调一次"）。"""
+    monkeypatch.setattr(
+        "opensca_scanner.core.license_resolver.lookup_snapshot_license",
+        lambda name, version, eco: ("", "MIT"),
+    )
+    monkeypatch.setattr(
+        "opensca_scanner.core.license_resolver.lookup_registry_license",
+        lambda name, version, eco: ("", ""),
+    )
+    components = [Component(name="lodash", version="4.17.20", language="npm")]
+
+    assert resolve_license_fields(components, tmp_path) == 1
+    assert resolve_license_fields(components, tmp_path) == 0
+
+
+def test_resolve_license_fields_offline_skips_registry(tmp_path: Path, monkeypatch):
+    """离线且未配内网镜像时不得发起注册表查询：否则每条白等 5s 超时（上限 60 条 ≈300s）。"""
+    calls = {"n": 0}
+
+    def counting_lookup(name: str, version: str, eco: str) -> tuple[str, str]:
+        calls["n"] += 1
+        return ("", "")
+
+    monkeypatch.setenv("OPENSCA_NETWORK_MODE", "offline")
+    for env in ("OPENSCA_NPM_REGISTRY", "OPENSCA_PYPI_MIRROR", "OPENSCA_MAVEN_MIRROR"):
+        monkeypatch.delenv(env, raising=False)
+    monkeypatch.setattr(
+        "opensca_scanner.core.license_resolver.lookup_snapshot_license",
+        lambda name, version, eco: ("", ""),
+    )
+    monkeypatch.setattr(
+        "opensca_scanner.core.license_resolver.lookup_registry_license", counting_lookup
+    )
+    components = [Component(name="lodash", version="4.17.20", language="npm")]
+
+    resolved = resolve_license_fields(components, tmp_path)
+
+    assert resolved == 0
+    assert calls["n"] == 0
+    assert components[0].license_spdx_id == ""
+
+
+def test_resolve_license_fields_offline_with_mirror_still_queries(
+    tmp_path: Path, monkeypatch
+):
+    """离线但配了内网镜像时仍要查（内网可达，不算白等）。"""
+    calls = {"n": 0}
+
+    def counting_lookup(name: str, version: str, eco: str) -> tuple[str, str]:
+        calls["n"] += 1
+        return ("MIT", "MIT")
+
+    monkeypatch.setenv("OPENSCA_NETWORK_MODE", "offline")
+    monkeypatch.setenv("OPENSCA_NPM_REGISTRY", "http://nexus.intranet/repository/npm/")
+    monkeypatch.setattr(
+        "opensca_scanner.core.license_resolver.lookup_snapshot_license",
+        lambda name, version, eco: ("", ""),
+    )
+    monkeypatch.setattr(
+        "opensca_scanner.core.license_resolver.lookup_registry_license", counting_lookup
+    )
+    components = [Component(name="lodash", version="4.17.20", language="npm")]
+
+    assert resolve_license_fields(components, tmp_path) == 1
+    assert calls["n"] == 1
+
+
+def test_resolve_component_licenses_delegates_for_enhanced_components(
+    tmp_path: Path, monkeypatch
+):
+    """既有入口行为不变：仍吃 EnhancedComponent，且与 resolve_license_fields 同源。"""
+    monkeypatch.setattr(
+        "opensca_scanner.core.license_resolver.lookup_snapshot_license",
+        lambda name, version, eco: ("", "Apache-2.0"),
+    )
+    enhanced = [EnhancedComponent(component=Component(name="axios", version="0.21.1", language="npm"))]
+
+    assert resolve_component_licenses(enhanced, tmp_path) == 1
+    assert enhanced[0].component.license_spdx_id == "Apache-2.0"

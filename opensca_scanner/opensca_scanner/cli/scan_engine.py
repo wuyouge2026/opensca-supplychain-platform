@@ -13,7 +13,7 @@ from typing import Any
 
 from opensca_scanner.cli.opensca_wrapper import OpenSCAWrapper
 from opensca_scanner.cli.parser import OpenSCAResultParser
-from opensca_scanner.core import runtime_mode
+from opensca_scanner.core import runtime_mode, scan_degradations
 from opensca_scanner.core.aggregator.result_merger import normalize_severity
 from opensca_scanner.core.models import (
     Component,
@@ -31,7 +31,6 @@ from opensca_scanner.core.report.json_renderer import JSONRenderer
 from opensca_scanner.core.report.pdf_renderer import PDFRenderer
 from opensca_scanner.core.report.renderer import ReportRenderer
 from opensca_scanner.core.scoring.calculator import ScoreCalculator
-from opensca_scanner.core import scan_degradations
 
 logger = logging.getLogger(__name__)
 
@@ -336,6 +335,23 @@ class ScanEngine:
         # 2. parser.parse → OpenSCAResult
         parser = OpenSCAResultParser()
         opensca_result = parser.parse(raw_data)
+
+        # 2b. 许可证字段预补全（必须在规则之前）
+        # 为什么顺序关键：许可证规则读的是 component.license_spdx_id / license_name。
+        # 补全若发生在 pipeline.run 之后（历史上的顺序），规则永远看不到快照 / 本地 LICENSE /
+        # 注册表的结果 —— 于是"把许可证快照放进 libpack"也不会多出一条产出。
+        # 这里对 opensca_result.components 就地改写，而 Pipeline.run 正是遍历同一批对象，
+        # 因此不需要额外传递。后面 4b-3 的调用保留：该函数跳过已有许可证的组件，天然幂等。
+        try:
+            from opensca_scanner.core.license_resolver import resolve_license_fields
+
+            resolved_before_rules = resolve_license_fields(
+                opensca_result.components, project_path
+            )
+            if resolved_before_rules:
+                logger.info("许可证预补全（规则前）：%d 个组件", resolved_before_rules)
+        except Exception as e:
+            logger.warning(f"许可证预补全失败（继续执行）: {e}")
 
         # 3. pipeline.run → enhanced_components, all_findings
         pipeline = self._create_pipeline()

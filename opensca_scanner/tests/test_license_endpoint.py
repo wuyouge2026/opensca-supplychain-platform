@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -54,3 +55,48 @@ def test_missing_list_reports_not_ready_instead_of_empty(tmp_path: Path, monkeyp
     assert payload["licenses"] == []
     assert "未就绪" in payload["notice"]
     assert "不要据此判定" in payload["notice"]
+
+
+def test_rules_dir_list_takes_precedence_over_packaged_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """规则目录（libpack `platform/` 或 OPENSCA_RULES_DIR）里的清单优先。
+
+    断网现场靠它随库包刷新 SPDX 清单：文件放进 libpack 后端点必须能读到，
+    否则会得出"libpack 没生效"的错误结论（这正是一处已修复的文档-实现偏离）。
+    """
+    rules = tmp_path / "platform"
+    rules.mkdir()
+    external = {
+        "licenseListVersion": "unit-test-1",
+        "generatedFrom": "unit-test",
+        "licenses": [{"id": "MIT", "name": "MIT License", "deprecated": False}],
+    }
+    (rules / "spdx-license-list.json").write_text(json.dumps(external), encoding="utf-8")
+    monkeypatch.setenv("OPENSCA_RULES_DIR", str(rules))
+    monkeypatch.setattr(license_service, "_SPDX_LIST_PATH", None)
+
+    payload = _call()
+
+    assert payload["available"] is True
+    assert payload["licenseListVersion"] == "unit-test-1"
+    assert payload["total"] == 1
+    assert payload["licenses"] == [{"id": "MIT", "name": "MIT License", "deprecated": False}]
+
+
+def test_rules_dir_without_list_falls_back_to_packaged_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """规则目录存在但内里没有该文件时，必须回落包内副本。
+
+    否则现场只配了 OPENSCA_RULES_DIR、目录内又没分发本文件，端点会从"可用"倒退成"未就绪"。
+    """
+    rules = tmp_path / "platform"
+    rules.mkdir()
+    monkeypatch.setenv("OPENSCA_RULES_DIR", str(rules))
+    monkeypatch.setattr(license_service, "_SPDX_LIST_PATH", None)
+
+    payload = _call()
+
+    assert payload["available"] is True
+    assert payload["total"] >= 700

@@ -460,6 +460,106 @@ def lookup_registry_license(name: str, version: str, ecosystem: str) -> tuple[st
     return result
 
 
+# 注册表通道的三个镜像基址环境变量：配了任一个即认为「内网可达」，离线也允许查
+_REGISTRY_ENV_VARS = ("OPENSCA_NPM_REGISTRY", "OPENSCA_PYPI_MIRROR", "OPENSCA_MAVEN_MIRROR")
+
+
+def _registry_lookup_allowed() -> bool:
+    """离线模式下是否仍允许查包注册表。
+
+    为什么要有这个判断：断网现场若既没有许可证快照、组件本地也没有 LICENSE 文件，
+    注册表通道必然失败——但每一条都会等满 5s 超时（``_http_*`` 的 timeout），按
+    ``MAX_LOOKUPS`` 上限最坏 ≈300s 纯白等，且结果必然为空。显式跳过并计数比
+    "卡五分钟然后啥也没查到"有用得多。
+
+    配了内网镜像（Nexus/Artifactory）说明内网可达，此时不算白等，仍允许查。
+
+    Returns:
+        允许查注册表返回 True；离线且未配内网镜像返回 False
+    """
+    from opensca_scanner.core.runtime_mode import is_offline
+
+    if not is_offline():
+        return True
+    return any((os.environ.get(name) or "").strip() for name in _REGISTRY_ENV_VARS)
+
+
+def resolve_license_fields(
+    components: list[Any],
+    project_path: str | Path,
+    max_lookups: int = MAX_LOOKUPS,
+) -> int:
+    """为缺少许可证的**普通组件**补齐 license_name / license_spdx_id。
+
+    与 :func:`resolve_component_licenses` 的差别只有入参形态（这里吃 ``Component``
+    列表，不需要 EnhancedComponent），因此**可以在规则之前调用**。
+
+    为什么需要能在规则之前调用：许可证规则读的就是这两个字段；若补全只发生在
+    ``Pipeline.run`` 之后，规则永远看不到快照/本地文件/注册表的结果——
+    于是"把许可证快照放进 libpack"也不会多出一条产出。
+
+    已有许可证的组件不动（尊重扫描侧或人工填写的值），故可重复调用。
+
+    Args:
+        components: 普通组件清单
+        project_path: 解压后的项目目录（用于本地 LICENSE 证据）
+        max_lookups: 单次扫描最多做多少次注册表查询
+
+    Returns:
+        实际补齐的组件数
+    """
+    pending = [c for c in components if not (c.license_spdx_id or c.license_name)]
+    if not pending:
+        return 0
+
+    registry_allowed = _registry_lookup_allowed()
+    lookups = 0
+    resolved = 0
+    skipped_due_to_cap = 0
+    skipped_offline = 0
+    for component in pending:
+        # 取数优先级：离线快照（断网也能用）→ 本地 LICENSE 文件 → 在线注册表
+        spdx = ""
+        source = ""
+        _, snapshot_spdx = lookup_snapshot_license(component.name, component.version, component.language)
+        if snapshot_spdx:
+            spdx, source = snapshot_spdx, "libpack-snapshot"
+        if not spdx:
+            spdx = find_local_license(project_path, component.name)
+            source = "local-license-file"
+        if not spdx:
+            if not registry_allowed:
+                skipped_offline += 1
+                continue
+            if lookups < max_lookups:
+                lookups += 1
+                _, spdx = lookup_registry_license(component.name, component.version, component.language)
+                source = "registry"
+            else:
+                skipped_due_to_cap += 1
+                continue
+        if spdx:
+            component.license_spdx_id = spdx
+            component.license_name = component.license_name or spdx
+            component.raw_metadata = {**(component.raw_metadata or {}), "license_source": source}
+            resolved += 1
+
+    if skipped_due_to_cap:
+        # 不做静默截断：明确告诉运维有多少组件因限额没查
+        logger.warning(
+            "许可证查询上限 %d 已达，%d 个组件未查询（可调大 max_lookups）",
+            max_lookups, skipped_due_to_cap,
+        )
+    if skipped_offline:
+        # 同样不静默：离线跳过必须可被运维看见，否则表现为"扫了但许可证全是未声明"
+        logger.warning(
+            "离线模式且未配置内网镜像，跳过包注册表查询：%d 个组件"
+            "（可提供 license-snapshot.json，或配 OPENSCA_NPM_REGISTRY/OPENSCA_PYPI_MIRROR/OPENSCA_MAVEN_MIRROR）",
+            skipped_offline,
+        )
+    return resolved
+
+
 def resolve_component_licenses(
     enhanced_components: list[Any],
     project_path: str | Path,
@@ -477,44 +577,6 @@ def resolve_component_licenses(
     Returns:
         实际补齐的组件数
     """
-    pending = [
-        ec for ec in enhanced_components
-        if not (ec.component.license_spdx_id or ec.component.license_name)
-    ]
-    if not pending:
-        return 0
-
-    lookups = 0
-    resolved = 0
-    skipped_due_to_cap = 0
-    for ec in pending:
-        component = ec.component
-        # 取数优先级：离线快照（断网也能用）→ 本地 LICENSE 文件 → 在线注册表
-        spdx = ""
-        source = ""
-        _, snapshot_spdx = lookup_snapshot_license(component.name, component.version, component.language)
-        if snapshot_spdx:
-            spdx, source = snapshot_spdx, "libpack-snapshot"
-        if not spdx:
-            spdx = find_local_license(project_path, component.name)
-            source = "local-license-file"
-        if not spdx and lookups < max_lookups:
-            lookups += 1
-            _, spdx = lookup_registry_license(component.name, component.version, component.language)
-            source = "registry"
-        elif not spdx:
-            skipped_due_to_cap += 1
-            continue
-        if spdx:
-            component.license_spdx_id = spdx
-            component.license_name = component.license_name or spdx
-            component.raw_metadata = {**(component.raw_metadata or {}), "license_source": source}
-            resolved += 1
-
-    if skipped_due_to_cap:
-        # 不做静默截断：明确告诉运维有多少组件因限额没查
-        logger.warning(
-            "许可证查询上限 %d 已达，%d 个组件未查询（可调大 max_lookups）",
-            max_lookups, skipped_due_to_cap,
-        )
-    return resolved
+    return resolve_license_fields(
+        [ec.component for ec in enhanced_components], project_path, max_lookups
+    )
