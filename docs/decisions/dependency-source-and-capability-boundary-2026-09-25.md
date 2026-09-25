@@ -84,3 +84,36 @@
 ### 一句话口径
 
 **"能被 CI 事件触发扫描，并支持内网/私有仓库"** —— 但**尚不能反向操作 SCM**（无 PR/门禁回写）。
+
+---
+
+## 决定 6：Renovate 闭环（P1-6）的真实断点与可选路径（2026-09-25）
+
+### 现状核查（均已核实，不是推测）
+
+| 环节 | 状态 | 证据 |
+|---|---|---|
+| Renovate 策略 | ✅ **已成熟** | `renovate.json`：`vulnerabilityAlerts`（随时提 PR、priority 10、security 标签）、patch/minor 合并成组、major 逐个评审、`lockFileMaintenance` 月维护、`prHourlyLimit=2`/`prConcurrentLimit=5`、schedule 周一 6 点前 |
+| Token 与运行脚本 | ✅ 已具备 | `scripts/set-renovate-token.ps1`：`Read-Host -AsSecureString` 读 PAT、只改 `.env` 的 `RENOVATE_TOKEN` 行、支持 `-Clear` 与 `-DryRun`（`--dry-run=lookup`） |
+| 触发器 | ✅ 已打通 | PR/MR 事件已被解析（GitHub `pull_request`、GitLab `Merge Request Hook` → `source_branch`），会 clone 该分支并创建扫描 |
+| 扫描身份 | ✅ 已具备 | webhook 扫描记录含 `webhook_info{repo_url, branch, commit_id, commit_message}`、`source="webhook"` |
+| **结果回流平台** | ❌ **断点** | webhook 处理器只调扫描器内部的 `_enqueue_scan()`，**从不回调 Java**；因此 CI 触发扫描的 findings **不进平台库** → 风险中心/报告/门禁/复测全都看不到 |
+| 自动修复判定 | ❌ 依赖上一条 | 复测是**手动** `createRetestTask(sourceTaskId)`；无"同仓库同分支连续扫描"的自动比对 |
+
+### 结论：闭环断在"平台不感知 CI 触发的扫描"，而不是断在 Renovate
+
+所以 **P1-6 的剩余工作 = 让 CI 触发的扫描进入平台主链路**，Renovate 只负责把 PR 开出来。
+
+### 两条可选路径
+
+| 路径 | 做法 | 代价 / 取舍 |
+|---|---|---|
+| **A（推荐）** | 新增"按仓库扫描"契约：Java `POST /api/scans` 接受 `repoUrl` + `branch`（平台不需要拿到代码，由扫描器 clone），扫描器执行后**照常回调 Java**（复用既有 `callback` 链路）→ findings 落库、报告、门禁、复测联动全部复用 | 需一次跨服务契约变更 + Java 侧字段与落库；收益是"CI 结果进平台、PR 可门禁、升级后自动复测"一次到位 |
+| **B（小改但价值有限）** | 仅在扫描器侧把 webhook 扫描与同 repo+branch 的历史扫描比对，直接给出"已修复/仍存在"结论 | 无跨服务改动，但**平台页面看不到**，无法参与风险中心与报告——只适合作为 CI 日志级的校验 |
+
+**当前决定**：先不做未经确认的跨服务契约变更；路径 A 待产品/接口确认后实施（需明确：仓库扫描的租户归属、并发与配额、以及 PR 分支扫描是否计入项目风险统计）。
+
+### 口径（对外）
+
+- 可以说：**"CI / 代码仓库事件能触发扫描（含内网与私有仓库）；Renovate 策略已就绪"**
+- 不可说：**"升级 PR 合并后自动判定修复闭环"** —— 结果尚未回流平台，复测仍需手动发起
