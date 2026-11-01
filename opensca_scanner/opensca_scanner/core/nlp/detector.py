@@ -186,17 +186,22 @@ class MaliciousDetector:
             malicious_prob = float(probs[0, 1].cpu().numpy())
             benign_prob = float(probs[0, 0].cpu().numpy())
 
-            # 检测模型是否有意义的分类能力
+            # logit 幅度仅作遥测（模型级属性在健康探针中校验一次，见 health.probe_detector）。
+            # 实测缺陷（R-14 AI 命中验证抓到）：按单次输入判 is_fine_tuned 会因「无描述 →
+            # logits 小」把大多数真实组件静默跳过（hits=0 的根因）——
+            # 同一模型对不同输入的 logit 幅度天然波动，不构成「未微调」的证据。
             logit_magnitude = float(torch.abs(logits).max().cpu().numpy())
-            is_fine_tuned = logit_magnitude > 1.0
 
-            is_malicious = is_fine_tuned and malicious_prob > self.threshold
+            is_malicious = malicious_prob > self.threshold
 
             return {
                 "malicious_prob": malicious_prob,
                 "benign_prob": benign_prob,
                 "is_malicious": is_malicious,
-                "is_fine_tuned": is_fine_tuned,
+                # 遥测字段（>1.0 表示该输入的 logits 有明显分类偏置）：
+                # 健康探针用它做【模型级】就绪校验（标定样本双探针），
+                # 业务规则不得再按单输入门控（R-14 实测缺陷）。
+                "is_fine_tuned": logit_magnitude > 1.0,
                 "logit_magnitude": logit_magnitude,
                 "error": None,
             }
@@ -244,18 +249,17 @@ class MaliciousDetector:
             malicious_prob = float(probs[0, 1])
             benign_prob = float(probs[0, 0])
 
+            # 同 PyTorch 路径：logit 幅度仅遥测，不按单输入门控（R-14 实测缺陷）
             logit_magnitude = float(abs(logits).max())
-            is_fine_tuned = logit_magnitude > 1.0
 
-            is_malicious = is_fine_tuned and malicious_prob > self.threshold
+            is_malicious = malicious_prob > self.threshold
 
             return {
                 "malicious_prob": malicious_prob,
                 "benign_prob": benign_prob,
                 "is_malicious": is_malicious,
-                "is_fine_tuned": is_fine_tuned,
-                # 把 logits 幅度一并交出去：判定门禁（>1.0）与“无判别力”自检都靠它，
-                # 不带出来时上层只能显示 0.0——一个看似精确的假数字。
+                # 遥测字段（同 PyTorch 路径口径）：探针做模型级校验用
+                "is_fine_tuned": logit_magnitude > 1.0,
                 "logit_magnitude": logit_magnitude,
                 "error": None,
             }

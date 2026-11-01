@@ -2,6 +2,9 @@
 
 
 import importlib.util
+import os
+import sys
+import tempfile
 
 import pytest
 
@@ -477,3 +480,40 @@ class TestDepReachInitError:
         assert "language_support" in r
         assert len(r["language_support"]) == 2
         assert "error" in r  # depreach 不可用
+
+    def test_import_depreach_file_path_falls_back_to_dir(self):
+        """G-02：传 depreach.py 文件路径时回退到所在目录并成功导入。"""
+        import importlib
+        import sys as _sys
+        with tempfile.TemporaryDirectory() as d:
+            stub = os.path.join(d, "depreach.py")
+            with open(stub, "w", encoding="utf-8") as f:
+                f.write("def scan(project_path, **kwargs):\n    return {'ok': True}\n")
+            engine = DepReachEngine(depreach_path=stub)
+            mod = engine._import_depreach()
+            assert mod is not None and hasattr(mod, "scan")
+            # 清理 sys.path，避免污染其他用例
+            _sys.path.remove(d)
+            _sys.modules.pop("depreach", None)
+            importlib.invalidate_caches()
+
+    def test_scan_systemexit_degrades_gracefully(self):
+        """G-02 回归：depreach 模块内部 sys.exit(1) 不得击穿扫描任务。"""
+        import os as _os
+        import sys as _sys
+        import tempfile as _tempfile
+        with _tempfile.TemporaryDirectory() as d:
+            stub = _os.path.join(d, "depreach.py")
+            with open(stub, "w", encoding="utf-8") as f:
+                f.write(
+                    "def run(input_dir=None, output_file=None, skip_update=False, cache=False, jobs=6):\n"
+                    "    raise SystemExit(1)\n"
+                )
+            engine = DepReachEngine(depreach_path=stub)
+            try:
+                result = engine.scan("/tmp/nonexistent-project")
+                assert result == []
+            finally:
+                _sys.path.remove(d)
+                _sys.modules.pop("depreach", None)
+                importlib.invalidate_caches()

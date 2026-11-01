@@ -35,25 +35,17 @@ __all__ = [
     "allowed_outbound_hosts",
     "allowed_tool_roots",
     "allowed_input_roots",
+    "allowed_module_roots",
     "assert_safe_outbound_url",
     "assert_allowed_tool_path",
     "assert_allowed_input_path",
+    "assert_allowed_module_path",
     "validate_scan_request_paths",
     "safe_audit_log_path",
     "select_verified_webhook_config",
 ]
 
-#: 允许被当作"外部引擎可执行文件"提供的请求字段
-TOOL_PATH_FIELDS = (
-    "trivy_path",
-    "semgrep_path",
-    "depreach_path",
-    "osvscanner_path",
-    "jelly_path",
-    "dast_path",
-    "iast_path",
-    "fuzzing_path",
-)
+
 
 #: 允许由请求提供的"输入文件/目录"字段（只读语义）
 INPUT_PATH_FIELDS = (
@@ -66,6 +58,20 @@ INPUT_PATH_FIELDS = (
     "fingerprint_db_path",
 )
 
+#: 允许被当作"外部引擎可执行文件"提供的请求字段
+TOOL_PATH_FIELDS = (
+    "trivy_path",
+    "semgrep_path",
+    "osvscanner_path",
+    "jelly_path",
+    "dast_path",
+    "iast_path",
+    "fuzzing_path",
+)
+
+#: 允许作为 Python 模块位置提供的请求字段（depreach_path 是模块/包目录，不是可执行文件）
+MODULE_PATH_FIELDS = ("depreach_path",)
+
 _DEFAULT_TOOL_ROOTS = (
     "/usr/local/bin",
     "/usr/bin",
@@ -73,8 +79,18 @@ _DEFAULT_TOOL_ROOTS = (
     "/usr/sbin",
     "/sbin",
     "/opt/opensca/bin",
+    # G-02：jelly 由平台预置件（prebuilt/jelly）挂载到该固定位置，
+    # 与 /opt/opensca/bin 同属平台自提供引擎目录；不经此白名单 jelly 引擎永远被路径校验拒绝
+    "/opt/jelly/bin",
 )
-_DEFAULT_INPUT_ROOTS = ("/app", "/data", "/models", "/opt/opensca", "/tmp")
+_DEFAULT_INPUT_ROOTS = ("/app", "/data", "/models", "/opt/opensca", "/opt/jelly", "/tmp")
+_DEFAULT_MODULE_ROOTS = (
+    "/usr/local/lib/python3.13/site-packages",
+    "/usr/local/lib/python3.12/site-packages",
+    "/usr/local/lib/python3.11/site-packages",
+    "/usr/lib/python3/dist-packages",
+    "/app",
+)
 
 _ALLOWED_SCHEMES = frozenset({"http", "https"})
 _BLOCKED_HOSTNAMES = frozenset(
@@ -118,6 +134,28 @@ def _resolve_roots(configured: Iterable[str], defaults: Iterable[str]) -> tuple[
 def allowed_tool_roots() -> tuple[Path, ...]:
     """允许提供可执行工具文件的根目录。"""
     return _resolve_roots(_env_list("OPENSCA_TOOL_ROOTS"), _DEFAULT_TOOL_ROOTS)
+
+
+def allowed_module_roots() -> tuple[Path, ...]:
+    """允许作为 Python 模块/包位置提供的根目录（G-02：depreach 等 pip 装引擎）。
+
+    为什么不直接复用工具根：site-packages 不是可执行文件目录，把整个 site-packages
+    加进 OPENSCA_TOOL_ROOTS 会把任意第三方脚本都变成"合法工具"，口径过宽。
+    """
+    return _resolve_roots(_env_list("OPENSCA_MODULE_ROOTS"), _DEFAULT_MODULE_ROOTS)
+
+
+def assert_allowed_module_path(path: str, *, field: str = "module_path") -> None:
+    """校验请求提供的 Python 模块位置（如 depreach_path）必须落在允许的模块根内。"""
+    raw = (path or "").strip()
+    if not raw:
+        return
+    p = Path(raw)
+    # 防呆：允许传文件（depreach.py / console 脚本），实际加载取其所在目录
+    if p.is_file():
+        p = p.parent
+    p = Path(os.path.realpath(str(p)))
+    _assert_within(p, allowed_module_roots(), f"{field} 不在允许的模块根目录内: {raw}")
 
 
 def allowed_input_roots() -> tuple[Path, ...]:
@@ -252,6 +290,8 @@ def validate_scan_request_paths(request: Any) -> None:
     """
     for field in TOOL_PATH_FIELDS:
         assert_allowed_tool_path(getattr(request, field, "") or "", field=field)
+    for field in MODULE_PATH_FIELDS:
+        assert_allowed_module_path(getattr(request, field, "") or "", field=field)
     for field in INPUT_PATH_FIELDS:
         assert_allowed_input_path(getattr(request, field, "") or "", field=field)
 

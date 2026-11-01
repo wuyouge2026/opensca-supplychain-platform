@@ -176,6 +176,41 @@ export default function ScanDetail() {
               <Typography variant="body2" sx={{ fontWeight: 700, color: (summary.overall_score ?? summary.overallScore ?? 100) < 60 ? '#FF3333' : '#339900' }}>{summary.overall_score ?? summary.overallScore ?? '--'}</Typography>
             </Grid>
           </Grid>
+          {/* G-16：评价结论（pass|warn|block）—— CI 门禁与人工验收共用同一口径 */}
+          {summary.verdict && summary.verdict.level && (
+            <Box sx={{ mt: 1.5, pt: 1.5, borderTop: '1px dashed #eee' }}>
+              <Typography variant="caption" sx={{ color: 'text.secondary' }}>评价结论</Typography>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 0.5, flexWrap: 'wrap' }}>
+                <Chip
+                  size="small"
+                  label={{ pass: 'PASS 通过', warn: 'WARN 预警', block: 'BLOCK 拦截' }[summary.verdict.level] || summary.verdict.level}
+                  sx={{
+                    bgcolor: { block: '#FF3333', warn: '#FF9900', pass: '#339900' }[summary.verdict.level] || '#999999',
+                    color: '#fff', fontWeight: 600,
+                  }}
+                />
+                <Typography variant="body2" sx={{ wordBreak: 'break-all' }}>{summary.verdict.reason}</Typography>
+              </Box>
+            </Box>
+          )}
+          {/* G-15：合规框架条款覆盖（由本轮扫描真实证据推导，未覆盖如实显示） */}
+          {(summary.compliance_mapping?.frameworks || []).length > 0 && (
+            <Box sx={{ mt: 1.5, pt: 1.5, borderTop: '1px dashed #eee' }}>
+              <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                合规框架覆盖（未覆盖条款 {summary.compliance_mapping.uncovered_total ?? 0} 项）
+              </Typography>
+              <Box sx={{ display: 'flex', gap: 1, mt: 0.5, flexWrap: 'wrap' }}>
+                {summary.compliance_mapping.frameworks.map((fw) => (
+                  <Chip
+                    key={fw.id}
+                    size="small"
+                    variant="outlined"
+                    label={`${fw.name}：${Math.round((fw.covered_ratio || 0) * 100)}%`}
+                  />
+                ))}
+              </Box>
+            </Box>
+          )}
           {detectorStatus.length > 0 && (
             <Box sx={{ mt: 1.5, pt: 1.5, borderTop: '1px dashed #eee' }}>
               <Typography variant="caption" sx={{ color: 'text.secondary' }}>

@@ -1,0 +1,30 @@
+{
+  "name": "reachability-java-benchmark",
+  "version": "1.0.0",
+  "description": "R-01：DepReach 可达性分析基准集（真实 Java 工程，带预期标签）",
+  "target_cve": "CVE-2021-44228",
+  "component": { "name": "org.apache.logging.log4j:log4j-core", "version": "2.14.1" },
+  "cases": [
+    {
+      "id": "reachable-user-input-to-lookup",
+      "source": "app/src/main/java/com/bench/ReachablePath.java",
+      "expected": "reachable",
+      "rationale": "外部可控 HTTP 头进入日志消息，log4j 2.14.1 默认 lookup 求值触发 JNDI 路径"
+    },
+    {
+      "id": "unreachable-constant-message",
+      "source": "app/src/main/java/com/bench/UnreachablePath.java",
+      "expected": "unreachable",
+      "rationale": "同版本依赖存在漏洞，但日志消息为编译期常量，lookup 路径无外部输入"
+    }
+  ],
+  "metrics_expectation": {
+    "note": "两个用例全对才算通过；这是最小冒烟基准，扩库方向见 README",
+    "minimum_correct": 2
+  },
+  "prerequisites": {
+    "jdk": "17+（DepReach Java 调用图预处理需要 javac）",
+    "maven": "3.8+（首次运行会拉取 log4j-core 构件）",
+    "depreach": "容器内 /usr/local/lib/python3.13/site-packages（已随镜像安装）"
+  }
+}

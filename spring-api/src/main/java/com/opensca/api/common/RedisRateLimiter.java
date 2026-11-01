@@ -9,6 +9,8 @@ import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
@@ -37,14 +39,36 @@ public class RedisRateLimiter {
   /** 兜底窗口（进程内）；仅在 Redis 未配置或不可用时使用。 */
   private final Map<String, Deque<Long>> localWindows = new ConcurrentHashMap<>();
 
-  /** Spring 注入入口：Redis 未配置时自动退化为进程内限流。 */
-  public RedisRateLimiter(ObjectProvider<StringRedisTemplate> redisProvider) {
-    this(redisProvider.getIfAvailable());
+  /**
+   * Spring 注入入口：Redis 未配置时自动退化为进程内限流。
+   *
+   * <p>为什么自己 new StringRedisTemplate 而不是注入现成 bean：实测（双副本验证）
+   * 本上下文里 autoconfigured 的 StringRedisTemplate bean 缺席（原因未完全查明），
+   * 但 Lettuce {@link RedisConnectionFactory} 一定存在（spring-boot-starter-data-redis
+   * 自动配置）—— 自建模板 100% 可用，等价于官方 stringRedisTemplate 的行为。
+   */
+  @Autowired
+  public RedisRateLimiter(ObjectProvider<RedisConnectionFactory> connectionFactoryProvider) {
+    this(buildTemplate(connectionFactoryProvider.getIfAvailable()));
+  }
+
+  private static StringRedisTemplate buildTemplate(RedisConnectionFactory factory) {
+    if (factory == null) {
+      return null;
+    }
+    StringRedisTemplate template = new StringRedisTemplate(factory);
+    template.afterPropertiesSet();
+    return template;
   }
 
   /** 无 Redis 的兜底构造（单测、以及明确不使用 Redis 的部署）。 */
   public RedisRateLimiter() {
     this((StringRedisTemplate) null);
+  }
+
+  /** G-13：过滤器据此决定是否走 Redis 后端（未配置时直接用进程内，不白打降级日志）。 */
+  public boolean isRedisConfigured() {
+    return redis != null;
   }
 
   public RedisRateLimiter(StringRedisTemplate redis) {

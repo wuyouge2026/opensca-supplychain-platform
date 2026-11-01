@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
+import com.opensca.api.common.RedisRateLimiter;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
@@ -44,6 +45,17 @@ import org.springframework.stereotype.Component;
 public class RateLimitFilter implements Filter {
 
   private final Map<String, RateWindow> windows = new ConcurrentHashMap<>();
+
+  /** G-13：分布式限流器（Redis 固定窗口 + 进程内兑底，多副本部署共享额度）。 */
+  private final RedisRateLimiter redisLimiter;
+
+  /** 限流后端：redis（多副本共享额度）| local（进程内，行为与历史一致）。默认 redis 可用即用。 */
+  @Value("${opensca.rate-limit.backend:redis}")
+  private String backend = "redis";
+
+  public RateLimitFilter(RedisRateLimiter redisLimiter) {
+    this.redisLimiter = redisLimiter;
+  }
 
   /** 默认路径分组：每窗口允许的请求数。 */
   @Value("${opensca.rate-limit.max-per-minute:100}")
@@ -90,20 +102,37 @@ public class RateLimitFilter implements Filter {
       default -> maxPerMinute;
     };
 
+    // G-13：后端选择。redis 后端在 Redis 未配置/不可用时自动兑底进程内（降级可见，打 WARN）；
+    // local 后端保持历史行为（单实例语义）。
+    if ("redis".equalsIgnoreCase(backend)
+        && redisLimiter != null
+        && redisLimiter.isRedisConfigured()) {
+      if (!redisLimiter.tryAcquire(key, maxAllowed, windowMs)) {
+        reject(response, windowMs);
+        return;
+      }
+      chain.doFilter(request, response);
+      return;
+    }
+
     RateWindow window = windows.computeIfAbsent(key, k -> new RateWindow());
     synchronized (window) {
       window.clean(windowMs);
       if (window.count.get() >= maxAllowed) {
-        response.setStatus(429);
-        response.setContentType("application/json;charset=UTF-8");
-        // 告诉客户端何时可重试（秒），便于前端做退避而不是盲目重试
-        response.setHeader("Retry-After", String.valueOf(Math.max(1L, window.retryAfterSeconds(windowMs))));
-        response.getWriter().write("{\"error\":\"请求过于频繁，请稍后再试\",\"code\":429}");
+        reject(response, window.retryAfterSeconds(windowMs));
         return;
       }
       window.count.incrementAndGet();
     }
     chain.doFilter(request, response);
+  }
+
+  private void reject(HttpServletResponse response, long retryAfterMs) throws IOException {
+    response.setStatus(429);
+    response.setContentType("application/json;charset=UTF-8");
+    // 告诉客户端何时可重试（秒），便于前端做退避而不是盲目重试
+    response.setHeader("Retry-After", String.valueOf(Math.max(1L, retryAfterMs / 1000)));
+    response.getWriter().write("{\"error\":\"请求过于频繁，请稍后再试\",\"code\":429}");
   }
 
   /** 路径分组：写扫描最严，登录次之，其余共用默认桶。 */

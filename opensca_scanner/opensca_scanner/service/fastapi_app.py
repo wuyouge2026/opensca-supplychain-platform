@@ -62,6 +62,8 @@ from opensca_scanner.service.routers.internal_remediation import (
     router as internal_remediation_router,
 )
 from opensca_scanner.service.routers.runtime_deps import router as runtime_deps_router
+from opensca_scanner.service.routers.firewall import router as firewall_router
+from opensca_scanner.service.routers.sbom_vex import router as sbom_vex_router
 from opensca_scanner.service.routers.scanner import router as scanner_router
 from opensca_scanner.service.routers.webhooks import router as webhook_router
 from opensca_scanner.service.schemas import (
@@ -137,6 +139,8 @@ _api_router.include_router(firmware_router)
 _api_router.include_router(binary_router)
 _api_router.include_router(license_router)
 _api_router.include_router(enterprise_router)
+_api_router.include_router(sbom_vex_router)  # R-08：SBOM 导入 / VEX 解析（内部凭据口径）
+_api_router.include_router(firewall_router)  # R-09：防火墙准入决策 + 参考代理守护
 _api_router.include_router(runtime_deps_router)
 _api_router.include_router(scanner_router)
 # 服务间内部端点（仅持内部凭据的 Java 后端调用）
@@ -744,6 +748,11 @@ def _run_scan_task(
             fingerprint_db_path=req.fingerprint_db_path,
             enable_cicd_check=req.enable_cicd_check,
             zizmor_path=req.zizmor_path,
+            enable_misconfig_check=req.enable_misconfig_check,
+            scan_scope=req.scan_scope,
+            scope_ecosystems=req.scope_ecosystems,
+            vex_document=req.vex_document,
+            scancode_path=req.scancode_path or os.getenv("SCANNER_SCANCODE_PATH", ""),
         )
 
         report = engine.run(req.project_path, req.formats, req.output_dir)

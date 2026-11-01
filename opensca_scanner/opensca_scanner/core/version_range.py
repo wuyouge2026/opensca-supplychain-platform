@@ -148,28 +148,31 @@ class VersionInterval:
         Returns:
             是否在区间内
         """
-        if self.low == "*":
-            return True
-
-        # 检查下界
-        # 对于预发布版本（如 2.0.0-beta），如果其基础版本（2.0.0）>= 下界，
-        # 则视为在范围内（预发布版本是 release 之前的迭代）
-        cmp_low = compare_versions(self.low, version)
-        if self.low_inclusive:
-            if cmp_low > 0:
-                # 检查是否是预发布版本在范围内
-                base_version = _get_base_version(version)
-                if base_version != version:
-                    cmp_base = compare_versions(self.low, base_version)
-                    if cmp_base <= 0:
-                        pass  # 预发布版本的基础版本在范围内
+        # 注意：low=="*" 只表示无下界约束，绝不能短路返回 True——
+        # 否则 [*,2.3.2) 会匹配全部版本（含 2.3.2 及以上），漏洞匹配全错（G-05 实测回归）。
+        # 同时 low=="*" 时也不能走 compare_versions——它对 "*" 返回 0（通配语义），
+        # 与 exclusive 下界组合会拒绝一切版本（(*,x) 全空，R-02 实测回归）。
+        # 正确语义：无下界 → 跳过下界检查，只判上界。
+        # 检查下界（仅非通配时）
+        if self.low != "*":
+            # 对于预发布版本（如 2.0.0-beta），如果其基础版本（2.0.0）>= 下界，
+            # 则视为在范围内（预发布版本是 release 之前的迭代）
+            cmp_low = compare_versions(self.low, version)
+            if self.low_inclusive:
+                if cmp_low > 0:
+                    # 检查是否是预发布版本在范围内
+                    base_version = _get_base_version(version)
+                    if base_version != version:
+                        cmp_base = compare_versions(self.low, base_version)
+                        if cmp_base <= 0:
+                            pass  # 预发布版本的基础版本在范围内
+                        else:
+                            return False
                     else:
                         return False
-                else:
+            else:
+                if cmp_low >= 0:
                     return False
-        else:
-            if cmp_low >= 0:
-                return False
 
         # 检查上界
         if self.high == "*":

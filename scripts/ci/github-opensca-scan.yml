@@ -1,0 +1,33 @@
+# GitHub Actions 集成（G-07）：放到 .github/workflows/opensca-scan.yml
+#
+# 前置 Secrets：OPENSCA_BASE_URL / OPENSCA_USERNAME / OPENSCA_PASSWORD
+# 门禁语义同 GitLab 模板：超阈值 exit 1 → check 失败 → 阻断合并。
+name: OpenSCA Supply Chain Scan
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  opensca:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Platform reachability
+        run: curl -fsSL "$OPENSCA_BASE_URL/api/health" >/dev/null
+        env:
+          OPENSCA_BASE_URL: ${{ secrets.OPENSCA_BASE_URL }}
+
+      - name: Scan & gate
+        # 门禁：critical/high 超过 0 条即失败；按仓库扫描由平台侧 clone
+        run: |
+          python scripts/client/opensca_ctl.py gate \
+            --repo "https://github.com/${{ github.repository }}.git" \
+            --project "${{ github.event.repository.name }}" \
+            --fail-on high --max 0
+        env:
+          OPENSCA_BASE_URL: ${{ secrets.OPENSCA_BASE_URL }}
+          OPENSCA_USERNAME: ${{ secrets.OPENSCA_USERNAME }}
+          OPENSCA_PASSWORD: ${{ secrets.OPENSCA_PASSWORD }}

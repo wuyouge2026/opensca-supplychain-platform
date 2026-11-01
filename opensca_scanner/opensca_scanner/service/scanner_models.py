@@ -86,6 +86,15 @@ class ScannerTaskCreateRequest(BaseModel):
     enable_code_clone: bool = False
     fingerprint_db_path: str = ""
     enable_cicd_check: bool = False
+    # G-14：IaC/镜像配置合规（trivy config）开关
+    enable_misconfig_check: bool = False
+    # G-17：扫描范围（all | direct_only）与生态白名单
+    scan_scope: str = "all"
+    scope_ecosystems: list[str] = Field(default_factory=list)
+    # R-08a：VEX 文档（CycloneDX-VEX/OpenVEX JSON 内联字符串）——发现自动 triage
+    vex_document: str = ""
+    # R-07：ScanCode CLI 路径（许可证深度：版权声明/非标识别；缺省走 SCANNER_SCANCODE_PATH）
+    scancode_path: str = ""
     zizmor_path: str = ""
 
 

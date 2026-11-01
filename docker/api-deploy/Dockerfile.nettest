@@ -1,0 +1,2 @@
+FROM opensca-scanner:latest
+RUN python -c "import urllib.request; print('PYPI-OK', len(urllib.request.urlopen('https://pypi.org/simple/', timeout=20).read()))"

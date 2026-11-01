@@ -14,6 +14,7 @@ from typing import Any
 import yaml
 
 from opensca_scanner.core.models import EnhancedComponent, Finding
+from opensca_scanner.core.scoring.threat_intel import ThreatIntel
 
 logger = logging.getLogger(__name__)
 
@@ -120,15 +121,18 @@ class ScoreCalculator:
         "no_info": 1.0,
     }
 
-    def __init__(self, weights_path: str = ""):
+    def __init__(self, weights_path: str = "", threat_intel: "ThreatIntel | None" = None):
         """初始化计算器。
 
         Args:
             weights_path: weights.yaml 路径（可选）
+            threat_intel: KEV/EPSS 优先级数据（G-04；缺省时自动从 OPENSCA_LIBPACK_ROOT
+                加载，库缺失则退化为无标注、不加分）
         """
         self.risk_base_scores = dict(RISK_BASE_SCORES)
         if weights_path:
             self._load_config(weights_path)
+        self.threat_intel = threat_intel if threat_intel is not None else ThreatIntel()
 
     def _load_config(self, weights_path: str) -> None:
         """从 YAML 加载配置"""
@@ -170,6 +174,14 @@ class ScoreCalculator:
         if is_vulnerability:
             reachability_factor = self._get_reachability_factor(finding)
             base = base * reachability_factor
+            # G-04：KEV/EPSS 修复优先级——在可达性折扣之后应用，
+            # 保证「在野利用」的漏洞不会被不可达折扣压到排序后面
+            cve = ThreatIntel.extract_cve(finding.extra_data or {}, finding.rule_id)
+            if cve:
+                boosted, tags = self.threat_intel.apply_priority(base, cve)
+                base = boosted
+                if tags:
+                    finding.extra_data = {**(finding.extra_data or {}), **tags}
 
         return base
 

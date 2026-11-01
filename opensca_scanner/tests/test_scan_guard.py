@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from opensca_scanner.core.scan_guard import (  # noqa: E402
     UnsafeInputError,
     assert_allowed_input_path,
+    assert_allowed_module_path,
     assert_allowed_tool_path,
     assert_safe_outbound_url,
     safe_audit_log_path,
@@ -272,3 +273,39 @@ class TestWebhookConfigSelection(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class TestModulePathGuard(unittest.TestCase):
+    """G-02：depreach_path 是 Python 模块位置，走独立模块根白名单。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name).resolve()
+        self._env = mock.patch.dict(
+            os.environ,
+            {"OPENSCA_MODULE_ROOTS": str(self.root)},
+            clear=False,
+        )
+        self._env.start()
+
+    def tearDown(self):
+        self._env.stop()
+        self._tmp.cleanup()
+
+    def test_module_dir_inside_root_Allowed(self):
+        assert_allowed_module_path(str(self.root / "depreach"), field="depreach_path")
+
+    def test_module_file_falls_back_to_parent_Allowed(self):
+        # 实测踩坑：console 脚本 / depreach.py 文件路径传入时按其所在目录校验
+        f = self.root / "depreach.py"
+        f.write_text("def run(*a, **k):\n    return {}\n", encoding="utf-8")
+        assert_allowed_module_path(str(f), field="depreach_path")
+
+    def test_module_outside_root_Rejected(self):
+        with self.assertRaises(UnsafeInputError):
+            assert_allowed_module_path(str(Path(os.path.realpath(os.sep)) / "proc" / "self" / "root"), field="depreach_path")
+
+    def test_validate_request_uses_module_roots(self):
+        validate_scan_request_paths(
+            TestValidateScanRequestPaths._Req(depreach_path=str(self.root / "depreach"))
+        )

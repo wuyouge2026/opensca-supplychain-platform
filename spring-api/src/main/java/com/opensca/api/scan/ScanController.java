@@ -56,6 +56,8 @@ public class ScanController {
       @RequestParam(required = false, defaultValue = "false") boolean enableContainerCheck,
       @RequestParam(required = false, defaultValue = "false") boolean enableLifecycleCheck,
       @RequestParam(required = false, defaultValue = "false") boolean enableActivityCheck,
+      // G-14：IaC/镜像配置合规扫描（trivy config）开关
+      @RequestParam(required = false, defaultValue = "false") boolean enableMisconfigCheck,
       // 动态测试接入通道：这两个参数此前完全缺失，web 提交的同名字段被静默丢弃
       @RequestParam(required = false, defaultValue = "") String dastUrl,
       @RequestParam(required = false, defaultValue = "") String dastPath,
@@ -66,6 +68,8 @@ public class ScanController {
       @RequestParam(required = false, defaultValue = "false") boolean enableFuzzing,
       @RequestParam(required = false, defaultValue = "") String fuzzingPath,
       @RequestParam(required = false, defaultValue = "") String fuzzingCorpusPath,
+      // G-17：扫描范围（all | direct_only 仅直接依赖）
+      @RequestParam(required = false, defaultValue = "all") String scanScope,
       @RequestPart("file") MultipartFile file) {
     return scanService.createTask(new CreateScanRequest(
         projectId,
@@ -85,7 +89,8 @@ public class ScanController {
             enableContainerCheck,
             enableLifecycleCheck,
             enableActivityCheck,
-            enableCicdCheck),
+            enableCicdCheck,
+            enableMisconfigCheck),
         dastUrl,
         dastPath,
         enableIast,
@@ -94,6 +99,7 @@ public class ScanController {
         enableFuzzing,
         fuzzingPath,
         fuzzingCorpusPath,
+        scanScope,
         file));
   }
 
@@ -130,6 +136,8 @@ public class ScanController {
       boolean enableFuzzing,
       String fuzzingPath,
       String fuzzingCorpusPath,
+      // G-17：扫描范围（all | direct_only 仅直接依赖）
+      String scanScope,
       MultipartFile file) {}
 
   public record CreateObjectScanRequest(
@@ -148,7 +156,9 @@ public class ScanController {
       String iastReportPath,
       boolean enableFuzzing,
       String fuzzingPath,
-      String fuzzingCorpusPath) {}
+      String fuzzingCorpusPath,
+      // G-17：扫描范围（缺省 all）
+      String scanScope) {}
 
   /** 按代码仓库创建扫描（CI/PR 触发；平台不拿代码，由扫描器 clone 后照常回调平台）。 */
   public record CreateRepoScanRequest(
@@ -195,5 +205,7 @@ public class ScanController {
       boolean containerCheck,
       boolean lifecycleCheck,
       boolean activityCheck,
-      boolean cicdCheck) {}
+      boolean cicdCheck,
+    // G-14：IaC/镜像配置合规（trivy config）开关
+    boolean misconfigCheck) {}
 }

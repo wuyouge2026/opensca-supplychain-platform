@@ -70,18 +70,7 @@ public class AuthService {
     // Token 有效期取自系统配置（未配置时回落环境变量），使「系统设置」里的修改真正生效
     long expiresAt = Instant.now().plusSeconds(settingsService.tokenHours() * 3600L).getEpochSecond();
 
-    // Build JWT with user claims（含租户：服务层据此做资源归属判定）
-    var tokenBuilder = Jwts.builder()
-        .subject(String.valueOf(userId))
-        .claim("username", username)
-        .claim("displayName", displayName)
-        .claim("role", role)
-        .issuedAt(new Date())
-        .expiration(new Date(expiresAt * 1000L));
-    if (tenantId != null) {
-      tokenBuilder.claim("tenantId", tenantId);
-    }
-    String token = tokenBuilder.signWith(signingKey).compact();
+    String token = issueSession(userId, username, displayName, role, tenantId, expiresAt);
 
     // Map.of 不接受 null 值，因此用 HashMap 承载可空的 tenantId
     Map<String, Object> userMap = new HashMap<>();
@@ -93,6 +82,26 @@ public class AuthService {
     userMap.put("tenantId", tenantId);
 
     return new AuthController.LoginResponse(token, "Bearer", expiresAt, userMap);
+  }
+
+  /**
+   * 统一签发会话令牌（G-19：OIDC 登录与口令登录共用同一套 claims 与签名口径）。
+   *
+   * @param expiresAt 秒级 Unix 时间戳
+   */
+  public String issueSession(long userId, String username, String displayName, String role,
+      Long tenantId, long expiresAt) {
+    var tokenBuilder = Jwts.builder()
+        .subject(String.valueOf(userId))
+        .claim("username", username)
+        .claim("displayName", displayName)
+        .claim("role", role)
+        .issuedAt(new Date())
+        .expiration(new Date(expiresAt * 1000L));
+    if (tenantId != null) {
+      tokenBuilder.claim("tenantId", tenantId);
+    }
+    return tokenBuilder.signWith(signingKey).compact();
   }
 
   private boolean isEnabled(Object value) {

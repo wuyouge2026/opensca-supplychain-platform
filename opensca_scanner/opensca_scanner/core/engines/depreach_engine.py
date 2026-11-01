@@ -141,6 +141,10 @@ class DepReachEngine:
 
         if self.depreach_path:
             depreach_dir = os.path.abspath(self.depreach_path)
+            # 防呆（G-02 实测踩坑）：把 console 脚本/depreach.py 文件路径当目录传入时，
+            # 回退到其所在目录——只要有任一 sys.path 目录能 find 到模块即可用
+            if os.path.isfile(depreach_dir):
+                depreach_dir = os.path.dirname(depreach_dir)
             if not os.path.isdir(depreach_dir):
                 raise FileNotFoundError(f"DepReach 目录不存在: {depreach_dir}")
             # 确保 depreach 所在目录在 sys.path
@@ -216,6 +220,21 @@ class DepReachEngine:
             )
 
             return self._normalize(vulns)
+
+        except SystemExit as e:
+            # G-02 实测踩坑：depreach 模块内部用 sys.exit(1) 表达"无可分析目标"，
+            # SystemExit 不是 Exception 子类，直接穿透会把后台任务线程整个击穿，
+            # 任务永久停留在 RUNNING（D1 同型缺陷的引擎侧变体）。必须降级吞掉。
+            from opensca_scanner.core import scan_degradations
+
+            logger.warning("DepReach 分析退出（exit=%s），按不可达降级处理", e.code)
+            scan_degradations.record(
+                "depreach",
+                "DepReach 可达性分析未能完成（目标无可分析内容或工具内部失败），本次结果不含可达性数据",
+                f"exit={e.code} project={project_path}",
+                "warning",
+            )
+            return []
 
         except Exception as e:
             logger.error(f"DepReach 扫描失败: {e}")

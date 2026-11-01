@@ -1,0 +1,1234 @@
+openapi: 3.0.3
+info:
+  title: OpenSCA Supply Chain Assessment Platform API
+  version: '1.0'
+  description: 由 generate_openapi.py 从源码生成（全端点骨架）；带 requestBody/$ref 的块为人工精编，改动会被生成器保留。生成后运行 api_spec_drift.py 校验。
+servers:
+- url: '{base}'
+  variables:
+    base:
+      default: http://127.0.0.1:8080
+security:
+- bearerAuth: []
+paths:
+  /api:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/ai:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/ai/copilot:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/ai/copilot/chat:
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/ai/copilot/conversations:
+    delete:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/ai/copilot/conversations/{var}:
+    delete:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/ai/copilot/status:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/ai/findings/{var}/remediation-drafts:
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/ai/findings/{var}/suggestion:
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/ai/remediation-drafts:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/ai/remediation-drafts/status:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/ai/remediation-drafts/{var}:
+    delete:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+    put:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/ai/remediation-drafts/{var}/review:
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/assets:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/assets/{var}:
+    delete:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+    put:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/audit:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/auth:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/auth/login:
+    post:
+      summary: 口令登录（限流 10/min）
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - username
+              - password
+              properties:
+                username:
+                  type: string
+                password:
+                  type: string
+      responses:
+        '200':
+          description: 登录成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '401':
+          description: 凭据错误
+  /api/auth/me:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/auth/oidc:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/auth/oidc/authorize-url:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/auth/oidc/callback:
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/binary:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/binary/upload:
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/checklist:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/checklist/assessments:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/checklist/assessments/{var}:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/checklist/assessments/{var}/autofill:
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/checklist/assessments/{var}/manual-facts:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+    put:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/checklist/assessments/{var}/missing-materials:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/checklist/assessments/{var}/report:
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/checklist/assessments/{var}/report-blocks:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+    put:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/checklist/assessments/{var}/report/download:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/checklist/assessments/{var}/responses:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/checklist/assessments/{var}/responses/{var}:
+    put:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/checklist/assessments/{var}/responses:batch:
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/checklist/assessments/{var}/scans:
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/checklist/assessments/{var}/summary:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/checklist/assessments/{var}/summary:recompute:
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/checklist/facts:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/checklist/templates:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/checklist/templates/import/commit:
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/checklist/templates/import/preview:
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/checklist/templates/versions/{var}/release:
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/compliance:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/compliance/check/{var}:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/compliance/controls:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/enterprise:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/enterprise/dashboard:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/enterprise/dashboard/export:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/evidence:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/findings:
+    get:
+      summary: 风险发现（0 基分页）
+      parameters:
+      - name: page
+        in: query
+        schema:
+          type: integer
+          default: 0
+      - name: size
+        in: query
+        schema:
+          type: integer
+          default: 0
+          description: 0=全量（兼容旧行为）
+      - name: severity
+        in: query
+        schema:
+          type: string
+          enum:
+          - critical
+          - high
+          - medium
+          - low
+          - info
+      - name: projectId
+        in: query
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: ok（响应头 X-Total-Count 为总数）
+          headers:
+            X-Total-Count:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Finding'
+  /api/findings/stats:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/findings/vex/appendix:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/findings/vex/export:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/findings/vex/import:
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/findings/vex/summary:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/findings/{var}:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/findings/{var}/retest:
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/findings/{var}/review:
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/findings/{var}/vex:
+    put:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/health:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/internal/scanner:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/internal/scanner/callback:
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/license-policy:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/license-policy/evaluate:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/license-policy/spdx-ids:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/license-policy/template:
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/license-policy/{var}:
+    delete:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+    put:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/projects:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/projects/{var}:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/projects/{var}/evidence/export:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/projects/{var}/license-policy/appendix:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/projects/{var}/license-policy/evaluate:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/projects/{var}/supply-chain-graph:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/projects/{var}/supply-chain-graph/appendix:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/reports:
+    get:
+      summary: 报告列表
+      parameters:
+      - name: scanTaskId
+        in: query
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: ok
+  /api/reports/{var}:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/reports/{var}/download:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/sbom:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/sbom/compare:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/sbom/{var}:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/sbom/{var}/components:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/sbom/{var}/download:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/sbom/{var}/licenses:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/sbom/{var}/statistics:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/sbom/{var}/vulnerabilities:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/scans:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+    post:
+      summary: 发起扫描（multipart）
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+              - file
+              properties:
+                projectId:
+                  type: integer
+                  nullable: true
+                projectName:
+                  type: string
+                  description: 仅给 projectName 时自动幂等建项
+                formats:
+                  type: string
+                  default: json,html,cyclonedx
+                enableCicdCheck:
+                  type: boolean
+                  default: false
+                enableMisconfigCheck:
+                  type: boolean
+                  default: false
+                scanScope:
+                  type: string
+                  enum:
+                  - all
+                  - direct_only
+                  default: all
+                enableAi:
+                  type: boolean
+                  default: false
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '200':
+          description: 任务已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScanTask'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /api/scans/repo:
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/scans/{var}:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/scans/{var}/cancel:
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/suppliers:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/suppliers/{var}:
+    delete:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+    put:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/system:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/system/ai-config:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+    put:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/system/libpack:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/system/models:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/system/models/artifacts:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/system/models/artifacts/{var}/activate:
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/system/models/artifacts/{var}/export-onnx:
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/system/models/artifacts/{var}/onnx/download:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/system/models/datasets:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/system/models/datasets/{var}:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/system/models/training-jobs:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/system/models/training-jobs/{var}:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/system/settings:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+    put:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/system/users:
+    get:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+    post:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+  /api/system/users/{var}:
+    put:
+      tags:
+      - misc
+      summary: 'TODO: 补充说明（生成骨架）'
+      responses:
+        '200':
+          description: OK
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  responses:
+    RateLimited:
+      description: 超出限流（429 + Retry-After）
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+              code:
+                type: integer
+                example: 429
+  schemas:
+    LoginResponse:
+      type: object
+      properties:
+        token:
+          type: string
+        tokenType:
+          type: string
+          example: Bearer
+        expiresAt:
+          type: integer
+          format: int64
+          description: 秒级 Unix 时间戳
+        user:
+          type: object
+          properties:
+            id:
+              type: integer
+            username:
+              type: string
+            displayName:
+              type: string
+            role:
+              type: string
+            tenantId:
+              type: integer
+              nullable: true
+    ScanTask:
+      type: object
+      properties:
+        id:
+          type: integer
+        status:
+          type: string
+          enum:
+          - CREATED
+          - QUEUED
+          - RUNNING
+          - COMPLETED
+          - FAILED
+          - CANCELLED
+        progress:
+          type: integer
+        summary:
+          type: object
+          properties:
+            overall_score:
+              type: number
+            overall_level:
+              type: string
+            total_components:
+              type: integer
+            total_findings:
+              type: integer
+            detector_status:
+              type: object
+              additionalProperties: true
+            verdict:
+              type: object
+              properties:
+                level:
+                  type: string
+                  enum:
+                  - pass
+                  - warn
+                  - block
+                reason:
+                  type: string
+            compliance_mapping:
+              type: object
+              additionalProperties: true
+    Finding:
+      type: object
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+        severity:
+          type: string
+        component_name:
+          type: string
+        status:
+          type: string
+          enum:
+          - open
+          - in_review
+          - confirmed
+          - closed
+          - false_positive

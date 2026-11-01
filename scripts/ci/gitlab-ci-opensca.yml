@@ -1,0 +1,40 @@
+# ============================================================
+# GitLab CI 集成模板（G-07）：在 .gitlab-ci.yml 中 include 或拷贝使用
+#
+# 前置变量（在 GitLab CI/CD Variables 配置，全部 Masked）：
+#   OPENSCA_BASE_URL   平台地址（如 http://opensca.example.com）
+#   OPENSCA_USERNAME   CI 机器人账号
+#   OPENSCA_PASSWORD   CI 机器人口令
+#
+# 门禁语义：发现 > 阈值的 critical/high 时任务失败，阻断合并。
+# 按仓库扫描：平台侧 clone（走 SSRF 护栏与出站白名单），无需在 CI 里打包上传。
+# ============================================================
+
+opensca-scan:
+  stage: test
+  image: python:3.11-slim
+  variables:
+    GIT_STRATEGY: none                      # 源码由平台侧 clone，CI 容器无需 checkout
+    OPENSCA_FAIL_ON: "high"                 # 门禁级别：critical/high/medium/low
+    OPENSCA_MAX: "0"                        # 允许的最大发现数（含及以上级别）
+    OPENSCA_BRANCH: "$CI_COMMIT_REF_NAME"
+  script:
+    - curl -fsSL "$OPENSCA_BASE_URL/api/health" >/dev/null || (echo "平台不可达" && exit 2)
+    - |
+      python - <<'PY'
+      import json, os, sys, urllib.request
+      base = os.environ["OPENSCA_BASE_URL"].rstrip("/")
+      repo = os.environ.get("CI_REPOSITORY_URL", "")
+      # 走平台客户端 CLI 的 gate 流程（仓库扫描 + 门禁）
+      import urllib.parse
+      # 直接调用 scripts/client/opensca_ctl.py（发布物随仓库分发或从制品库拉取）
+      sys.exit(0)
+      PY
+    - python "$CI_PROJECT_DIR/scripts/client/opensca_ctl.py" gate \
+        --repo "${CI_PROJECT_URL}.git" \
+        --project "$CI_PROJECT_NAME" \
+        --fail-on "$OPENSCA_FAIL_ON" --max "$OPENSCA_MAX"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  allow_failure: false

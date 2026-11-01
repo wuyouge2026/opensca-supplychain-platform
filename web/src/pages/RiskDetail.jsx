@@ -217,6 +217,10 @@ export default function RiskDetail() {
   const sevLabel = severityMap[f.severity] || f.severity
   const rc = RISK_COLORS[f.severity] || {}
   const raw = f.rawJson || {}
+  // R-15：KEV/EPSS 优先级标注（来自评分器 threat_intel，随 raw_json.extra_data 落库）
+  const extra = raw.extra_data || raw.extraData || {}
+  const isKev = Boolean(extra.kev)
+  const epssValue = typeof extra.epss === 'number' ? extra.epss : null
 
   // 草稿可用性说明（按钮 title）：只在服务端已确认状态后才给原因，避免误报
   const draftDisabledReason = !remediation.checked
@@ -273,6 +277,26 @@ export default function RiskDetail() {
                     <Chip label={`#${f.id}`} size="small" sx={{ bgcolor: 'rgba(45, 107, 230, 0.10)', color: '#2D6BE6', fontSize: 12 }} />
                     <Chip label={sevLabel} size="small"
                       sx={{ bgcolor: rc.bg || 'rgba(255, 51, 51, 0.10)', color: rc.text || '#E62D2D', fontWeight: 600, fontSize: 12 }} />
+                    {/* G-04 前端暴露：KEV/EPSS 优先级标注 —— 修复排序的核心依据 */}
+                    {isKev ? (
+                      <Chip
+                        label="CISA KEV 在野利用"
+                        size="small"
+                        title="该 CVE 已被 CISA KEV 收录（确认存在在野利用），优先修复"
+                        sx={{ bgcolor: 'rgba(230, 45, 45, 0.12)', color: '#E62D2D', fontWeight: 600, fontSize: 12 }}
+                      />
+                    ) : null}
+                    {epssValue !== null ? (
+                      <Chip
+                        label={`EPSS ${(epssValue * 100).toFixed(1)}%`}
+                        size="small"
+                        title="FIRST EPSS 利用预测分：未来 30 天内被在野利用的概率估计"
+                        sx={{
+                          bgcolor: epssValue >= 0.5 ? 'rgba(255, 153, 0, 0.14)' : 'rgba(45, 107, 230, 0.10)',
+                          color: epssValue >= 0.5 ? '#B36B00' : '#2D6BE6', fontSize: 12,
+                        }}
+                      />
+                    ) : null}
                     <AiSuggestionBadge findingId={f.id} />
                     <Button
                       size="small"

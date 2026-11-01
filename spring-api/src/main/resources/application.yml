@@ -5,10 +5,9 @@ spring:
   application:
     name: opensca-spring-api
   servlet:
-    # 与 opensca.binary.max-size 保持一致；超过即 413
     multipart:
-      max-file-size: ${OPENSCA_BINARY_MAX_SIZE:500MB}
-      max-request-size: 505MB
+      max-file-size: ${OPENSCA_BINARY_MAX_SIZE:2GB}
+      max-request-size: ${OPENSCA_BINARY_MAX_REQUEST:2GB}
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3306/opensca?useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai}
     username: ${SPRING_DATASOURCE_USERNAME:opensca}
@@ -67,6 +66,16 @@ opensca:
       display-name: ${OPENSCA_ADMIN_DISPLAY_NAME:Administrator}
     token-hours: ${OPENSCA_TOKEN_HOURS:24}
     jwt-secret: ${OPENSCA_JWT_SECRET:}
+    # G-19：OIDC SSO（默认关闭；开启后 /api/auth/oidc/* 路由才存在）。
+    # 依赖：issuer/client-id/client-secret/redirect-uri 四项全部配置后为有效状态。
+    oidc:
+      enabled: ${OPENSCA_OIDC_ENABLED:false}
+      issuer: ${OPENSCA_OIDC_ISSUER:}
+      client-id: ${OPENSCA_OIDC_CLIENT_ID:}
+      client-secret: ${OPENSCA_OIDC_CLIENT_SECRET:}
+      redirect-uri: ${OPENSCA_OIDC_REDIRECT_URI:}
+      username-claim: ${OPENSCA_OIDC_USERNAME_CLAIM:preferred_username}
+      auto-provision: ${OPENSCA_OIDC_AUTO_PROVISION:false}
   scanner:
     base-url: ${SCANNER_BASE_URL:http://localhost:8000/api/internal/scanner}
     # 扫描服务业务接口根地址（单一前门：浏览器只访问本服务，本服务持内部凭据调用它）
@@ -78,6 +87,11 @@ opensca:
     trivy-path: ${SCANNER_TRIVY_PATH:}
     semgrep-path: ${SCANNER_SEMGREP_PATH:}
     osvscanner-path: ${SCANNER_OSVSCANNER_PATH:}
+    # G-02：休眠引擎供给（镜像内已安装制品；为空则引擎关闭，向后兼容）
+    depreach-path: ${SCANNER_DEPREACH_PATH:}
+    zizmor-path: ${SCANNER_ZIZMOR_PATH:}
+    jelly-path: ${SCANNER_JELLY_PATH:}
+    fingerprint-db-path: ${SCANNER_FINGERPRINT_DB_PATH:}
     # 供应链拓扑计算端点（扫描服务内部图接口）：算法在扫描服务侧实现，本服务只取数并转发
     graph-url: ${SCANNER_GRAPH_URL:http://localhost:8000/api/internal/graph/supply-chain}
   minio:

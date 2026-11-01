@@ -92,6 +92,9 @@ class EnhancedComponent(BaseModel):
     findings: list[Finding] = Field(default_factory=list)
     risk_score: float = 0.0
     risk_level: str = "unknown"
+    # G-05：精确版本升级建议（{strategy,current_version,suggested_version,same_major,reason,cves}）。
+    # 无匹配漏洞或无法推导时为空 dict —— 消费方按“无建议”处理，不造假建议。
+    suggested_fix: dict[str, Any] = Field(default_factory=dict)
 
 
 class DimensionScores(BaseModel):
@@ -116,6 +119,10 @@ class Report(BaseModel):
     vulnerable_components: int = 0
     overall_score: float = 0.0
     overall_level: str = "unknown"
+    # G-16：评价结论（pass|warn|block，含阈值与依据）—— CI 门禁/验收单据直接消费
+    verdict: dict[str, Any] = Field(default_factory=dict)
+    # G-15：合规框架条款覆盖映射（nist-ssdf / eu-cra / gb-djbh2）
+    compliance_mapping: dict[str, Any] = Field(default_factory=dict)
     dimension_scores: DimensionScores = Field(default_factory=DimensionScores)
     enhanced_components: list[EnhancedComponent] = Field(default_factory=list)
     all_findings: list[Finding] = Field(default_factory=list)

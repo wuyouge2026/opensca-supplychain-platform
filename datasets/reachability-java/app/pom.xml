@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>com.bench</groupId>
+  <artifactId>reachability-benchmark</artifactId>
+  <version>1.0.0</version>
+  <packaging>jar</packaging>
+
+  <!-- R-01：可达性基准工程。依赖与 CVE 对应关系见 ../manifest.json。
+       为什么用 log4j 2.14.1：CVE-2021-44228（JNDI Lookup）的可达/不可达
+       两种代码路径都有权威结论，且构件在镜像源稳定可得。 -->
+
+  <properties>
+    <maven.compiler.source>11</maven.compiler.source>
+    <maven.compiler.target>11</maven.compiler.target>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>org.apache.logging.log4j</groupId>
+      <artifactId>log4j-core</artifactId>
+      <version>2.14.1</version>
+    </dependency>
+  </dependencies>
+</project>

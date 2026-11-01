@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from opensca_scanner.core.fix_advisor import suggest_for_component
 from opensca_scanner.core.models import (
     Component,
     EnhancedComponent,
@@ -181,6 +182,22 @@ class Pipeline:
                 risk_score=risk_score,
                 risk_level=risk_level,
             )
+            # G-05：对有匹配漏洞的组件生成精确版本升级建议（基于受影响区间并集推导最小安全版本）
+            if component_vulnerabilities:
+                try:
+                    enhanced.suggested_fix = suggest_for_component(
+                        component.name,
+                        component.version,
+                        [
+                            {
+                                "affected_version": v.affected_version,
+                                "cve_id": v.cve_id or v.id,
+                            }
+                            for v in component_vulnerabilities
+                        ],
+                    )
+                except Exception as e:  # noqa: BLE001 —— 建议失败不影响扫描主流程
+                    logger.warning("升级建议生成失败（组件 %s）: %s", component.name, e)
             enhanced_components.append(enhanced)
 
         return enhanced_components, all_findings

@@ -92,4 +92,31 @@
       </plugin>
     </plugins>
   </build>
+
+  <!-- 防反编译加固（R-安全）：-Phardened 交付构建 —— 剥离 SourceFile/LineNumberTable
+       （反编译器靠这两者产出带原始文件名与行号的可读源码）。代价：运行期堆栈无行号
+       （日志/排障能力下降），因此仅用于交付构建，日常开发/测试用默认 profile。
+       更强的名称混淆（ProGuard）因 Spring 全链路反射需极庞大的 keep 规则，
+       误配置风险大于收益，暂不启用（详见 docs/hardening-anti-decompilation.md）。 -->
+  <profiles>
+    <profile>
+      <id>hardened</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-compiler-plugin</artifactId>
+            <configuration>
+              <!-- 实测（-X 抓 javac 参数）：debug=false 只是不传 -g，javac 默认仍产出
+                   SourceFile/LineNumberTable —— 必须显式 -g:vars 才真正剥离。
+                   保留局部变量表与 -parameters（Spring 6.1 参数名发现需要），
+                   剥掉 SourceFile（原始文件名）与 LineNumberTable（行号映射）。 -->
+              <debug>true</debug>
+              <debuglevel>vars</debuglevel>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>

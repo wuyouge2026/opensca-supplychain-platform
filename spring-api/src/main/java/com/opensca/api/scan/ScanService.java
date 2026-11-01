@@ -14,6 +14,8 @@ import io.minio.MakeBucketArgs;
 import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.web.server.ResponseStatusException;
 import java.io.InputStream;
 import java.sql.ResultSet;
@@ -150,7 +152,8 @@ public class ScanService {
         "", // iastReportPath
         false, // enableFuzzing
         "", // fuzzingPath
-        ""); // fuzzingCorpusPath
+        "", // fuzzingCorpusPath
+        blankToDefault(request.scanScope(), "all")); // G-17：扫描范围
   }
 
   @Transactional
@@ -176,7 +179,9 @@ public class ScanService {
         request.iastReportPath(),
         request.enableFuzzing(),
         request.fuzzingPath(),
-        request.fuzzingCorpusPath());
+        request.fuzzingCorpusPath(),
+        // G-17：扫描范围（缺省 all，保持历史行为）
+        blankToDefault(request.scanScope(), "all"));
   }
 
   @Transactional
@@ -543,7 +548,7 @@ public class ScanService {
    */
   private static ScanController.ScanFlags defaultScanFlags() {
     return new ScanController.ScanFlags(
-        true, true, true, true, true, false, false, false, false, false, false, false);
+        true, true, true, true, true, false, false, false, false, false, false, false, false);
   }
 
   /**
@@ -586,7 +591,8 @@ public class ScanService {
             request.iastReportPath(),
             request.enableFuzzing(),
             request.fuzzingPath(),
-            request.fuzzingCorpusPath());
+            request.fuzzingCorpusPath(),
+            "all"); // G-17：仓库扫描范围固定全量（boundary：仓库形态不支持 direct_only，待依赖图入口开放后放开）
     markPreviewIfNeeded(task, request);
     return task;
   }
@@ -649,13 +655,17 @@ public class ScanService {
       String iastReportPath,
       boolean enableFuzzing,
       String fuzzingPath,
-      String fuzzingCorpusPath) {
+      String fuzzingCorpusPath,
+      String scanScope) {
     List<String> formats = parseFormats(formatsText);
     String resolvedProjectName = resolveProjectName(projectId, projectName);
+    // G-07（CI/API 集成）：仅传 projectName 的调用方此前落 project_id=NULL 孤儿任务，
+    // 报告/发现按租户 join 不可见（实测 /api/reports 返回空）。按 (租户, 项目名) 自动建项或幂等复用。
+    Long resolvedProjectId = resolveOrCreateProject(projectId, resolvedProjectName);
     String outputPrefix = "results/" + businessTaskId;
     Long id = insertCreatedTask(
         businessTaskId,
-        projectId,
+        resolvedProjectId,
         resolvedProjectName,
         inputObjectKey,
         outputPrefix,
@@ -677,7 +687,8 @@ public class ScanService {
         iastReportPath,
         enableFuzzing,
         fuzzingPath,
-        fuzzingCorpusPath);
+        fuzzingCorpusPath,
+        blankToDefault(scanScope, "all"));
 
     try {
       // 全局 AI 配置作为默认值来源（管理员在「AI 大模型配置」中维护）；
@@ -743,7 +754,17 @@ public class ScanService {
               blankToEmpty(iastReportPath),
               enableFuzzing,
               blankToEmpty(fuzzingPath),
-              blankToEmpty(fuzzingCorpusPath)));
+              blankToEmpty(fuzzingCorpusPath),
+              // G-02：休眠引擎供给（镜像内已安装制品；为空则引擎关闭，向后兼容）
+              blankToEmpty(properties.getScanner().getDepreachPath()),
+              blankToEmpty(properties.getScanner().getZizmorPath()),
+              blankToEmpty(properties.getScanner().getJellyPath()),
+              "",
+              blankToEmpty(properties.getScanner().getFingerprintDbPath()),
+              // G-14：IaC/镜像配置合规开关
+              flags.misconfigCheck(),
+              // G-17：扫描范围
+              blankToDefault(scanScope, "all")));
       jdbcTemplate.update(
           "UPDATE scan_task SET scanner_task_id = ?, status = 'QUEUED', progress = 5 WHERE id = ?",
           scannerResponse == null ? "" : scannerResponse.scanner_task_id(),
@@ -809,7 +830,9 @@ public class ScanService {
         asText(dispatch.get("iastReportPath"), ""),
         asBoolean(dispatch.get("enableFuzzing")),
         asText(dispatch.get("fuzzingPath"), ""),
-        asText(dispatch.get("fuzzingCorpusPath"), ""));
+        asText(dispatch.get("fuzzingCorpusPath"), ""),
+        // G-17：复测沿用原任务扫描范围
+        asText(dispatch.get("scanScope"), "all"));
     return new RetestDispatch(task, configRecorded);
   }
 
@@ -929,7 +952,8 @@ public class ScanService {
       String iastReportPath,
       boolean enableFuzzing,
       String fuzzingPath,
-      String fuzzingCorpusPath) {
+      String fuzzingCorpusPath,
+      String scanScope) {
     Map<String, Object> detectors = new LinkedHashMap<>();
     detectors.put("cnVuln", flags.cnVuln());
     detectors.put("malicious", flags.malicious());
@@ -948,18 +972,44 @@ public class ScanService {
     config.put("enableAi", enableAi);
     config.put("detectors", detectors);
     // 动态测试参数也落库：否则复测会静默丢掉 DAST（“复测通过”于是变得不可信）
-    config.put("dastUrl", blankToEmpty(dastUrl));
-    config.put("dastPath", blankToEmpty(dastPath));
+    // R-20：空可选字段不落库（dispatch_json 每任务都写，空串累积无意义）；
+    // 复测还原侧全部走 asText(dispatch.get(...), "") 默认值，缺失键语义不变
+    if (!blankToEmpty(dastUrl).isEmpty()) {
+      config.put("dastUrl", dastUrl);
+    }
+    if (!blankToEmpty(dastPath).isEmpty()) {
+      config.put("dastPath", dastPath);
+    }
     // 仓库来源也落库：复测据此复用，否则仓库扫描的复测会被误判为“没有可复用输入”
-    config.put("repoUrl", blankToEmpty(repoUrl));
-    config.put("repoBranch", blankToEmpty(repoBranch));
+    if (!blankToEmpty(repoUrl).isEmpty()) {
+      config.put("repoUrl", repoUrl);
+    }
+    if (!blankToEmpty(repoBranch).isEmpty()) {
+      config.put("repoBranch", repoBranch);
+    }
     // 动态测试通道（DAST/IAST/模糊测试）一并落库：复测据此复用，否则复测会静默丢掉这些开关
-    config.put("enableIast", enableIast);
-    config.put("iastPath", blankToEmpty(iastPath));
-    config.put("iastReportPath", blankToEmpty(iastReportPath));
-    config.put("enableFuzzing", enableFuzzing);
-    config.put("fuzzingPath", blankToEmpty(fuzzingPath));
-    config.put("fuzzingCorpusPath", blankToEmpty(fuzzingCorpusPath));
+    if (enableIast) {
+      config.put("enableIast", true);
+    }
+    if (!blankToEmpty(iastPath).isEmpty()) {
+      config.put("iastPath", iastPath);
+    }
+    if (!blankToEmpty(iastReportPath).isEmpty()) {
+      config.put("iastReportPath", iastReportPath);
+    }
+    if (enableFuzzing) {
+      config.put("enableFuzzing", true);
+    }
+    if (!blankToEmpty(fuzzingPath).isEmpty()) {
+      config.put("fuzzingPath", fuzzingPath);
+    }
+    if (!blankToEmpty(fuzzingCorpusPath).isEmpty()) {
+      config.put("fuzzingCorpusPath", fuzzingCorpusPath);
+    }
+    // G-17：扫描范围落库，复测沿用（非 all 才写，缺省键按 all 处理）
+    if (!"all".equals(blankToDefault(scanScope, "all"))) {
+      config.put("scanScope", scanScope);
+    }
     jdbcTemplate.update(
         "UPDATE scan_task SET dispatch_json = CAST(? AS JSON) WHERE id = ?",
         json.write(config),
@@ -971,7 +1021,7 @@ public class ScanService {
     Map<String, Object> detectors = asMap(dispatch.get("detectors"));
     if (detectors.isEmpty()) {
       return new ScanController.ScanFlags(
-          true, true, true, true, true, true, true, true, true, true, true, true);
+          true, true, true, true, true, true, true, true, true, true, true, true, true);
     }
     return new ScanController.ScanFlags(
         asBoolean(detectors.get("cnVuln")),
@@ -985,7 +1035,9 @@ public class ScanService {
         asBoolean(detectors.get("containerCheck")),
         asBoolean(detectors.get("lifecycleCheck")),
         asBoolean(detectors.get("activityCheck")),
-        asBoolean(detectors.get("cicdCheck")));
+        asBoolean(detectors.get("cicdCheck")),
+        // G-14：配置合规开关随派发配置持久化/还原（旧任务缺省关闭，保持历史行为）
+        asBoolean(detectors.get("misconfigCheck")));
   }
 
   @SuppressWarnings("unchecked")
@@ -1181,6 +1233,53 @@ public class ScanService {
     } catch (EmptyResultDataAccessException ex) {
       throw new NotFoundException("项目不存在: " + projectId);
     }
+  }
+
+  /**
+   * G-07：projectId 缺省时按 (当前租户, 项目名) 幂等建项/复用。
+   *
+   * <p>为什么必须做：CI/仓库扫描调用方通常没有预建项目；此前任务直接落
+   * project_id=NULL，而报告与发现的可见性按 project.tenant_id 关联，孤儿任务
+   * 的产物对任何租户都不可见。同名已存在则复用，避免 CI 反复创建同名项目。
+   *
+   * @return 解析后的 projectId（两者都无法确定时返回 null，保持旧行为）
+   */
+  private Long resolveOrCreateProject(Long projectId, String projectName) {
+    if (projectId != null) {
+      return projectId;
+    }
+    final String name = projectName == null ? "" : projectName.trim();
+    if (name.isEmpty()) {
+      return null;
+    }
+    Long tenantId = tenantScope.requireTenantId();
+    List<Long> existing = jdbcTemplate.queryForList(
+        "SELECT id FROM project WHERE tenant_id = ? AND name = ? ORDER BY id DESC LIMIT 1",
+        Long.class, tenantId, name);
+    if (!existing.isEmpty()) {
+      return existing.get(0);
+    }
+    // code 全库唯一：auto- 前缀 + 名字安全化 + 短随机，避免 CI 重名冲突
+    String slug = name.replaceAll("[^0-9A-Za-z\\u4e00-\\u9fa5]+", "-");
+    String rawCode = ("auto-" + slug + "-" + UUID.randomUUID().toString().substring(0, 8))
+        .replaceAll("^-+", "").toLowerCase(Locale.ROOT);
+    final String code = rawCode.length() > 100 ? rawCode.substring(0, 100) : rawCode;
+    KeyHolder keyHolder = new GeneratedKeyHolder();
+    jdbcTemplate.update(con -> {
+      var ps = con.prepareStatement(
+          "INSERT INTO project (tenant_id, workspace_id, name, code, supplier_name, owner, description) "
+              + "VALUES (?, NULL, ?, ?, '', '', ?)",
+          new String[] {"id"});
+      ps.setObject(1, tenantId);
+      ps.setString(2, name);
+      ps.setString(3, code);
+      ps.setString(4, "由扫描任务自动创建（CI/API 集成）");
+      return ps;
+    }, keyHolder);
+    long created = keyHolder.getKey().longValue();
+    auditService.record("system", "AUTO_CREATE_PROJECT", "project", String.valueOf(created),
+        Map.of("name", name, "reason", "scan-without-projectId"));
+    return created;
   }
 
   private String normalizeScannerStatus(String status) {

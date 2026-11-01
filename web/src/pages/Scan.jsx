@@ -40,6 +40,7 @@ const ruleSwitches = [
  */
 const engineSwitches = [
   { key: 'secretScan', label: '密钥/凭据泄露（内置）', field: 'enableSecretScan' },
+  { key: 'misconfigCheck', label: 'IaC/镜像配置合规（trivy config）', field: 'enableMisconfigCheck' },
   { key: 'provenanceCheck', label: '来源证明检查（SLSA/in-toto）', field: 'enableProvenanceCheck' },
   { key: 'codeClone', label: '代码克隆检测（scancode/MinHash）', field: 'enableCodeClone' },
   { key: 'containerCheck', label: '容器配置检查', field: 'enableContainerCheck' },
@@ -63,6 +64,8 @@ export default function Scan() {
   const [reportTemplate, setReportTemplate] = useState('default')
   const [enableLlm, setEnableLlm] = useState(false)
   const [enableCicdCheck, setEnableCicdCheck] = useState(false)
+  // G-17：扫描范围 —— all=全量依赖；direct_only=仅直接依赖（按 trivy 依赖图剔除传递依赖）
+  const [scanScope, setScanScope] = useState('all')
   // DAST（动态测试）：目标 URL + 工具路径；两者都填才会真正执行（后端 ScanController 已透传）
   const [dastUrl, setDastUrl] = useState('')
   const [dastPath, setDastPath] = useState('')
@@ -116,6 +119,8 @@ export default function Scan() {
         upload.append('reportTemplate', reportTemplate)
         upload.append('enableAi', String(Boolean(rules.aiMalwareCheck)))
         upload.append('enableCicdCheck', String(Boolean(enableCicdCheck)))
+        // G-17：扫描范围（all | direct_only）—— 后端 ScanController 已透传
+        upload.append('scanScope', scanScope)
         // 规则级开关：后端默认 true，这里显式发送当前勾选值（以前前端勾了也传不到后端）
         upload.append('enableCnVuln', String(Boolean(rules.cnVulnDb)))
         upload.append('enableMalicious', String(Boolean(rules.malwareCheck)))
@@ -309,6 +314,23 @@ export default function Scan() {
                 }
                 label={<Typography variant="body2">CI/CD 工作流安全检测（zizmor，需已安装二进制）</Typography>}
               />
+
+              <Grid container spacing={1} sx={{ mt: 1 }}>
+                <Grid item xs={12} sm={6}>
+                  <TextField
+                    select
+                    fullWidth
+                    size="small"
+                    label="扫描范围"
+                    value={scanScope}
+                    onChange={(event) => setScanScope(event.target.value)}
+                    helperText="direct_only：仅直接依赖（按依赖图剔除传递依赖，需提供依赖清单文件）"
+                  >
+                    <MenuItem value="all">全部依赖（默认）</MenuItem>
+                    <MenuItem value="direct_only">仅直接依赖（direct_only）</MenuItem>
+                  </TextField>
+                </Grid>
+              </Grid>
 
               <Divider sx={{ my: 2 }} />
               <Typography variant="body2" sx={{ fontWeight: 500, mb: 1 }}>

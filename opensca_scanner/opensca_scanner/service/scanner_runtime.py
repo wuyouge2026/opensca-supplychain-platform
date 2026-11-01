@@ -104,6 +104,12 @@ class ScannerRuntime:
             fingerprint_db_path=req.fingerprint_db_path,
             enable_cicd_check=req.enable_cicd_check,
             zizmor_path=req.zizmor_path,
+            enable_misconfig_check=req.enable_misconfig_check,
+            scan_scope=req.scan_scope,
+            scope_ecosystems=req.scope_ecosystems,
+            vex_document=req.vex_document,
+            # R-07：请求未显式给出时回退部署环境变量（无需 Java 侧变更即可供给）
+            scancode_path=req.scancode_path or os.getenv("SCANNER_SCANCODE_PATH", ""),
         )
 
     def _download_input(self, object_key: str, work_dir: Path) -> Path:
@@ -196,6 +202,9 @@ class ScannerRuntime:
                     # 检测器状态随 summary 入库（scan_task.summary_json），给「0 条」提供上下文：
                     # 未启用 / 不可用（带原因与探针证据）/ 已启用但零命中 / 已启用且命中 N 条。
                     "detector_status": report.detector_status,
+                    # G-16：评价结论；G-15：合规框架覆盖（随 summary_json 落库，前端/CI 门禁消费）
+                    "verdict": report.verdict,
+                    "compliance_mapping": report.compliance_mapping,
                 },
                 result_object_key=result_object.key,
                 report_object_keys=report_object_keys,

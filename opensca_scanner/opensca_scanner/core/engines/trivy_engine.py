@@ -235,6 +235,58 @@ class TrivyEngine:
             )
             return {}
 
+    def scan_config(self, target: str) -> list[dict[str, Any]]:
+        """IaC/镜像配置合规扫描（G-14）：trivy config，检测 Dockerfile/K8s/Terraform 等配置错误。
+
+        为什么单独一个方法：trivy 一次只能一种扫描器——漏洞（fs）与配置（config）
+        是两条命令；此前平台只开 fs，T/CSAC 021 要求的“镜像配置合规检测”缺口在此补齐。
+
+        Returns:
+            统一发现列表：{rule_id: misconfig.AVD-xxxx, title, severity, component_name(目标文件),
+            description, recommendation, source: "trivy-config"}；失败返回空列表并登记降级。
+        """
+        cmd = [self.trivy_path, "config", "--format", "json", "--quiet", target]
+        if self.cache_dir:
+            cmd.extend(["--cache-dir", self.cache_dir])
+        timeout = getattr(self, "timeout", 300)
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+        except (OSError, subprocess.SubprocessError) as exc:
+            logger.warning("trivy config 扫描失败: %s", exc)
+            scan_degradations.record(
+                "trivy", "配置合规扫描未执行：trivy 进程异常终止", str(exc), "warning"
+            )
+            return []
+        stdout = proc.stdout or ""
+        if not stdout.strip():
+            # config 扫描无输出通常是“没有可检测的配置文件”，属正常情形，不登记降级
+            return []
+        try:
+            doc = json.loads(stdout)
+        except json.JSONDecodeError as exc:
+            logger.warning("trivy config 输出无法解析: %s", exc)
+            return []
+        findings: list[dict[str, Any]] = []
+        for result in doc.get("Results") or []:
+            target_file = str(result.get("Target") or "")
+            for mis in result.get("Misconfigurations") or []:
+                if not isinstance(mis, dict):
+                    continue
+                mid = str(mis.get("ID") or "")
+                if not mid:
+                    continue
+                findings.append({
+                    "rule_id": f"misconfig.{mid}",
+                    "title": str(mis.get("Title") or mid),
+                    "severity": self._normalize_severity(str(mis.get("Severity") or "medium")),
+                    "component_name": target_file,
+                    "description": str(mis.get("Description") or mis.get("Title") or "")[:500],
+                    "recommendation": str(mis.get("Resolution") or "")[:300],
+                    "source": "trivy-config",
+                    "references": [r.get("URL") for r in (mis.get("References") or []) if isinstance(r, dict) and r.get("URL")][:3],
+                })
+        return findings
+
     def _parse_output(self, stdout: str) -> list[dict[str, Any]]:
         """解析 Trivy JSON 输出。
 

@@ -185,7 +185,10 @@ RUN set -eux; \
     gzip \
     git \
     tini \
+    libgomp1 \
     && rm -rf /var/lib/apt/lists/*
+    # R-19：libgomp1 为 scancode-toolkit（extractcode_libarchive）运行时必需 ——
+    # 此前仅运行期 apt 补装，容器重建即丢；并入构建路径才是唯一真相源
 
 # ── 运行时依赖 ──
 # 依赖集合以 pyproject.toml 为唯一来源：构建期阶段已把 wheel（含 postgres extra）
@@ -202,6 +205,12 @@ ARG DEPREACH_VERSION=0.1.7
 ARG GUARDDOG_VERSION=3.2.0
 ARG ZIZMOR_VERSION=1.30.1
 ARG JELLY_VERSION=0.13.0
+# R-19：ScanCode 许可证深度引擎（独立 venv，避免与主应用依赖锁冲突）。
+# 默认关闭（venv 约 731MB）；开启需构建机可达 PyPI 镜像（默认阿里源）。
+# 开启后 compose 置 SCANNER_SCANCODE_PATH=/opt/scancode-venv/bin/scancode 即生效。
+ARG INSTALL_SCANCODE=false
+ARG SCANCODE_VERSION=32.5.0
+ARG PIP_INDEX_MIRROR=https://mirrors.aliyun.com/pypi/simple/
 # BUILD_MODE 决定外部引擎的获取方式（三档，互不冲突）：
 #   auto   （默认）预置件优先 → 缺什么就联网拿什么；本机开发用这个
 #   offline 必须用预置件，缺任何一个直接失败（避免“以为离线、实际偷联网”）
@@ -270,6 +279,14 @@ RUN --mount=type=bind,source=prebuilt,target=/opt/opensca/prebuilt \
         "depreach==${DEPREACH_VERSION}" "guarddog==${GUARDDOG_VERSION}" \
         "appthreat-vulnerability-db>=6.0,<7.0"; \
     fi; \
+    # R-19：ScanCode 许可证深度引擎（ARG 门控；独立 venv 隔离依赖锁）
+    if [ "${INSTALL_SCANCODE}" = "true" ]; then \
+      python -m venv /opt/scancode-venv; \
+      /opt/scancode-venv/bin/pip install --no-cache-dir \
+        -i "${PIP_INDEX_MIRROR}" "scancode-toolkit==${SCANCODE_VERSION}"; \
+      /opt/scancode-venv/bin/scancode --version; \
+      echo "R-19: 提醒 —— python:3.13-slim 缺 libgomp1 已在上方 apt 段补齐"; \
+    fi; \
     # osv-scanner：根目录预置件（仅 amd64）→ prebuilt/ 按架构预置件 → 联网下载
     if [ "${BUILD_MODE}" != "online" ] && [ "${osv_arch}" = "amd64" ] && [ -f "/opt/opensca/osv-scanner-prebuilt" ]; then \
       echo "Using prebuilt osv-scanner from build context root"; \
@@ -319,6 +336,22 @@ COPY opensca_scanner/opensca_scanner/  /app/opensca_scanner/
 COPY config.json                       /app/
 COPY VERSION                           /app/
 COPY docker/cli/opensca-cli            /opt/opensca/bin/opensca-cli
+
+# ── 防反编译加固（HARDEN_PYTHON，默认开启）──
+# 机制已在本地验证（verify_bytecode_only）：-OO 编译到同位 + 删除 .py 源码 →
+# ①交付物不含可读源码；②docstring/assert 被 -OO 剥离；③导入与语义不变。
+# 开发环境 bind-mount 宿主源码，此块不生效（开发不受影响）；交付镜像默认无源码。
+# 更强方案（Cython/Nuitka/PyArmor 编译为原生码）见 docs/hardening-anti-decompilation.md。
+ARG HARDEN_PYTHON=true
+RUN cd /app \
+    && if [ "${HARDEN_PYTHON}" = "true" ]; then \
+      python -OO -m compileall -b -q /app/opensca_scanner \
+      && find /app/opensca_scanner -name '*.py' -delete \
+      && python -c "import opensca_scanner.core.scan_engine" \
+      && echo 'HARDEN_PYTHON: 字节码化交付完成（无 .py 源码残留）'; \
+    else \
+      echo 'HARDEN_PYTHON 关闭：交付物含源码（仅限内部开发镜像）'; \
+    fi
 # 确保入口脚本可执行
 COPY --chmod=755 scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 

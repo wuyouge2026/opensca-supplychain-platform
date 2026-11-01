@@ -232,3 +232,45 @@ class TestResultMerger:
         assert findings[0].category == "vulnerability"
         assert findings[0].component_name == "pkg-a"
         assert "trivy" in findings[0].rule_name.lower() or "trivy" in findings[0].description.lower()
+
+
+class TestScanConfig:
+    """G-14：trivy config（IaC/镜像配置合规）解析。"""
+
+    def _patch_run(self, monkeypatch, stdout: str):
+        proc = subprocess.CompletedProcess(args=["trivy"], returncode=0, stdout=stdout, stderr="")
+        monkeypatch.setattr(subprocess, "run", lambda *a, **k: proc)
+
+    def test_parses_misconfigurations(self, monkeypatch, tmp_path):
+        doc = {
+            "Results": [{
+                "Target": "Dockerfile",
+                "Misconfigurations": [{
+                    "ID": "AVD-DS-0002",
+                    "Title": "ADD instead of COPY",
+                    "Description": "Using ADD is error-prone",
+                    "Resolution": "Use COPY instead",
+                    "Severity": "HIGH",
+                    "References": [{"URL": "https://avd.aquasec.com/misconfig/ds0002"}],
+                }],
+            }]
+        }
+        self._patch_run(monkeypatch, json.dumps(doc))
+        engine = TrivyEngine(trivy_path="trivy")
+        out = engine.scan_config(str(tmp_path))
+        assert len(out) == 1
+        f = out[0]
+        assert f["rule_id"] == "misconfig.AVD-DS-0002"
+        assert f["severity"] == "high"
+        assert f["component_name"] == "Dockerfile"
+        assert f["recommendation"] == "Use COPY instead"
+
+    def test_empty_output_no_findings(self, monkeypatch, tmp_path):
+        self._patch_run(monkeypatch, "")
+        engine = TrivyEngine(trivy_path="trivy")
+        assert engine.scan_config(str(tmp_path)) == []
+
+    def test_invalid_json_no_findings(self, monkeypatch, tmp_path):
+        self._patch_run(monkeypatch, "not-json")
+        engine = TrivyEngine(trivy_path="trivy")
+        assert engine.scan_config(str(tmp_path)) == []

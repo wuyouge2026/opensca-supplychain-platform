@@ -1,0 +1,28 @@
+// Jenkins 集成（G-07）：Jenkinsfile 片段，拷入流水线或作为 shared library 步骤。
+// 前置 Credentials：opensca-username / opensca-username（Secret text）。
+pipeline {
+  agent any
+  stages {
+    stage('OpenSCA Supply Chain Gate') {
+      steps {
+        withCredentials([usernamePassword(
+            credentialsId: 'opensca-ci',
+            usernameVariable: 'OPENSCA_USERNAME',
+            passwordVariable: 'OPENSCA_PASSWORD')]) {
+          sh '''
+            python scripts/client/opensca_ctl.py gate \
+              --repo "$GIT_URL" \
+              --project "$JOB_NAME" \
+              --fail-on high --max 0
+          '''
+        }
+      }
+    }
+  }
+  post {
+    always {
+      // 报告归档：若使用 --download 产出 HTML 报告，则在此归档
+      archiveArtifacts artifacts: 'opensca-report*.html', allowEmptyArchive: true
+    }
+  }
+}

@@ -226,9 +226,47 @@ public class AppProperties {
     private String trivyPath = "";
     private String semgrepPath = "";
     private String osvscannerPath = "";
+    // G-02（引擎部署供给）：以下引擎制品在镜像内已安装（depreach/guarddog/zizmor wheel + jelly 预置），
+    // 但此前 Java 派发载荷不含路径 → 引擎永远休眠。路径为空时引擎保持关闭（向后兼容）。
+    private String depreachPath = "";
+    private String zizmorPath = "";
+    private String jellyPath = "";
+    private String fingerprintDbPath = "";
 
     /** 调用扫描服务内部接口（/api/internal/**）的共享凭据，由部署方注入。 */
     private String internalToken = "";
+
+    public String getDepreachPath() {
+      return depreachPath;
+    }
+
+    public void setDepreachPath(String depreachPath) {
+      this.depreachPath = depreachPath;
+    }
+
+    public String getZizmorPath() {
+      return zizmorPath;
+    }
+
+    public void setZizmorPath(String zizmorPath) {
+      this.zizmorPath = zizmorPath;
+    }
+
+    public String getJellyPath() {
+      return jellyPath;
+    }
+
+    public void setJellyPath(String jellyPath) {
+      this.jellyPath = jellyPath;
+    }
+
+    public String getFingerprintDbPath() {
+      return fingerprintDbPath;
+    }
+
+    public void setFingerprintDbPath(String fingerprintDbPath) {
+      this.fingerprintDbPath = fingerprintDbPath;
+    }
 
     public String getBaseUrl() {
       return baseUrl;

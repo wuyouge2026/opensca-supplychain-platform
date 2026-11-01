@@ -170,6 +170,8 @@ services:
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-opensca}
       MINIO_SECRET_KEY: "${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}"
       MINIO_BUCKET: "opensca-artifacts"
+      # R-07：ScanCode 许可证深度引擎（独立 venv；为空则禁用）
+      SCANNER_SCANCODE_PATH: ${SCANNER_SCANCODE_PATH:-}
       OPENSCA_REQUIRE_AUTH: ${OPENSCA_REQUIRE_AUTH:-true}
       OPENSCA_ALLOW_DEFAULT_USERS: ${OPENSCA_ALLOW_DEFAULT_USERS:-false}
       OPENSCA_JWT_SECRET: "${OPENSCA_JWT_SECRET:?OPENSCA_JWT_SECRET is required (>=32 bytes random)}"
@@ -228,6 +230,13 @@ services:
       SCANNER_TRIVY_PATH: ${SCANNER_TRIVY_PATH:-}
       SCANNER_SEMGREP_PATH: ${SCANNER_SEMGREP_PATH:-}
       SCANNER_OSVSCANNER_PATH: ${SCANNER_OSVSCANNER_PATH:-}
+      # G-02：休眠引擎供给（镜像内已安装 depreach/zizmor/jelly；为空则引擎关闭）
+      SCANNER_DEPREACH_PATH: ${SCANNER_DEPREACH_PATH:-}
+      SCANNER_ZIZMOR_PATH: ${SCANNER_ZIZMOR_PATH:-}
+      SCANNER_JELLY_PATH: ${SCANNER_JELLY_PATH:-}
+      SCANNER_FINGERPRINT_DB_PATH: ${SCANNER_FINGERPRINT_DB_PATH:-}
+      # R-07：ScanCode 许可证深度（独立 venv，镜像内已安装；为空则禁用）
+      SCANNER_SCANCODE_PATH: ${SCANNER_SCANCODE_PATH:-}
       # 供应链拓扑计算端点（扫描服务内部图接口）：算法在扫描服务侧，本服务只取数并转发
       SCANNER_GRAPH_URL: ${SCANNER_GRAPH_URL:-http://api:8000/api/internal/graph/supply-chain}
       # 离线库包信息（只读挂载 + 运行模式），供「规则库与特征库」页面展示
@@ -313,6 +322,8 @@ services:
       OUTPUT_DIR: /app/output
       DATA_DIR: /app/data
       LOG_LEVEL: INFO
+      # R-07：ScanCode 许可证深度引擎（扫描实际执行面在 worker；独立 venv 已入镜像）
+      SCANNER_SCANCODE_PATH: ${SCANNER_SCANCODE_PATH:-}
     command: python -m celery -A opensca_scanner.service.celery_app worker --loglevel=info --concurrency=2
     healthcheck:
       test: ["CMD-SHELL", "python -m celery -A opensca_scanner.service.celery_app inspect ping -d celery@$$(hostname) | grep -q pong"]

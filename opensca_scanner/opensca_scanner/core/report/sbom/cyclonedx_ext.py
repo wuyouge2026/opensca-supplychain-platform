@@ -15,6 +15,37 @@ from datetime import datetime
 logger = logging.getLogger(__name__)
 
 
+_CYCLONDX_HASH_ALGS = {"MD5", "SHA-1", "SHA-256", "SHA-384", "SHA-512", "SHA3-256", "SHA3-512", "BLAKE2b-256", "BLAKE2b-512"}
+
+
+def _index_trivy_hashes(trivy_dependencies: dict | None) -> dict[str, list[dict]]:
+    """从 trivy CycloneDX 文档索引真实制品哈希（G-12）。
+
+    trivy 对能取到制品摘要的组件输出 ``hashes: [{alg, content}]``；
+    以 purl 与 name@version 双键建立索引，供 SBOM 生成时优先使用。
+    """
+    index: dict[str, list[dict]] = {}
+    for c in (trivy_dependencies or {}).get("components") or []:
+        if not isinstance(c, dict):
+            continue
+        hashes = [
+            {"alg": str(h.get("alg") or "").upper(), "content": str(h.get("content") or "")}
+            for h in c.get("hashes") or []
+            if isinstance(h, dict) and h.get("content")
+            and str(h.get("alg") or "").upper() in _CYCLONDX_HASH_ALGS
+        ]
+        if not hashes:
+            continue
+        purl = str(c.get("purl") or "")
+        name = str(c.get("name") or "")
+        version = str(c.get("version") or "")
+        if purl:
+            index.setdefault(purl, hashes)
+        if name and version:
+            index.setdefault(f"{name}@{version}", hashes)
+    return index
+
+
 def _compute_component_hash(comp) -> str:
     """计算组件标识符的 SHA256 哈希。
 
@@ -199,27 +230,37 @@ def generate_cyclonedx_sbom(
     Returns:
         CycloneDX JSON dict
     """
+    # G-12：真实制品哈希索引（trivy CycloneDX 文档里带 hashes 的组件），
+    # 按 purl 与 name@version 双键索引；取不到时回退标识哈希并标注来源
+    artifact_hashes = _index_trivy_hashes(trivy_dependencies)
+
     cyclonedx_components = []
     for _i, (ec, gb_entry) in enumerate(zip(components, gb_entries, strict=False)):
         comp = ec.component
-        sha256_hash = _compute_component_hash(comp)
+        identity_hash = _compute_component_hash(comp)
 
         # Use normalized purl as bom-ref
         bom_ref = comp.purl if comp.purl else f"pkg:generic/{comp.name}@{comp.version}"
+
+        real_hashes = artifact_hashes.get(bom_ref) or artifact_hashes.get(
+            f"{comp.name}@{comp.version}"
+        ) or []
+        if real_hashes:
+            hashes_entry = real_hashes
+            hash_source = "artifact"
+        else:
+            hashes_entry = [{"alg": "SHA-256", "content": identity_hash}]
+            hash_source = "identity"
+        gb_entry = {**gb_entry, "hash_source": hash_source}
 
         component_entry = {
             "bom-ref": bom_ref,
             "type": "library",
             "name": comp.name,
             "version": comp.version,
-            "hashes": [
-                {
-                    "alg": "SHA-256",
-                    "content": sha256_hash,
-                }
-            ],
+            "hashes": hashes_entry,
             "description": f"{comp.vendor}/{comp.name}" if comp.vendor else comp.name,
-            # 国标扩展字段
+            # 国标扩展字段（hash_source 说明哈希来源：artifact=制品内容，identity=标识符派生）
             "gb_sbom": gb_entry,
         }
 

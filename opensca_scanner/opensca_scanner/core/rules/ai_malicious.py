@@ -151,6 +151,11 @@ class AIMaliciousRule(BaseRule):
         # 获取组件描述（从 context 或 raw_metadata 中提取）
         description = component.raw_metadata.get("description", "")
         ecosystem = component.language or ""
+        # R-21 实测根因：trivy 把 language 标为 "library"/"application"（非生态名），
+        # "Ecosystem: library" 超出模型训练分布（npm/pypi/maven）→ 判定失真。
+        # 生态为泛化值时从 purl 推导真实生态（pkg:pypi/x@v → pypi）。
+        if ecosystem in ("", "library", "application") and component.purl.startswith("pkg:"):
+            ecosystem = (component.purl.split(":", 2)[-1].split("/", 1)[0] or "").lower()
 
         result = self.detector.predict(
             package_name=component.name,
@@ -165,10 +170,9 @@ class AIMaliciousRule(BaseRule):
             )
             return []
 
-        # 如果模型未 fine-tune（logit 值太小），跳过
-        if not result.get("is_fine_tuned", False):
-            return []
-
+        # R-14 实测：is_fine_tuned 的按输入门控已移除（同一模型对不同输入的 logit 幅度
+        # 天然波动，会把无描述的真实组件静默跳过，hits=0 的根因）。模型级就绪由
+        # 健康探针（probe_detector）校验，这里只看阈值判定。
         if result.get("is_malicious", False):
             malicious_prob = result["malicious_prob"]
             # 命中计数随状态一起上报：“已启用且命中 N 条”与“已启用但零命中”不是一回事

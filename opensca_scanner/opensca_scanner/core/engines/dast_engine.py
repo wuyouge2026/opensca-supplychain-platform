@@ -19,6 +19,7 @@ import secrets
 import subprocess
 import tempfile
 import time
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -48,6 +49,7 @@ class DASTEngine:
         tool_type: str = "nuclei",
         timeout: int = 300,
         use_docker: bool = False,
+        templates_dir: str = "",
     ):
         """初始化 DAST 引擎。
 
@@ -57,12 +59,15 @@ class DASTEngine:
             tool_type: 工具类型（"nuclei" 或 "zap"）
             timeout: 扫描超时时间（秒）
             use_docker: 强制使用 Docker 模式
+            templates_dir: nuclei 本地模板目录（R-06：设置后离线运行，不拉远程
+                模板库 —— 实测出口代理会据断大文件下载，远程拉取不可依赖）
         """
         self.tool_path = tool_path
         self.target_url = target_url
         self.tool_type = tool_type
         self.timeout = timeout
         self._force_docker = use_docker
+        self.templates_dir = templates_dir
 
     def is_available(self) -> bool:
         """检查 DAST 工具是否可用。
@@ -191,11 +196,15 @@ class DASTEngine:
             cmd = [
                 self.tool_path,
                 "-target", url,
-                "-json",
+                "-j",                # R-06 实测：nuclei v3.x 用 -j（JSONL），v2.x 用 -json
                 "-o", output_path,
                 "-severity", "critical,high,medium",
-                "-no-color",
+                "-nc",               # -no-color 的短别名（v3.x）
             ]
+            # R-06：本地模板离线运行 + 禁用在线更新检查（出口不可控时更新检查会挂住扫描）
+            if getattr(self, "templates_dir", ""):
+                cmd.extend(["-t", self.templates_dir])
+            cmd.extend(["-duc"])
             logger.info(f"执行 Nuclei 扫描: {' '.join(cmd)}")
 
             result = subprocess.run(
@@ -283,15 +292,24 @@ class DASTEngine:
         """
         findings = []
         if os.path.isfile(output_path):
-            with open(output_path, encoding="utf-8") as f:
-                for line in f:
+            raw = Path(output_path).read_text(encoding="utf-8")
+            # v3.x -j 输出 JSON 数组（带 -o 时写文件）或 JSONL（stdout）——两种都兼容
+            raw_stripped = raw.strip()
+            if raw_stripped.startswith("["):
+                try:
+                    findings.extend(json.loads(raw_stripped))
+                except ValueError:
+                    pass
+            else:
+                # JSONL：一行一 JSON
+                for line in raw_stripped.splitlines():
                     line = line.strip()
-                    if line:
-                        try:
-                            entry = json.loads(line)
-                            findings.append(self._normalize_nuclei(entry))
-                        except json.JSONDecodeError:
-                            continue
+                    if not line:
+                        continue
+                    try:
+                        findings.append(json.loads(line))
+                    except ValueError:
+                        continue
 
         logger.info(
             f"Nuclei 扫描完成: {len(findings)} 个发现 (返回码: {returncode})"

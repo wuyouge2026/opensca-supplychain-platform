@@ -161,6 +161,8 @@ class JSONRenderer(ReportRenderer):
                 "paths": ec.component.paths,
                 "risk_score": ec.risk_score,
                 "risk_level": ec.risk_level,
+                # G-05：精确版本升级建议随报告出（消费方：前端修复入口 / AI 草稿 / CI 门禁）
+                "suggested_fix": ec.suggested_fix,
                 "matched_vulnerabilities": [
                     self._vuln_to_dict(v)
                     for v in ec.matched_vulnerabilities

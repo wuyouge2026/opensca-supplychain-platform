@@ -64,7 +64,17 @@ class ScannerClientTest {
         "", // iast_report_path
         false, // enable_fuzzing
         "", // fuzzing_path
-        "");  }
+        "", // fuzzing_corpus_path
+        // G-02：休眠引擎供给路径（depreach/zizmor/jelly/jelly_vulns/fingerprint_db）
+        "",
+        "",
+        "",
+        "",
+        "",
+        // G-14：IaC/镜像配置合规开关
+        false,
+        // G-17：扫描范围
+        "all");  }
 
   @Test
   void createTaskShouldPostJsonWithInternalToken() {    AppProperties properties = new AppProperties();

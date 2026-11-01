@@ -129,7 +129,18 @@ public class ScannerClient {
       String iast_report_path,
       boolean enable_fuzzing,
       String fuzzing_path,
-      String fuzzing_corpus_path) {}
+      String fuzzing_corpus_path,
+      // G-02：休眠引擎供给——镜像内已安装 depreach/zizmor/jelly 及二进制指纹库，
+      // 路径由 application.yml scanner.*-path 注入；为空时对应引擎保持关闭（向后兼容）
+      String depreach_path,
+      String zizmor_path,
+      String jelly_path,
+      String jelly_vulns_path,
+      String fingerprint_db_path,
+      // G-14：IaC/镜像配置合规（trivy config）开关
+      boolean enable_misconfig_check,
+      // G-17：扫描范围（all | direct_only）
+      String scan_scope) {}
 
   /**
    * 计算供应链依赖拓扑（扫描服务内部图接口）。

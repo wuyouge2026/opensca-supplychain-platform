@@ -5,6 +5,7 @@
 
 import os
 from datetime import timedelta
+from pathlib import Path
 
 from celery import Celery
 from celery.schedules import crontab
@@ -51,6 +52,26 @@ celery_app.conf.beat_schedule = {
     "registry-scan-every-24-hours": {
         "task": "opensca_scanner.service.celery_app.scan_registries_task",
         "schedule": crontab(minute="0", hour="3"),  # 每天凌晨 3 点
+        "args": (),
+    },
+    # R-05：知识库刷新自动化 —— 高频源（KEV/EPSS，情报时效性强）每 6 小时；
+    # 大体量源（EOL/SPDX/恶意包）每日凌晨 2:30。结果写入 /app/data/libpack-refresh
+    # （libpack current 为只读挂载，应用步骤见任务日志输出的说明）。
+    "libpack-refresh-intel-every-6-hours": {
+        "task": "opensca_scanner.service.celery_app.refresh_libpack_task",
+        "schedule": crontab(minute="30", hour="*/6"),
+        "args": (["kev", "epss"],),
+    },
+    "libpack-refresh-daily": {
+        "task": "opensca_scanner.service.celery_app.refresh_libpack_task",
+        "schedule": crontab(minute="30", hour="2"),
+        "args": (["eol", "spdx", "malicious"],),
+    },
+    # R-17：检测质量自检 —— 每周一 05:00 用带标签数据集评估恶意检测信号，
+    # 产物落 /app/data/quality/（未命中清单是情报补库的固定输入）
+    "detection-quality-weekly": {
+        "task": "opensca_scanner.service.celery_app.detection_quality_task",
+        "schedule": crontab(minute="0", hour="5", day_of_week="1"),
         "args": (),
     },
 }
@@ -148,6 +169,68 @@ def intel_collect_task():
 
 
 @celery_app.task
+def refresh_libpack_task(sources: list[str] | None = None):
+    """定时刷新 libpack 知识库（R-05）。
+
+    为什么产物落 /app/data/libpack-refresh 而不是直接写 libpack：current/ 为只读
+    挂载（供应链防篡改设计）。任务产出 staging 目录 + 汇总日志；应用一步由部署侧
+    执行（只读卷需经辅助容器，见 scripts/ops/refresh_libpack.py 的 --target 说明），
+    staging 始终保持最新，应用动作是纯拷贝。
+    """
+    from opensca_scanner.core.intel.libpack_refresh import run
+    from opensca_scanner.core.runtime_mode import libpack_root
+
+    out_dir = "/app/data/libpack-refresh"
+    root = str(libpack_root() or "")
+    results = run(
+        Path(out_dir),
+        set(sources) or {"kev", "epss"},
+        Path(root) if root else None,
+        None,
+        50000,
+        30000,
+    ) or {}
+    failed = [k for k, v in results.items() if str(v).startswith("FAIL")]
+    return {
+        "status": "completed" if not failed else "partial",
+        "out_dir": out_dir,
+        "results": results,
+        "failed_sources": failed,
+        "note": "staging 已更新；应用：docker run --rm -v opensca_libpack:/lp -v 宿主staging:/s alpine cp /s/platform/*.json /lp/current/platform/",
+    }
+
+
+@celery_app.task
+def detection_quality_task():
+    """每周检测质量自检（R-17）：恶意检测信号 vs 带标签数据集。
+
+    产物：/app/data/quality/detection-quality.{json,md}。未命中清单（FN 样本）
+    是情报补库与模型再训练的固定输入；F1 连续两期下滑应阻断模型/情报发布。
+    """
+    import os
+
+    from opensca_scanner.core.quality import detection_quality as dq
+
+    dataset = dq._find_dataset(os.environ.get("OPENSCA_DATASET_DIR", ""))
+    libpack = os.environ.get("OPENSCA_LIBPACK_ROOT", "")
+    report = dq.evaluate(dataset, libpack, 2)
+
+    out_dir = Path("/app/data/quality")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M")
+    (out_dir / f"detection-quality-{stamp}.json").write_text(
+        json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+    (out_dir / "detection-quality-latest.md").write_text(
+        dq.to_markdown(report), encoding="utf-8")
+    m = report["metrics"]
+    logger.info(
+        "检测质量自检完成: F1=%.3f (P=%.3f R=%.3f FP率=%.3f)",
+        m["f1"], m["precision"], m["recall"], m["false_positive_rate"],
+    )
+    return {"status": "completed", "metrics": m, "out_dir": str(out_dir)}
+
+
+@celery_app.task
 def scan_registries_task():
     """定时扫描所有已注册的私有仓库。"""
     from opensca_scanner.service.registry import get_registry_configs_for_celery
@@ -167,7 +250,32 @@ def scan_registries_task():
                 repository=cfg.get("repository", ""),
                 registry_id=cfg.get("id", ""),
             )
-            results.append({"config_id": cfg.get("id"), "status": "ok", "components": result.get("new_components", 0)})
+            # G-08：新组件准入评估（恶意库直配 / typosquat 信号 → deny|review|allow），
+            # 拦截决策随任务结果落库供审计；代理仓侧的实际阻断由部署方插件消费该决策
+            from opensca_scanner.core import runtime_mode
+            from opensca_scanner.core.engines.registry_firewall import evaluate_admission
+
+            admission = evaluate_admission(
+                result.get("components") or [],
+                libpack_root=str(runtime_mode.libpack_root() or ""),
+            )
+            denied = [d for d in admission["decisions"] if d["decision"] == "deny"]
+            if denied:
+                logger.warning(
+                    "仓库防火墙拦截 %d 个组件（registry=%s）: %s",
+                    len(denied), cfg.get("id"),
+                    ", ".join(f"{d['name']}@{d['version']}({d['rule']})" for d in denied[:5]),
+                )
+            results.append({
+                "config_id": cfg.get("id"),
+                "status": "ok",
+                "components": result.get("new_components", 0),
+                "admission": admission["summary"],
+                "denied": [
+                    {"name": d["name"], "version": d["version"], "rule": d["rule"]}
+                    for d in denied[:50]
+                ],
+            })
         except Exception as e:
             results.append({"config_id": cfg.get("id"), "status": "error", "error": str(e)})
     return results

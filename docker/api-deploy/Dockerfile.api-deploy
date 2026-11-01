@@ -1,0 +1,8 @@
+# 离线部署用：以本地已有的 opensca-scanner:latest 为基础镜像，仅覆盖变更的 Python 文件。
+# 为什么需要它：本机 Docker 无法解析 public.ecr.aws，全量重建拉不到 python:3.13-slim 基础镜像；
+# 本文件不改变运行契约，仅用于把源码修复装进镜像（等价于 spring-api/Dockerfile.deploy 的约定）。
+# 用法：把变更文件按镜像内路径放入 docker/api-deploy/rootfs/，然后：
+#   docker build -f docker/api-deploy/Dockerfile.api-deploy -t opensca-scanner:latest .
+#   docker compose up -d api
+FROM opensca-scanner:latest
+COPY docker/api-deploy/rootfs/ /

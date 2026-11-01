@@ -1,0 +1,38 @@
+id: opensca-dast-info-detect
+
+info:
+  name: OpenSCA DAST Info Probe
+  author: opensca
+  severity: info
+  description: Detect if target serves content with known fingerprint markers
+  tags: info,dast
+
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}"
+    matchers:
+      - type: word
+        words:
+          - "vulnerable-marker-dast-probe"
+        condition: or
+---
+id: opensca-dast-header-detect
+
+info:
+  name: OpenSCA DAST Header Probe
+  author: opensca
+  severity: low
+  description: Detect server header fingerprint
+  tags: info,headers,dast
+
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}"
+    matchers:
+      - type: header
+        part: header
+        words:
+          - "X-DAST-Probe"
+        condition: or

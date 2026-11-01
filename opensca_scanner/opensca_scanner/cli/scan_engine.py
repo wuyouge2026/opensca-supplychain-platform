@@ -30,12 +30,72 @@ from opensca_scanner.core.report.html_renderer import HTMLRenderer
 from opensca_scanner.core.report.json_renderer import JSONRenderer
 from opensca_scanner.core.report.pdf_renderer import PDFRenderer
 from opensca_scanner.core.report.renderer import ReportRenderer
+from opensca_scanner.core.license_conflicts import evaluate_project_licenses
 from opensca_scanner.core.scoring.calculator import ScoreCalculator
+from opensca_scanner.core.typosquat import check_install_scripts, check_name
 
 logger = logging.getLogger(__name__)
 
 # 可用于反推组件的引擎：它们的 finding 带包名 + 版本
 _COMPONENT_SOURCES = {"trivy", "osv-scanner", "depreach"}
+
+
+def _direct_dependency_refs(trivy_doc: dict) -> set[str]:
+    """G-17：从 trivy CycloneDX 文档提取「直接依赖」的匹配键集合。
+
+    实测结构（扫描 #78 踩坑）：trivy 的图是「项目根 → 清单文件（pom.xml/package.json）
+    → 包」两层，且 ref 大量使用 uuid —— 只取根的 dependsOn 会拿到一堆清单文件 ref，
+    按包名匹配全部落空（7 → 0 的根因）。因此：
+
+    1. 从根出发 BFS 两跳（根 → 清单 → 直接包）；
+    2. 用文档 components 索引把 uuid/purl ref 翻译成 purl 与 name@version 两种键；
+    3. 图结构缺失（无根/无边）时返回空集 = 不过滤（宁多不丢）。
+    """
+    doc = trivy_doc or {}
+    deps = {
+        str(d.get("ref") or ""): [str(x) for x in d.get("dependsOn") or []]
+        for d in doc.get("dependencies") or []
+        if isinstance(d, dict)
+    }
+    root = str(((doc.get("metadata") or {}).get("component") or {}).get("bom-ref") or "")
+    if not root or root not in deps:
+        return set()
+    r1 = deps.get(root, [])
+    r2: list[str] = []
+    for ref in r1:
+        r2.extend(deps.get(ref, []))
+    raw = set(r1) | set(r2)
+    if not raw:
+        return set()
+
+    # ref → 组件键翻译（trivy ref 可能是 uuid 或 purl）
+    comp_index: dict[str, str] = {}
+    for c in doc.get("components") or []:
+        if not isinstance(c, dict):
+            continue
+        ref = str(c.get("bom-ref") or "")
+        purl = str(c.get("purl") or "")
+        name = str(c.get("name") or "")
+        version = str(c.get("version") or "")
+        key = purl or (f"{name}@{version}" if name and version else "")
+        if not key:
+            continue
+        if ref:
+            comp_index[ref] = key
+        if purl:
+            comp_index[purl] = key
+        if name and version:
+            comp_index[f"{name}@{version}"] = key
+
+    keys: set[str] = set()
+    for r in raw:
+        if r in comp_index:
+            keys.add(comp_index[r])
+        keys.add(r)
+        tail = r.rsplit("/", 1)[-1]
+        if tail:
+            keys.add(tail)
+    return keys
 
 
 def component_findings_from_dependency_document(
@@ -222,6 +282,14 @@ class ScanEngine:
         fingerprint_db_path: str = "",
         enable_cicd_check: bool = False,
         zizmor_path: str = "",
+        enable_misconfig_check: bool = False,
+        # G-17：扫描范围 —— all（默认）| direct_only（仅直接依赖）；scope_ecosystems 生态白名单
+        scan_scope: str = "all",
+        scope_ecosystems: list[str] | None = None,
+        # R-08a：VEX 文档（CycloneDX-VEX/OpenVEX 内联 JSON）——扫描期自动 triage
+        vex_document: str = "",
+        # R-07：ScanCode CLI 路径（许可证深度；空=禁用）
+        scancode_path: str = "",
     ):
         """初始化扫描引擎。
 
@@ -298,6 +366,11 @@ class ScanEngine:
         self.fingerprint_db_path = fingerprint_db_path
         self.enable_cicd_check = enable_cicd_check
         self.zizmor_path = zizmor_path
+        self.enable_misconfig_check = enable_misconfig_check
+        self.scan_scope = (scan_scope or "all").lower()
+        self.scope_ecosystems = [e.strip().lower() for e in (scope_ecosystems or []) if e.strip()]
+        self.vex_document = vex_document or ""
+        self.scancode_path = scancode_path or ""
 
     def run(
         self,
@@ -879,6 +952,34 @@ class ScanEngine:
             except Exception as e:
                 logger.warning(f"来源证明检查失败: {e}")
 
+        # IaC/镜像配置合规（G-14：trivy config —— Dockerfile/K8s/Terraform 等配置错误）
+        if getattr(self, "enable_misconfig_check", False) and self.trivy_path:
+            try:
+                from opensca_scanner.core.models import Finding
+                from opensca_scanner.core.engines.trivy_engine import TrivyEngine
+
+                trivy_config_engine = TrivyEngine(
+                    trivy_path=self.trivy_path,
+                )
+                if trivy_config_engine.is_available():
+                    logger.info("正在执行 IaC/镜像配置合规扫描...")
+                    mis_results = trivy_config_engine.scan_config(project_path)
+                    for m in mis_results:
+                        all_findings.append(Finding(
+                            rule_id=m["rule_id"],
+                            rule_name=m["title"],
+                            category="misconfig",
+                            severity=m["severity"],
+                            description=m["description"],
+                            recommendation=m.get("recommendation", ""),
+                            component_name=m.get("component_name", ""),
+                            extra_data={"source": m["source"], "references": m.get("references", [])},
+                        ))
+                    if mis_results:
+                        logger.info(f"IaC/镜像配置合规扫描完成: {len(mis_results)} 个发现")
+            except Exception as e:  # noqa: BLE001 —— 配置扫描失败不阻断主扫描
+                logger.warning(f"IaC/镜像配置合规扫描失败: {e}")
+
         # CI/CD 工作流安全（zizmor，外部二进制，输出 SARIF）
         if self.enable_cicd_check:
             try:
@@ -993,6 +1094,114 @@ class ScanEngine:
         except Exception as e:
             logger.warning(f"许可证补全失败（继续执行）: {e}")
 
+        # 4b-3.5. ScanCode 许可证深度（R-07）：版权声明 + 非标许可证识别，
+        # 只回填 license_spdx_id 为空的组件，不覆盖既有结论；失败降级不阻断。
+        if getattr(self, "scancode_path", ""):
+            try:
+                from opensca_scanner.core.engines.scancode_license import ScancodeLicenseEngine
+
+                sc_engine = ScancodeLicenseEngine(scancode_path=self.scancode_path)
+                if sc_engine.is_available():
+                    logger.info("正在执行 ScanCode 许可证深度扫描...")
+                    file_results = sc_engine.scan_licenses(project_path)
+                    enriched = sc_engine.enrich_components(enhanced_components, file_results)
+                    if enriched:
+                        logger.info("ScanCode 许可证深度：%d 个组件回填（版权/非标许可证）", enriched)
+            except Exception as e:  # noqa: BLE001 —— 深度扫描失败不阻断主扫描
+                logger.warning(f"ScanCode 许可证深度扫描失败: {e}")
+
+        # 4b-8.5. 扫描范围过滤（G-17）：direct_only 剔除传递依赖；scope_ecosystems 生态白名单。
+        # 必须在评分与冲突检测之前：范围是口径，先定口径再算分。
+        try:
+            enhanced_components, all_findings = self._apply_scan_scope(
+                enhanced_components, all_findings, dependency_document_cache
+            )
+        except Exception as e:  # noqa: BLE001 —— 范围过滤失败回落全量（宁多不丢）
+            logger.warning("扫描范围过滤失败（回落全量）: %s", e)
+
+        # 4b-9. 项目级许可证冲突检测（G-10）：在组件/许可证补齐后、评分前执行，
+        # 冲突作为 license.incompatible 发现进入评分与报告（组件名写入 extra_data）
+        try:
+            lic_eval = evaluate_project_licenses([
+                {
+                    "name": ec.component.name,
+                    "version": ec.component.version,
+                    "license_spdx_id": ec.component.license_spdx_id or "",
+                }
+                for ec in enhanced_components
+            ])
+            for conflict in lic_eval.get("conflicts") or []:
+                all_findings.append(Finding(
+                    rule_id="license.incompatible",
+                    rule_name="许可证组合冲突",
+                    category="license",
+                    severity=conflict.get("severity", "high"),
+                    description=f"项目内同时存在 {conflict['a']} 与 {conflict['b']} 组件：{conflict['reason']}",
+                    recommendation=(
+                        f"调整 {conflict.get('b_components', [])[:3]} 或 {conflict.get('a_components', [])[:3]} 的许可证选择，"
+                        "或在分发前取得双授权法务意见"
+                    ),
+                    component_name=(conflict.get("b_components") or conflict.get("a_components") or [""])[0],
+                    extra_data={
+                        "source": "license-conflict",
+                        "conflict_licenses": [conflict["a"], conflict["b"]],
+                        "a_components": conflict.get("a_components", [])[:5],
+                        "b_components": conflict.get("b_components", [])[:5],
+                    },
+                ))
+            if lic_eval.get("conflicts"):
+                logger.info("许可证冲突检测：%d 组冲突", len(lic_eval["conflicts"]))
+        except Exception as e:  # noqa: BLE001 —— 冲突检测失败不阻断扫描
+            logger.warning("许可证冲突检测失败（继续执行）: %s", e)
+
+        # 4b-10. typosquat/依赖混淆信号（G-11）：名称相似度 + 恶意库直配 + npm 安装脚本
+        try:
+            lp_root = str(runtime_mode.libpack_root() or "")
+            for ec in enhanced_components:
+                eco = (ec.component.language or "").lower()
+                if not eco and ec.component.purl.startswith("pkg:"):
+                    eco = (ec.component.purl.split("/")[0][4:] or "").lower()
+                hit = check_name(ec.component.name, eco, libpack_root=lp_root)
+                if hit:
+                    all_findings.append(Finding(
+                        rule_id="malicious.typosquat_suspect",
+                        rule_name="疑似仿冒/依赖混淆包",
+                        category="malicious",
+                        severity=hit["severity"],
+                        description=f"{ec.component.name}@{ec.component.version}: {hit['reason']}",
+                        recommendation=(
+                            f"核对包名拼写与官方源；若本意是 {hit.get('similar_to')}，请改为官方包名并锁定版本"
+                        ),
+                        component_name=ec.component.name,
+                        extra_data={"source": "typosquat", **hit},
+                    ))
+            # 信号 C：npm 安装脚本（限定深度与数量，跳过 node_modules）
+            scan_root = Path(project_path)
+            checked = 0
+            for pj in scan_root.rglob("package.json"):
+                if "node_modules" in pj.parts:
+                    continue
+                if checked >= 200:
+                    break
+                checked += 1
+                try:
+                    hit = check_install_scripts(json.loads(pj.read_text(encoding="utf-8")))
+                except (OSError, ValueError):
+                    continue
+                if hit:
+                    all_findings.append(Finding(
+                        rule_id="malicious.install_script",
+                        rule_name="npm 安装脚本存在远程下载/执行",
+                        category="malicious",
+                        severity="high",
+                        description=f"{pj.relative_to(scan_root)}: {hit['reason']}",
+                        recommendation="审查安装脚本；移除 preinstall/postinstall 中的网络下载，改用锁定依赖",
+                        component_name=str(pj.relative_to(scan_root)),
+                        extra_data={"source": "typosquat", **hit},
+                    ))
+        except Exception as e:  # noqa: BLE001 —— 信号检测失败不阻断扫描
+            logger.warning("typosquat 信号检测失败（继续执行）: %s", e)
+
         # 4c. 重新计算每个组件的风险分
         for ec in enhanced_components:
             ec.risk_score = calculator.calculate_component_score(ec.findings)
@@ -1038,6 +1247,52 @@ class ScanEngine:
             logger.warning(
                 "本次扫描存在降级项: %s", [d.get("reason") for d in degradations]
             )
+
+        # 4d.5. VEX 自动 triage（R-08a）：在评分与结论之前应用——
+        # 供应商声明 not_affected/fixed 的发现不应继续参与评分与结论。
+        if self.vex_document:
+            try:
+                from opensca_scanner.core.vex_consumer import apply_to_findings, load_vex
+
+                vex_stats = apply_to_findings(report.all_findings, load_vex(self.vex_document))
+                logger.info(
+                    "VEX 已应用：命中 %d（not_affected %d / fixed %d）",
+                    vex_stats.get("applied", 0), vex_stats.get("not_affected", 0),
+                    vex_stats.get("fixed", 0),
+                )
+            except (ValueError, TypeError) as e:
+                logger.warning("VEX 文档解析/应用失败（忽略，不影响扫描）: %s", e)
+
+        # 5. 评价结论（G-16）：severity 计数 + 可配置阈值 → pass|warn|block
+        #    已被 VEX 关闭（false_positive/closed）的发现不计入结论口径。
+        try:
+            from opensca_scanner.core.verdict import compute_verdict
+
+            severity_counts: dict[str, int] = {}
+            for f in report.all_findings:
+                if (getattr(f, "status", "open") or "open") in ("false_positive", "closed"):
+                    continue
+                sev = (getattr(f, "severity", "") or "").lower()
+                if sev:
+                    severity_counts[sev] = severity_counts.get(sev, 0) + 1
+            report.verdict = compute_verdict(severity_counts)
+        except Exception as e:  # noqa: BLE001 —— 结论推导失败不影响扫描
+            logger.warning("评价结论推导失败（继续执行）: %s", e)
+
+        # 5b. 合规框架映射（G-15）：NIST SSDF / EU CRA / 等保 2.0 条款覆盖
+        try:
+            from opensca_scanner.core.compliance_frameworks import evaluate
+
+            findings_for_map = [
+                {"rule_id": getattr(f, "rule_id", "")} for f in report.all_findings
+            ]
+            report.compliance_mapping = evaluate(
+                ["nist-ssdf", "eu-cra", "gb-djbh2"],
+                findings_for_map,
+                {"detector_status": report.detector_status},
+            )
+        except Exception as e:  # noqa: BLE001 —— 映射失败不影响扫描
+            logger.warning("合规框架映射失败（继续执行）: %s", e)
 
         # 5a. 生成执行摘要（可选）— 附加到已构建的 Report 对象
         if self.enable_summary:
@@ -1414,6 +1669,45 @@ class ScanEngine:
             or "OpenSCA Scanner",
             tool_version=opensca_result.tool_version or "1.0.0",
         )
+
+    def _apply_scan_scope(self, enhanced_components, all_findings, trivy_doc):
+        """G-17：按扫描范围收窄组件与发现。
+
+        - direct_only：用 trivy CycloneDX 的「根 → 直接依赖」边确定直接组件集合，
+          其余（传递依赖）剔除；取不到依赖边时保持全量（宁多不丢）。
+        - scope_ecosystems：白名单过滤（组件 language / purl 前缀生态）。
+        - 发现同步收窄：被剔除组件的组件级发现一并剔除；文件级发现（无组件名）保留。
+        """
+        kept = list(enhanced_components)
+        if self.scan_scope == "direct_only" and trivy_doc:
+            direct_refs = _direct_dependency_refs(trivy_doc)
+            if direct_refs:
+                def _is_direct(ec) -> bool:
+                    purl = ec.component.purl or ""
+                    if purl and purl in direct_refs:
+                        return True
+                    tail = f"{ec.component.name}@{ec.component.version}"
+                    return tail in direct_refs
+                kept = [ec for ec in kept if _is_direct(ec)]
+                logger.info(
+                    "扫描范围 scope=direct_only：组件 %d → %d",
+                    len(enhanced_components), len(kept),
+                )
+        if self.scope_ecosystems:
+            def _in_eco(ec) -> bool:
+                eco = (ec.component.language or "").lower()
+                if not eco and (ec.component.purl or "").startswith("pkg:"):
+                    eco = (ec.component.purl.split(":", 2)[-1].split("/", 1)[0] or "").lower()
+                return eco in self.scope_ecosystems
+            kept = [ec for ec in kept if _in_eco(ec)]
+            logger.info("扫描范围 scope_ecosystems=%s：剩余组件 %d", self.scope_ecosystems, len(kept))
+        if len(kept) != len(enhanced_components):
+            kept_names = {ec.component.name for ec in kept}
+            all_findings = [
+                f for f in all_findings
+                if not getattr(f, "component_name", "") or getattr(f, "component_name", "") in kept_names
+            ]
+        return kept, all_findings
 
     def _anonymize_path(self, path: str) -> str:
         """脱敏处理路径。
