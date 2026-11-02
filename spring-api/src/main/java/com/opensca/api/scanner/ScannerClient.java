@@ -117,7 +117,30 @@ public class ScannerClient {
       boolean enable_code_clone,
       boolean enable_container_check,
       boolean enable_lifecycle_check,
-      boolean enable_activity_check) {}
+      boolean enable_activity_check,
+      String dast_url,
+      String dast_path,
+      // 按仓库扫描（CI/PR 触发）：两个都为空时扫描器按 input_object_key 取制品
+      String repo_url,
+      String repo_branch,
+      // IAST（运行时探针产物回传）与模糊测试（工具 + 语料）的接入通道
+      boolean enable_iast,
+      String iast_path,
+      String iast_report_path,
+      boolean enable_fuzzing,
+      String fuzzing_path,
+      String fuzzing_corpus_path,
+      // G-02：休眠引擎供给——镜像内已安装 depreach/zizmor/jelly 及二进制指纹库，
+      // 路径由 application.yml scanner.*-path 注入；为空时对应引擎保持关闭（向后兼容）
+      String depreach_path,
+      String zizmor_path,
+      String jelly_path,
+      String jelly_vulns_path,
+      String fingerprint_db_path,
+      // G-14：IaC/镜像配置合规（trivy config）开关
+      boolean enable_misconfig_check,
+      // G-17：扫描范围（all | direct_only）
+      String scan_scope) {}
 
   /**
    * 计算供应链依赖拓扑（扫描服务内部图接口）。
@@ -159,7 +182,6 @@ public class ScannerClient {
       String scanner_task_id,
       String status,
       int progress,
-      String stage_message,
       String error,
       String result_object_key,
       List<String> report_object_keys,

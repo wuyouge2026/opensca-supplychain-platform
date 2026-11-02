@@ -1,0 +1,71 @@
+package com.opensca.api.customer;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import java.util.List;
+import java.util.Map;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/** 客户（被评估单位）端点：客户中心页面的后端契约。 */
+@RestController
+@RequestMapping("/api/customers")
+public class CustomerController {
+
+  private final CustomerService customerService;
+
+  public CustomerController(CustomerService customerService) {
+    this.customerService = customerService;
+  }
+
+  @GetMapping
+  public List<Map<String, Object>> list() {
+    return customerService.list();
+  }
+
+  @GetMapping("/{id}")
+  public Map<String, Object> get(@PathVariable long id) {
+    return customerService.get(id);
+  }
+
+  @PostMapping
+  public Map<String, Object> create(@Valid @RequestBody CreateCustomerRequest request) {
+    return customerService.create(request.name(), request.code(), request.contact(),
+        request.industry(), request.description());
+  }
+
+  /** 把已有软件（project）挂到客户下（登记客户资产）。 */
+  @PostMapping("/{id}/softwares")
+  public Map<String, Object> linkSoftware(@PathVariable long id,
+                                          @Valid @RequestBody LinkSoftwareRequest request) {
+    return customerService.linkSoftware(id, request.projectId());
+  }
+
+  @PatchMapping("/{id}")
+  public Map<String, Object> update(@PathVariable long id,
+                                    @RequestBody Map<String, Object> patch) {
+    return customerService.update(id, patch);
+  }
+
+  @DeleteMapping("/{id}")
+  public Map<String, Object> delete(@PathVariable long id) {
+    customerService.delete(id);
+    return Map.of("deleted", true);
+  }
+
+  public record CreateCustomerRequest(
+      @NotBlank(message = "客户名称不能为空") String name,
+      String code,
+      String contact,
+      String industry,
+      String description) {}
+
+  public record LinkSoftwareRequest(@NotNull Long projectId) {}
+}

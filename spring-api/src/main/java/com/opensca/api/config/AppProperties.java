@@ -226,9 +226,56 @@ public class AppProperties {
     private String trivyPath = "";
     private String semgrepPath = "";
     private String osvscannerPath = "";
+    // G-02（引擎部署供给）：以下引擎制品在镜像内已安装（depreach/guarddog/zizmor wheel + jelly 预置），
+    // 但此前 Java 派发载荷不含路径 → 引擎永远休眠。路径为空时引擎保持关闭（向后兼容）。
+    private String depreachPath = "";
+    private String zizmorPath = "";
+    private String jellyPath = "";
+    private String fingerprintDbPath = "";
 
     /** 调用扫描服务内部接口（/api/internal/**）的共享凭据，由部署方注入。 */
     private String internalToken = "";
+
+    /**
+     * A-09 双 key 轮换宽限期：上一代凭据。
+     *
+     * <p>轮换流程：生成新 token → 当前值挪到 PREVIOUS、新值填 internalToken →
+     * 重启所有调用方 → 调用方全部换新后移除 PREVIOUS。宽限期内两代凭据均被
+     * 接受（各自常量时间比较），扫描派发/回调不中断。
+     */
+    private String internalTokenPrevious = "";
+
+    public String getDepreachPath() {
+      return depreachPath;
+    }
+
+    public void setDepreachPath(String depreachPath) {
+      this.depreachPath = depreachPath;
+    }
+
+    public String getZizmorPath() {
+      return zizmorPath;
+    }
+
+    public void setZizmorPath(String zizmorPath) {
+      this.zizmorPath = zizmorPath;
+    }
+
+    public String getJellyPath() {
+      return jellyPath;
+    }
+
+    public void setJellyPath(String jellyPath) {
+      this.jellyPath = jellyPath;
+    }
+
+    public String getFingerprintDbPath() {
+      return fingerprintDbPath;
+    }
+
+    public void setFingerprintDbPath(String fingerprintDbPath) {
+      this.fingerprintDbPath = fingerprintDbPath;
+    }
 
     public String getBaseUrl() {
       return baseUrl;
@@ -282,6 +329,10 @@ public class AppProperties {
       return internalToken;
     }
 
+    public String getInternalTokenPrevious() {
+      return internalTokenPrevious;
+    }
+
     public String getBusinessUrl() {
       return businessUrl;
     }
@@ -300,6 +351,10 @@ public class AppProperties {
 
     public void setInternalToken(String internalToken) {
       this.internalToken = internalToken;
+    }
+
+    public void setInternalTokenPrevious(String internalTokenPrevious) {
+      this.internalTokenPrevious = internalTokenPrevious;
     }
   }
 

@@ -3,6 +3,7 @@ package com.opensca.api.scan;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import java.util.List;
+import java.util.Map;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -56,6 +57,20 @@ public class ScanController {
       @RequestParam(required = false, defaultValue = "false") boolean enableContainerCheck,
       @RequestParam(required = false, defaultValue = "false") boolean enableLifecycleCheck,
       @RequestParam(required = false, defaultValue = "false") boolean enableActivityCheck,
+      // G-14：IaC/镜像配置合规扫描（trivy config）开关
+      @RequestParam(required = false, defaultValue = "false") boolean enableMisconfigCheck,
+      // 动态测试接入通道：这两个参数此前完全缺失，web 提交的同名字段被静默丢弃
+      @RequestParam(required = false, defaultValue = "") String dastUrl,
+      @RequestParam(required = false, defaultValue = "") String dastPath,
+      // IAST（运行时探针产物回传）与模糊测试（工具 + 语料）的接入通道
+      @RequestParam(required = false, defaultValue = "false") boolean enableIast,
+      @RequestParam(required = false, defaultValue = "") String iastPath,
+      @RequestParam(required = false, defaultValue = "") String iastReportPath,
+      @RequestParam(required = false, defaultValue = "false") boolean enableFuzzing,
+      @RequestParam(required = false, defaultValue = "") String fuzzingPath,
+      @RequestParam(required = false, defaultValue = "") String fuzzingCorpusPath,
+      // G-17：扫描范围（all | direct_only 仅直接依赖）
+      @RequestParam(required = false, defaultValue = "all") String scanScope,
       @RequestPart("file") MultipartFile file) {
     return scanService.createTask(new CreateScanRequest(
         projectId,
@@ -75,13 +90,49 @@ public class ScanController {
             enableContainerCheck,
             enableLifecycleCheck,
             enableActivityCheck,
-            enableCicdCheck),
+            enableCicdCheck,
+            enableMisconfigCheck),
+        dastUrl,
+        dastPath,
+        enableIast,
+        iastPath,
+        iastReportPath,
+        enableFuzzing,
+        fuzzingPath,
+        fuzzingCorpusPath,
+        scanScope,
         file));
   }
 
   @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
   public ScanTaskDto createFromObject(@Valid @org.springframework.web.bind.annotation.RequestBody CreateObjectScanRequest request) {
     return scanService.createObjectTask(request);
+  }
+
+  /**
+   * A-04：签发 MinIO 直传预签名 URL。
+   *
+   * <p>大文件（>50MB 建议）前端先取 URL 直传对象存储，再拿返回的 objectKey
+   * 走 {@code createFromObject} 建扫描——600MB 级安装包不经过应用进程，
+   * nginx/Spring 的 multipart 限制链整体绕开。
+   */
+  @PostMapping("/upload-url")
+  public Map<String, Object> presignUpload(
+      @RequestParam("fileName") String fileName) {
+    return scanService.presignUpload(fileName);
+  }
+
+  /**
+   * 按仓库创建扫描：CI/PR 触发的场景，平台本地没有制品。
+   *
+   * <p>平台不拿代码，只下仓库地址；扫描器 clone 后走与手动扫描完全相同的流程（含回调），
+   * 这样 findings 才能进平台库并参与风险中心/报告/门禁/复测。
+   * 仓库地址仍受扫描器侧 SSRF 护栏与白名单约束（内网仓库需在扫描器侧放行）。
+   */
+  @PostMapping(value = "/repo", consumes = MediaType.APPLICATION_JSON_VALUE)
+  public ScanTaskDto createFromRepo(
+      @Valid @org.springframework.web.bind.annotation.RequestBody CreateRepoScanRequest request) {
+    return scanService.createRepoTask(request);
   }
 
   public record CreateScanRequest(
@@ -91,6 +142,16 @@ public class ScanController {
       String reportTemplate,
       boolean enableAi,
       ScanFlags flags,
+      String dastUrl,
+      String dastPath,
+      boolean enableIast,
+      String iastPath,
+      String iastReportPath,
+      boolean enableFuzzing,
+      String fuzzingPath,
+      String fuzzingCorpusPath,
+      // G-17：扫描范围（all | direct_only 仅直接依赖）
+      String scanScope,
       MultipartFile file) {}
 
   public record CreateObjectScanRequest(
@@ -101,7 +162,41 @@ public class ScanController {
       String formats,
       String reportTemplate,
       boolean enableAi,
-      ScanFlags flags) {}
+      ScanFlags flags,
+      String dastUrl,
+      String dastPath,
+      boolean enableIast,
+      String iastPath,
+      String iastReportPath,
+      boolean enableFuzzing,
+      String fuzzingPath,
+      String fuzzingCorpusPath,
+      // G-17：扫描范围（缺省 all）
+      String scanScope) {}
+
+  /** 按代码仓库创建扫描（CI/PR 触发；平台不拿代码，由扫描器 clone 后照常回调平台）。 */
+  public record CreateRepoScanRequest(
+      Long projectId,
+      String projectName,
+      @NotBlank(message = "repoUrl 不能为空") String repoUrl,
+      String repoBranch,
+      String formats,
+      String reportTemplate,
+      boolean enableAi,
+      ScanFlags flags,
+      String dastUrl,
+      String dastPath,
+      boolean enableIast,
+      String iastPath,
+      String iastReportPath,
+      boolean enableFuzzing,
+      String fuzzingPath,
+      String fuzzingCorpusPath,
+      /**
+       * 是否标为“预览”（PR 分支的扫描）：true 时不计入风险统计与列表（口径 3，决定 7）。
+       * 为 null 视为 false（向后兼容：不传就不改变现有行为）。
+       */
+      Boolean preview) {}
 
   /**
    * 单次扫描的开关集合（规则级 + 引擎级）。
@@ -124,5 +219,7 @@ public class ScanController {
       boolean containerCheck,
       boolean lifecycleCheck,
       boolean activityCheck,
-      boolean cicdCheck) {}
+      boolean cicdCheck,
+    // G-14：IaC/镜像配置合规（trivy config）开关
+    boolean misconfigCheck) {}
 }

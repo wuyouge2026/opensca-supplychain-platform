@@ -41,8 +41,11 @@ public class CopilotController {
   /**
    * Copilot 可用性（前端据此决定入口是否可用，以及是否渲染「历史」入口）。
    *
+   * <p>知识库版本与是否被截断一并返回（{@code knowledgeVersion}/{@code knowledgeTruncated}）：
+   * 回答质量的事后归因靠版本，而口径被截断不能是静默的。
+   *
    * @return {@code available|enabled|endpointConfigured|apiKeyConfigured|model|
-   *     historyEnabled|retentionDays|maxMessagesPerConversation}
+   *     historyEnabled|retentionDays|maxMessagesPerConversation|knowledgeVersion|knowledgeTruncated}
    */
   @GetMapping("/status")
   public Map<String, Object> status() {
