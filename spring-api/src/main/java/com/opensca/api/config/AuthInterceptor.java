@@ -81,17 +81,7 @@ public class AuthInterceptor implements HandlerInterceptor {
         writeError(response, 503, "内部接口未启用：未配置 opensca.scanner.internal-token");
         return false;
       }
-      if (provided == null) {
-        writeError(response, 401, "内部调用凭据无效");
-        return false;
-      }
-      // A-09 双 key 轮换宽限期：当前代或上一代凭据均被接受（各自常量时间比较，
-      // 不因轮换窗口引入时序侧信道）。出站调用仍只发当前代 token。
-      String previous = properties.getScanner().getInternalTokenPrevious();
-      if (previous != null && !previous.isBlank() && constantTimeEquals(provided, previous)) {
-        return true;
-      }
-      if (!constantTimeEquals(provided, expected)) {
+      if (provided == null || !constantTimeEquals(provided, expected)) {
         writeError(response, 401, "内部调用凭据无效");
         return false;
       }

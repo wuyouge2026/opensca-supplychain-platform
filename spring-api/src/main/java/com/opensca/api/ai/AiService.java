@@ -3,15 +3,10 @@ package com.opensca.api.ai;
 import com.opensca.api.finding.FindingDto;
 import com.opensca.api.finding.FindingService;
 import com.opensca.api.scanner.ScannerBusinessClient;
-import com.opensca.api.system.AiConfigService;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 /**
@@ -34,15 +29,10 @@ public class AiService {
 
   private final FindingService findingService;
   private final ScannerBusinessClient scanner;
-  private final AiConfigService aiConfigService;
 
-  private static final Logger log = LoggerFactory.getLogger(AiService.class);
-
-  public AiService(FindingService findingService, ScannerBusinessClient scanner,
-      AiConfigService aiConfigService) {
+  public AiService(FindingService findingService, ScannerBusinessClient scanner) {
     this.findingService = findingService;
     this.scanner = scanner;
-    this.aiConfigService = aiConfigService;
   }
 
   /**
@@ -53,37 +43,7 @@ public class AiService {
    */
   public Map<String, Object> suggestForFinding(long findingId) {
     FindingDto finding = findingService.getFinding(findingId);
-    Map<String, Object> payload = buildPayload(finding);
-    attachAiConfig(payload);
-    return scanner.postMap("/internal/ai/suggestion", payload);
-  }
-
-  /**
-   * 把平台 AI 配置随负载下发给扫描服务（修复缺陷 D11）。
-   *
-   * <p>为什么必须下发：扫描服务侧原实现在导入期就固定了检测器，既不读平台配置也不随配置更新，
-   * 于是「风险详情 AI 建议」永远返回规则兜底的 0.5，而界面把它当成 AI 结论展示。
-   * 配置随负载传递后，扫描服务能按当前激活的模型解析检测器，并在不可用时显式告知原因。
-   */
-  private void attachAiConfig(Map<String, Object> payload) {
-    if (aiConfigService == null) {
-      return;
-    }
-    try {
-      Map<String, Object> config = aiConfigService.effectiveConfig();
-      Map<String, Object> subset = new LinkedHashMap<>();
-      for (String key : List.of("ai_enabled", "ai_model_path", "ai_threshold")) {
-        if (config.containsKey(key)) {
-          subset.put(key, config.get(key));
-        }
-      }
-      if (!subset.isEmpty()) {
-        payload.put("ai_config", subset);
-      }
-    } catch (Exception ex) {
-      // 配置读取失败不能阻断分析：扫描服务会退回规则兜底并说明原因
-      log.warn("读取 AI 配置失败，本次不下发 ai_config: {}", ex.getMessage());
-    }
+    return scanner.postMap("/internal/ai/suggestion", buildPayload(finding));
   }
 
   /**
@@ -178,34 +138,6 @@ public class AiService {
     String fixed = str(extra.get("fixed_version"));
     if (fixed.isEmpty()) {
       missing.add("fixed_version");
-      // 结构化字段缺失时，再从标题/描述里推导“修复边界”（如 before 5.1.6 ⇒ 5.1.6 已修复）。
-      // 为什么值得做：osv-scanner 的 fix 常常没落进 extra_data.fixed_version（实测项目 50：
-      // 53 条里 38 条为空串），但“before X”就写在标题里——数据明明在只读区，只因为
-      // “禁止编造版本号”这道闸，模型只能答“数据不足”。这里把它抽成**带来源标注的候选值**。
-      String hint = deriveFixedVersionHint(finding.title(), str(raw.get("description")));
-      String hintSource = "从漏洞标题/描述文本推导（不是平台结构化字段）";
-      if (hint.isEmpty()) {
-        // 文本里找不到边界时再看上游引用链接：release tag（.../releases/tag/<pkg>@<ver>）
-        // 是可解析且无歧义的修复版本来源。实测 finding 537：标题只写了
-        // “the fix there was in - react-router@6.30.4”（那是当前已安装版本，不能当升级目标），
-        // 真正指向修复的线索在 references 里的 react-router@7.18.0。
-        hint = deriveFixedVersionFromReferences(extra.get("references"));
-        if (!hint.isEmpty()) {
-          hintSource = "从上游引用链接的 release tag 推导（不是平台结构化字段）";
-        }
-      }
-      if (!hint.isEmpty()) {
-        context.put("fixed_version_hint", hint);
-        context.put("fixed_version_hint_source", hintSource);
-        context.put("fixed_version_hint_note",
-            "可据此给出升级目标，但必须注明“来自文本推导、需人工核对”，并继续把 fixed_version "
-                + "列为缺失：不得表述成平台已确认的修复版本。");
-      } else {
-        context.put("fixed_version_gap", fixedVersionGap(raw));
-        context.put("fixed_version_gap_note",
-            "修复版本确实给不出来时不得止于“无法确定”：要引用 fixed_version_gap 说明缺口在哪，"
-                + "并给出下一步动作（按组件 + 漏洞编号到上游 advisory / CHANGELOG 核对）。");
-      }
     } else {
       context.put("fixed_version", fixed);
     }
@@ -252,86 +184,6 @@ public class AiService {
       return flag ? "REACHABLE" : "UNREACHABLE";
     }
     return "UNKNOWN";
-  }
-
-  /**
-   * 修复边界的常见表述（中英）：{@code before 5.1.6} / {@code prior to 1.2.3} /
-   * {@code fixed in 4.17.21} / {@code 升级到 2.0.1}。按顺序取第一个命中的。
-   */
-  private static final List<Pattern> FIXED_VERSION_HINTS = List.of(
-      Pattern.compile("(?i)\\b(?:before|prior to|earlier than)\\s+v?(\\d+(?:\\.\\d+){1,3})"),
-      Pattern.compile("(?i)\\bfixed in\\s+v?(\\d+(?:\\.\\d+){1,3})"),
-      Pattern.compile("(?:升级到|升级至|修复版本[:：]?)\\s*v?(\\d+(?:\\.\\d+){1,3})"));
-
-  /** release tag 里的版本：{@code .../releases/tag/react-router@7.18.0}。 */
-  private static final Pattern RELEASE_TAG_VERSION =
-      Pattern.compile("releases/tag/(?:[^/\\s]*?@)?v?(\\d+(?:\\.\\d+){1,3})");
-
-  /**
-   * 从标题/描述文本里推导“修复边界”。
-   *
-   * <p>为什么需要它：扫描引擎常常没把修复版本落进 {@code extra_data.fixed_version}（实测项目 50：
-   * 53 条里 38 条该字段为空串），但“before 5.1.6”这种边界就写在标题里——数据明明在只读区，
-   * 只因为多了“禁止编造版本号”这道闸，模型只能答“数据不足”。这里把它抽成**带来源标注的候选值**：
-   * 模型既能给出可执行的升级目标，又不会把推导值说成平台结论。
-   *
-   * @param title       漏洞标题（可为空）
-   * @param description 漏洞描述（可为空）
-   * @return 推导出的版本号；无匹配时返回空串
-   */
-  static String deriveFixedVersionHint(String title, String description) {
-    for (String text : new String[] {title, description}) {
-      String source = text == null ? "" : text;
-      for (Pattern pattern : FIXED_VERSION_HINTS) {
-        Matcher matcher = pattern.matcher(source);
-        if (matcher.find()) {
-          return matcher.group(1);
-        }
-      }
-    }
-    return "";
-  }
-
-  /**
-   * 从上游引用链接推导修复版本：只认 release tag（{@code .../releases/tag/<pkg>@<version>}）。
-   *
-   * <p>为什么需要它：references 是最接近“已发布修复版本”的事实。实测 finding 537 的
-   * {@code extra_data.fixed_version} 是空串，标题写的是
-   * “the fix there was in - react-router@6.30.4”——那是**当前已安装版本**（component_version
-   * 就是 6.30.4），当成升级目标等于让用户原地不动；references 里的
-   * {@code releases/tag/react-router@7.18.0} 才指向真正的修复版本。
-   *
-   * <p>**为什么不用 CHANGELOG 锚点**（如 {@code CHANGELOG.md#v7180}）：{@code v7180} 到底是
-   * 7.18.0 还是 7.1.80 无法从字符串判定，猜错就是给用户一个错的升级目标——宁可不说。
-   *
-   * @param references 引用链接清单（可为 null 或含非字符串元素）
-   * @return 推导出的版本号；无匹配时返回空串
-   */
-  static String deriveFixedVersionFromReferences(Object references) {
-    if (!(references instanceof List<?> list)) {
-      return "";
-    }
-    for (Object item : list) {
-      Matcher matcher = RELEASE_TAG_VERSION.matcher(str(item));
-      if (matcher.find()) {
-        return matcher.group(1);
-      }
-    }
-    return "";
-  }
-
-  /**
-   * 说明“修复版本为什么给不出来”：缺口在哪 + 下一步去哪儿找。
-   *
-   * <p>为什么需要：只说“平台没有提供 fixed_version”对用户是死胡同（现场实况：助手答
-   * “目标版本为空，不能确定应升级到哪个具体版本”）。缺口位置与下一步动作才是可执行的答案。
-   */
-  static String fixedVersionGap(Map<String, Object> raw) {
-    String recommendation = str(raw == null ? null : raw.get("recommendation"));
-    boolean templateTargetEmpty = recommendation.isBlank() || recommendation.endsWith("至");
-    return "上游未回填修复版本"
-        + (templateTargetEmpty ? "，且平台的升级建议模板目标位为空（形如“升级 X 至 ”）" : "")
-        + "；请按「组件 + 漏洞编号」到上游 advisory / CHANGELOG / release tag 确认修复版本后再人工核对";
   }
 
   @SuppressWarnings("unchecked")

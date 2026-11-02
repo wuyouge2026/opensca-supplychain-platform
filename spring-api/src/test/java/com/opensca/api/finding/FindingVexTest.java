@@ -8,7 +8,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.auth.AuthService;
 import com.opensca.api.config.JsonSupport;
-import com.opensca.api.scan.ScanService;
 import com.opensca.api.security.TenantContext;
 import com.opensca.api.security.TenantScope;
 import java.util.Arrays;
@@ -16,7 +15,6 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
@@ -32,13 +30,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
  * </ol>
  */
 class FindingVexTest {
-
-  /** VEX 用例不碰复测派发，但构造函数需要提供器（复测编排用）。 */
-  @SuppressWarnings("unchecked")
-  private static ObjectProvider<ScanService> mockScanServiceProvider() {
-    ObjectProvider<ScanService> provider = mock(ObjectProvider.class);
-    return provider;
-  }
 
   @AfterEach
   void tearDown() {
@@ -115,8 +106,7 @@ class FindingVexTest {
             mock(JdbcTemplate.class),
             new JsonSupport(new ObjectMapper()),
             mock(AuditService.class),
-            mock(TenantScope.class),
-            mockScanServiceProvider());
+            mock(TenantScope.class));
     // 业务用户（非 ADMIN）：必须在 AdminGuard 这一步就被拦下
     TenantContext.set(new AuthService.SessionUser(2L, "user", "普通用户", "USER", 0L, 7L));
 

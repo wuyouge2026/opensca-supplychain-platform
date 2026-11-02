@@ -7,8 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -19,8 +17,6 @@ import com.opensca.api.auth.AuthService;
 import com.opensca.api.common.ForbiddenException;
 import com.opensca.api.scanner.ScannerBusinessClient;
 import com.opensca.api.security.TenantContext;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
@@ -52,68 +48,6 @@ class ModelAdminServiceTest {
   @AfterEach
   void tearDown() {
     TenantContext.clear();
-  }
-
-  /**
-   * ONNX 的交付形态：导出功能的产物必须落到**用户本地**。这里锁三件事：
-   * 走的是打包端点（ONNX 是目录，单文件会漏）、文件名带变体、失败不留孤儿临时文件。
-   */
-  @Test
-  void prepareOnnxDownloadStreamsZipWithVariantFilename() throws Exception {
-    doAnswer(invocation -> {
-      Path target = invocation.getArgument(1);
-      Files.writeString(target, "zip-bytes");
-      return null;
-    }).when(scanner).downloadTo(anyString(), any(Path.class));
-
-    ModelAdminService.OnnxDownload download = service.prepareOnnxDownload("ft_demo", "");
-    try {
-      assertEquals("model-ft_demo-onnx.zip", download.filename());
-      assertEquals("zip-bytes", Files.readString(download.file()));
-    } finally {
-      Files.deleteIfExists(download.file());
-    }
-
-    ArgumentCaptor<String> uri = ArgumentCaptor.forClass(String.class);
-    verify(scanner).downloadTo(uri.capture(), any(Path.class));
-    assertTrue(uri.getValue().endsWith("/internal/models/artifacts/ft_demo/onnx/zip"), uri.getValue());
-    verify(auditService).record(eq("admin"), eq("DOWNLOAD_MODEL_ONNX"), eq("model_artifact"),
-        eq("ft_demo"), any());
-  }
-
-  @Test
-  void prepareOnnxDownloadUsesInt8FilenameAndPassesQuantize() throws Exception {
-    doAnswer(invocation -> {
-      Path target = invocation.getArgument(1);
-      Files.writeString(target, "zip-bytes");
-      return null;
-    }).when(scanner).downloadTo(anyString(), any(Path.class));
-
-    ModelAdminService.OnnxDownload download = service.prepareOnnxDownload("ft_demo", "INT8");
-    assertEquals("model-ft_demo-onnx-int8.zip", download.filename());
-    Files.deleteIfExists(download.file());
-
-    ArgumentCaptor<String> uri = ArgumentCaptor.forClass(String.class);
-    verify(scanner).downloadTo(uri.capture(), any(Path.class));
-    assertTrue(uri.getValue().contains("quantize=int8"), uri.getValue());
-  }
-
-  @Test
-  void prepareOnnxDownloadDeletesTempFileOnUpstreamFailure() {
-    doThrow(new IllegalStateException("该产物还没导出 ONNX"))
-        .when(scanner).downloadTo(anyString(), any(Path.class));
-
-    assertThrows(IllegalStateException.class, () -> service.prepareOnnxDownload("ft_demo", ""));
-
-    ArgumentCaptor<Path> target = ArgumentCaptor.forClass(Path.class);
-    verify(scanner).downloadTo(anyString(), target.capture());
-    assertFalse(Files.exists(target.getValue()), "失败时不能留下孤儿临时文件");
-  }
-
-  @Test
-  void prepareOnnxDownloadRejectsUnknownQuantize() {
-    assertThrows(IllegalArgumentException.class, () -> service.prepareOnnxDownload("ft_demo", "fp16"));
-    verify(scanner, never()).downloadTo(anyString(), any(Path.class));
   }
 
   @Test

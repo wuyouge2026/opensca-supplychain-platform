@@ -3,7 +3,6 @@ package com.opensca.api.finding;
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.config.JsonSupport;
-import com.opensca.api.scan.ScanService;
 import com.opensca.api.security.AdminGuard;
 import com.opensca.api.security.TenantScope;
 import java.sql.ResultSet;
@@ -11,13 +10,10 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -35,19 +31,12 @@ public class FindingService {
   private final JsonSupport json;
   private final AuditService auditService;
   private final TenantScope tenantScope;
-  private final ObjectProvider<ScanService> scanService;
 
-  public FindingService(
-      JdbcTemplate jdbcTemplate,
-      JsonSupport json,
-      AuditService auditService,
-      TenantScope tenantScope,
-      ObjectProvider<ScanService> scanService) {
+  public FindingService(JdbcTemplate jdbcTemplate, JsonSupport json, AuditService auditService, TenantScope tenantScope) {
     this.jdbcTemplate = jdbcTemplate;
     this.json = json;
     this.auditService = auditService;
     this.tenantScope = tenantScope;
-    this.scanService = scanService;
   }
 
   public List<FindingDto> listFindings(Long projectId, String severity, String status) {
@@ -62,226 +51,42 @@ public class FindingService {
    *
    * @param scanTaskId 扫描任务 ID（可空）
    */
-  /** 单页最大条数，避免客户端用超大 size 打穿服务端。 */
-  private static final int MAX_PAGE_SIZE = 500;
-
-  /** 见 {@link #listFindings(Long, String, String, Long, int, int, boolean, String)}，不分页（保持旧契约）。 */
   public List<FindingDto> listFindings(Long projectId, String severity, String status,
                                        Long scanTaskId) {
-    return listFindings(projectId, severity, status, scanTaskId, 0, 0, false, null,
-        null, null, null).items();
-  }
-
-  /**
-   * 按项目/任务/等级/状态过滤风险发现，支持服务端分页。
-   *
-   * <p>本方法修掉了原实现的两个缺陷：
-   *
-   * <ol>
-   *   <li><b>未归属发现成为数据黑洞</b>：原 WHERE 只用
-   *       <code>f.project_id IN (本租户项目)</code>，凡 project_id 为空的发现（直接上传文件扫描、
-   *       未绑定项目的任务）在任何项目视图里都查不到。现改为「本租户项目 OR 本租户扫描任务」，
-   *       让未归属发现也能被看见；详情接口同步放宽，避免「列表里有、点不开」。
-   *   <li><b>全量返回</b>：原实现无分页，500+ 条时首屏响应体巨大。现支持 page/size；
-   *       size&lt;=0（默认）时保持旧行为，兼容既有调用方。
-   * </ol>
-   *
-   * <p>另修一个挂载缺陷：原循环用 <code>finding = attachReviewsAndRetests(finding)</code> 重新赋值
-   * 局部变量，不会回写 List，导致列表接口的 reviews/retests 永远是空数组（详情接口正常）。
-   *
-   * @param page 页码，从 0 开始（仅当 size&gt;0 生效）
-   * @param size 每页条数；&lt;=0 表示不分页；上限 {@value #MAX_PAGE_SIZE}
-   * @param excludeInfo Q-02：true 时过滤 severity=info 的清单类条目（默认 false 保持旧契约）
-   * @param ruleId A-02：按规则精确筛选（走 rule_id 列 + 索引，不再逐行 JSON_EXTRACT）
-   * @param search A-11：模糊搜索（title/component_name/component_version LIKE）
-   * @param source A-11：引擎来源筛选（走 source 生成列 + 索引）
-   * @param vexStatus A-11：VEX 状态筛选（真实列）
-   */
-  public PagedFindings listFindings(Long projectId, String severity, String status,
-                                    Long scanTaskId, int page, int size, boolean excludeInfo,
-                                    String ruleId, String search, String source,
-                                    String vexStatus) {
-    var where = new StringBuilder("""
-         FROM finding f
-         WHERE (
-           f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
-           OR (f.project_id IS NULL AND f.scan_task_id IN (SELECT id FROM scan_task WHERE tenant_id = ?))
-         )
-        """);
-    var params = new ArrayList<>();
-    // 租户归属：无条件过滤（fail-closed），无租户绑定直接 403
-    Long tenantId = tenantScope.requireTenantId();
-    params.add(tenantId);
-    params.add(tenantId);
-    if (projectId != null) {
-      where.append(" AND f.project_id = ?");
-      params.add(projectId);
-    }
-    if (scanTaskId != null) {
-      where.append(" AND f.scan_task_id = ?");
-      params.add(scanTaskId);
-    }
-    if (severity != null && !severity.isBlank()) {
-      where.append(" AND f.severity = ?");
-      params.add(severity);
-    }
-    if (status != null && !status.isBlank()) {
-      where.append(" AND f.status = ?");
-      params.add(status);
-    }
-    if (excludeInfo) {
-      where.append(" AND f.severity <> 'info'");
-    }
-    if (ruleId != null && !ruleId.isBlank()) {
-      where.append(" AND f.rule_id = ?");
-      params.add(ruleId);
-    }
-    if (search != null && !search.isBlank()) {
-      where.append(" AND (f.title LIKE ? OR f.component_name LIKE ? OR f.component_version LIKE ?)");
-      String like = "%" + search.trim() + "%";
-      params.add(like);
-      params.add(like);
-      params.add(like);
-    }
-    if (source != null && !source.isBlank()) {
-      where.append(" AND f.source = ?");
-      params.add(source);
-    }
-    if (vexStatus != null && !vexStatus.isBlank()) {
-      where.append(" AND f.vex_status = ?");
-      params.add(vexStatus);
-    }
-    if (scanTaskId == null) {
-      where.append(PREVIEW_EXCLUDE_SQL);
-    }
-    long total = countFindings(where.toString(), params.toArray());
-
     var sql = new StringBuilder("""
         SELECT f.id, f.scan_task_id, f.project_id, f.title, f.severity, f.component_name,
                f.component_version, f.status,
                f.vex_status, f.vex_justification, f.vex_source, f.vex_updated_by, f.vex_updated_at,
                f.raw_json, f.created_at, f.updated_at
-        """).append(where).append(" ORDER BY f.created_at DESC");
-    int effectiveSize = Math.min(Math.max(size, 0), MAX_PAGE_SIZE);
-    if (effectiveSize > 0) {
-      sql.append(" LIMIT ? OFFSET ?");
-      params.add(effectiveSize);
-      params.add(Math.max(page, 0) * (long) effectiveSize);
-    }
-
-    List<FindingDto> findings = jdbcTemplate.query(sql.toString(), findingMapper(), params.toArray());
-    for (int i = 0; i < findings.size(); i++) {
-      findings.set(i, attachReviewsAndRetests(findings.get(i)));
-    }
-    return new PagedFindings(findings, total);
-  }
-
-  /** 分页结果包装：items + 过滤后的总条数（供 X-Total-Count 使用）。 */
-  public record PagedFindings(List<FindingDto> items, long total) {}
-
-  private long countFindings(String whereClause, Object[] params) {
-    Long total = jdbcTemplate.queryForObject("SELECT COUNT(*) " + whereClause, Long.class, params);
-    return total == null ? 0L : total;
-  }
-
-  /**
-   * 列表统计（供前端分页后的统计卡使用）。
-   *
-   * <p>为什么要单独给接口：列表改为服务端分页后，前端手里只有当前一页，
-   * 再用它去算「极危/高危/…」会严重失真；而重新拉全量又与分页目的相悖。
-   * 这里用一次 GROUP BY 给出准确口径（与列表同租户、同过滤条件）。
-   *
-   * @return {total, bySeverity: {critical, high, medium, low, info}}
-   */
-  /**
-   * 口径 3（决定 7）：把“预览扫描”（CI 的 PR 分支）的发现排除在默认列表与统计之外。
-   *
-   * <p>为什么用相关子查询而不是 JOIN：两个查询构造器共享同一条 {@code where} 字符串，
-   * JOIN 必须插在 FROM 之后、而那里已是固定文本；相关子查询按 scan_task 主键探测，
-   * 列页（≤200 行）代价可忽略。
-   *
-   * <p>只看某次扫描时（传 scanTaskId）不做该过滤 —— 用户点进去就是要看它的全部结果。
-   */
-  private static final String PREVIEW_EXCLUDE_SQL =
-      " AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT("
-          + "(SELECT s.dispatch_json FROM scan_task s WHERE s.id = f.scan_task_id), '$.preview')), 'false') <> 'true'";
-
-  public Map<String, Object> stats(Long projectId, String severity, String status,
-                                   Long scanTaskId, boolean excludeInfo, String ruleId,
-                                   String search, String source, String vexStatus) {
-    var where = new StringBuilder("""
          FROM finding f
-         WHERE (
-           f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
-           OR (f.project_id IS NULL AND f.scan_task_id IN (SELECT id FROM scan_task WHERE tenant_id = ?))
-         )
+         WHERE f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
         """);
     var params = new ArrayList<>();
-    Long tenantId = tenantScope.requireTenantId();
-    params.add(tenantId);
-    params.add(tenantId);
+    // 租户归属：无条件过滤（fail-closed），无租户绑定直接 403
+    params.add(tenantScope.requireTenantId());
     if (projectId != null) {
-      where.append(" AND f.project_id = ?");
+      sql.append(" AND f.project_id = ?");
       params.add(projectId);
     }
     if (scanTaskId != null) {
-      where.append(" AND f.scan_task_id = ?");
+      sql.append(" AND f.scan_task_id = ?");
       params.add(scanTaskId);
     }
     if (severity != null && !severity.isBlank()) {
-      where.append(" AND f.severity = ?");
+      sql.append(" AND f.severity = ?");
       params.add(severity);
     }
     if (status != null && !status.isBlank()) {
-      where.append(" AND f.status = ?");
+      sql.append(" AND f.status = ?");
       params.add(status);
     }
-    if (excludeInfo) {
-      where.append(" AND f.severity <> 'info'");
-    }
-    if (ruleId != null && !ruleId.isBlank()) {
-      where.append(" AND f.rule_id = ?");
-      params.add(ruleId);
-    }
-    if (search != null && !search.isBlank()) {
-      where.append(" AND (f.title LIKE ? OR f.component_name LIKE ? OR f.component_version LIKE ?)");
-      String like = "%" + search.trim() + "%";
-      params.add(like);
-      params.add(like);
-      params.add(like);
-    }
-    if (source != null && !source.isBlank()) {
-      where.append(" AND f.source = ?");
-      params.add(source);
-    }
-    if (vexStatus != null && !vexStatus.isBlank()) {
-      where.append(" AND f.vex_status = ?");
-      params.add(vexStatus);
-    }
-    if (scanTaskId == null) {
-      where.append(PREVIEW_EXCLUDE_SQL);
-    }
+    sql.append(" ORDER BY f.created_at DESC");
 
-    Map<String, Object> bySeverity = new LinkedHashMap<>();
-    for (String key : List.of("critical", "high", "medium", "low", "info")) {
-      bySeverity.put(key, 0L);
+    List<FindingDto> findings = jdbcTemplate.query(sql.toString(), findingMapper(), params.toArray());
+    for (FindingDto finding : findings) {
+      finding = attachReviewsAndRetests(finding);
     }
-    long total = 0L;
-    for (Map<String, Object> row : jdbcTemplate.queryForList(
-        "SELECT f.severity AS severity, COUNT(*) AS c " + where + " GROUP BY f.severity", params.toArray())) {
-      String key = row.get("severity") == null ? "" : String.valueOf(row.get("severity")).toLowerCase(Locale.ROOT);
-      long count = ((Number) row.get("c")).longValue();
-      total += count;
-      if (key.isEmpty()) {
-        continue;
-      }
-      // 未知等级（历史/外部写入）也计入 total，并与具名严重度分开展示
-      bySeverity.put(key, ((Number) bySeverity.getOrDefault(key, 0L)).longValue() + count);
-    }
-    Map<String, Object> result = new LinkedHashMap<>();
-    result.put("total", total);
-    result.put("bySeverity", bySeverity);
-    return result;
+    return findings;
   }
 
   public FindingDto getFinding(long id) {
@@ -294,14 +99,10 @@ public class FindingService {
                  f.vex_status, f.vex_justification, f.vex_source, f.vex_updated_by, f.vex_updated_at,
                  f.raw_json, f.created_at, f.updated_at
           FROM finding f
-          WHERE f.id = ? AND (
-            f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
-            OR (f.project_id IS NULL AND f.scan_task_id IN (SELECT id FROM scan_task WHERE tenant_id = ?))
-          )
+          WHERE f.id = ? AND f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
           """,
           findingMapper(),
           id,
-          tenantId,
           tenantId);
       return attachReviewsAndRetests(finding);
     } catch (EmptyResultDataAccessException ex) {
@@ -321,7 +122,7 @@ public class FindingService {
         finding.id());
     List<FindingDto.RetestDto> retests = jdbcTemplate.query(
         """
-        SELECT id, finding_id, scan_task_id, status, result, comment, created_at
+        SELECT id, finding_id, scan_task_id, status, comment, created_at
         FROM finding_retest
         WHERE finding_id = ?
         ORDER BY created_at DESC
@@ -374,307 +175,35 @@ public class FindingService {
     return getFinding(findingId);
   }
 
-  /**
-   * 发起复测。
-   *
-   * <p>复测不是“写一条记录就完了”：登记完立即复用原扫描任务的引擎配置重新派发一次扫描，
-   * 等它跑完由 {@link #resolveRetestsForScan(long)} 自动与基线比对并回写状态
-   * （未再检出 → FIXED；仍检出 → 还原人工判定）。
-   *
-   * <p>基线任务取 {@code scanTaskId}（未传时用该 finding 自己所属的扫描任务）。
-   * 拿不到基线（历史脏数据）或基线还在跑时不做自动重扫，只登记人工复测请求并在备注里说明，
-   * 不让按钮变成一个什么都不做的黑盒。
-   */
   @Transactional
   public FindingDto submitRetest(long findingId, Long scanTaskId, String comment) {
-    FindingDto finding = getFinding(findingId);
-    rejectIfRetestInFlight(findingId);
-    Long baselineTaskId = scanTaskId != null ? scanTaskId : finding.scanTaskId();
-    String previousStatus = finding.status();
-    String note = comment != null ? comment : "";
+    getFinding(findingId); // ensure exists
 
-    // 1) 先落记录：即使后续派发失败，也不能“点了没反应”
-    long retestId = insertRetestRow(findingId, previousStatus, note);
-
-    // 2) 派发重扫（复用原任务引擎配置），把结果写回这条记录
-    String nextStatus = "CREATED";
-    Long retestTaskId = null;
-    boolean configRecorded = false;
-    if (baselineTaskId == null) {
-      note = note.isBlank() ? "未关联扫描任务，需人工复测" : note + "（未关联扫描任务，需人工复测）";
-    } else {
-      try {
-        ScanService.RetestDispatch dispatch = scanService.getObject().createRetestTask(baselineTaskId);
-        retestTaskId = dispatch.task().id();
-        configRecorded = dispatch.configRecorded();
-        if ("FAILED".equals(dispatch.task().status())) {
-          nextStatus = "FAILED";
-          note = "复测任务 #" + retestTaskId + " 派发失败：" + nvl(dispatch.task().errorMessage());
-        } else {
-          nextStatus = "RUNNING";
-          note = "复测任务 #" + retestTaskId
-              + (configRecorded ? "（复用任务 #" + baselineTaskId + " 的引擎配置）" : "（原任务未记录引擎开关，按全部检测器重扫）")
-              + "，扫描完成后自动比对";
-        }
-      } catch (Exception ex) {
-        nextStatus = "FAILED";
-        note = "复测任务派发失败：" + nvl(ex.getMessage());
-      }
-    }
-
-    jdbcTemplate.update(
-        "UPDATE finding_retest SET scan_task_id = ?, status = ?, comment = ? WHERE id = ?",
-        retestTaskId, nextStatus, note, retestId);
-
-    // 3) finding 状态：只有“真的排上了一次重扫”才进复测中；否则还原原状态，
-    //    避免把风险错停在『复测中』（那正是本轮要修的语义缺失）。
-    String findingStatus = "RUNNING".equals(nextStatus) ? "RETESTING" : previousStatus;
-    jdbcTemplate.update("UPDATE finding SET status = ? WHERE id = ?", findingStatus, findingId);
-
-    auditService.record("system", "RETEST_FINDING", "finding", String.valueOf(findingId),
-        retestDetail(retestTaskId, baselineTaskId, nextStatus, note));
-
-    return getFinding(findingId);
-  }
-
-  /** 审计明细：用允许 null 的 map（Map.of 拒 null，曾经把复测接口抛成 500）。 */
-  private Map<String, Object> retestDetail(
-      Long retestTaskId, Long baselineTaskId, String status, String note) {
-    Map<String, Object> detail = new LinkedHashMap<>();
-    detail.put("scanTaskId", retestTaskId);
-    detail.put("baselineScanTaskId", baselineTaskId);
-    detail.put("status", status);
-    detail.put("comment", note != null ? note : "");
-    return detail;
-  }
-
-  /**
-   * 拒绝重复发起：复测会真的派一次全量扫描，双击/重复提交不能变成两次扫描。
-   */
-  private void rejectIfRetestInFlight(long findingId) {
-    List<Long> inFlight = jdbcTemplate.query(
-        """
-        SELECT scan_task_id FROM finding_retest
-        WHERE finding_id = ? AND status IN ('CREATED', 'RUNNING')
-        LIMIT 1
-        """,
-        (rs, rowNum) -> nullableLong(rs, "scan_task_id"),
-        findingId);
-    if (!inFlight.isEmpty()) {
-      Long taskId = inFlight.get(0);
-      throw new IllegalArgumentException(
-          "该风险已有进行中的复测" + (taskId == null ? "" : "（任务 #" + taskId + "）") + "，请等它结束后再发起");
-    }
-  }
-
-  private long insertRetestRow(long findingId, String previousStatus, String comment) {
     KeyHolder keyHolder = new GeneratedKeyHolder();
     jdbcTemplate.update(con -> {
       var ps = con.prepareStatement(
           """
-          INSERT INTO finding_retest (finding_id, scan_task_id, status, comment, previous_status)
-          VALUES (?, NULL, 'CREATED', ?, ?)
+          INSERT INTO finding_retest (finding_id, scan_task_id, status, comment)
+          VALUES (?, ?, 'CREATED', ?)
           """,
           new String[] {"id"});
       ps.setLong(1, findingId);
-      ps.setString(2, comment);
-      ps.setString(3, previousStatus);
+      if (scanTaskId != null) {
+        ps.setLong(2, scanTaskId);
+      } else {
+        ps.setNull(2, java.sql.Types.BIGINT);
+      }
+      ps.setString(3, comment);
       return ps;
     }, keyHolder);
-    return keyHolder.getKey().longValue();
+
+    jdbcTemplate.update("UPDATE finding SET status = 'RETESTING' WHERE id = ?", findingId);
+
+    auditService.record("system", "RETEST_FINDING", "finding", String.valueOf(findingId),
+        Map.of("scanTaskId", scanTaskId, "comment", comment != null ? comment : ""));
+
+    return getFinding(findingId);
   }
-  private static String nvl(String value) {
-    return value == null || value.isBlank() ? "未知原因" : value;
-  }
-
-  /**
-   * 复测收口：一个扫描任务完成后，把它对应的待处理复测逐条与基线比对并回写状态。
-   *
-   * <p>判定口径（“这条问题还在不在”）：同组件名（忽略大小写），且命中同一条规则/漏洞——
-   * 两边 rule_id 都非空时比 rule_id，否则退回标题相等。
-   *
-   * <p>为什么不把版本算进身份：升级后组件版本变了，同一个漏洞仍可能命中（例：3.3.12 → 4.0.0
-   * 仍落在受影响区间），把版本当身份的一部分会把这种情况误判为“已修复”。
-   *
-   * @return 实际得出结转的复测条数
-   */
-  @Transactional
-  public int resolveRetestsForScan(long scanTaskId) {
-    List<PendingRetest> pending = pendingRetests(scanTaskId);
-    if (pending.isEmpty()) {
-      return 0;
-    }
-    List<FindingRow> current = findingsOfScan(scanTaskId);
-    int resolved = 0;
-    for (PendingRetest retest : pending) {
-      FindingRow baseline = baselineOf(retest.findingId());
-      if (baseline == null) {
-        continue; // finding 已被删除：保留记录等人工处理，不当成“已修复”
-      }
-      boolean stillPresent = current.stream().anyMatch(row -> sameIssue(row, baseline));
-      String result = stillPresent ? "STILL_PRESENT" : "FIXED";
-      String findingStatus = stillPresent ? restoredStatus(retest.previousStatus()) : "FIXED";
-      String note = "复测完成：任务 #" + scanTaskId
-          + (stillPresent ? " 仍检出该问题，状态还原为 " + findingStatus : " 未再检出该问题，已标记为已修复");
-
-      jdbcTemplate.update("UPDATE finding SET status = ? WHERE id = ?", findingStatus, retest.findingId());
-      jdbcTemplate.update(
-          """
-          UPDATE finding_retest
-          SET status = 'DONE', result = ?, finished_at = CURRENT_TIMESTAMP, comment = ?
-          WHERE id = ?
-          """,
-          result, note, retest.id());
-
-      Map<String, Object> detail = new LinkedHashMap<>();
-      detail.put("scanTaskId", scanTaskId);
-      detail.put("result", result);
-      detail.put("newStatus", findingStatus);
-      auditService.record("system", "RETEST_RESOLVED", "finding", String.valueOf(retest.findingId()), detail);
-      resolved++;
-    }
-    return resolved;
-  }
-
-  /** 复测扫描自己失败/被取消：标记复测失败并还原人工判定，不让 finding 永远停在「复测中」。 */
-  @Transactional
-  public int failRetestsForScan(long scanTaskId, String reason) {
-    List<PendingRetest> pending = pendingRetests(scanTaskId);
-    int failed = 0;
-    for (PendingRetest retest : pending) {
-      String findingStatus = restoredStatus(retest.previousStatus());
-      String note = "复测任务 #" + scanTaskId + " 未完成：" + nvl(reason);
-      jdbcTemplate.update("UPDATE finding SET status = ? WHERE id = ?", findingStatus, retest.findingId());
-      jdbcTemplate.update(
-          """
-          UPDATE finding_retest
-          SET status = 'FAILED', finished_at = CURRENT_TIMESTAMP, comment = ?
-          WHERE id = ?
-          """,
-          note, retest.id());
-
-      Map<String, Object> detail = new LinkedHashMap<>();
-      detail.put("scanTaskId", scanTaskId);
-      detail.put("reason", reason != null ? reason : "");
-      detail.put("newStatus", findingStatus);
-      auditService.record("system", "RETEST_FAILED", "finding", String.valueOf(retest.findingId()), detail);
-      failed++;
-    }
-    return failed;
-  }
-
-  /**
-   * 把「本次扫描」直接登记为这些发现的复测结果（**不派发新扫描**）。
-   *
-   * <p>为什么不能复用 {@link #submitRetest}：它会再派发一次重扫——而 CI/PR 触发的仓库扫描
-   * 本身就是“改动后的新一次扫描”，再派发会形成自我循环（扫描 → 复测 → 再扫描 → …）。
-   * 这里只落“复测记录 + 绑定本次扫描 + 置 RETESTING”，随后由
-   * {@link #resolveRetestsForScan} 统一比对收口（同一套判定口径：同组件 + 同 rule_id）。
-   *
-   * <p>previous_status 用 INSERT ... SELECT 直接从 finding 取，避免多一次查询与竞态。
-   *
-   * @param findingIds 基线发现（上一次同仓库同分支扫描里的未关闭项）
-   * @param scanTaskId 本次扫描（作为复测扫描）
-   * @param comment 复测备注（会出现在风险详情的时间线里）
-   * @return 实际登记的条数
-   */
-  public int bindRetestsToScan(List<Long> findingIds, long scanTaskId, String comment) {
-    if (findingIds == null || findingIds.isEmpty()) {
-      return 0;
-    }
-    int bound = 0;
-    for (Long findingId : findingIds) {
-      if (findingId == null) {
-        continue;
-      }
-      jdbcTemplate.update(
-          """
-          INSERT INTO finding_retest (finding_id, scan_task_id, status, comment, previous_status)
-          SELECT id, ?, 'RUNNING', ?, status FROM finding WHERE id = ?
-          """,
-          scanTaskId, comment, findingId);
-      jdbcTemplate.update("UPDATE finding SET status = 'RETESTING' WHERE id = ?", findingId);
-      bound++;
-    }
-    return bound;
-  }
-
-  private List<PendingRetest> pendingRetests(long scanTaskId) {
-    return jdbcTemplate.query(
-        """
-        SELECT id, finding_id, previous_status
-        FROM finding_retest
-        WHERE scan_task_id = ? AND status IN ('CREATED', 'RUNNING')
-        """,
-        (rs, rowNum) -> new PendingRetest(
-            rs.getLong("id"), rs.getLong("finding_id"), rs.getString("previous_status")),
-        scanTaskId);
-  }
-
-  private List<FindingRow> findingsOfScan(long scanTaskId) {
-    return jdbcTemplate.query(
-        "SELECT component_name, COALESCE(raw_json ->> '$.rule_id', '') AS rule_id, title FROM finding"
-            + " WHERE scan_task_id = ?",
-        (rs, rowNum) -> new FindingRow(
-            rs.getString("component_name"), rs.getString("rule_id"), rs.getString("title")),
-        scanTaskId);
-  }
-
-  private FindingRow baselineOf(long findingId) {
-    List<FindingRow> rows = jdbcTemplate.query(
-        "SELECT component_name, COALESCE(raw_json ->> '$.rule_id', '') AS rule_id, title FROM finding"
-            + " WHERE id = ?",
-        (rs, rowNum) -> new FindingRow(
-            rs.getString("component_name"), rs.getString("rule_id"), rs.getString("title")),
-        findingId);
-    return rows.isEmpty() ? null : rows.get(0);
-  }
-
-  /**
-   * 两条发现是否指向同一个问题：同组件名（忽略大小写），且命中同一条规则/漏洞——
-   * 两边 rule_id 都非空时比 rule_id，否则退回标题相等。
-   *
-   * <p>为什么优先 rule_id：Semgrep 这类引擎的标题尾部带**容器内临时路径**
-   * （`/tmp/opensca-scan-XXXX/project/.../Dockerfile:19`），随机段每轮都变。
-   * 只比标题会把「同一个问题仍然存在」判成「已修复」——现场实测已抓到该假结论：
-   * finding 547 与复测任务的 finding 891 是同组件、同 rule_id（dockerfile.security.
-   * missing-user-entrypoint.missing-user-entrypoint），仅标题尾部的临时路径不同。
-   * rule_id 存在 raw_json 里，不是独立列。
-   *
-   * <p>为什么不比版本：升级后版本变了但同一漏洞仍可能命中（3.3.12 → 4.0.0 仍在受影响区间），
-   * 把版本算进身份会把「仍存在」误判成「已修复」。
-   */
-  static boolean sameIssue(FindingRow candidate, FindingRow baseline) {
-    if (!equalsIgnoreCase(candidate.componentName(), baseline.componentName())) {
-      return false;
-    }
-    String leftRule = blankToNull(candidate.ruleId());
-    String rightRule = blankToNull(baseline.ruleId());
-    if (leftRule != null && rightRule != null) {
-      return leftRule.equals(rightRule);
-    }
-    String leftTitle = blankToNull(candidate.title());
-    return leftTitle != null && leftTitle.equals(blankToNull(baseline.title()));
-  }
-
-  private static boolean equalsIgnoreCase(String left, String right) {
-    return left != null && left.equalsIgnoreCase(right == null ? "" : right);
-  }
-
-  private static String blankToNull(String value) {
-    return value == null || value.isBlank() ? null : value;
-  }
-
-  /** 「仍然存在」时把状态还原给人工判定；没有留存记录（V16 之前的历史行）时回到待处理。 */
-  static String restoredStatus(String previousStatus) {
-    return previousStatus == null || previousStatus.isBlank() || "RETESTING".equals(previousStatus)
-        ? "OPEN"
-        : previousStatus;
-  }
-
-  record PendingRetest(long id, long findingId, String previousStatus) {}
-
-  record FindingRow(String componentName, String ruleId, String title) {}
 
   /**
    * 写入 VEX（漏洞可利用性）声明（**仅管理员**）。
@@ -749,8 +278,6 @@ public class FindingService {
   private static final int SEVERITY_MAX = 32;
   private static final int COMPONENT_NAME_MAX = 200;
   private static final int COMPONENT_VERSION_MAX = 120;
-  /** A-02：与 V18 迁移的 rule_id 列宽一致。 */
-  private static final int RULE_ID_MAX = 191;
 
   @Transactional
   public void ingestFindings(long scanTaskId, Long projectId, Map<String, Object> resultJson) {
@@ -767,10 +294,6 @@ public class FindingService {
       String severity = stringOr(f.get("severity"), f.get("severity"), "medium");
       String compName = stringOr(f.get("component_name"), f.get("componentName"), "");
       String compVersion = stringOr(f.get("component_version"), f.get("componentVersion"), "");
-      // A-02：rule_id 列化——不再只有 raw_json 里的一份。列存原始 ID（扫描器唯一身份），
-      // 按规则筛选/聚合走索引；raw_json 保留完整原文不动。
-      String ruleId = stringOr(f.get("rule_id"), f.get("ruleId"), "");
-      String ruleIdCol = clamp(ruleId, RULE_ID_MAX);
       String titleCol = clamp(title, TITLE_MAX);
       String severityCol = clamp(severity, SEVERITY_MAX);
       String compNameCol = clamp(compName, COMPONENT_NAME_MAX);
@@ -796,10 +319,10 @@ public class FindingService {
 
       jdbcTemplate.update(
           """
-          INSERT INTO finding (scan_task_id, project_id, title, severity, component_name, component_version, rule_id, status, raw_json)
-          VALUES (?, ?, ?, ?, ?, ?, ?, 'OPEN', CAST(? AS JSON))
+          INSERT INTO finding (scan_task_id, project_id, title, severity, component_name, component_version, status, raw_json)
+          VALUES (?, ?, ?, ?, ?, ?, 'OPEN', CAST(? AS JSON))
           """,
-          scanTaskId, projectId, titleCol, severityCol, compNameCol, compVersionCol, ruleIdCol, raw);
+          scanTaskId, projectId, titleCol, severityCol, compNameCol, compVersionCol, raw);
       inserted++;
     }
     // 不做静默丢弃：跳过多少条、夹取了多少条都要能看到，便于核对口径
@@ -867,7 +390,6 @@ public class FindingService {
         rs.getLong("finding_id"),
         nullableLong(rs, "scan_task_id"),
         rs.getString("status"),
-        rs.getString("result"),
         rs.getString("comment"),
         instant(rs, "created_at"));
   }

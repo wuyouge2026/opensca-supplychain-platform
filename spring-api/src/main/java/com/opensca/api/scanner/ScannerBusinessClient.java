@@ -4,11 +4,6 @@ import com.opensca.api.auth.AuthService;
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.config.AppProperties;
 import com.opensca.api.security.TenantContext;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -137,39 +132,6 @@ public class ScannerBusinessClient {
   }
 
   /** 组装操作者声明头：当前请求的登录用户（未认证时退化为匿名普通用户）。 */
-  /**
-   * GET 业务接口，把上游响应体落到指定文件（下载/大文件代理用）。
-   *
-   * <p>为什么不直接把上游的流交给浏览器：{@code RestClient} 的响应在 exchange 回调结束后即关闭，
-   * 把流留到回调外消费不受支持；也不把整包读进堆（ONNX 包可达数百 MB，会直接把服务顶爆）。
-   * 落临时文件后由调用方流式写回并删除（见 {@code ModelAdminService.prepareOnnxDownload}）。
-   *
-   * <p>上游出错时不吞原因：4xx/5xx 保留状态码与响应体摘要，便于分清“没导出”与“服务异常”。
-   *
-   * @param path 以 {@code /} 开头的业务路径（不含 {@code /api} 前缀）
-   * @param target 目标文件（父目录需已存在，存在则覆盖）
-   */
-  public void downloadTo(String path, Path target) {
-    execute(() -> restClient.get().uri(url(path)).headers(actorHeaders())
-        .exchange((request, response) -> {
-          HttpStatusCode status = response.getStatusCode();
-          if (status.isError()) {
-            String detail = new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8).trim();
-            if (detail.length() > 300) {
-              detail = detail.substring(0, 300);
-            }
-            if (status.value() == 404) {
-              throw new NotFoundException("扫描服务未找到对应资源: " + detail);
-            }
-            throw new ResponseStatusException(status, detail.isEmpty() ? "上游返回 " + status : detail);
-          }
-          try (InputStream body = response.getBody()) {
-            Files.copy(body, target, StandardCopyOption.REPLACE_EXISTING);
-          }
-          return null;
-        }));
-  }
-
   private Consumer<HttpHeaders> actorHeaders() {
     AuthService.SessionUser actor = TenantContext.get();
     String username = actor != null ? actor.username() : "anonymous";

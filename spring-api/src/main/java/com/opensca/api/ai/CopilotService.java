@@ -17,13 +17,11 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.LinkedHashMap;
-import com.opensca.api.common.RedisRateLimiter;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -84,28 +82,13 @@ public class CopilotService {
   private final CopilotConversationService conversationService;
   private final CopilotKnowledge knowledge;
   private final CopilotTools tools;
-  /**
-   * 限流器：Redis 固定窗口；Redis 未配置/不可用时自动降级为进程内窗口。
-   *
-   * <p>字段注入（而不是加构造参数）的原因：本类构造参数已很多，再加一个会牵动所有单测夹具；
-   * 且限流是横切关注点，缺失时用默认实例兑底即可（行为与旧实现一致）。
-   */
-  @Autowired(required = false)
-  private RedisRateLimiter rateLimiter = new RedisRateLimiter();
+  /** 每用户的滑动窗口计数（单实例内存；多副本场景需换集中式限流）。 */
+  private final Map<String, Deque<Long>> rateWindows = new ConcurrentHashMap<>();
 
-  /**
-   * 常驻知识 + 工具协议：与固定系统提示一并作为 system 消息发出。
-   *
-   * <p>这里发 {@code knowledge.brief()}（常驻红线 + 章节索引）而不是 {@code knowledge.text()}
-   * （整本知识库）：扫描服务的 LLM 网关按「单条消息 ≤ 8000 字符」校验（实测知识库 6436
-   * 字符时再加一条规则就 400「第 1 条消息过长」），其余章节由模型用 knowledge.read 按需取。
-   */
-  String systemContent() {
-    return SYSTEM_PROMPT + "\n\n" + knowledge.brief() + "\n\n" + toolProtocol();
+  /** 知识库 + 工具协议：与固定系统提示一并作为 system 消息发出。 */
+  private String systemContent() {
+    return SYSTEM_PROMPT + "\n\n" + knowledge.text() + "\n\n" + toolProtocol();
   }
-
-  /** 系统消息预算上限（给工具结果/历史/问题留 2000 字符余量）；由单测守住，防再写胖。 */
-  static final int MAX_SYSTEM_CHARS = 6_000;
 
   /**
    * 解析模型输出里的工具调用（容忍 ```json 围栏与前后空白）。
@@ -221,8 +204,6 @@ public class CopilotService {
     status.put("retentionDays", conversationService.retentionDays());
     status.put("maxMessagesPerConversation", conversationService.maxMessagesPerConversation());
     status.put("knowledgeVersion", knowledge.version());
-    // 知识库被截断 = 模型拿到的是残缺口径（且它不会报错），必须在状态里可见
-    status.put("knowledgeTruncated", knowledge.truncated());
     return status;
   }
 
@@ -381,13 +362,6 @@ public class CopilotService {
           context.put("description", text(finding.rawJson().get("description")));
           context.put("recommendation", text(finding.rawJson().get("recommendation")));
         }
-        // 「平台口径」与修复建议链路**共用同一份组装逻辑**（AiService.buildPlatformContext）：
-        // 引擎来源/多引擎命中/可达性/VEX/修复版本/依赖路径/缺失字段都在里面。
-        // 不把 raw_json 直接丢给模型，是因为那里是检测器的内部字段名（如
-        // reachability.{url}.is_reachable），模型只能猜，很容易把"函数未被调用"读成"不用修"。
-        context.put(
-            "platform_context",
-            AiService.buildPlatformContext(finding, finding.rawJson() == null ? Map.of() : finding.rawJson()));
       }
       case "project" -> {
         ProjectDto project = projectService.getProject(id);
@@ -402,8 +376,6 @@ public class CopilotService {
       case "scan" -> {
         ScanTaskDto task = scanService.getTask(id);
         context.put("id", task.id());
-        // 项目 id 必须给：模型只有 scanTaskId 时无法用 findings.list（那里以项目为范围）
-        context.put("projectId", task.projectId());
         context.put("projectName", task.projectName());
         context.put("status", task.status());
         context.put("progress", task.progress());
@@ -448,13 +420,20 @@ public class CopilotService {
     return Long.parseLong(text);
   }
 
-  /** 每用户限流（Redis 固定窗口；Redis 不可用时降级为进程内窗口），超限 → 429。 */
+  /** 每用户滑动窗口限流（超限 → 429）。 */
   private void requireRateLimit(String username) {
-    String key = "copilot:rate:" + (username == null || username.isBlank() ? "anonymous" : username);
-    if (!rateLimiter.tryAcquire(key, RATE_LIMIT_PER_MINUTE, RATE_WINDOW_MS)) {
-      throw new ResponseStatusException(
-          HttpStatus.TOO_MANY_REQUESTS,
-          "请求过于频繁（每分钟最多 " + RATE_LIMIT_PER_MINUTE + " 次），请稍后再试");
+    long now = Instant.now().toEpochMilli();
+    Deque<Long> window = rateWindows.computeIfAbsent(username, key -> new ArrayDeque<>());
+    synchronized (window) {
+      while (!window.isEmpty() && now - window.peekFirst() > RATE_WINDOW_MS) {
+        window.pollFirst();
+      }
+      if (window.size() >= RATE_LIMIT_PER_MINUTE) {
+        throw new ResponseStatusException(
+            HttpStatus.TOO_MANY_REQUESTS,
+            "请求过于频繁（每分钟最多 " + RATE_LIMIT_PER_MINUTE + " 次），请稍后再试");
+      }
+      window.addLast(now);
     }
   }
 

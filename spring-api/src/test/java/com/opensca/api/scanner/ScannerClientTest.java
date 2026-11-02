@@ -48,36 +48,17 @@ class ScannerClientTest {
         "/usr/local/bin/semgrep",
         "auto",
          "/usr/local/bin/osv-scanner",
-         false, // cicdCheck
-         false, // secretScan
-         false, // provenanceCheck
-        false, // codeClone
-        false, // containerCheck
-        false, // lifecycleCheck
-        false, // activityCheck
-        "", // dast_url（动态测试目标）
-        "", // dast_path（动态测试工具）
-        "", // repo_url（按仓库扫描；CI/PR 触发）
-        "",
-        false, // enable_iast
-        "", // iast_path
-        "", // iast_report_path
-        false, // enable_fuzzing
-        "", // fuzzing_path
-        "", // fuzzing_corpus_path
-        // G-02：休眠引擎供给路径（depreach/zizmor/jelly/jelly_vulns/fingerprint_db）
-        "",
-        "",
-        "",
-        "",
-        "",
-        // G-14：IaC/镜像配置合规开关
-        false,
-        // G-17：扫描范围
-        "all");  }
+         false,
+         false,
+         false,
+         false,
+         false,
+         false,
+         false);  }
 
   @Test
-  void createTaskShouldPostJsonWithInternalToken() {    AppProperties properties = new AppProperties();
+  void createTaskShouldPostJsonWithInternalToken() {
+    AppProperties properties = new AppProperties();
     properties.getScanner().setBaseUrl(BASE_URL);
     // 内部接口已改为 fail-closed：调用方必须携带服务间共享凭据
     properties.getScanner().setInternalToken(INTERNAL_TOKEN);

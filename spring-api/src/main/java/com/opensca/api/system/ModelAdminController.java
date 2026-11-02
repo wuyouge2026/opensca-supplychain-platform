@@ -1,15 +1,8 @@
 package com.opensca.api.system;
 
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.List;
 import java.util.Map;
-import org.springframework.http.ContentDisposition;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
-import org.springframework.http.ResponseEntity;
-import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -90,36 +83,5 @@ public class ModelAdminController {
       @PathVariable String version,
       @RequestParam(value = "quantize", required = false, defaultValue = "") String quantize) {
     return modelAdminService.exportOnnx(version, quantize);
-  }
-
-  /**
-   * 把已导出的 ONNX 包以**附件**下载到本地（仅管理员）。
-   *
-   * <p>交付形态统一为“附件下载”：响应带 {@code Content-Disposition: attachment}，
-   * 浏览器直接落盘；响应体流式写回（临时 ZIP 写完即删），不把整包读进堆。
-   *
-   * <p>为什么还要先调导出：本端点只负责交付上游已打好的包；界面上的“导出 ONNX”会先触发
-   * 导出（刷新指纹与元数据），再调本端点下载，用户一次点击即拿到文件。
-   */
-  @GetMapping("/artifacts/{version}/onnx/download")
-  public ResponseEntity<StreamingResponseBody> downloadOnnx(
-      @PathVariable String version,
-      @RequestParam(value = "quantize", required = false, defaultValue = "") String quantize) {
-    ModelAdminService.OnnxDownload download = modelAdminService.prepareOnnxDownload(version, quantize);
-    StreamingResponseBody body = output -> {
-      try (InputStream in = Files.newInputStream(download.file())) {
-        in.transferTo(output);
-      } finally {
-        Files.deleteIfExists(download.file());
-      }
-    };
-    return ResponseEntity.ok()
-        .header(HttpHeaders.CONTENT_DISPOSITION,
-            ContentDisposition.attachment()
-                .filename(download.filename(), StandardCharsets.UTF_8)
-                .build()
-                .toString())
-        .contentType(MediaType.parseMediaType("application/zip"))
-        .body(body);
   }
 }

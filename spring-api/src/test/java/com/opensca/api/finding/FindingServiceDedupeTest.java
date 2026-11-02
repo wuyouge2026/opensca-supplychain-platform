@@ -14,13 +14,11 @@ import org.mockito.ArgumentCaptor;
 
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.config.JsonSupport;
-import com.opensca.api.scan.ScanService;
 import com.opensca.api.security.TenantScope;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
@@ -40,21 +38,10 @@ class FindingServiceDedupeTest {
   void setUp() {
     jdbcTemplate = mock(JdbcTemplate.class);
     jsonSupport = mock(JsonSupport.class);
-    findingService = new FindingService(
-        jdbcTemplate,
-        jsonSupport,
-        mock(AuditService.class),
-        mock(TenantScope.class),
-        scanServiceProvider());
+    findingService =
+        new FindingService(jdbcTemplate, jsonSupport, mock(AuditService.class), mock(TenantScope.class));
   }
 
-  /** 去重用例不碰复测派发，但构造函数需要提供器；保持真实形状避免以后再改一次构造函数。 */
-  @SuppressWarnings("unchecked")
-  private static ObjectProvider<ScanService> scanServiceProvider() {
-    ObjectProvider<ScanService> provider = mock(ObjectProvider.class);
-    when(provider.getObject()).thenReturn(mock(ScanService.class));
-    return provider;
-  }
   private Map<String, Object> finding(String title, String component, String version) {
     return Map.of(
         "description", title,
@@ -170,40 +157,5 @@ class FindingServiceDedupeTest {
     verify(jdbcTemplate, times(1)).update(anyString(), args.capture());
     assertThat((String) args.getValue()[4]).hasSize(200);
     assertThat((String) args.getValue()[5]).hasSize(120);
-  }
-
-  @Test
-  void ingest_ruleId落列_且超长按列宽截断() {
-    // A-02：rule_id 从 raw_json 独立成列（V10）——INSERT 参数序：
-    // scanTaskId, projectId, title, severity, compName, compVersion, ruleId, raw
-    when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), any(), any(), any(), any()))
-        .thenReturn(0);
-
-    findingService.ingestFindings(
-        5L, 7L, Map.of("findings", List.of(
-            Map.of("description", "恶意包命中", "severity", "critical",
-                "component_name", "is-url", "component_version", "1.0.0",
-                "rule_id", "MALICIOUS_001"))));
-
-    ArgumentCaptor<Object[]> args = ArgumentCaptor.forClass(Object[].class);
-    verify(jdbcTemplate, times(1)).update(anyString(), args.capture());
-    Object[] values = args.getValue();
-    assertThat(values).hasSize(8);
-    assertThat((String) values[6]).isEqualTo("MALICIOUS_001");
-  }
-
-  @Test
-  void ingest_ruleId缺失_列写空串不报错() {
-    when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), any(), any(), any(), any()))
-        .thenReturn(0);
-
-    findingService.ingestFindings(
-        5L, 7L, Map.of("findings", List.of(
-            Map.of("description", "无规则载荷", "severity", "low",
-                "component_name", "liba", "component_version", "1.0"))));
-
-    ArgumentCaptor<Object[]> args = ArgumentCaptor.forClass(Object[].class);
-    verify(jdbcTemplate, times(1)).update(anyString(), args.capture());
-    assertThat((String) args.getValue()[6]).isEmpty();
   }
 }

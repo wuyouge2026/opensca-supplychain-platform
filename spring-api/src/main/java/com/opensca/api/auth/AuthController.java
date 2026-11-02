@@ -40,23 +40,9 @@ public class AuthController {
     return authService.currentUser(authorization);
   }
 
-  /**
-   * A-09：修改自身口令（首登强制改密的落地端点）。成功后签发新会话令牌。
-   */
-  @PostMapping(value = "/password", consumes = MediaType.APPLICATION_JSON_VALUE)
-  public Map<String, Object> changePassword(
-      @RequestHeader(value = "Authorization", required = false) String authorization,
-      @Valid @RequestBody ChangePasswordRequest request) {
-    return authService.changePassword(authorization, request.currentPassword(), request.newPassword());
-  }
-
   public record LoginRequest(
       @NotBlank(message = "用户名不能为空") String username,
       @NotBlank(message = "密码不能为空") String password) {}
-
-  public record ChangePasswordRequest(
-      @NotBlank(message = "当前口令不能为空") String currentPassword,
-      @NotBlank(message = "新口令不能为空") String newPassword) {}
 
   public record LoginResponse(
       String token,
