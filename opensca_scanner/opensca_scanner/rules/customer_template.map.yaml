@@ -1,0 +1,77 @@
+# customer_template.map.yaml
+# 客户整体报告模板的伴生契约：在 composite_template.map.yaml 基础上扩展客户维度根键。
+# 客户报告 = 管理评估（客户级，scope=CUSTOMER）+ N 软件技术评估摘要 + 客户综合判定。
+# 同步约束（CON-2）：本文件与 customer_template.docx、composite_policy.yaml 三处同步。
+template: customer_template.docx
+template_version: "2026-11-02"
+engine: docxtpl
+base_of: composite_template.map.yaml
+required_roots: [report, s1, s3, concl, sub, cmt, signers, standards, products, methods,
+                 t0, t5, t6, t7, t28, t36, t46,
+                 t10_rows, t11_rows, t12_rows, t13_rows, t14_rows, t15_rows, t16_rows,
+                 t17_rows, t18_rows, t19_rows, t20_rows, t21_rows, t22_rows, t23_rows,
+                 t24_rows, t25_rows, t26_rows, t27_rows,
+                 c5_indicators, c5_groups, veto, veto_gates, vulns, risks, risk_distribution,
+                 cycle, cycle_tasks, maturity, maturity_stages, top_risks, treatments,
+                 priorities, evidence, distribution, revisions, improve, bibliography,
+                 tech_summary, tech_components, tech_recommendations,
+                 evidence_links, merged_remediation, policy_table,
+                 cust, software_summary_rows, software_key_findings_rows]
+scalar_enums:
+  maturity.overall: { enum: maturity_level }
+  t0.clause_score: { enum: grade, after: "等级：" }
+fields:
+  cust.name:            { hint: 客户名称 }
+  cust.code:            { hint: 客户编号 }
+  cust.industry:        { hint: 行业 }
+  cust.contact:         { hint: 联系人 }
+  cust.description:     { hint: 客户描述 }
+  cust.software_count:  { hint: 纳入评估软件数 }
+  t0.tech_card:         { hint: 客户技术整体等级（N 软件取最严，方向标注） }
+  t0.checklist_card:    { hint: 管理评估结论卡（含符合率/覆盖率与方向标注） }
+  t0.composite_label:   { hint: 客户综合判定（取严） }
+tables:
+  t0.composite_reasons: { mode: paragraph_loop }
+  software_summary_rows: { columns: [software, overall_score, overall_label, critical, high, medium, low, components], hint: 软件技术评估汇总（每软件一行） }
+  software_key_findings_rows: { columns: [software, severity, rule_id, component, issue], hint: 各软件关键发现 }
+  tech_summary.severity_rows: { columns: [level, count] }
+  tech_components:      { columns: [name, version, license, risk_score, severity_cn, findings_count] }
+  tech_recommendations: { columns: [priority, component, issue, suggestion] }
+  evidence_links:       { columns: [module, module_name, evidence_kind_cn, count, samples, note] }
+  merged_remediation:   { columns: [priority, source, software, component, issue, suggestion], hint: 跨软件综合整改清单（software 列标明归属；检测表行为"全部软件（管理项）"） }
+  policy_table:         { columns: [item, value] }
+enums:
+  grade:           [优秀, 合格, 不合格, 不予评级]
+  verdict:         [符合, 部分符合, 不符合, 未评估, 不适用]
+  indicator_score: [符合, 部分符合, 不符合, 未评估, 不予计算]
+  gate_result:     [通过, 不通过, 部分通过, 未评估]
+  cycle_status:    [达标, 未达标, 未评估]
+  maturity_level:  [基础级（1 级）, 增强级（2 级）, 先进级（3 级）, 未评估]
+  report_class:    [内部公开, 受控, 保密]
+  strategy:        [降低, 规避, 转移, 保留]
+  risk_level:      [高, 中, 低]
+  publicity:       [已公开, 未公开（内部检出）]
+  fix_state:       [已修复, 未修复, 未修复（修复版本可得）]
+  yes_no:          [是, 否]
+rules:
+  scoring:      每条满分 2 分（符合 2 / 部分符合 1 / 不符合 0）；【K】仅标注关键程度，不额外加权
+  denominator:  「未评估」「不适用」不计入分母
+  conflict:     实测优先（effective_verdict = 实测）；人工判定不一致时标记 conflict_flag，可 ADMIN 豁免并并列展示
+  pass:
+    veto_gate_failed: FAIL
+    rate_lt_60: 不合格
+    coverage_threshold: 0.9
+    grade_bands: { excellent_min: 91.0, qualified_min: 60.0 }
+  composite:
+    policy_file: rules/composite_policy.yaml
+    principle: 客户技术整体等级 = N 软件取最严；客户综合 = 技术整体 × 管理结论取严（2026-11-02 客户维度 P2）
+  maturity:
+    model: 3 级（依模板 T40 / T/CESA 1258—2023）
+    thresholds: { advanced: 0.85, enhanced: 0.60 }
+  exemption:
+    allowed_by: ADMIN
+    max_ratio_for_pass: 0.20
+  not_applicable:
+    who: 评估人可改，提交时由 ADMIN 复核不适用清单
+  signature:
+    source: report-params.json（签署栏按客户填写，模板无人名）

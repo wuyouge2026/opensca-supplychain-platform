@@ -62,6 +62,7 @@ public class AuditService {
   public static final String ACTION_COMPOSITE_REPORT_EXPORT = "COMPOSITE_REPORT_EXPORT";
 
   /** 客户（被评估单位）创建/更新/删除。 */
+  public static final String ACTION_CUSTOMER_REPORT_EXPORT = "CUSTOMER_REPORT_EXPORT";
   public static final String ACTION_CUSTOMER_CREATE = "CUSTOMER_CREATE";
   public static final String ACTION_CUSTOMER_UPDATE = "CUSTOMER_UPDATE";
   public static final String ACTION_CUSTOMER_DELETE = "CUSTOMER_DELETE";
