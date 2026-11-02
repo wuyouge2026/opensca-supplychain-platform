@@ -90,8 +90,41 @@ public class ChecklistAssessmentService {
    */
   @Transactional
   public Map<String, Object> create(long projectId, long templateVersionId, String name, String assessorOrg) {
+    return create("PROJECT", projectId, null, templateVersionId, name, assessorOrg);
+  }
+
+  /**
+   * 创建作业（支持两种评估对象口径，见 V16 迁移注释）：
+   *
+   * <ul>
+   *   <li>{@code scope=PROJECT}：单软件评估（既有语义，project 必填）；</li>
+   *   <li>{@code scope=CUSTOMER}：客户级管理评估——按客户只做一次，事实取客户下全部软件的
+   *       并集聚合（{@link ChecklistFactAssembler#assembleForCustomer}），project 可空。</li>
+   * </ul>
+   */
+  public Map<String, Object> create(String scope, Long projectId, Long customerId,
+                                    long templateVersionId, String name, String assessorOrg) {
+    String resolvedScope = "CUSTOMER".equals(scope) ? "CUSTOMER" : "PROJECT";
+    if ("CUSTOMER".equals(resolvedScope)) {
+      if (customerId == null) {
+        throw new IllegalArgumentException("客户级评估必须指定 customerId");
+      }
+    } else {
+      if (projectId == null) {
+        throw new IllegalArgumentException("单软件评估必须指定 projectId");
+      }
+    }
     Long tenantId = tenantScope.requireTenantId();
-    requireProject(tenantId, projectId);
+    if ("CUSTOMER".equals(resolvedScope)) {
+      Integer customerFound = jdbcTemplate.queryForObject(
+          "SELECT COUNT(*) FROM customer WHERE id = ? AND tenant_id = ?",
+          Integer.class, customerId, tenantId);
+      if (customerFound == null || customerFound == 0) {
+        throw new NotFoundException("客户不存在: " + customerId);
+      }
+    } else {
+      requireProject(tenantId, projectId);
+    }
 
     Map<String, Object> version = jdbcTemplate.query(
         """
@@ -117,24 +150,40 @@ public class ChecklistAssessmentService {
       var ps = con.prepareStatement(
           """
           INSERT INTO checklist_assessment
-            (tenant_id, project_id, template_version_id, name, assessor_org, status, created_by)
-          VALUES (?, ?, ?, ?, ?, 'DRAFT', ?)
+            (tenant_id, project_id, customer_id, scope, template_version_id, name, assessor_org, status, created_by)
+          VALUES (?, ?, ?, ?, ?, ?, ?, 'DRAFT', ?)
           """,
           new String[] {"id"});
       ps.setLong(1, tenantId);
-      ps.setLong(2, projectId);
-      ps.setLong(3, templateVersionId);
-      ps.setString(4, name);
-      ps.setString(5, assessorOrg == null ? "" : assessorOrg);
-      ps.setString(6, tenantScope.currentUsername());
+      if ("CUSTOMER".equals(resolvedScope)) {
+        ps.setNull(2, java.sql.Types.BIGINT);
+        ps.setLong(3, customerId);
+      } else {
+        ps.setLong(2, projectId);
+        ps.setNull(3, java.sql.Types.BIGINT);
+      }
+      ps.setString(4, resolvedScope);
+      ps.setLong(5, templateVersionId);
+      ps.setString(6, name);
+      ps.setString(7, assessorOrg == null ? "" : assessorOrg);
+      ps.setString(8, tenantScope.currentUsername());
       return ps;
     }, keyHolder);
     long assessmentId = keyHolder.getKey().longValue();
 
+    Map<String, Object> auditDetail = new LinkedHashMap<>();
+    auditDetail.put("scope", resolvedScope);
+    auditDetail.put("templateVersionId", templateVersionId);
+    auditDetail.put("name", name);
+    if ("CUSTOMER".equals(resolvedScope)) {
+      auditDetail.put("customerId", customerId);
+    } else {
+      auditDetail.put("projectId", projectId);
+    }
     auditService.record(null, AuditService.ACTION_CHECKLIST_ASSESSMENT_CREATE,
-        "checklist_assessment", String.valueOf(assessmentId),
-        Map.of("projectId", projectId, "templateVersionId", templateVersionId, "name", name));
-    log.info("检查表作业已创建：id={} project={} version={}", assessmentId, projectId, templateVersionId);
+        "checklist_assessment", String.valueOf(assessmentId), auditDetail);
+    log.info("检查表作业已创建：id={} scope={} project={} customer={} version={}",
+        assessmentId, resolvedScope, projectId, customerId, templateVersionId);
     return Map.of("assessmentId", assessmentId, "status", STATUS_DRAFT,
         "itemTotal", ((Number) version.get("itemCount")).intValue());
   }
@@ -276,8 +325,7 @@ public class ChecklistAssessmentService {
 
     Long scanTaskId = primaryScanTask(assessmentId);
     // 叠加评估人已确认的事实：R7/R9/R10/R11 的判据平台查不到，没确认就不预填
-    ChecklistFacts facts = factAssembler.assemble(tenantId, assessment.projectId(), scanTaskId,
-        readManualFacts(assessmentId));
+    ChecklistFacts facts = assembleFacts(assessment, scanTaskId);
 
     // 逐条请求：条款号 + 绑定规则 + 现有人工判定（冲突消解要用到人工值，由引擎算）
     List<Map<String, Object>> payloadItems = new ArrayList<>();
@@ -616,8 +664,7 @@ public class ChecklistAssessmentService {
   public Map<String, Object> recomputeSummary(long assessmentId) {
     Long tenantId = tenantScope.requireTenantId();
     AssessmentRow assessment = requireAssessment(tenantId, assessmentId);
-    ChecklistFacts facts = factAssembler.assemble(tenantId, assessment.projectId(),
-        primaryScanTask(assessmentId), readManualFacts(assessmentId));
+    ChecklistFacts facts = assembleFacts(assessment, primaryScanTask(assessmentId));
     Map<String, Object> summary = engineClient.summarize(
         engineItems(assessmentId, assessment.templateVersionId()), facts);
     persistSummary(assessmentId, assessment.templateVersionId(), summary);
@@ -689,8 +736,7 @@ public class ChecklistAssessmentService {
   public List<Map<String, Object>> missingMaterials(long assessmentId) {
     Long tenantId = tenantScope.requireTenantId();
     AssessmentRow assessment = requireAssessment(tenantId, assessmentId);
-    ChecklistFacts facts = factAssembler.assemble(tenantId, assessment.projectId(),
-        primaryScanTask(assessmentId), readManualFacts(assessmentId));
+    ChecklistFacts facts = assembleFacts(assessment, primaryScanTask(assessmentId));
     Map<String, Object> summary = engineClient.summarize(
         engineItems(assessmentId, assessment.templateVersionId()), facts);
     return mapList(summary.get("missingMaterials"));
@@ -708,6 +754,22 @@ public class ChecklistAssessmentService {
    * @return {@code {reportId, objectKey, sizeBytes}}
    * @throws IllegalArgumentException 渲染校验未通过（如缺章节数据）
    */
+  /**
+   * 按评估口径分派事实聚合：CUSTOMER 评估走客户并集聚合
+   * （{@code assembleForCustomer}），PROJECT 评估走单项目聚合（既有口径）。
+   */
+  private ChecklistFacts assembleFacts(AssessmentRow assessment, Long scanTaskId) {
+    Long tenantId = tenantScope.requireTenantId();
+    Map<String, Object> manualFacts = readManualFacts(assessment.id());
+    if ("CUSTOMER".equals(assessment.scope())) {
+      return factAssembler.assembleForCustomer(tenantId, assessment.customerId(), manualFacts);
+    }
+    if ("CUSTOMER".equals(assessment.scope())) {
+      return factAssembler.assembleForCustomer(tenantId, assessment.customerId(), manualFacts);
+    }
+    return factAssembler.assemble(tenantId, assessment.projectId(), scanTaskId, manualFacts);
+  }
+
   /** 综合报告与检测表报告共用的引擎负载（装配链同源，见 plan.md CON-1）。 */
   public record EnginePayload(long assessmentId, long projectId, long templateVersionId,
                               Long scanTaskId, List<Map<String, Object>> items,
@@ -728,8 +790,7 @@ public class ChecklistAssessmentService {
     Long tenantId = tenantScope.requireTenantId();
     AssessmentRow assessment = requireAssessment(tenantId, assessmentId);
     Long scanTaskId = primaryScanTask(assessmentId);
-    ChecklistFacts facts = factAssembler.assemble(tenantId, assessment.projectId(), scanTaskId,
-        readManualFacts(assessmentId));
+    ChecklistFacts facts = assembleFacts(assessment, scanTaskId);
     Map<String, Object> stored = readReportBlocks(assessmentId);
     if (blocks != null && !blocks.isEmpty()) {
       stored.putAll(blocks);
@@ -1587,22 +1648,27 @@ public class ChecklistAssessmentService {
    *
    * <p>{@code templateVersionNo} 是版本号（界面显示 vN 用），0 表示版本行缺失——不编造一个号。
    */
-  private record AssessmentRow(long id, long projectId, long templateVersionId, int templateVersionNo,
-                               String name, String assessorOrg, String status) {}
+  private record AssessmentRow(long id, Long projectId, long templateVersionId, int templateVersionNo,
+                               String name, String assessorOrg, String status,
+                               String scope, Long customerId) {}
 
   private AssessmentRow requireAssessment(long tenantId, long assessmentId) {
     List<AssessmentRow> rows = jdbcTemplate.query(
         """
          SELECT a.id, a.project_id, a.template_version_id, v.version_no AS template_version_no,
-                a.name, a.assessor_org, a.status
+                a.name, a.assessor_org, a.status, a.scope, a.customer_id
          FROM checklist_assessment a
          LEFT JOIN checklist_template_version v ON v.id = a.template_version_id
          WHERE a.id = ? AND a.tenant_id = ?
          """,
-         (rs, rowNum) -> new AssessmentRow(rs.getLong("id"), rs.getLong("project_id"),
+         (rs, rowNum) -> new AssessmentRow(rs.getLong("id"),
+             rs.getObject("project_id") == null ? null : rs.getLong("project_id"),
              rs.getLong("template_version_id"), rs.getInt("template_version_no"),
              rs.getString("name"),
-             rs.getString("assessor_org"), rs.getString("status")),        assessmentId, tenantId);
+             rs.getString("assessor_org"), rs.getString("status"),
+             rs.getString("scope"),
+             rs.getObject("customer_id") == null ? null : rs.getLong("customer_id")),
+         assessmentId, tenantId);
     if (rows.isEmpty()) {
       throw new NotFoundException("作业不存在");
     }

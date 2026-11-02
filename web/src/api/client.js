@@ -1153,4 +1153,38 @@ export async function updateUser(id, patch) {
 export async function fetchEvidenceSummary() {
   const data = await request('/evidence')
   return data || []
+}// ============================================================
+// 客户中心（客户维度重构 P1）
+// 客户 = 被评估单位：一个客户多个软件（project）做技术评估；
+// 管理评估（checklist scope=CUSTOMER）按客户只做一次；整体报告按客户出（P2）。
+// ============================================================
+
+export async function fetchCustomers() {
+  const data = await request('/customers')
+  return data || []
 }
+
+export async function fetchCustomer(id) {
+  return request(`/customers/${encodeURIComponent(id)}`)
+}
+
+export async function createCustomer(payload) {
+  return request('/customers', { method: 'POST', body: payload })
+}
+
+export async function updateCustomer(id, patch) {
+  return request(`/customers/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch })
+}
+
+export async function deleteCustomer(id) {
+  return request(`/customers/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+/** 把已有软件（project）挂到客户下（登记客户资产）。 */
+export async function linkSoftwareToCustomer(customerId, projectId) {
+  return request(`/customers/${encodeURIComponent(customerId)}/softwares`, {
+    method: 'POST',
+    body: { projectId },
+  })
+}
+

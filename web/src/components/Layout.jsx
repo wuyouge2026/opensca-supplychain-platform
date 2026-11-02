@@ -25,6 +25,8 @@ import Menu from '@mui/material/Menu'
 import MenuItem from '@mui/material/MenuItem'
 // Icons
 import MenuIcon from '@mui/icons-material/Menu'
+import ExpandLessIcon from '@mui/icons-material/ExpandLess'
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import DashboardIcon from '@mui/icons-material/Dashboard'
 import FolderOpenIcon from '@mui/icons-material/FolderOpen'
 import CloudUploadIcon from '@mui/icons-material/CloudUpload'
@@ -73,6 +75,7 @@ const navGroups = [
   {
     label: '对象与资产',
     items: [
+      { label: '客户中心', path: '/customers', icon: <PeopleIcon /> },
       { label: '项目中心', path: '/projects', icon: <FolderOpenIcon /> },
       { label: '资产中心', path: '/assets', icon: <Inventory2Icon /> },
       { label: '供应商中心', path: '/suppliers', icon: <PeopleIcon /> },
@@ -174,6 +177,36 @@ export default function Layout({ children, mode, onToggleTheme }) {
   const handleNav = (path) => {
     navigate(path)
     setMobileOpen(false)
+  }
+
+  // ── 分组折叠（下拉菜单）：非激活组默认收起，点击组标题展开/收起下一级；
+  //    路由变化时自动展开当前路由所在组，保证高亮项始终可见。
+  const [expandedGroups, setExpandedGroups] = useState(() => new Set())
+
+  const isGroupActive = (group) => group.items.some(
+    (item) => isActive(item.path) || (item.children || []).some((c) => isActive(c.path)),
+  )
+
+  useEffect(() => {
+    const active = navGroups.find(isGroupActive)
+    if (active) {
+      setExpandedGroups((prev) => {
+        if (prev.has(active.label)) return prev
+        const next = new Set(prev)
+        next.add(active.label)
+        return next
+      })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.pathname])
+
+  const toggleGroup = (label) => {
+    setExpandedGroups((prev) => {
+      const next = new Set(prev)
+      if (next.has(label)) next.delete(label)
+      else next.add(label)
+      return next
+    })
   }
 
   const handleSearch = useCallback((e) => {
@@ -285,31 +318,43 @@ export default function Layout({ children, mode, onToggleTheme }) {
 
       {/* Nav */}
       <Box sx={{ flexGrow: 1, overflow: 'auto', py: 1 }}>
-        {navGroups.map((group, gi) => (
-          <Box key={gi} sx={{ mb: 0.5 }}>
-            <Typography
-              sx={{
-                px: 2.5,
-                py: 0.5,
-                fontSize: 10,
-                fontWeight: 600,
-                color: 'text.secondary',
-                textTransform: 'uppercase',
-                letterSpacing: '0.08em',
-              }}
-            >
-              {group.label}
-            </Typography>
-            <List dense disablePadding>
-              {group.items.map(item => (
-                <React.Fragment key={item.path}>
-                  {renderNavItem(item)}
-                  {(item.children || []).map(child => renderNavItem(child, 1))}
-                </React.Fragment>
-              ))}
-            </List>
-          </Box>
-        ))}
+        {navGroups.map(group => {
+          const expanded = expandedGroups.has(group.label)
+          return (
+            <Box key={group.label} sx={{ mb: 0.5 }}>
+              <ListItemButton
+                onClick={() => toggleGroup(group.label)}
+                sx={{ px: 2.5, py: 0.5, borderRadius: 0, minHeight: 28 }}
+              >
+                <Typography
+                  sx={{
+                    flexGrow: 1,
+                    fontSize: 10,
+                    fontWeight: 600,
+                    color: isGroupActive(group) ? 'primary.main' : 'text.secondary',
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.08em',
+                  }}
+                >
+                  {group.label}
+                </Typography>
+                {expanded
+                  ? <ExpandLessIcon sx={{ fontSize: 16, color: 'text.secondary' }} />
+                  : <ExpandMoreIcon sx={{ fontSize: 16, color: 'text.secondary' }} />}
+              </ListItemButton>
+              <Collapse in={expanded} timeout="auto" unmountOnExit>
+                <List dense disablePadding>
+                  {group.items.map(item => (
+                    <React.Fragment key={item.path}>
+                      {renderNavItem(item)}
+                      {(item.children || []).map(child => renderNavItem(child, 1))}
+                    </React.Fragment>
+                  ))}
+                </List>
+              </Collapse>
+            </Box>
+          )
+        })}
       </Box>
 
       <Divider />

@@ -38,6 +38,8 @@ import Dashboard from './pages/Dashboard'
 
 // ===== Lazy-loaded routes =====
 const ProjectCenter = lazyPage(() => import('./pages/ProjectCenter'))
+const CustomerCenter = lazyPage(() => import('./pages/CustomerCenter'))
+const CustomerDetail = lazyPage(() => import('./pages/CustomerDetail'))
 const ProjectDetail = lazyPage(() => import('./pages/ProjectDetail'))
 const Scan = lazyPage(() => import('./pages/Scan'))
 const BatchScan = lazyPage(() => import('./pages/BatchScan'))
@@ -236,6 +238,8 @@ export default function App() {
                 {/* ===== Protected Routes ===== */}
           <Route path="/" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
           <Route path="/projects" element={<ProtectedRoute><ProjectCenter /></ProtectedRoute>} />
+<Route path="/customers" element={<ProtectedRoute><CustomerCenter /></ProtectedRoute>} />
+<Route path="/customers/:customerId" element={<ProtectedRoute><CustomerDetail /></ProtectedRoute>} />
           <Route path="/projects/:projectId" element={<ProtectedRoute><ProjectDetail /></ProtectedRoute>} />
           <Route path="/checklist" element={<ProtectedRoute><ChecklistTemplateCenter /></ProtectedRoute>} />
           <Route path="/checklist/assessments" element={<ProtectedRoute><AssessmentCenter /></ProtectedRoute>} />
