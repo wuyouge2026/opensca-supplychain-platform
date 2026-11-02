@@ -259,6 +259,12 @@ public class ScanService {
     int progress = "COMPLETED".equals(status) || "FAILED".equals(status) || "CANCELLED".equals(status)
         ? 100
         : (reported == null ? progressFor(status) : Math.max(1, Math.min(99, reported)));
+    // 阶段文字（扫描引擎按真实阶段上报）并入 summary_json.stageMessage，供详情页进度条旁展示
+    Map<String, Object> summaryWithStage = new LinkedHashMap<>(
+        request.summary() == null ? Map.of() : request.summary());
+    if (request.stageMessage() != null && !request.stageMessage().isBlank()) {
+      summaryWithStage.put("stageMessage", request.stageMessage());
+    }
     jdbcTemplate.update(
         """
         UPDATE scan_task
@@ -268,7 +274,7 @@ public class ScanService {
         """,
         status,
         progress,
-        json.write(request.summary() == null ? Map.of() : request.summary()),
+        json.write(summaryWithStage),
         blankToEmpty(request.resultObjectKey()),
         json.write(request.reportObjectKeys() == null ? List.of() : request.reportObjectKeys()),
         blankToEmpty(request.error()),
@@ -575,6 +581,7 @@ public class ScanService {
         status.status(),
         // 轮询兼容路径：把扫描器上报的进度一并带入，保证「进行中」的状态与进度能被写库（D5）
         status.progress(),
+        status.stage_message(),
         status.summary(),
         status.result_object_key(),
         status.report_object_keys(),

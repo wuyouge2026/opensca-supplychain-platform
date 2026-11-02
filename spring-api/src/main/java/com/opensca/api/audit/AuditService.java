@@ -60,6 +60,11 @@ public class AuditService {
 
   /** 综合报告（《软件供应链安全风险评估报告（综合）》）导出。 */
   public static final String ACTION_COMPOSITE_REPORT_EXPORT = "COMPOSITE_REPORT_EXPORT";
+
+  /** 客户（被评估单位）创建/更新/删除。 */
+  public static final String ACTION_CUSTOMER_CREATE = "CUSTOMER_CREATE";
+  public static final String ACTION_CUSTOMER_UPDATE = "CUSTOMER_UPDATE";
+  public static final String ACTION_CUSTOMER_DELETE = "CUSTOMER_DELETE";
   private final JdbcTemplate jdbcTemplate;
   private final JsonSupport json;
   private final SystemSettingsService settingsService;

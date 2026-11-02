@@ -116,7 +116,70 @@ public class ChecklistFactAssembler {
   public ChecklistFacts assemble(long tenantId, long projectId, Long scanTaskId,
                                  Map<String, Object> manualFacts) {
     requireProjectInTenant(tenantId, projectId);
+    Aggregate agg = aggregateProject(projectId, tenantId);
+    ChecklistFacts facts = buildFacts(agg, manualFacts, scanTaskId);
+    log.info(
+        "检查表事实聚合完成：project={} 发现 {} 条（中危以上 {}）、组件 {} 个、SBOM {} 份、扫描 {}/{}",
+        projectId, facts.findingTotal(), facts.aboveMedium(), facts.componentsTotal(),
+        facts.sbomCount(), facts.scansCompleted(), facts.scansTotal());
+    return facts;
+  }
 
+  /**
+   * 客户级事实聚合：管理评估按客户只做一次时，事实取客户下**全部软件**的并集口径——
+   * 计数求和（发现/组件/SBOM/拓扑/扫描）、含漏洞组件取并集（同一组件在多软件出现只算一个）、
+   * 人工确认事实来自评估作业本身。
+   *
+   * @throws IllegalArgumentException 客户下还没有软件
+   * @throws NotFoundException 客户不存在或不属于该租户
+   */
+  public ChecklistFacts assembleForCustomer(long tenantId, long customerId,
+                                            Map<String, Object> manualFacts) {
+    requireCustomerInTenant(tenantId, customerId);
+    List<Long> projectIds = jdbcTemplate.queryForList(
+        "SELECT id FROM project WHERE customer_id = ? AND tenant_id = ?",
+        Long.class, customerId, tenantId);
+    if (projectIds.isEmpty()) {
+      throw new IllegalArgumentException(
+          "客户 " + customerId + " 下还没有软件，请先在客户详情中登记软件");
+    }
+
+    FindingTally tally = new FindingTally();
+    ScanCounts scans = new ScanCounts(0, 0);
+    LicenseTally license = new LicenseTally();
+    int sbomCount = 0;
+    int topologyNodes = 0;
+    int topologyEdges = 0;
+    for (Long projectId : projectIds) {
+      Aggregate agg = aggregateProject(projectId, tenantId);
+      tally.mergeFrom(agg.tally());
+      scans = scans.plus(agg.scans());
+      license.mergeFrom(agg.license());
+      sbomCount += agg.sbomCount();
+      topologyNodes += agg.topologyNodes();
+      topologyEdges += agg.topologyEdges();
+    }
+    Aggregate merged = new Aggregate(tally, scans, sbomCount, topologyNodes, topologyEdges, license);
+    ChecklistFacts facts = buildFacts(merged, manualFacts, null);
+    log.info(
+        "检查表事实聚合完成（客户口径）：customer={} softwares={} 发现 {} 条、组件 {} 个、SBOM {} 份",
+        customerId, projectIds.size(), facts.findingTotal(), facts.componentsTotal(),
+        facts.sbomCount());
+    return facts;
+  }
+
+  /** 客户归属校验；越权与不存在同一错误。 */
+  private void requireCustomerInTenant(long tenantId, long customerId) {
+    Integer found = jdbcTemplate.queryForObject(
+        "SELECT COUNT(*) FROM customer WHERE id = ? AND tenant_id = ?",
+        Integer.class, customerId, tenantId);
+    if (found == null || found == 0) {
+      throw new NotFoundException("客户不存在");
+    }
+  }
+
+  /** 单项目事实聚合增量（发现计数/扫描计数/SBOM/拓扑/许可证）。 */
+  private Aggregate aggregateProject(long projectId, long tenantId) {
     FindingTally tally = new FindingTally();
     // 显式写 RowCallbackHandler：query 的 ResultSetExtractor 与 RowCallbackHandler 都是
     // (ResultSet) 的函数式接口，不写清楚编译器无法在两者之间选（重载解析不认 void 返回值）
@@ -140,17 +203,25 @@ public class ChecklistFactAssembler {
     int topologyEdges = count(
         "SELECT COUNT(*) FROM component_edge WHERE project_id = ? AND tenant_id = ?", projectId, tenantId);
 
-    LicenseTally license = licenseTally(projectId);
+    return new Aggregate(tally, scans == null ? new ScanCounts(0, 0) : scans,
+        sbomCount, topologyNodes, topologyEdges, licenseTally(projectId));
+  }
 
-    ChecklistFacts facts = new ChecklistFacts(
+  /** 由聚合增量构造事实快照（单项目与客户口径共用同一构造，避免两份字段顺序漂移）。 */
+  private ChecklistFacts buildFacts(Aggregate agg, Map<String, Object> manualFacts,
+                                    Long scanTaskId) {
+    FindingTally tally = agg.tally();
+    ScanCounts scans = agg.scans();
+    LicenseTally license = agg.license();
+    return new ChecklistFacts(
         Map.copyOf(tally.severity),
         tally.total,
         tally.fixVersionAvailable,
         license.componentsTotal,
         tally.vulnComponents.size(),
-        sbomCount,
-        topologyNodes,
-        topologyEdges,
+        agg.sbomCount(),
+        agg.topologyNodes(),
+        agg.topologyEdges(),
         license.componentsTotal,
         license.allow,
         license.review,
@@ -159,9 +230,9 @@ public class ChecklistFactAssembler {
         license.assetCount,
         tally.sastFindings,
         tally.secretFindings,
-        scans == null ? 0 : scans.total(),
-        scans == null ? 0 : scans.completed(),
-        // 平台查不到、需评估人确认的字段：只取“已确认”的值，缺键仍是 null（绝不猜成 false）
+        scans.total(),
+        scans.completed(),
+        // 平台查不到、需评估人确认的字段：只取已确认的值，缺键仍是 null（绝不猜成 false）
         eolComponents(manualFacts),
         scanTaskId,
         manualBoolean(manualFacts, "external_registry_only"),
@@ -169,12 +240,11 @@ public class ChecklistFactAssembler {
         manualBoolean(manualFacts, "audit_report_present"),
         manualBoolean(manualFacts, "config_baseline_present"),
         manualBoolean(manualFacts, "container_runs_as_root"));
-    log.info(
-        "检查表事实聚合完成：project={} 发现 {} 条（中危以上 {}）、组件 {} 个、SBOM {} 份、扫描 {}/{}",
-        projectId, facts.findingTotal(), facts.aboveMedium(), facts.componentsTotal(),
-        facts.sbomCount(), facts.scansCompleted(), facts.scansTotal());
-    return facts;
   }
+
+  /** 单项目聚合增量（含漏洞组件取并集时由客户口径合并）。 */
+  private record Aggregate(FindingTally tally, ScanCounts scans, int sbomCount,
+                           int topologyNodes, int topologyEdges, LicenseTally license) {}
 
   /**
    * 该项目最近一次成功扫描的任务 ID。
@@ -273,6 +343,18 @@ public class ChecklistFactAssembler {
 
   /** 发现计数的累加器（包级可见，便于单测直接喂假 ResultSet）。 */
   static final class FindingTally {
+
+    /** 客户口径合并：计数求和、严重度分桶求和、含漏洞组件取并集。 */
+    void mergeFrom(FindingTally other) {
+      this.total += other.total;
+      this.fixVersionAvailable += other.fixVersionAvailable;
+      this.vulnComponents.addAll(other.vulnComponents);
+      this.sastFindings += other.sastFindings;
+      this.secretFindings += other.secretFindings;
+      for (Map.Entry<String, Integer> e : other.severity.entrySet()) {
+        this.severity.merge(e.getKey(), e.getValue(), Integer::sum);
+      }
+    }
     final Map<String, Integer> severity = new LinkedHashMap<>();
     final Set<String> vulnComponents = new HashSet<>();
     int total;
@@ -309,7 +391,12 @@ public class ChecklistFactAssembler {
   }
 
   /** 扫描次数。 */
-  private record ScanCounts(int total, int completed) {}
+  private record ScanCounts(int total, int completed) {
+
+    ScanCounts plus(ScanCounts other) {
+      return new ScanCounts(this.total + other.total, this.completed + other.completed);
+    }
+  }
 
   /** 许可证口径。 */
   private static final class LicenseTally {
@@ -319,6 +406,16 @@ public class ChecklistFactAssembler {
     int deny;
     int undeclared;
     int assetCount;
+
+    /** 客户口径合并：各判定计数求和（组件资产数同口径累加）。 */
+    void mergeFrom(LicenseTally other) {
+      this.componentsTotal += other.componentsTotal;
+      this.allow += other.allow;
+      this.review += other.review;
+      this.deny += other.deny;
+      this.undeclared += other.undeclared;
+      this.assetCount += other.assetCount;
+    }
   }
 
   @SuppressWarnings("unchecked")

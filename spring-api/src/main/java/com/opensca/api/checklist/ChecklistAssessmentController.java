@@ -49,8 +49,8 @@ public class ChecklistAssessmentController {
    */
   @PostMapping
   public Map<String, Object> create(@Valid @RequestBody CreateAssessmentRequest request) {
-    return assessmentService.create(request.projectId(), request.templateVersionId(),
-        request.name(), request.assessorOrg());
+    return assessmentService.create(request.scope(), request.projectId(), request.customerId(),
+        request.templateVersionId(), request.name(), request.assessorOrg());
   }
 
   /**
@@ -294,7 +294,9 @@ public class ChecklistAssessmentController {
    * @param assessorOrg 被评估方
    */
   public record CreateAssessmentRequest(
-      @NotNull Long projectId,
+      String scope,
+      Long projectId,
+      Long customerId,
       @NotNull Long templateVersionId,
       String name,
       String assessorOrg) {}
