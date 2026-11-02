@@ -170,6 +170,14 @@ public class ScanService {
   public void applyCallback(ScannerCallbackController.ScannerCallbackRequest request) {
     ScanTaskDto task = getByBusinessTaskId(request.businessTaskId());
     String status = normalizeScannerStatus(request.status());
+    // 阶段进度：扫描服务显式上报的 progress 优先于状态阶梯值（RUNNING 期间不再恒为 50）；
+    // 阶段文字并入 summary_json.stageMessage，供详情页进度条旁展示。
+    int progress = request.progress() != null ? request.progress() : progressFor(status);
+    Map<String, Object> summaryWithStage = new LinkedHashMap<>(
+        request.summary() == null ? Map.of() : request.summary());
+    if (request.stageMessage() != null && !request.stageMessage().isBlank()) {
+      summaryWithStage.put("stageMessage", request.stageMessage());
+    }
     jdbcTemplate.update(
         """
         UPDATE scan_task
@@ -178,8 +186,8 @@ public class ScanService {
         WHERE business_task_id = ?
         """,
         status,
-        progressFor(status),
-        json.write(request.summary() == null ? Map.of() : request.summary()),
+        progress,
+        json.write(summaryWithStage),
         blankToEmpty(request.resultObjectKey()),
         json.write(request.reportObjectKeys() == null ? List.of() : request.reportObjectKeys()),
         blankToEmpty(request.error()),
@@ -457,6 +465,8 @@ public class ScanService {
         status.business_task_id(),
         status.scanner_task_id(),
         status.status(),
+        status.progress(),
+        status.stage_message(),
         status.summary(),
         status.result_object_key(),
         status.report_object_keys(),

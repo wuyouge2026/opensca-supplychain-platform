@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import uuid
 from datetime import datetime
 from typing import Any
@@ -80,9 +81,21 @@ def _execute_task(scanner_task_id: str) -> None:
     if not task:
         return
     req = ScannerTaskCreateRequest(**task["request"])
+
+    def progress_cb(percent: int, message: str) -> None:
+        """阶段进度落地：写任务注册表（spring 轮询/回调可见）并异步上报，不阻塞扫描。"""
+        updated = _REGISTRY.update_task(
+            scanner_task_id, progress=int(percent), stage_message=str(message))
+        threading.Thread(
+            target=_notify_callback, args=(req, scanner_task_id, dict(updated)),
+            daemon=True, name=f"scan-progress-{scanner_task_id}",
+        ).start()
+
     try:
-        _REGISTRY.update_task(scanner_task_id, status="running", progress=10)
-        result: ScannerTaskResult = _REGISTRY.runtime.run_task(req)
+        _REGISTRY.update_task(
+            scanner_task_id, status="running", progress=10,
+            stage_message="任务已受理，正在准备扫描环境…")
+        result: ScannerTaskResult = _REGISTRY.runtime.run_task(req, progress_callback=progress_cb)
         _REGISTRY.update_task(
             scanner_task_id,
             status=result.status,
@@ -91,6 +104,7 @@ def _execute_task(scanner_task_id: str) -> None:
             result_object_key=result.result_object_key,
             report_object_keys=result.report_object_keys,
             error=result.error,
+            stage_message="扫描完成",
         )
         _notify_callback(req, scanner_task_id, _REGISTRY.tasks[scanner_task_id])
     except Exception as exc:
@@ -100,6 +114,7 @@ def _execute_task(scanner_task_id: str) -> None:
             status="failed",
             progress=100,
             error=str(exc),
+            stage_message=f"扫描失败：{exc}",
         )
         _notify_callback(req, scanner_task_id, _REGISTRY.tasks[scanner_task_id])
 
@@ -115,6 +130,8 @@ def _notify_callback(
         "businessTaskId": req.business_task_id,
         "scannerTaskId": scanner_task_id,
         "status": task.get("status", ""),
+        "progress": int(task.get("progress", 0)),
+        "stageMessage": task.get("stage_message", ""),
         "summary": task.get("summary", {}),
         "resultObjectKey": task.get("result_object_key", ""),
         "reportObjectKeys": task.get("report_object_keys", []),
@@ -191,6 +208,7 @@ def get_task(scanner_task_id: str) -> ScannerTaskStatusResponse:
         scanner_task_id=task["scanner_task_id"],
         status=task["status"],
         progress=task.get("progress", 0),
+        stage_message=task.get("stage_message", ""),
         error=task.get("error", ""),
         result_object_key=task.get("result_object_key", ""),
         report_object_keys=task.get("report_object_keys", []),

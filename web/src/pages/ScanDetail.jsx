@@ -147,9 +147,16 @@ export default function ScanDetail() {
               <Typography variant="caption" sx={{ color: 'text.secondary' }}>状态</Typography>
               <Chip label={meta.label} size="small" sx={{ bgcolor: meta.bg, color: meta.color, fontSize: 11, mt: 0.3, display: 'block', width: 'fit-content' }} />
             </Grid>
-            <Grid item xs={4} sm={2}>
-              <Typography variant="caption" sx={{ color: 'text.secondary' }}>进度</Typography>
+            <Grid item xs={4} sm={3}>
+              <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                进度{scan.progress || 0}%
+              </Typography>
               <LinearProgress variant="determinate" value={scan.progress || 0} sx={{ mt: 0.5, height: 6, borderRadius: 3 }} />
+              {scan.summaryJson?.stageMessage && ['CREATED', 'QUEUED', 'RUNNING'].includes(scan.status) && (
+                <Typography variant="caption" sx={{ display: 'block', color: 'text.secondary', fontSize: 11, mt: 0.3 }}>
+                  {scan.summaryJson.stageMessage}
+                </Typography>
+              )}
             </Grid>
             <Grid item xs={4} sm={2}>
               <Typography variant="caption" sx={{ color: 'text.secondary' }}>报告格式</Typography>

@@ -8,7 +8,7 @@ import os
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from opensca_scanner.cli.scan_engine import ScanEngine
 from opensca_scanner.core.report.json_renderer import JSONRenderer
@@ -110,7 +110,18 @@ class ScannerRuntime:
         destination = work_dir / Path(object_key).name
         return self.artifact_store.download_file(object_key, destination)
 
-    def run_task(self, req: ScannerTaskCreateRequest) -> ScannerTaskResult:
+    def run_task(
+        self,
+        req: ScannerTaskCreateRequest,
+        progress_callback: Callable[[int, str], None] | None = None,
+    ) -> ScannerTaskResult:
+        """执行扫描任务。
+
+        Args:
+            req: 任务创建请求
+            progress_callback: 可选阶段进度回调（percent 0-100, message），
+                由调用方决定落地方式（如写任务注册表并上报）；异常不影响扫描。
+        """
         with tempfile.TemporaryDirectory(prefix="opensca-scan-") as tmpdir:
             work_dir = Path(tmpdir)
             input_file = self._download_input(req.input_object_key, work_dir)
@@ -122,7 +133,10 @@ class ScannerRuntime:
                 project_path = self._extract_archive(input_file, work_dir / "project")
 
             engine = self._build_engine(req, str(output_dir))
-            report = engine.run(str(project_path), req.formats, str(output_dir))
+            report = engine.run(
+                str(project_path), req.formats, str(output_dir),
+                progress_callback=progress_callback,
+            )
             json_renderer = JSONRenderer()
             report_payload = json_renderer.render_to_dict(report)
             result_path = output_dir / "result.json"

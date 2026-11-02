@@ -9,7 +9,7 @@ import logging
 import os
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from opensca_scanner.cli.opensca_wrapper import OpenSCAWrapper
 from opensca_scanner.cli.parser import OpenSCAResultParser
@@ -242,11 +242,27 @@ class ScanEngine:
         self.enable_cicd_check = enable_cicd_check
         self.zizmor_path = zizmor_path
 
+    @staticmethod
+    def _report_progress(callback: Callable[[int, str], None] | None,
+                         percent: int, message: str) -> None:
+        """阶段进度报点。
+
+        进度上报属于旁路能力：callback 缺省直接跳过；回调抛出的任何异常
+        （如任务被取消后 registry 记录已删除）都只记日志，不中断扫描主流程。
+        """
+        if callback is None:
+            return
+        try:
+            callback(max(0, min(100, int(percent))), str(message))
+        except Exception:  # noqa: BLE001 - 进度上报失败不应中断扫描
+            logger.warning("进度上报失败（已忽略）: %s %s", percent, message, exc_info=True)
+
     def run(
         self,
         project_path: str,
         output_formats: list[str],
         output_dir: str,
+        progress_callback: Callable[[int, str], None] | None = None,
     ) -> Report:
         """执行完整扫描流程。
 
@@ -254,6 +270,8 @@ class ScanEngine:
             project_path: 待扫描的项目路径
             output_formats: 输出格式列表（如 ["html", "json"]）
             output_dir: 报告输出目录
+            progress_callback: 可选进度回调（percent 0-100, message）；任何异常由
+                _report_progress 吞掉，不影响扫描主流程
 
         Returns:
             构建的 Report 对象
@@ -272,6 +290,7 @@ class ScanEngine:
 
         # 运行模式与取数根（online / offline 共用同一套代码，差异只在取数口）
         logger.info("运行模式: %s", runtime_mode.describe())
+        self._report_progress(progress_callback, 15, "正在解析项目依赖…")
 
         # 1. wrapper.scan → raw dict
         wrapper = OpenSCAWrapper(
@@ -347,6 +366,7 @@ class ScanEngine:
                     cache_dir=runtime_mode.trivy_cache_dir(),
                 )
                 if trivy.is_available():
+                    self._report_progress(progress_callback, 40, "依赖解析完成，正在执行 Trivy 扫描…")
                     logger.info("正在执行 Trivy 扫描...")
                     if self.trivy_scan_type == "image":
                         trivy_results = trivy.scan_image(project_path)
@@ -395,6 +415,7 @@ class ScanEngine:
                     config=runtime_mode.semgrep_config(self.semgrep_config),
                 )
                 if semgrep.is_available():
+                    self._report_progress(progress_callback, 50, "正在执行 Semgrep 扫描…")
                     logger.info("正在执行 Semgrep 扫描...")
                     semgrep_results = semgrep.scan(project_path)
 
@@ -439,6 +460,7 @@ class ScanEngine:
 
                 depreach = DepReachEngine(depreach_path=self.depreach_path)
                 if depreach.is_available():
+                    self._report_progress(progress_callback, 58, "正在执行可达性分析…")
                     logger.info("正在执行 DepReach 扫描...")
                     depreach_results = depreach.scan(project_path)
 
@@ -483,6 +505,7 @@ class ScanEngine:
                     offline=runtime_mode.is_offline(),
                 )
                 if osvscanner.is_available():
+                    self._report_progress(progress_callback, 66, "正在执行 OSV-Scanner 扫描…")
                     logger.info("正在执行 OSV-Scanner 扫描...")
                     osvscanner_results = osvscanner.scan(project_path)
 
@@ -830,6 +853,7 @@ class ScanEngine:
             exploit_difficulty=0.0,
         )
 
+        self._report_progress(progress_callback, 88, "引擎执行完成，正在计算评分与生成报告…")
         # 5. 构建 Report
         report = self._build_report(
             opensca_result=opensca_result,
@@ -975,6 +999,7 @@ class ScanEngine:
             except Exception as e:
                 logger.warning(f"审计日志写入失败: {e}")
 
+        self._report_progress(progress_callback, 96, "报告渲染完成，正在归档产物…")
         logger.info(
             f"扫描完成：{report.total_components} 个组件，"
             f"{len(report.all_findings)} 个发现，"

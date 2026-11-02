@@ -28,6 +28,8 @@ public class ScannerCallbackController {
       @NotBlank(message = "businessTaskId 不能为空") String businessTaskId,
       String scannerTaskId,
       String status,
+      Integer progress,
+      String stageMessage,
       Map<String, Object> summary,
       String resultObjectKey,
       List<String> reportObjectKeys,

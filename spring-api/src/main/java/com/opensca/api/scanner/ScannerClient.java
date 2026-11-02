@@ -159,6 +159,7 @@ public class ScannerClient {
       String scanner_task_id,
       String status,
       int progress,
+      String stage_message,
       String error,
       String result_object_key,
       List<String> report_object_keys,

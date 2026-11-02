@@ -94,6 +94,7 @@ class ScannerTaskStatusResponse(BaseModel):
     scanner_task_id: str
     status: str
     progress: int = 0
+    stage_message: str = ""
     error: str = ""
     result_object_key: str = ""
     report_object_keys: list[str] = Field(default_factory=list)
