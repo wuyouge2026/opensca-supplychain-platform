@@ -1,6 +1,5 @@
 package com.opensca.api.finding;
 
-import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import java.nio.charset.StandardCharsets;
@@ -34,47 +33,8 @@ public class FindingController {
       @RequestParam(required = false) Long projectId,
       @RequestParam(required = false) String severity,
       @RequestParam(required = false) String status,
-      @RequestParam(required = false) Long scanTaskId,
-      @RequestParam(required = false, defaultValue = "0") int page,
-      @RequestParam(required = false, defaultValue = "0") int size,
-      // Q-02 实测（扫描 #90）：2334/2364 条 info 级清单条目淹没 30 条真实风险。
-      // excludeInfo=true 时服务端直接过滤 severity=info，默认关闭保持旧契约。
-      @RequestParam(required = false, defaultValue = "false") boolean excludeInfo,
-      // A-02：按规则筛选（走 rule_id 列 + 索引，不再 JSON_EXTRACT）
-      @RequestParam(required = false) String ruleId,
-      // A-11：服务端筛选补齐（原先由前端拉批后过滤，分页正确性靠前端补偿）
-      @RequestParam(required = false) String search,
-      @RequestParam(required = false) String source,
-      @RequestParam(required = false) String vexStatus,
-      HttpServletResponse response) {
-    FindingService.PagedFindings result =
-        findingService.listFindings(projectId, severity, status, scanTaskId, page, size, excludeInfo,
-            ruleId, search, source, vexStatus);
-    // 总数放在响应头，保持返回体裁不变（前端原有 client-side 分页可无感接入）
-    response.setHeader("X-Total-Count", String.valueOf(result.total()));
-    response.setHeader("Access-Control-Expose-Headers", "X-Total-Count");
-    return result.items();
-  }
-
-  /**
-   * 风险发现统计（服务端分页后的统计卡口径）。
-   *
-   * <p>路径注意：本映射是字面量 {@code /stats}，Spring 会优先于 {@code /{id}} 匹配，
-   * 不会把 "stats" 当成 finding id。参数与列表接口保持一致，便于前端复用同一查询条件。
-   */
-  @GetMapping("/stats")
-  public Map<String, Object> stats(
-      @RequestParam(required = false) Long projectId,
-      @RequestParam(required = false) String severity,
-      @RequestParam(required = false) String status,
-      @RequestParam(required = false) Long scanTaskId,
-      @RequestParam(required = false, defaultValue = "false") boolean excludeInfo,
-      @RequestParam(required = false) String ruleId,
-      @RequestParam(required = false) String search,
-      @RequestParam(required = false) String source,
-      @RequestParam(required = false) String vexStatus) {
-    return findingService.stats(projectId, severity, status, scanTaskId, excludeInfo, ruleId,
-        search, source, vexStatus);
+      @RequestParam(required = false) Long scanTaskId) {
+    return findingService.listFindings(projectId, severity, status, scanTaskId);
   }
 
   @GetMapping("/{id}")

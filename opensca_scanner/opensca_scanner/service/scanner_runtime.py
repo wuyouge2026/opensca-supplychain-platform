@@ -8,7 +8,7 @@ import os
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from opensca_scanner.cli.scan_engine import ScanEngine
 from opensca_scanner.core.report.json_renderer import JSONRenderer
@@ -104,58 +104,39 @@ class ScannerRuntime:
             fingerprint_db_path=req.fingerprint_db_path,
             enable_cicd_check=req.enable_cicd_check,
             zizmor_path=req.zizmor_path,
-            enable_misconfig_check=req.enable_misconfig_check,
-            scan_scope=req.scan_scope,
-            scope_ecosystems=req.scope_ecosystems,
-            vex_document=req.vex_document,
-            # R-07：请求未显式给出时回退部署环境变量（无需 Java 侧变更即可供给）
-            scancode_path=req.scancode_path or os.getenv("SCANNER_SCANCODE_PATH", ""),
         )
 
     def _download_input(self, object_key: str, work_dir: Path) -> Path:
         destination = work_dir / Path(object_key).name
         return self.artifact_store.download_file(object_key, destination)
 
-    def _clone_repo_input(self, req: ScannerTaskCreateRequest, work_dir: Path) -> Path:
-        """把代码仓库 clone 到工作目录并作为扫描目标。
+    def run_task(
+        self,
+        req: ScannerTaskCreateRequest,
+        progress_callback: Callable[[int, str], None] | None = None,
+    ) -> ScannerTaskResult:
+        """执行扫描任务。
 
-        为什么需要：CI/PR 触发时平台上没有上传制品，但扫描结果必须回流平台
-        （风险中心/报告/门禁/自动复测才看得到），所以“按仓库扫描”要与手动扫描走
-        **完全同一条**流程。地址仍走同一套 SSRF 护栏与凭据注入（见 ``clone_repo``）。
-
-        失败直接抛错：让任务以可读原因失败，绝不能静默去扫一个空目录。
+        Args:
+            req: 任务创建请求
+            progress_callback: 可选阶段进度回调（percent 0-100, message），
+                由调用方决定落地方式（如写任务注册表并上报）；异常不影响扫描。
         """
-        from opensca_scanner.core.analysis.webhook_handler import clone_repo
-
-        target = work_dir / "repo"
-        target.mkdir(parents=True, exist_ok=True)
-        if not clone_repo(req.repo_url, req.repo_branch, str(target)):
-            raise ValueError(
-                f"代码仓库 clone 失败：{req.repo_url}（分支 {req.repo_branch or '默认'}）"
-            )
-        logger.info("代码仓库已 clone：%s（分支 %s）", req.repo_url, req.repo_branch or "默认")
-        return target
-
-    def run_task(self, req: ScannerTaskCreateRequest) -> ScannerTaskResult:
         with tempfile.TemporaryDirectory(prefix="opensca-scan-") as tmpdir:
             work_dir = Path(tmpdir)
+            input_file = self._download_input(req.input_object_key, work_dir)
+            project_path = input_file
             output_dir = work_dir / "output"
             output_dir.mkdir(parents=True, exist_ok=True)
 
-            # 输入来源二选一：代码仓库（CI/PR 触发）或上传制品（平台手动扫描）
-            if req.repo_url:
-                project_path = self._clone_repo_input(req, work_dir)
-            elif req.input_object_key:
-                input_file = self._download_input(req.input_object_key, work_dir)
-                project_path = input_file
-                if input_file.suffix.lower() in {".zip", ".jar", ".war", ".tgz", ".gz", ".tar"}:
-                    project_path = self._extract_archive(input_file, work_dir / "project")
-            else:
-                # 既没有制品也没有仓库：扫出来只会是“0 条”，毫无意义
-                raise ValueError("扫描任务缺少输入：input_object_key 与 repo_url 至少提供一个")
+            if input_file.suffix.lower() in {".zip", ".jar", ".war", ".tgz", ".gz", ".tar"}:
+                project_path = self._extract_archive(input_file, work_dir / "project")
 
             engine = self._build_engine(req, str(output_dir))
-            report = engine.run(str(project_path), req.formats, str(output_dir))
+            report = engine.run(
+                str(project_path), req.formats, str(output_dir),
+                progress_callback=progress_callback,
+            )
             json_renderer = JSONRenderer()
             report_payload = json_renderer.render_to_dict(report)
             result_path = output_dir / "result.json"
@@ -199,12 +180,6 @@ class ScannerRuntime:
                     "overall_level": report.overall_level,
                     "total_components": report.total_components,
                     "total_findings": len(report.all_findings),
-                    # 检测器状态随 summary 入库（scan_task.summary_json），给「0 条」提供上下文：
-                    # 未启用 / 不可用（带原因与探针证据）/ 已启用但零命中 / 已启用且命中 N 条。
-                    "detector_status": report.detector_status,
-                    # G-16：评价结论；G-15：合规框架覆盖（随 summary_json 落库，前端/CI 门禁消费）
-                    "verdict": report.verdict,
-                    "compliance_mapping": report.compliance_mapping,
                 },
                 result_object_key=result_object.key,
                 report_object_keys=report_object_keys,

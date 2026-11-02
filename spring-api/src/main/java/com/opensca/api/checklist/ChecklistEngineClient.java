@@ -57,6 +57,9 @@ public class ChecklistEngineClient {
   /** 综合报告渲染端点（技术检测 × 检测表，返回 docx 字节；口径同在扫描服务侧）。 */
   static final String RENDER_COMPOSITE_PATH = "/internal/report/composite";
 
+  /** 客户整体报告渲染端点（N 软件技术评估 + 1 管理评估，返回 docx 字节）。 */
+  static final String RENDER_CUSTOMER_PATH = "/internal/report/customer";
+
   private final RestClient restClient;
   private final AppProperties properties;
   private final JsonSupport json;
@@ -239,6 +242,49 @@ public class ChecklistEngineClient {
           "综合报告渲染被拒绝（" + ex.getStatusCode() + "）：" + errorDetail(ex), ex);
     } catch (RestClientException ex) {
       throw new IllegalStateException("综合报告渲染服务不可用：" + ex.getMessage(), ex);
+    }
+  }
+
+  /**
+   * 渲染客户整体报告 docx（N 软件技术评估 + 1 管理评估；口径与渲染都在扫描服务侧）。
+   *
+   * @param customer 客户元数据（name/code/contact/industry/description）
+   * @param softwares 每软件发现行（评分在扫描服务侧按 core/scoring 重构）
+   * @param items 客户级管理评估条款（可空：未开展时降级）
+   * @param facts 客户聚合事实快照（可空）
+   * @param blocks 管理评估章节装配（与检测表报告同源）
+   * @param params 报告参数（编号/密级/日期/签署栏）
+   * @return docx 字节
+   */
+  public byte[] renderCustomer(Map<String, Object> customer,
+                               List<Map<String, Object>> softwares,
+                               List<Map<String, Object>> items, Object facts,
+                               Map<String, Object> blocks, Map<String, Object> params) {
+    String token = internalToken();
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("customer", customer);
+    body.put("softwares", softwares);
+    body.put("items", items);
+    body.put("facts", facts);
+    if (blocks != null && !blocks.isEmpty()) {
+      body.put("blocks", blocks);
+    }
+    if (params != null && !params.isEmpty()) {
+      body.put("params", params);
+    }
+    try {
+      return restClient.post()
+          .uri(businessUrl() + RENDER_CUSTOMER_PATH)
+          .header(AuthInterceptor.INTERNAL_TOKEN_HEADER, token)
+          .contentType(MediaType.APPLICATION_JSON)
+          .body(body)
+          .retrieve()
+          .body(byte[].class);
+    } catch (HttpClientErrorException ex) {
+      throw new IllegalArgumentException(
+          "客户整体报告渲染被拒绝（" + ex.getStatusCode() + "）：" + errorDetail(ex), ex);
+    } catch (RestClientException ex) {
+      throw new IllegalStateException("客户整体报告渲染服务不可用：" + ex.getMessage(), ex);
     }
   }
 

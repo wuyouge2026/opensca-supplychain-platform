@@ -38,8 +38,6 @@ import Dashboard from './pages/Dashboard'
 
 // ===== Lazy-loaded routes =====
 const ProjectCenter = lazyPage(() => import('./pages/ProjectCenter'))
-const CustomerCenter = lazyPage(() => import('./pages/CustomerCenter'))
-const CustomerDetail = lazyPage(() => import('./pages/CustomerDetail'))
 const ProjectDetail = lazyPage(() => import('./pages/ProjectDetail'))
 const Scan = lazyPage(() => import('./pages/Scan'))
 const BatchScan = lazyPage(() => import('./pages/BatchScan'))
@@ -72,6 +70,8 @@ const ComplianceCenter = lazyPage(() => import('./pages/ComplianceCenter'))
 const ComplianceDetail = lazyPage(() => import('./pages/ComplianceDetail'))
 const AuditCenter = lazyPage(() => import('./pages/AuditCenter'))
 const SystemSetting = lazyPage(() => import('./pages/SystemSetting'))
+// A-09：首登强制改密页（引导期账号 mustChangePassword=true 时登录后直达）
+const ChangePassword = lazyPage(() => import('./pages/ChangePassword'))
 const AiDetection = lazyPage(() => import('./pages/AiDetection'))
 const BinaryCenter = lazyPage(() => import('./pages/BinaryCenter'))
 const EnterpriseDashboard = lazyPage(() => import('./pages/EnterpriseDashboard'))
@@ -134,21 +134,24 @@ export default function App() {
     return <Login onLoginSuccess={() => setAuthState('authenticated')} />
   }
 
-  // ===== Figma Design System Colors =====
+  // ===== QAXD Design System Colors（奇安信设计系统）=====
+  // 为什么改：这里原本是 Figma 旧稿的 Ant Design 色（#2D6BE6/#339900/#FF3333），
+  // 与图表基线与各页芯片用的 QAXD 色不一致；MUI 主题是芯片/按钮/卡片的根，从这里统一收益最大。
   const theme = useMemo(() => createTheme({
     palette: {
       mode,
-      primary: { main: '#1677FF' },
-      success: { main: '#52C41A' },
-      warning: { main: '#FA8C16' },
-      error: { main: '#F5222D' },
-      info: { main: '#13C2C2' },
+      primary: { main: '#2D6BE6', light: '#3377FF', dark: '#285FCC' },
+      success: { main: '#339900' },
+      warning: { main: '#FF8000' },
+      error: { main: '#FF3333' },
+      info: { main: '#2D6BE6' },
+      divider: '#E6E6E6',
       ...(mode === 'dark' ? {
-        background: { default: '#0f172a', paper: '#1e293b' },
-        text: { primary: '#e2e8f0', secondary: '#94a3b8' },
+        background: { default: '#131E2C', paper: '#1D2939' },
+        text: { primary: '#E6E6E6', secondary: '#999999' },
       } : {
-        background: { default: '#f5f7fa', paper: '#ffffff' },
-        text: { primary: '#1f2937', secondary: '#6b7280' },
+        background: { default: '#F2F2F2', paper: '#FFFFFF' },
+        text: { primary: '#333333', secondary: '#666666' },
       }),
     },
     typography: {
@@ -169,7 +172,7 @@ export default function App() {
         styleOverrides: {
           body: {
             fontFamily: '"Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-            backgroundColor: mode === 'dark' ? '#0f172a' : '#f5f7fa',
+            backgroundColor: mode === 'dark' ? '#131E2C' : '#F2F2F2',
           },
         },
       },
@@ -201,8 +204,8 @@ export default function App() {
             '& .MuiTableCell-head': {
               fontWeight: 600,
               fontSize: 13,
-              color: mode === 'dark' ? '#94a3b8' : '#6b7280',
-              backgroundColor: mode === 'dark' ? '#1e293b' : '#f9fafb',
+              color: mode === 'dark' ? '#999999' : '#666666',
+              backgroundColor: mode === 'dark' ? '#1D2939' : '#F2F2F2',
             },
           },
         },
@@ -238,8 +241,6 @@ export default function App() {
                 {/* ===== Protected Routes ===== */}
           <Route path="/" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
           <Route path="/projects" element={<ProtectedRoute><ProjectCenter /></ProtectedRoute>} />
-<Route path="/customers" element={<ProtectedRoute><CustomerCenter /></ProtectedRoute>} />
-<Route path="/customers/:customerId" element={<ProtectedRoute><CustomerDetail /></ProtectedRoute>} />
           <Route path="/projects/:projectId" element={<ProtectedRoute><ProjectDetail /></ProtectedRoute>} />
           <Route path="/checklist" element={<ProtectedRoute><ChecklistTemplateCenter /></ProtectedRoute>} />
           <Route path="/checklist/assessments" element={<ProtectedRoute><AssessmentCenter /></ProtectedRoute>} />
@@ -278,6 +279,8 @@ export default function App() {
           <Route path="/tools" element={<ProtectedRoute><ToolInventory /></ProtectedRoute>} />
           <Route path="/tools/:toolKey" element={<ProtectedRoute><ToolDetail /></ProtectedRoute>} />
           <Route path="/settings" element={<ProtectedRoute><SystemSetting /></ProtectedRoute>} />
+    {/* A-09：首登强制改密（已登录但尚未完成改密也放行，因为改密本身就是登录后第一步） */}
+    <Route path="/change-password" element={<ProtectedRoute><ChangePassword /></ProtectedRoute>} />
 
           {/* ===== Legacy redirects ===== */}
           <Route path="/scan" element={<ProtectedRoute><Scan /></ProtectedRoute>} />

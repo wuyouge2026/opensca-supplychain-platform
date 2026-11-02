@@ -25,7 +25,7 @@ import InputLabel from '@mui/material/InputLabel'
 import Alert from '@mui/material/Alert'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import AddIcon from '@mui/icons-material/Add'
-import { fetchCustomer, createChecklistAssessment, fetchChecklistTemplates, fetchProjects, linkSoftwareToCustomer } from '../api/client'
+import { fetchCustomer, createChecklistAssessment, fetchChecklistTemplates, fetchProjects, linkSoftwareToCustomer, generateCustomerReport } from '../api/client'
 import { formatDateTime } from '../utils'
 
 /**
@@ -47,6 +47,24 @@ export default function CustomerDetail() {
   const [projects, setProjects] = useState([])
   const [selectedProject, setSelectedProject] = useState('')
   const [linkError, setLinkError] = useState('')
+
+  // 整体报告（P2）
+  const [reportSubmitting, setReportSubmitting] = useState(false)
+  const [reportMsg, setReportMsg] = useState('')
+
+  const handleGenerateReport = async () => {
+    setReportSubmitting(true)
+    setReportMsg('')
+    try {
+      const result = await generateCustomerReport(id, {})
+      setReportMsg(`已生成整体报告（报告 #${result.reportId}），可在报告中心下载`)
+      setReportSubmitting(false)
+      navigate('/reports')
+    } catch (err) {
+      setReportMsg(err.message || '生成整体报告失败')
+      setReportSubmitting(false)
+    }
+  }
 
   // 发起客户级管理评估
   const [assessOpen, setAssessOpen] = useState(false)
@@ -225,10 +243,15 @@ export default function CustomerDetail() {
             <CardContent>
               <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>整体报告</Typography>
               <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-                客户级整体报告（多软件技术评估摘要 + 管理评估详情 + 客户综合判定）将在
-                软件技术评估与管理评估就绪后一键生成——该能力在客户维度重构 P2 交付。
+                客户级整体报告：多软件技术评估摘要 + 管理评估详情（14 模块）+ 客户综合判定
+                + 跨软件整改清单。无管理评估时降级为纯技术汇总（标注“管理评估未开展”）。
               </Typography>
-              <Button variant="outlined" disabled sx={{ mt: 1, textTransform: 'none' }}>生成整体报告（P2）</Button>
+              <Button variant="contained" onClick={handleGenerateReport}
+                disabled={reportSubmitting}
+                sx={{ mt: 1, textTransform: 'none' }}>
+                {reportSubmitting ? '生成中…' : '生成整体报告'}
+              </Button>
+              {reportMsg && <Alert severity={reportMsg.startsWith('已') ? 'success' : 'error'} sx={{ mt: 1 }}>{reportMsg}</Alert>}
             </CardContent>
           </Card>
         </Grid>

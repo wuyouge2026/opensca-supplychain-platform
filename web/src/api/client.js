@@ -56,6 +56,10 @@ async function request(url, options = {}) {
       responseType: options.responseType || 'json',
     })
     if (options.responseType === 'blob') return res
+    // withMeta：需要响应头（如列表分页的 X-Total-Count）时调用方显式索取
+    if (options.withMeta) {
+      return { data: res.data, total: readTotalCount(res.headers), headers: res.headers }
+    }
     return res.data
   } catch (err) {
     // 保留 HTTP 状态：页面需要据此区分“无权限(403)”“未登录(401)”与普通错误
@@ -104,6 +108,36 @@ export async function submitScan(config) {
     return request('/scans', { method: 'POST', body: config })
   }
   return request('/scans', { method: 'POST', body: config })
+}
+
+/**
+ * A-04：大文件直传通道。
+ *
+ * POST /scans/upload-url 取预签名 URL → PUT 直传 MinIO → POST /scans/object
+ * 登记。600MB 级安装包不经过 nginx/Spring 的 multipart 链（三层限制耦合整体绕开）。
+ */
+export async function presignUploadUrl(fileName) {
+  return request(`/scans/upload-url?fileName=${encodeURIComponent(fileName)}`, { method: 'POST' })
+}
+
+export async function uploadFileDirect(file, onProgress) {
+  const { uploadUrl, objectKey } = await presignUploadUrl(file.name)
+  // 直传走预签名 URL 的原始主机（MinIO），不经 nginx /api 代理，用原生 fetch。
+  const resp = await fetch(uploadUrl, {
+    method: 'PUT',
+    body: file,
+    headers: { 'Content-Type': file.type || 'application/octet-stream' },
+  })
+  if (!resp.ok) {
+    throw new Error(`直传对象存储失败（HTTP ${resp.status}）`)
+  }
+  if (onProgress) onProgress(100)
+  return objectKey
+}
+
+/** POST /scans（JSON 体）— 以已上传对象创建扫描（直传通道的登记步骤） */
+export async function createObjectScan(payload) {
+  return request('/scans', { method: 'POST', body: payload })
 }
 
 /** GET /scan/:scanId — 查询单个扫描结果 */
@@ -538,6 +572,8 @@ export async function fetchFindings(filters = {}) {
   if (filters.project) params.set('project', filters.project)
   if (filters.component) params.set('component', filters.component)
   if (filters.search) params.set('search', filters.search)
+  // Q-02：过滤 info 级清单条目（扫描 #90 里 2334/2364 条 info 淹没 30 条真实风险）
+  if (filters.excludeInfo) params.set('excludeInfo', 'true')
   // 按扫描任务过滤：扫描结果页要按"本次扫描"分块展示各检测组件的产出，
   // 只按项目过滤会把同项目其他次扫描的发现也拉进来（分块计数就错了）
   if (filters.scanTaskId) params.set('scanTaskId', filters.scanTaskId)
@@ -546,6 +582,58 @@ export async function fetchFindings(filters = {}) {
   const data = await request(url)
   if (data) return data
   return shouldUseMockData() ? MOCK_DATA.findings : []
+}
+
+/**
+ * 解析 X-Total-Count。兼容 Headers 实例与普通对象两种响应头形态，
+ * 避免因 SDK 实现差异拿到 undefined 而回退到“当前页长度”这种错误总数。
+ */
+function readTotalCount(headers) {
+  if (!headers) return null
+  const raw = typeof headers.get === 'function' ? headers.get('x-total-count') : headers['x-total-count']
+  if (raw === undefined || raw === null || raw === '') return null
+  const value = Number(raw)
+  return Number.isFinite(value) ? value : null
+}
+
+/**
+ * GET /findings — 服务端分页版本（修复 D8：此前列表全量返回，500+ 条时首屏响应体巨大）。
+ *
+ * @param {object} params page 从 0 开始；size 每页条数（服务端上限 500）
+ * @returns {Promise<{items: Array, total: number|null}>} total 来自 X-Total-Count，读不到时为 null
+ */
+export async function fetchFindingsPage(params = {}) {
+  const query = new URLSearchParams()
+  if (params.page !== undefined) query.set('page', String(params.page))
+  if (params.size !== undefined) query.set('size', String(params.size))
+  if (params.severity) query.set('severity', params.severity)
+  if (params.status) query.set('status', params.status)
+  if (params.scanTaskId) query.set('scanTaskId', params.scanTaskId)
+  // Q-02：过滤 info 级清单条目（服务端过滤，分页与 total 同口径）
+  if (params.excludeInfo) query.set('excludeInfo', 'true')
+  // A-11：服务端筛选补齐（search 模糊 / source 引擎生成列 / vexStatus 真实列）
+  if (params.search) query.set('search', params.search)
+  if (params.source) query.set('source', params.source)
+  if (params.vexStatus) query.set('vexStatus', params.vexStatus)
+  const qs = query.toString()
+  const result = await request(`/findings${qs ? '?' + qs : ''}`, { withMeta: true })
+  if (result && Array.isArray(result.data)) {
+    return { items: result.data, total: result.total }
+  }
+  return { items: shouldUseMockData() ? MOCK_DATA.findings : [], total: null }
+}
+
+/** GET /findings/stats — 列表统计（分页后的统计卡口径，避免用当前页算总数） */
+export async function fetchFindingStats(params = {}) {
+  const query = new URLSearchParams()
+  if (params.projectId) query.set('projectId', params.projectId)
+  if (params.scanTaskId) query.set('scanTaskId', params.scanTaskId)
+  if (params.severity) query.set('severity', params.severity)
+  if (params.status) query.set('status', params.status)
+  // Q-02：与列表同口径 —— 列表隐藏 info 时统计卡同步隐藏，否则数字对不上
+  if (params.excludeInfo) query.set('excludeInfo', 'true')
+  const qs = query.toString()
+  return request(`/findings/stats${qs ? '?' + qs : ''}`)
 }
 
 /** GET /findings/:id — 获取发现详情 */
@@ -744,14 +832,6 @@ export async function updatePolicyGates(gates) {
 // ============================================================
 
 /** GET /reports — 获取报告列表 */
-/**
- * POST /projects/{projectId}/reports/composite — 生成综合报告（技术检测 × 检测表）。
- *
- * 口径在扫描服务侧；前端只做编排触发。下载复用 getReportDownloadUrl。
- */
-export async function generateCompositeReport(projectId, payload) {
-  return request(`/projects/${encodeURIComponent(projectId)}/reports/composite`, { method: 'POST', body: payload })
-}
 export async function fetchReports(filters = {}) {
   const params = new URLSearchParams()
   if (filters.scanTaskId) params.set('scanTaskId', filters.scanTaskId)
@@ -850,6 +930,17 @@ export async function exportModelOnnx(version, quantize = '') {
   return request(`/system/models/artifacts/${encodeURIComponent(version)}/export-onnx${suffix}`, { method: 'POST' })
 }
 
+/**
+ * GET /system/models/artifacts/:version/onnx/download — 把已导出的 ONNX 包作为**附件**下载。
+ *
+ * 为什么导出要顺带下载：产物目录在服务端（容器内路径），界面不给路径也没法让用户自己取；
+ * 所以导出功能的交付形态统一为“附件下载到本地”（浏览器拿 Content-Disposition 落盘）。
+ */
+export function getOnnxDownloadUrl(version, quantize = '') {
+  const suffix = quantize ? `?quantize=${encodeURIComponent(quantize)}` : ''
+  return `${API_BASE}/system/models/artifacts/${encodeURIComponent(version)}/onnx/download${suffix}`
+}
+
 // ============================================================
 // 认证
 // ============================================================
@@ -867,6 +958,19 @@ export async function login(username, password) {
 /** GET /auth/me — 获取当前用户信息 */
 export async function fetchCurrentUser() {
   return request('/auth/me')
+}
+
+/**
+ * A-09：POST /auth/password — 修改自身口令（首登强制改密落地端点）。
+ * 成功后服务端签发新会话令牌，这里同步替换本地凭据。
+ */
+export async function changePassword(currentPassword, newPassword) {
+  const data = await request('/auth/password', {
+    method: 'POST',
+    body: { currentPassword, newPassword },
+  })
+  if (data?.token) setAuthToken(data.token)
+  return data
 }
 
 /** 清除本地登录态 */
@@ -1153,11 +1257,20 @@ export async function updateUser(id, patch) {
 export async function fetchEvidenceSummary() {
   const data = await request('/evidence')
   return data || []
-}// ============================================================
-// 客户中心（客户维度重构 P1）
-// 客户 = 被评估单位：一个客户多个软件（project）做技术评估；
-// 管理评估（checklist scope=CUSTOMER）按客户只做一次；整体报告按客户出（P2）。
+}
+
+
 // ============================================================
+// 客户维度 & 综合报告 API（合并修复）
+// ============================================================
+
+/**
+ * POST /projects/{id}/reports/composite — 生成综合报告（技术检测 × 检测表）。
+ * 口径在扫描服务侧；前端只做编排触发。下载复用 getReportDownloadUrl。
+ */
+export async function generateCompositeReport(projectId, payload) {
+  return request(`/projects/${encodeURIComponent(projectId)}/reports/composite`, { method: 'POST', body: payload })
+}
 
 export async function fetchCustomers() {
   const data = await request('/customers')
@@ -1188,3 +1301,13 @@ export async function linkSoftwareToCustomer(customerId, projectId) {
   })
 }
 
+/**
+ * POST /customers/{id}/report（客户维度 P2）：生成客户整体报告
+ * （N 软件技术评估 + 1 管理评估）。assessmentId 可空 → 后端取最新客户级管理评估。
+ */
+export async function generateCustomerReport(customerId, payload) {
+  return request(`/customers/${encodeURIComponent(customerId)}/report`, {
+    method: 'POST',
+    body: payload || {},
+  })
+}

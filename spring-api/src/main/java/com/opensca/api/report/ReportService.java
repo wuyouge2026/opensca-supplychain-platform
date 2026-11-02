@@ -44,11 +44,22 @@ public class ReportService {
           JOIN project p ON p.id = st.project_id
           WHERE p.tenant_id = ?
         )
+           OR assessment_id IN (
+          SELECT ca.id FROM checklist_assessment ca WHERE ca.tenant_id = ?
+        )
+           OR customer_id IN (
+          SELECT c.id FROM customer c WHERE c.tenant_id = ?
+        )
         """;
     if (scanTaskId == null) {
-      return jdbcTemplate.query(sql + " ORDER BY id DESC", mapper(), tenantId);
+      return jdbcTemplate.query(sql + " ORDER BY id DESC", mapper(), tenantId, tenantId, tenantId);
     }
-    return jdbcTemplate.query(sql + " AND scan_task_id = ? ORDER BY id DESC", mapper(), tenantId, scanTaskId);
+    return jdbcTemplate.query(
+        "SELECT id, scan_task_id, business_task_id, name, format, object_key, created_at "
+            + "FROM report WHERE scan_task_id = ? AND scan_task_id IN ("
+            + "SELECT st.id FROM scan_task st JOIN project p ON p.id = st.project_id "
+            + "WHERE p.tenant_id = ?) ORDER BY id DESC",
+        mapper(), scanTaskId, tenantId);
   }
 
   public ReportDto getReport(long id) {
@@ -58,14 +69,24 @@ public class ReportService {
           """
           SELECT id, scan_task_id, business_task_id, name, format, object_key, created_at
           FROM report
-          WHERE id = ? AND scan_task_id IN (
-            SELECT st.id FROM scan_task st
-            JOIN project p ON p.id = st.project_id
-            WHERE p.tenant_id = ?
+          WHERE id = ? AND (
+            scan_task_id IN (
+              SELECT st.id FROM scan_task st
+              JOIN project p ON p.id = st.project_id
+              WHERE p.tenant_id = ?
+            )
+            OR assessment_id IN (
+              SELECT ca.id FROM checklist_assessment ca WHERE ca.tenant_id = ?
+            )
+            OR customer_id IN (
+              SELECT c.id FROM customer c WHERE c.tenant_id = ?
+            )
           )
           """,
           mapper(),
           id,
+          tenantId,
+          tenantId,
           tenantId);
     } catch (EmptyResultDataAccessException ex) {
       throw new NotFoundException("报告不存在: " + id);

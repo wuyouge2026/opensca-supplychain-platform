@@ -4,18 +4,16 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import uuid
 from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 
-from opensca_scanner.core.scan_guard import (
-    UnsafeInputError,
-    assert_safe_outbound_url,
-    validate_scan_request_paths,
-)
+from opensca_scanner.core.scan_guard import UnsafeInputError, assert_safe_outbound_url, validate_scan_request_paths
 from opensca_scanner.service.auth import require_internal_token
+
 from opensca_scanner.service.scanner_models import (
     ScannerCapabilitiesResponse,
     ScannerTaskCreateRequest,
@@ -83,12 +81,21 @@ def _execute_task(scanner_task_id: str) -> None:
     if not task:
         return
     req = ScannerTaskCreateRequest(**task["request"])
-    heartbeat = _start_progress_heartbeat(req, scanner_task_id)
+
+    def progress_cb(percent: int, message: str) -> None:
+        """阶段进度落地：写任务注册表（spring 轮询/回调可见）并异步上报，不阻塞扫描。"""
+        updated = _REGISTRY.update_task(
+            scanner_task_id, progress=int(percent), stage_message=str(message))
+        threading.Thread(
+            target=_notify_callback, args=(req, scanner_task_id, dict(updated)),
+            daemon=True, name=f"scan-progress-{scanner_task_id}",
+        ).start()
+
     try:
-        _REGISTRY.update_task(scanner_task_id, status="running", progress=10)
-        # 立即上报一次 RUNNING：否则后端只在终态回调时才更新状态，界面全程显示「排队中」（缺陷 D5）
-        _notify_callback(req, scanner_task_id, _REGISTRY.tasks[scanner_task_id])
-        result: ScannerTaskResult = _REGISTRY.runtime.run_task(req)
+        _REGISTRY.update_task(
+            scanner_task_id, status="running", progress=10,
+            stage_message="任务已受理，正在准备扫描环境…")
+        result: ScannerTaskResult = _REGISTRY.runtime.run_task(req, progress_callback=progress_cb)
         _REGISTRY.update_task(
             scanner_task_id,
             status=result.status,
@@ -97,17 +104,17 @@ def _execute_task(scanner_task_id: str) -> None:
             result_object_key=result.result_object_key,
             report_object_keys=result.report_object_keys,
             error=result.error,
+            stage_message="扫描完成",
         )
-        _stop_progress_heartbeat(heartbeat)
         _notify_callback(req, scanner_task_id, _REGISTRY.tasks[scanner_task_id])
     except Exception as exc:
         logger.exception("Scanner task failed: %s", scanner_task_id)
-        _stop_progress_heartbeat(heartbeat)
         _REGISTRY.update_task(
             scanner_task_id,
             status="failed",
             progress=100,
             error=str(exc),
+            stage_message=f"扫描失败：{exc}",
         )
         _notify_callback(req, scanner_task_id, _REGISTRY.tasks[scanner_task_id])
 
@@ -123,8 +130,8 @@ def _notify_callback(
         "businessTaskId": req.business_task_id,
         "scannerTaskId": scanner_task_id,
         "status": task.get("status", ""),
-        # 进度用于让后端把「进行中」也落库（修复 D5：否则界面全程显示「排队中」）
-        "progress": int(task.get("progress", 0) or 0),
+        "progress": int(task.get("progress", 0)),
+        "stageMessage": task.get("stage_message", ""),
         "summary": task.get("summary", {}),
         "resultObjectKey": task.get("result_object_key", ""),
         "reportObjectKeys": task.get("report_object_keys", []),
@@ -146,88 +153,6 @@ def _notify_callback(
         logger.exception("Scanner callback failed: %s url=%s", scanner_task_id, req.callback_url)
 
 
-# 引擎二进制候选路径（容器内实际安装位置）。
-# Windows 二进制（/opt/opensca/windows/opensca-cli）在 Linux 容器里跑不了，故意不列。
-_ENGINE_BINARIES = (
-    ("opensca-cli", ("/opt/opensca/bin/opensca-cli",)),
-    ("trivy", ("/usr/local/bin/trivy",)),
-    ("semgrep", ("/usr/local/bin/semgrep",)),
-    ("osv-scanner", ("/usr/local/bin/osv-scanner",)),
-    ("jelly", ("/opt/jelly/bin/jelly",)),
-    ("guarddog", ("/usr/local/bin/guarddog",)),
-)
-# 真 OpenSCA CLI 是几十 MB 的 Go 二进制；仓库里 docker/cli/opensca-cli 只是几 KB 的说明性 shim。
-_MIN_REAL_CLI_BYTES = 1024 * 1024
-
-
-def probe_engine_binaries() -> list[dict]:
-    """探测引擎二进制的运行期可用性（供工具总览页做状态运行时推导）。
-
-    为什么需要：页面原先用手写 status（ready/configured/pending），出现过
-    “页面写 ready、实际核心 SCA 走 demo 数据”的对不上。这里返回运行期事实，
-    并区分“存在”与“真实可用”（占位 shim 记为 real=false）。
-
-    Returns:
-        [{name, path, present, real, sizeBytes}]
-    """
-    probed: list[dict] = []
-    for name, candidates in _ENGINE_BINARIES:
-        found = next((p for p in candidates if os.path.isfile(p)), "")
-        size = os.path.getsize(found) if found else 0
-        probed.append({
-            "name": name,
-            "path": found,
-            "present": bool(found),
-            # shim 判据：能存在 ≠ 真实引擎；opensca-cli 小于阈值一律当未接入
-            "real": bool(found) and (size >= _MIN_REAL_CLI_BYTES or name != "opensca-cli"),
-            "sizeBytes": size,
-        })
-    return probed
-_HEARTBEAT_INTERVAL_SECONDS = float(os.environ.get("OPENSCA_SCAN_HEARTBEAT_SECONDS", "20"))
-_HEARTBEAT_MAX_PROGRESS = 90
-
-
-def _start_progress_heartbeat(
-    req: ScannerTaskCreateRequest,
-    scanner_task_id: str,
-) -> Any:
-    """启动进度心跳线程，返回用于停止的 Event。
-
-    为什么要心跳（缺陷 D5/D1）：扫描是分钟级任务，若只在终态回调，后端与界面无法区分
-    「正在扫描」与「引擎已中断」；后端又依据 updated_at 判定陈旧任务，没有心跳时正常的长扫描
-    会被误判。心跳每隔几秒推进进度并回传，等价于一次带业务含义的存活确认。
-    """
-    import threading
-
-    stop = threading.Event()
-
-    def beat() -> None:
-        progress = 10
-        while not stop.wait(_HEARTBEAT_INTERVAL_SECONDS):
-            progress = min(_HEARTBEAT_MAX_PROGRESS, progress + 10)
-            task = _REGISTRY.tasks.get(scanner_task_id)
-            if not task or task.get("status") != "running":
-                return
-            _REGISTRY.update_task(scanner_task_id, progress=progress)
-            _notify_callback(req, scanner_task_id, _REGISTRY.tasks[scanner_task_id])
-
-    threading.Thread(target=beat, name=f"scan-hb-{scanner_task_id}", daemon=True).start()
-    return stop
-
-
-def _stop_progress_heartbeat(stop: Any) -> None:
-    """停止进度心跳（幂等）。"""
-    if stop is not None:
-        stop.set()
-
-
-@router.get("/health", response_model=ScannerCapabilitiesResponse)
-def health() -> ScannerCapabilitiesResponse:
-    from opensca_scanner import __version__
-
-    return ScannerCapabilitiesResponse(version=__version__)
-
-
 @router.get("/health", response_model=ScannerCapabilitiesResponse)
 def health() -> ScannerCapabilitiesResponse:
     from opensca_scanner import __version__
@@ -239,7 +164,8 @@ def health() -> ScannerCapabilitiesResponse:
 def capabilities() -> ScannerCapabilitiesResponse:
     from opensca_scanner import __version__
 
-    return ScannerCapabilitiesResponse(version=__version__, engines=probe_engine_binaries())
+    return ScannerCapabilitiesResponse(version=__version__)
+
 
 @router.post("/tasks", response_model=ScannerTaskResponse)
 def create_task(
@@ -282,6 +208,7 @@ def get_task(scanner_task_id: str) -> ScannerTaskStatusResponse:
         scanner_task_id=task["scanner_task_id"],
         status=task["status"],
         progress=task.get("progress", 0),
+        stage_message=task.get("stage_message", ""),
         error=task.get("error", ""),
         result_object_key=task.get("result_object_key", ""),
         report_object_keys=task.get("report_object_keys", []),

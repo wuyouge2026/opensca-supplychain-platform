@@ -1,5 +1,6 @@
 package com.opensca.api.customer;
 
+import com.opensca.api.customer.CustomerReportService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -20,9 +21,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class CustomerController {
 
   private final CustomerService customerService;
+  private final CustomerReportService customerReportService;
 
-  public CustomerController(CustomerService customerService) {
+  public CustomerController(CustomerService customerService,
+                            CustomerReportService customerReportService) {
     this.customerService = customerService;
+    this.customerReportService = customerReportService;
   }
 
   @GetMapping
@@ -39,6 +43,15 @@ public class CustomerController {
   public Map<String, Object> create(@Valid @RequestBody CreateCustomerRequest request) {
     return customerService.create(request.name(), request.code(), request.contact(),
         request.industry(), request.description());
+  }
+
+  /** 生成客户整体报告（N 软件技术评估 + 1 管理评估；assessmentId 可空 → 取最新客户级评估）。 */
+  @PostMapping("/{id}/report")
+  public Map<String, Object> generateReport(@PathVariable long id,
+                                            @RequestBody(required = false) GenerateReportRequest request) {
+    Long assessmentId = request == null ? null : request.assessmentId();
+    Map<String, Object> params = request == null ? null : request.params();
+    return customerReportService.generate(id, assessmentId, params);
   }
 
   /** 把已有软件（project）挂到客户下（登记客户资产）。 */
@@ -68,4 +81,6 @@ public class CustomerController {
       String description) {}
 
   public record LinkSoftwareRequest(@NotNull Long projectId) {}
+
+  public record GenerateReportRequest(Long assessmentId, Map<String, Object> params) {}
 }

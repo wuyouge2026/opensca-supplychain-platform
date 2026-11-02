@@ -10,9 +10,6 @@ class ScannerCapabilitiesResponse(BaseModel):
     version: str = ""
     supports_minio: bool = True
     supports_local_artifacts: bool = True
-    # 运行时引擎可用性：页面用它在“状态”列上做运行时推导，避免手写 ready 与实际走 mock 对不上。
-    # 元素形如 {name, path, present, real, sizeBytes}（real=false 表示占位 shim / 非真实二进制）。
-    engines: list[dict] = Field(default_factory=list)
     supported_formats: list[str] = Field(default_factory=lambda: ["json", "html", "pdf", "cyclonedx"])
     supported_engines: list[str] = Field(
         default_factory=lambda: [
@@ -32,12 +29,7 @@ class ScannerTaskCreateRequest(BaseModel):
     business_task_id: str
     project_id: str = ""
     project_name: str = ""
-    # 二选一的输入来源：MinIO 制品 key（平台上传）或代码仓库（CI/PR 触发）。
-    # 为什么允许“按仓库扫描”：CI 触发时平台没有上传制品，但扫描结果必须回流到平台，
-    # 才能进风险中心/报告/门禁，并让“升级 PR → 自动复测”闭环成立（见 docs/decisions 决定 6）。
-    input_object_key: str = ""
-    repo_url: str = ""
-    repo_branch: str = ""
+    input_object_key: str
     output_prefix: str
     report_template: str = "default"
     formats: list[str] = Field(default_factory=lambda: ["json"])
@@ -86,15 +78,6 @@ class ScannerTaskCreateRequest(BaseModel):
     enable_code_clone: bool = False
     fingerprint_db_path: str = ""
     enable_cicd_check: bool = False
-    # G-14：IaC/镜像配置合规（trivy config）开关
-    enable_misconfig_check: bool = False
-    # G-17：扫描范围（all | direct_only）与生态白名单
-    scan_scope: str = "all"
-    scope_ecosystems: list[str] = Field(default_factory=list)
-    # R-08a：VEX 文档（CycloneDX-VEX/OpenVEX JSON 内联字符串）——发现自动 triage
-    vex_document: str = ""
-    # R-07：ScanCode CLI 路径（许可证深度：版权声明/非标识别；缺省走 SCANNER_SCANCODE_PATH）
-    scancode_path: str = ""
     zizmor_path: str = ""
 
 
@@ -111,6 +94,7 @@ class ScannerTaskStatusResponse(BaseModel):
     scanner_task_id: str
     status: str
     progress: int = 0
+    stage_message: str = ""
     error: str = ""
     result_object_key: str = ""
     report_object_keys: list[str] = Field(default_factory=list)
