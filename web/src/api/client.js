@@ -744,6 +744,14 @@ export async function updatePolicyGates(gates) {
 // ============================================================
 
 /** GET /reports — 获取报告列表 */
+/**
+ * POST /projects/{projectId}/reports/composite — 生成综合报告（技术检测 × 检测表）。
+ *
+ * 口径在扫描服务侧；前端只做编排触发。下载复用 getReportDownloadUrl。
+ */
+export async function generateCompositeReport(projectId, payload) {
+  return request(`/projects/${encodeURIComponent(projectId)}/reports/composite`, { method: 'POST', body: payload })
+}
 export async function fetchReports(filters = {}) {
   const params = new URLSearchParams()
   if (filters.scanTaskId) params.set('scanTaskId', filters.scanTaskId)

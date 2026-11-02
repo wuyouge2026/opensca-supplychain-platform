@@ -708,26 +708,28 @@ public class ChecklistAssessmentService {
    * @return {@code {reportId, objectKey, sizeBytes}}
    * @throws IllegalArgumentException 渲染校验未通过（如缺章节数据）
    */
-  @Transactional
-  public Map<String, Object> generateReport(long assessmentId, Map<String, Object> blocks,
-                                            Map<String, Object> params) {
+  /** 综合报告与检测表报告共用的引擎负载（装配链同源，见 plan.md CON-1）。 */
+  public record EnginePayload(long assessmentId, long projectId, long templateVersionId,
+                              Long scanTaskId, List<Map<String, Object>> items,
+                              ChecklistFacts facts, Map<String, Object> blocks) {}
+
+  /**
+   * 组装引擎渲染负载（条款/事实/章节）。检测表报告（generateReport）与综合报告
+   * （ReportCompositeService）共用同一装配链，避免两端各拼一遍出现口径漂移。
+   *
+   * @param assessmentId 作业 ID（必须是当前租户的作业）
+   * @param blocks 调用方传入的章节数据（覆盖作业上已保存的同名字段）
+   * @param params 报告参数（参与叙述性章节的占位与兑底）
+   * @return {@link EnginePayload}
+   * @throws NotFoundException 作业不存在/不属于当前租户
+   */
+  public EnginePayload assembleEnginePayload(long assessmentId, Map<String, Object> blocks,
+                                             Map<String, Object> params) {
     Long tenantId = tenantScope.requireTenantId();
     AssessmentRow assessment = requireAssessment(tenantId, assessmentId);
     Long scanTaskId = primaryScanTask(assessmentId);
     ChecklistFacts facts = factAssembler.assemble(tenantId, assessment.projectId(), scanTaskId,
         readManualFacts(assessmentId));
-
-    // 把“本次启用了哪些检测组件、各检出多少”并入第六章（t6 工具链）：
-    // 报告要说清“凭什么这么判”，而检测组件与检出数是最直接的证据面
-    // 章节装配（第一批）：漏洞与风险三张表由 findings 生成；第六章工具链由检出统计生成。
-    // 调用方在 blocks 里给了同名字段时以其为准（不覆盖人工编写的章节）。
-    // 章节装配：第一批（漏洞与风险，来自 findings）+ 第二批（证据与说明，来自库/参数）。
-    // 调用方在 blocks 里给了同名字段时以其为准（不覆盖人工编写的章节）。
-    // 章节装配：自动填充与兜底
-    //  ① 第一批：漏洞与风险（findings）② 第二批：证据与说明（库/参数）
-    //  ③ t7/t36：构成图谱与风险统计（SBOM/拓扑/发现状态）
-    //  ④ 兜底：无事实源的 5 张章节补“存在但未填写”占位（让报告能出去，而不是整份生不出来）
-    // 合并优先级：调用方传入 > 作业上已保存的章节数据 > 自动装配 > “未填写”占位
     Map<String, Object> stored = readReportBlocks(assessmentId);
     if (blocks != null && !blocks.isEmpty()) {
       stored.putAll(blocks);
@@ -738,8 +740,17 @@ public class ChecklistAssessmentService {
                 buildRiskBlocks(assessmentId, scanTaskId, stored), facts),
             params, facts),
         facts));
-    byte[] docx = engineClient.render(engineItems(assessmentId, assessment.templateVersionId()),
-        facts, assembled, params);
+    return new EnginePayload(assessmentId, assessment.projectId(), assessment.templateVersionId(),
+        scanTaskId, engineItems(assessmentId, assessment.templateVersionId()), facts, assembled);
+  }
+
+  @Transactional
+  public Map<String, Object> generateReport(long assessmentId, Map<String, Object> blocks,
+                                            Map<String, Object> params) {
+    Long tenantId = tenantScope.requireTenantId();
+    EnginePayload payload = assembleEnginePayload(assessmentId, blocks, params);
+    Long scanTaskId = payload.scanTaskId();
+    byte[] docx = engineClient.render(payload.items(), payload.facts(), payload.blocks(), params);
 
     String objectKey = "checklist-reports/" + tenantId + "/" + assessmentId + "/"
         + System.currentTimeMillis() + ".docx";
@@ -905,7 +916,7 @@ public class ChecklistAssessmentService {
         FROM finding
         WHERE project_id = (SELECT project_id FROM checklist_assessment WHERE id = ?)
           AND (? IS NULL OR scan_task_id = ?)
-        GROUP BY source
+        GROUP BY COALESCE(JSON_UNQUOTE(JSON_EXTRACT(raw_json, '$.extra_data.source')), '未标注')
         ORDER BY n DESC
         """,
         (rs, rowNum) -> Map.<String, Object>of(

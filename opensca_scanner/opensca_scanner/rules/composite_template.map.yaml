@@ -1,0 +1,88 @@
+# composite_template.map.yaml
+# 综合报告模板的伴生契约：在 checklist_template.map.yaml 基础上扩展"技术检测 × 检测表"
+# 合并呈现所需的根键绑定。模板负责版式，本清单负责「版式 ↔ 数据」的绑定与取值口径。
+#
+# 同步约束（CON-2）：本文件与 composite_template.docx 成对版本化；综合判定口径在
+# composite_policy.yaml（三处同步集）。模板改版必须同步改本清单并跑回归：
+#   python -m pytest tests/test_composite_renderer.py tests/test_composite_context.py -q
+template: composite_template.docx
+template_version: "2026-11-01"
+engine: docxtpl
+base_of: checklist_template.map.yaml   # 检测表部分全部继承（t10-t26/veto/漏洞清单等，口径不变）
+# ── 清单声明的必需根键（checklist 全集 + composite 新增） ─────
+required_roots: [report, s1, s3, concl, sub, cmt, signers, standards, products, methods,
+                 t0, t5, t6, t7, t28, t36, t46,
+                 t10_rows, t11_rows, t12_rows, t13_rows, t14_rows, t15_rows, t16_rows,
+                 t17_rows, t18_rows, t19_rows, t20_rows, t21_rows, t22_rows, t23_rows,
+                 t24_rows, t25_rows, t26_rows, t27_rows,
+                 c5_indicators, c5_groups, veto, veto_gates, vulns, risks, risk_distribution,
+                 cycle, cycle_tasks, maturity, maturity_stages, top_risks, treatments,
+                 priorities, evidence, distribution, revisions, improve, bibliography,
+                 tech_summary, tech_components, tech_recommendations,
+                 evidence_links, merged_remediation, policy_table]
+
+# ── 单值字段上的枚举（继承；校验器仅支持 enum/after） ────────
+# INV-4 方向标注（tech_card 含「越高越危险」、checklist_card 含「越高越好」）
+# 由 tests/test_composite_context.py 断言守护，不走清单枚举。
+scalar_enums:
+  maturity.overall: { enum: maturity_level }
+  t0.clause_score: { enum: grade, after: "等级：" }
+
+# ── 单值字段（checklist 全集 + composite 新增，仅列增量） ─────
+fields:
+  t0.tech_card:       { hint: 技术结论卡（含评分与"越高越危险"方向标注） }
+  t0.checklist_card:  { hint: 检测表结论卡（含符合率/覆盖率与"越高越好"方向标注；未开展时标注未开展） }
+  t0.composite_label: { hint: 综合判定等级（取严原则合成） }
+  tech_summary.overall_score:  { hint: 技术检测综合评分 }
+  tech_summary.overall_label:  { hint: 技术检测等级标签 }
+  tech_summary.total_components: { hint: 扫描组件总数 }
+
+# ── 表格行循环（checklist 全集 + composite 新增，仅列增量） ───
+tables:
+  t0.composite_reasons: { mode: paragraph_loop, hint: 综合判定降级/压顶原因（取严说明） }
+  tech_summary.severity_rows: { columns: [level, count], hint: 风险等级分布（极危→无风险） }
+  tech_summary.radar_rows:    { columns: [dim, score],  hint: 六维风险得分（恶意/漏洞/来源/版本/许可/废弃） }
+  tech_components:      { columns: [name, version, license, risk_score, severity_cn, findings_count], hint: 组件风险摘要（spring 侧裁剪，上限 100 行） }
+  tech_recommendations: { columns: [priority, component, issue, suggestion], hint: 技术修复建议 P0-P3 }
+  evidence_links:       { columns: [module, module_name, evidence_kind_cn, count, samples, note], hint: 交叉印证 14 模块行（技术证据/人工评估证据） }
+  merged_remediation:   { columns: [priority, source, component, issue, suggestion], hint: 综合整改清单（技术检测 + 检测表合并，按优先级） }
+  policy_table:         { columns: [item, value], hint: 附录 E 综合等级判定策略（取严原则可解释表） }
+
+# ── 取值枚举（继承 checklist 全集，无删减） ──────────────────
+enums:
+  grade:           [优秀, 合格, 不合格, 不予评级]
+  verdict:         [符合, 部分符合, 不符合, 未评估, 不适用]
+  indicator_score: [符合, 部分符合, 不符合, 未评估, 不予计算]
+  gate_result:     [通过, 不通过, 部分通过, 未评估]
+  cycle_status:    [达标, 未达标, 未评估]
+  maturity_level:  [基础级（1 级）, 增强级（2 级）, 先进级（3 级）, 未评估]
+  report_class:    [内部公开, 受控, 保密]
+  strategy:        [降低, 规避, 转移, 保留]
+  risk_level:      [高, 中, 低]
+  publicity:       [已公开, 未公开（内部检出）]
+  fix_state:       [已修复, 未修复, 未修复（修复版本可得）]
+  yes_no:          [是, 否]
+
+# ── 判定与计分口径（检测表部分完整继承 checklist 口径） ───────
+rules:
+  scoring:      每条满分 2 分（符合 2 / 部分符合 1 / 不符合 0）；【K】仅标注关键程度，不额外加权
+  denominator:  「未评估」「不适用」不计入分母
+  conflict:     实测优先（effective_verdict = 实测）；人工判定不一致时标记 conflict_flag，可 ADMIN 豁免并并列展示
+  pass:
+    veto_gate_failed: FAIL
+    rate_lt_60: 不合格
+    coverage_threshold: 0.9
+    grade_bands: { excellent_min: 91.0, qualified_min: 60.0 }
+  composite:
+    policy_file: rules/composite_policy.yaml   # 综合判定策略（取严原则，2026-11-01 业务确认）
+    principle: 取严（技术等级 × 检测表结论序数取最大；覆盖率/否决门/未开展三条下限见策略文件）
+  maturity:
+    model: 3 级（依模板 T40 / T/CESA 1258—2023）
+    thresholds: { advanced: 0.85, enhanced: 0.60 }
+  exemption:
+    allowed_by: ADMIN
+    max_ratio_for_pass: 0.20
+  not_applicable:
+    who: 评估人可改，提交时由 ADMIN 复核不适用清单
+  signature:
+    source: report-params.json（签署栏按客户填写，模板无人名）

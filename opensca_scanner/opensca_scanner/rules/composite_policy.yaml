@@ -1,0 +1,24 @@
+# 综合判定策略（技术等级 × 检测表结论 → 综合等级）
+#
+# 口径：取严原则（2026-11-01 业务确认，交付值）。
+# 方向说明：技术风险分 0-100 越高越危险；检测表符合率越高越好。
+# 两者各自映射到 0-4 序数后取最大值作为综合等级（0=无风险 1=低 2=中 3=高 4=极危）。
+#
+# 同步约束（CON-2）：本文件、composite_template.docx、composite_template.map.yaml
+# 三处构成同步集，任何口径改动需一起回归（tests/test_composite_policy.py +
+# tests/test_composite_context.py + tests/test_composite_renderer.py）。
+
+# 检测表结论 → 综合等级序数
+ranks:
+  excellent: 0      # 优秀
+  qualified: 1      # 合格
+  unqualified: 4    # 不合格（含否决门未过时由 policy 强制按此映射）
+  no_grade: 2       # 未出等级（grade=NOT_RATED：覆盖率不足 / 无已判定条款）
+
+# 覆盖率门槛（口径在 checklist.scoring.grade_of 内实现，此处仅作文档口径；<0.9 → NOT_RATED）
+coverage_min: 0.9
+
+# 综合等级下限（与 ranks 取严叠加，取 max）
+no_grade_floor: 2        # 检测表未出等级时，综合至少为中风险
+gate_failed_floor: 3     # 否决门未过时，综合至少为高风险
+no_assessment_floor: 0   # 检测表未开展时，不抬高技术等级

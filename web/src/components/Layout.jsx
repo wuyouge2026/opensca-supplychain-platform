@@ -56,25 +56,42 @@ import BuildCircleIcon from '@mui/icons-material/BuildCircle'
 
 const drawerWidth = 240
 
-// ===== Figma 设计规范：14 个模块 =====
+// ===== 导航分组（2026-11 重组：一级 = 任务域，二级 = 域内对象/动作） =====
+// 重组原则：
+// 1) 同一业务对象的父子页面折叠为 children（扫描历史→扫描中心、评估作业→检查表评估），不再同级平铺；
+// 2) 孤儿路由补挂（批量扫描 /scans/batch、复测中心 /retests 原先只有 URL 可达）；
+// 3) 功能按相关性归组：修复建议草稿属风险处置（非 AI 能力），审计中心/系统设置属平台管理（非合规评估）；
+// 4) 路由零改动，仅重排本配置。分组与路由的对照关系见 Layout.nav.test.jsx。
 const navGroups = [
   {
-    label: '核心',
+    label: '总览',
     items: [
       { label: '仪表板', path: '/', icon: <DashboardIcon /> },
       { label: '企业仪表盘', path: '/enterprise', icon: <DashboardIcon /> },
-      { label: '项目中心', path: '/projects', icon: <FolderOpenIcon /> },
-      { label: '扫描中心', path: '/scans', icon: <CloudUploadIcon /> },
-      { label: '扫描历史', path: '/scans/history', icon: <HistoryIcon /> },
-      { label: '资产中心', path: '/assets', icon: <Inventory2Icon /> },
     ],
   },
   {
-    label: '供应链',
+    label: '对象与资产',
     items: [
+      { label: '项目中心', path: '/projects', icon: <FolderOpenIcon /> },
+      { label: '资产中心', path: '/assets', icon: <Inventory2Icon /> },
       { label: '供应商中心', path: '/suppliers', icon: <PeopleIcon /> },
       { label: 'SBOM 中心', path: '/sbom', icon: <DescriptionIcon /> },
       { label: '二进制制品', path: '/binary', icon: <Inventory2Icon /> },
+    ],
+  },
+  {
+    label: '检测与工具',
+    items: [
+      {
+        label: '扫描中心',
+        path: '/scans',
+        icon: <CloudUploadIcon />,
+        children: [
+          { label: '批量扫描', path: '/scans/batch' },
+          { label: '扫描历史', path: '/scans/history' },
+        ],
+      },
       {
         label: '工具与引擎',
         path: '/tools',
@@ -90,37 +107,49 @@ const navGroups = [
     ],
   },
   {
-    label: '安全',
+    label: '风险与处置',
     items: [
       { label: '风险中心', path: '/risks', icon: <WarningAmberIcon /> },
       { label: '供应链拓扑', path: '/topology', icon: <AccountTreeIcon /> },
-      { label: '复核与复测', path: '/reviews', icon: <RateReviewIcon /> },
+      {
+        label: '复核与复测',
+        path: '/reviews',
+        icon: <RateReviewIcon />,
+        children: [
+          { label: '复测中心', path: '/retests' },
+        ],
+      },
+      { label: '修复建议草稿', path: '/remediation-drafts', icon: <RateReviewIcon /> },
+    ],
+  },
+  {
+    label: '评估与交付',
+    items: [
+      {
+        label: '检查表评估',
+        path: '/checklist',
+        icon: <AssessmentIcon />,
+        children: [
+          { label: '评估作业', path: '/checklist/assessments' },
+        ],
+      },
+      { label: '合规中心', path: '/compliance', icon: <VerifiedIcon /> },
+      { label: '许可证策略', path: '/license-policy', icon: <GavelIcon /> },
       { label: '报告中心', path: '/reports', icon: <AssessmentIcon /> },
       { label: '证据中心', path: '/evidence', icon: <FolderZipIcon /> },
     ],
   },
   {
-    label: 'AI 能力',
+    label: '系统',
     items: [
       { label: 'AI 大模型配置', path: '/ai-config', icon: <SmartToyIcon /> },
-      { label: '修复建议草稿', path: '/remediation-drafts', icon: <RateReviewIcon /> },
-    ],
-  },
-  {
-    label: '合规与审计',
-    items: [
-          { label: '合规中心', path: '/compliance', icon: <VerifiedIcon /> },
-        { label: '检查表评估', path: '/checklist', icon: <AssessmentIcon /> },
-        { label: '评估作业', path: '/checklist/assessments', icon: <AssessmentIcon /> },
-          { label: '许可证策略', path: '/license-policy', icon: <GavelIcon /> },      { label: '审计中心', path: '/audit', icon: <HistoryIcon /> },
+      { label: '审计中心', path: '/audit', icon: <HistoryIcon /> },
+      { label: '系统设置', path: '/settings', icon: <SettingsIcon /> },
     ],
   },
 ]
 
-// 供应链安全工具已挪到「供应链」分组下（含 5 项能力的独立入口），此处不再重复挂一遍
-const secondaryItems = [
-  { label: '系统设置', path: '/settings', icon: <SettingsIcon /> },
-]
+// 系统设置已并入「系统」分组（2026-11 导航重组），底部不再单独挂管理区块。
 
 function getSystemTheme() {
   if (typeof window === 'undefined') return 'light'
@@ -281,25 +310,6 @@ export default function Layout({ children, mode, onToggleTheme }) {
             </List>
           </Box>
         ))}
-        <Divider sx={{ mx: 2, my: 0.5 }} />
-        <Box>
-          <Typography
-            sx={{
-              px: 2.5,
-              py: 0.5,
-              fontSize: 10,
-              fontWeight: 600,
-              color: 'text.secondary',
-              textTransform: 'uppercase',
-              letterSpacing: '0.08em',
-            }}
-          >
-            管理
-          </Typography>
-          <List dense disablePadding>
-            {secondaryItems.map(item => renderNavItem(item))}
-          </List>
-        </Box>
       </Box>
 
       <Divider />
