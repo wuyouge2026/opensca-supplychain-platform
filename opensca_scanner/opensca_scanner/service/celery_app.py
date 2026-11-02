@@ -65,7 +65,9 @@ celery_app.conf.beat_schedule = {
     "libpack-refresh-daily": {
         "task": "opensca_scanner.service.celery_app.refresh_libpack_task",
         "schedule": crontab(minute="30", hour="2"),
-        "args": (["eol", "spdx", "malicious"],),
+        # D-01：activity（活跃度快照）并入每日刷新——匿名 GitHub 配额 60/h，
+        # 每日一次完全在配额内；有 GITHUB_TOKEN 时配额无压力
+        "args": (["eol", "spdx", "malicious", "activity"],),
     },
     # R-17：检测质量自检 —— 每周一 05:00 用带标签数据集评估恶意检测信号，
     # 产物落 /app/data/quality/（未命中清单是情报补库的固定输入）

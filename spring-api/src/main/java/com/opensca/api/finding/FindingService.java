@@ -65,10 +65,11 @@ public class FindingService {
   /** 单页最大条数，避免客户端用超大 size 打穿服务端。 */
   private static final int MAX_PAGE_SIZE = 500;
 
-  /** 见 {@link #listFindings(Long, String, String, Long, int, int)}，不分页（保持旧契约）。 */
+  /** 见 {@link #listFindings(Long, String, String, Long, int, int, boolean, String)}，不分页（保持旧契约）。 */
   public List<FindingDto> listFindings(Long projectId, String severity, String status,
                                        Long scanTaskId) {
-    return listFindings(projectId, severity, status, scanTaskId, 0, 0).items();
+    return listFindings(projectId, severity, status, scanTaskId, 0, 0, false, null,
+        null, null, null).items();
   }
 
   /**
@@ -90,9 +91,16 @@ public class FindingService {
    *
    * @param page 页码，从 0 开始（仅当 size&gt;0 生效）
    * @param size 每页条数；&lt;=0 表示不分页；上限 {@value #MAX_PAGE_SIZE}
+   * @param excludeInfo Q-02：true 时过滤 severity=info 的清单类条目（默认 false 保持旧契约）
+   * @param ruleId A-02：按规则精确筛选（走 rule_id 列 + 索引，不再逐行 JSON_EXTRACT）
+   * @param search A-11：模糊搜索（title/component_name/component_version LIKE）
+   * @param source A-11：引擎来源筛选（走 source 生成列 + 索引）
+   * @param vexStatus A-11：VEX 状态筛选（真实列）
    */
   public PagedFindings listFindings(Long projectId, String severity, String status,
-                                    Long scanTaskId, int page, int size) {
+                                    Long scanTaskId, int page, int size, boolean excludeInfo,
+                                    String ruleId, String search, String source,
+                                    String vexStatus) {
     var where = new StringBuilder("""
          FROM finding f
          WHERE (
@@ -120,6 +128,28 @@ public class FindingService {
     if (status != null && !status.isBlank()) {
       where.append(" AND f.status = ?");
       params.add(status);
+    }
+    if (excludeInfo) {
+      where.append(" AND f.severity <> 'info'");
+    }
+    if (ruleId != null && !ruleId.isBlank()) {
+      where.append(" AND f.rule_id = ?");
+      params.add(ruleId);
+    }
+    if (search != null && !search.isBlank()) {
+      where.append(" AND (f.title LIKE ? OR f.component_name LIKE ? OR f.component_version LIKE ?)");
+      String like = "%" + search.trim() + "%";
+      params.add(like);
+      params.add(like);
+      params.add(like);
+    }
+    if (source != null && !source.isBlank()) {
+      where.append(" AND f.source = ?");
+      params.add(source);
+    }
+    if (vexStatus != null && !vexStatus.isBlank()) {
+      where.append(" AND f.vex_status = ?");
+      params.add(vexStatus);
     }
     if (scanTaskId == null) {
       where.append(PREVIEW_EXCLUDE_SQL);
@@ -176,7 +206,9 @@ public class FindingService {
       " AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT("
           + "(SELECT s.dispatch_json FROM scan_task s WHERE s.id = f.scan_task_id), '$.preview')), 'false') <> 'true'";
 
-  public Map<String, Object> stats(Long projectId, String severity, String status, Long scanTaskId) {
+  public Map<String, Object> stats(Long projectId, String severity, String status,
+                                   Long scanTaskId, boolean excludeInfo, String ruleId,
+                                   String search, String source, String vexStatus) {
     var where = new StringBuilder("""
          FROM finding f
          WHERE (
@@ -203,6 +235,28 @@ public class FindingService {
     if (status != null && !status.isBlank()) {
       where.append(" AND f.status = ?");
       params.add(status);
+    }
+    if (excludeInfo) {
+      where.append(" AND f.severity <> 'info'");
+    }
+    if (ruleId != null && !ruleId.isBlank()) {
+      where.append(" AND f.rule_id = ?");
+      params.add(ruleId);
+    }
+    if (search != null && !search.isBlank()) {
+      where.append(" AND (f.title LIKE ? OR f.component_name LIKE ? OR f.component_version LIKE ?)");
+      String like = "%" + search.trim() + "%";
+      params.add(like);
+      params.add(like);
+      params.add(like);
+    }
+    if (source != null && !source.isBlank()) {
+      where.append(" AND f.source = ?");
+      params.add(source);
+    }
+    if (vexStatus != null && !vexStatus.isBlank()) {
+      where.append(" AND f.vex_status = ?");
+      params.add(vexStatus);
     }
     if (scanTaskId == null) {
       where.append(PREVIEW_EXCLUDE_SQL);
@@ -695,6 +749,8 @@ public class FindingService {
   private static final int SEVERITY_MAX = 32;
   private static final int COMPONENT_NAME_MAX = 200;
   private static final int COMPONENT_VERSION_MAX = 120;
+  /** A-02：与 V18 迁移的 rule_id 列宽一致。 */
+  private static final int RULE_ID_MAX = 191;
 
   @Transactional
   public void ingestFindings(long scanTaskId, Long projectId, Map<String, Object> resultJson) {
@@ -711,6 +767,10 @@ public class FindingService {
       String severity = stringOr(f.get("severity"), f.get("severity"), "medium");
       String compName = stringOr(f.get("component_name"), f.get("componentName"), "");
       String compVersion = stringOr(f.get("component_version"), f.get("componentVersion"), "");
+      // A-02：rule_id 列化——不再只有 raw_json 里的一份。列存原始 ID（扫描器唯一身份），
+      // 按规则筛选/聚合走索引；raw_json 保留完整原文不动。
+      String ruleId = stringOr(f.get("rule_id"), f.get("ruleId"), "");
+      String ruleIdCol = clamp(ruleId, RULE_ID_MAX);
       String titleCol = clamp(title, TITLE_MAX);
       String severityCol = clamp(severity, SEVERITY_MAX);
       String compNameCol = clamp(compName, COMPONENT_NAME_MAX);
@@ -736,10 +796,10 @@ public class FindingService {
 
       jdbcTemplate.update(
           """
-          INSERT INTO finding (scan_task_id, project_id, title, severity, component_name, component_version, status, raw_json)
-          VALUES (?, ?, ?, ?, ?, ?, 'OPEN', CAST(? AS JSON))
+          INSERT INTO finding (scan_task_id, project_id, title, severity, component_name, component_version, rule_id, status, raw_json)
+          VALUES (?, ?, ?, ?, ?, ?, ?, 'OPEN', CAST(? AS JSON))
           """,
-          scanTaskId, projectId, titleCol, severityCol, compNameCol, compVersionCol, raw);
+          scanTaskId, projectId, titleCol, severityCol, compNameCol, compVersionCol, ruleIdCol, raw);
       inserted++;
     }
     // 不做静默丢弃：跳过多少条、夹取了多少条都要能看到，便于核对口径

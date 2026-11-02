@@ -33,8 +33,14 @@ export default function Login({ onLoginSuccess }) {
         username: user.username || username,
         role: user.role || '',
         displayName: user.displayName || user.username || username,
+        // A-09：引导期账号首登必须改密，改完才放行进入系统
+        mustChangePassword: Boolean(user.mustChangePassword),
       }))
       onLoginSuccess?.(data.token || '')
+      if (user.mustChangePassword) {
+        navigate('/change-password', { replace: true })
+        return
+      }
       navigate('/', { replace: true })
     } catch (err) {
       setError(err.message || '登录失败，请检查凭据')

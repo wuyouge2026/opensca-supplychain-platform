@@ -1,0 +1,44 @@
+# ═══════════════════════════════════════════════════════════════
+# A-10：生产形态覆盖（镜像内代码，不再 bind-mount 宿主源码）
+#
+# 用法：docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#
+# 为什么需要：开发期把宿主 opensca_scanner 源码 ro bind-mount 进容器，
+# 改代码重启即生效；但代价是镜像层与实际运行层不一致（镜像内代码被遮蔽），
+# "跑的到底是什么版本"无法回答。生产/交付形态用本覆盖文件去掉源码挂载，
+# 代码以镜像为准（Dockerfile 已 COPY 进镜像）。
+#
+# 与基础 compose 的唯一差异：api/worker 去掉 ./opensca_scanner 源码挂载，
+# 其余卷（含 Windows CLI 回退位与模型目录）逐项保留。
+# ═══════════════════════════════════════════════════════════════
+
+services:
+  api:
+    volumes: !override
+      - opensca-data:/app/data
+      - trivy-cache:/app/.cache/trivy
+      - osv-cache:/app/.cache/osv-scanner
+      - appthreat-data:/app/.local/share
+      - libpack:/opt/opensca/libpack:ro
+      - opensca-output:/app/output
+      - ./config.json:/app/config.json:ro
+      - ./VERSION:/app/VERSION:ro
+      - ${OPENSCA_LINUX_CLI_PATH:-./docker/cli/opensca-cli}:/opt/opensca/bin/opensca-cli:ro
+      - ./opensca-cli:/opt/opensca/windows/opensca-cli:ro
+      - ${OPENSCA_MODEL_DIR:-D:/Thinkpad/Desktop/新的/供应链/chinese-roberta-wwm-ext}:/models/chinese-roberta-wwm-ext:ro
+      - ${OPENSCA_FINE_TUNED_DIR:-D:/Thinkpad/Desktop/新的/供应链/models/fine-tuned}:/models/fine-tuned:ro
+
+  worker:
+    volumes: !override
+      - opensca-data:/app/data
+      - trivy-cache:/app/.cache/trivy
+      - osv-cache:/app/.cache/osv-scanner
+      - appthreat-data:/app/.local/share
+      - libpack:/opt/opensca/libpack:ro
+      - opensca-output:/app/output
+      - ./config.json:/app/config.json:ro
+      - ./VERSION:/app/VERSION:ro
+      - ${OPENSCA_LINUX_CLI_PATH:-./docker/cli/opensca-cli}:/opt/opensca/bin/opensca-cli:ro
+      - ./opensca-cli:/opt/opensca/windows/opensca-cli:ro
+      - ${OPENSCA_MODEL_DIR:-D:/Thinkpad/Desktop/新的/供应链/chinese-roberta-wwm-ext}:/models/chinese-roberta-wwm-ext:ro
+      - ${OPENSCA_FINE_TUNED_DIR:-D:/Thinkpad/Desktop/新的/供应链/models/fine-tuned}:/models/fine-tuned:ro

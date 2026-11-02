@@ -129,6 +129,11 @@ public class ScanService {
     if (file == null || file.isEmpty()) {
       throw new IllegalArgumentException("上传文件不能为空");
     }
+    // A-06：上传扫描平台级并发配额——扫描 #90 实测单个 600MB 包可把 CPU 打满 25 分钟，
+    // 无上限的并发上传会拖垮整机（原注释「手工发起不会瞬时并发」对单用户成立，对多用户不成立）
+    requireUploadScanQuota();
+    // A-08：入口验证项目归属（防跨租户挂载）
+    requireOwnedProject(request.projectId());
     String businessTaskId = "scan_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
     String sourceName = sanitizeFileName(file.getOriginalFilename());
     String inputObjectKey = "uploads/" + businessTaskId + "/" + sourceName;
@@ -157,7 +162,44 @@ public class ScanService {
   }
 
   @Transactional
+  /**
+   * A-04：签发 MinIO 直传预签名 URL（PUT，15 分钟有效）。
+   *
+   * <p>为什么需要：multipart 通道要求大文件先过 nginx→Spring 才能落 MinIO，
+   * 三层限制耦合（nginx body/proxy 超时/Spring multipart，扫描 #90 修了三处才通），
+   * 且 Spring 侧落地临时盘再转存，磁盘峰值双份。直传后 Spring 只收 objectKey 登记，
+   * 600MB 级安装包完全不经过应用进程。
+   *
+   * <p>安全边界：objectKey 前缀服务端生成（uploads/presigned/），路径不可控；
+   * PUT 单方法 + 15 分钟过期，拿到 URL 也只能写这一个对象。
+   */
+  public Map<String, Object> presignUpload(String fileName) {
+    String safeName = sanitizeFileName(fileName == null ? "upload.bin" : fileName);
+    String businessTaskId = "scan_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+    String objectKey = "uploads/presigned/" + businessTaskId + "/" + safeName;
+    try {
+      ensureBucket();
+      String url = minioClient.getPresignedObjectUrl(
+          io.minio.GetPresignedObjectUrlArgs.builder()
+              .method(io.minio.http.Method.PUT)
+              .bucket(properties.getMinio().getBucket())
+              .object(objectKey)
+              .expiry(15, java.util.concurrent.TimeUnit.MINUTES)
+              .build());
+      return Map.of(
+          "uploadUrl", url,
+          "objectKey", objectKey,
+          "expiresInSeconds", 15 * 60);
+    } catch (Exception e) {
+      throw new IllegalArgumentException("签发直传 URL 失败: " + e.getMessage(), e);
+    }
+  }
+
   public ScanTaskDto createObjectTask(ScanController.CreateObjectScanRequest request) {
+    // A-06：对象输入同样是上传扫描（CI/脚本通道），共用平台级配额
+    requireUploadScanQuota();
+    // A-08：入口验证项目归属（防跨租户挂载）
+    requireOwnedProject(request.projectId());
     String businessTaskId = "scan_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
     ScanController.ScanFlags flags = request.flags() == null ? defaultScanFlags() : request.flags();
     return createAndDispatch(
@@ -569,6 +611,8 @@ public class ScanService {
       throw new IllegalArgumentException("仓库扫描必须指定 projectId（结果要归属到具体项目）");
     }
     requireRepoScanQuota(request.projectId());
+    // A-08：入口验证项目归属（防跨租户挂载）
+    requireOwnedProject(request.projectId());
     String businessTaskId = "scan_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
     ScanController.ScanFlags flags = request.flags() == null ? defaultScanFlags() : request.flags();
     ScanTaskDto task =
@@ -597,11 +641,29 @@ public class ScanService {
     return task;
   }
 
+  /** 口径 2b（A-06）：平台级上传扫描并发上限。有意的全局口径：保护的是整机 CPU/内存，不是某个项目。 */
+  private static final long MAX_UPLOAD_SCANS_RUNNING = 3L;
+
+  private void requireUploadScanQuota() {
+    Long running = jdbcTemplate.queryForObject(
+        """
+        /* tenant-scope: intentional-global (A-06 平台级资源护栏，统计全部租户的运行中上传扫描) */
+        SELECT COUNT(*) FROM scan_task
+        WHERE status IN ('QUEUED', 'RUNNING')
+          AND JSON_UNQUOTE(JSON_EXTRACT(dispatch_json, '$.repoUrl')) IS NULL
+        """,
+        Long.class);
+    if (running != null && running >= MAX_UPLOAD_SCANS_RUNNING) {
+      throw new ResponseStatusException(
+          HttpStatus.TOO_MANY_REQUESTS,
+          "平台正在运行的上传扫描已达上限 " + MAX_UPLOAD_SCANS_RUNNING + "，请稍后重试");
+    }
+  }
+
   /**
    * 口径 2（决定 7）：每个项目的仓库扫描并发上限。
    *
-   * <p>注意只统计“仓库扫描”（dispatch_json 里有 repoUrl），上传扫描不受影响——
-   * 后者由用户手工发起，不会像 CI 那样瞬时并发。
+   * <p>注意只统计“仓库扫描”（dispatch_json 里有 repoUrl）；上传扫描走口径 2b 的平台级配额。
    */
   private void requireRepoScanQuota(Long projectId) {
     Long running = jdbcTemplate.queryForObject(
@@ -1233,6 +1295,31 @@ public class ScanService {
     } catch (EmptyResultDataAccessException ex) {
       throw new NotFoundException("项目不存在: " + projectId);
     }
+  }
+
+  /**
+   * A-08：项目归属校验（fail-closed）。
+   *
+   * <p>背景：resolveOrCreateProject 对非 null 的 projectId 直接放行，从未校验
+   * 该项目是否属于当前租户——任何登录用户都可以把扫描挂到别的租户项目下
+n   * （结果对对方可见，历史扫描的 prev/next 导航也随之泄露）。
+   * 本方法在三个创建入口（multipart / 对象输入 / 仓库）强制校验：项目不存在
+   * 或不属于当前租户时一律 404（不区分，避免项目存在性探测）。
+   *
+   * @return 原样返回 projectId（已验证归属）
+   */
+  private Long requireOwnedProject(Long projectId) {
+    if (projectId == null) {
+      return null;
+    }
+    Long tenantId = tenantScope.requireTenantId();
+    Integer owned = jdbcTemplate.queryForObject(
+        "SELECT COUNT(*) FROM project WHERE id = ? AND tenant_id = ?",
+        Integer.class, projectId, tenantId);
+    if (owned == null || owned == 0) {
+      throw new NotFoundException("项目不存在: " + projectId);
+    }
+    return projectId;
   }
 
   /**

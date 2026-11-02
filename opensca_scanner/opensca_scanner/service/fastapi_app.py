@@ -21,7 +21,7 @@ from datetime import datetime
 from io import BytesIO
 from typing import Any
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Response
+from fastapi import Depends, FastAPI, HTTPException, Response, APIRouter
 
 from opensca_scanner import setup_logging
 from opensca_scanner.cli.scan_engine import ScanEngine
@@ -41,31 +41,28 @@ from opensca_scanner.service.auth import (
     is_auth_required,
     require_auth,
 )
-from opensca_scanner.service.binary import router as binary_router
 from opensca_scanner.service.crypto import router as crypto_router
 from opensca_scanner.service.db import ScanStorage, create_storage
 from opensca_scanner.service.firmware import router as firmware_router
+from opensca_scanner.service.binary import router as binary_router
 from opensca_scanner.service.license import router as license_router
 from opensca_scanner.service.registry import router as registry_router
 from opensca_scanner.service.routers.ai import router as ai_router
 from opensca_scanner.service.routers.auth import create_auth_router
-from opensca_scanner.service.routers.enterprise import router as enterprise_router
 from opensca_scanner.service.routers.fix import router as fix_router
 from opensca_scanner.service.routers.impact import router as impact_router
 from opensca_scanner.service.routers.intel import router as intel_router
 from opensca_scanner.service.routers.internal_ai import router as internal_ai_router
-from opensca_scanner.service.routers.internal_checklist import router as internal_checklist_router
+from opensca_scanner.service.routers.internal_models import router as internal_models_router
 from opensca_scanner.service.routers.internal_copilot import router as internal_copilot_router
 from opensca_scanner.service.routers.internal_graph import router as internal_graph_router
-from opensca_scanner.service.routers.internal_models import router as internal_models_router
-from opensca_scanner.service.routers.internal_remediation import (
-    router as internal_remediation_router,
-)
-from opensca_scanner.service.routers.runtime_deps import router as runtime_deps_router
-from opensca_scanner.service.routers.firewall import router as firewall_router
-from opensca_scanner.service.routers.sbom_vex import router as sbom_vex_router
-from opensca_scanner.service.routers.scanner import router as scanner_router
+from opensca_scanner.service.routers.internal_checklist import router as internal_checklist_router
+from opensca_scanner.service.routers.internal_composite import router as internal_composite_router
+from opensca_scanner.service.routers.internal_remediation import router as internal_remediation_router
 from opensca_scanner.service.routers.webhooks import router as webhook_router
+from opensca_scanner.service.routers.enterprise import router as enterprise_router
+from opensca_scanner.service.routers.runtime_deps import router as runtime_deps_router
+from opensca_scanner.service.routers.scanner import router as scanner_router
 from opensca_scanner.service.schemas import (
     AssetUpsertRequest,
     BulkFindingStatusUpdate,
@@ -139,8 +136,6 @@ _api_router.include_router(firmware_router)
 _api_router.include_router(binary_router)
 _api_router.include_router(license_router)
 _api_router.include_router(enterprise_router)
-_api_router.include_router(sbom_vex_router)  # R-08：SBOM 导入 / VEX 解析（内部凭据口径）
-_api_router.include_router(firewall_router)  # R-09：防火墙准入决策 + 参考代理守护
 _api_router.include_router(runtime_deps_router)
 _api_router.include_router(scanner_router)
 # 服务间内部端点（仅持内部凭据的 Java 后端调用）
@@ -156,6 +151,7 @@ _api_router.include_router(internal_remediation_router)
 
 # 检查表口径（模板解析/自动回填/合成/渲染）：同样仅服务间凭据可达
 _api_router.include_router(internal_checklist_router)
+_api_router.include_router(internal_composite_router)
 
 
 def _now() -> str:
@@ -693,14 +689,8 @@ def _run_scan_task(
             _storage.update(scan_id, {"status": "running", "started_at": _now()})
 
         engine = ScanEngine(
-            # 默认不再“空路径就静默走 demo”：允许用 OPEN_SCA_CLI_PATH 注入真实 CLI（与
-            # scanner_runtime / docker-entrypoint.sh 的既有约定保持一致，兼容旧名 OPENSCA_CLI_PATH）；
-            # 仍为空时保留 mock，但包装层会登记降级项（详见 opensca_wrapper），
-            # 避免“页面写 ready、实际产出 demo 数据”这种对不上又看不出来的情况。
-            cli_path=req.cli_path or os.environ.get("OPEN_SCA_CLI_PATH", "") or os.environ.get("OPENSCA_CLI_PATH", ""),
-            mock=not bool(
-                req.cli_path or os.environ.get("OPEN_SCA_CLI_PATH", "") or os.environ.get("OPENSCA_CLI_PATH", "")
-            ),
+            cli_path=req.cli_path,
+            mock=not bool(req.cli_path),
             db_demo_path="",
             config_path="",
             enable_cn_vuln=req.enable_cn_vuln,
@@ -748,11 +738,6 @@ def _run_scan_task(
             fingerprint_db_path=req.fingerprint_db_path,
             enable_cicd_check=req.enable_cicd_check,
             zizmor_path=req.zizmor_path,
-            enable_misconfig_check=req.enable_misconfig_check,
-            scan_scope=req.scan_scope,
-            scope_ecosystems=req.scope_ecosystems,
-            vex_document=req.vex_document,
-            scancode_path=req.scancode_path or os.getenv("SCANNER_SCANCODE_PATH", ""),
         )
 
         report = engine.run(req.project_path, req.formats, req.output_dir)
@@ -2313,7 +2298,7 @@ def sign_finding_review(
     # 验证签名密码
     username = req.signer_name
     password_ok = False
-    if req.signer_password == "SIGN_CONFIRM":  # noqa: S105 - SIGN_CONFIRM 是确认字面量，不是用户口令
+    if req.signer_password == "SIGN_CONFIRM":
         password_ok = True
     else:
         # 尝试与用户密码匹配（从 auth 模块验证）

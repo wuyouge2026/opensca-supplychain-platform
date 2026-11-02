@@ -54,6 +54,9 @@ public class ChecklistEngineClient {
   /** 报告渲染端点（返回 docx 字节）。 */
   static final String RENDER_PATH = "/internal/checklist/render";
 
+  /** 综合报告渲染端点（技术检测 × 检测表，返回 docx 字节；口径同在扫描服务侧）。 */
+  static final String RENDER_COMPOSITE_PATH = "/internal/report/composite";
+
   private final RestClient restClient;
   private final AppProperties properties;
   private final JsonSupport json;
@@ -192,6 +195,50 @@ public class ChecklistEngineClient {
           "报告渲染被拒绝（" + ex.getStatusCode() + "）：" + errorDetail(ex), ex);
     } catch (RestClientException ex) {
       throw new IllegalStateException("报告渲染服务不可用：" + ex.getMessage(), ex);
+    }
+  }
+
+  /**
+   * 渲染综合报告 docx（技术检测 × 检测表；口径与渲染都在扫描服务侧，见 plan.md CON-1）。
+   *
+   * @param findings 技术检测发现行（原始行透传，评分由扫描服务按 core/scoring 重构）
+   * @param items 条款（含判定）
+   * @param facts 事实快照
+   * @param blocks 引擎无法推导的章节（与检测表报告同一套装配）
+   * @param params 报告参数（编号/密级/日期/签署栏）
+   * @return docx 字节
+   * @throws IllegalArgumentException 渲染校验未通过（4xx 响应里会列出缺哪些根键）
+   * @throws IllegalStateException 凭据未配置或扫描服务不可用
+   */
+  public byte[] renderComposite(List<Map<String, Object>> findings,
+                                List<Map<String, Object>> items, Object facts,
+                                Map<String, Object> blocks, Map<String, Object> params) {
+    String token = internalToken();
+    Map<String, Object> body = new LinkedHashMap<>();
+    if (findings != null) {
+      body.put("findings", findings);
+    }
+    body.put("facts", facts);
+    body.put("items", items);
+    if (blocks != null && !blocks.isEmpty()) {
+      body.put("blocks", blocks);
+    }
+    if (params != null && !params.isEmpty()) {
+      body.put("params", params);
+    }
+    try {
+      return restClient.post()
+          .uri(businessUrl() + RENDER_COMPOSITE_PATH)
+          .header(AuthInterceptor.INTERNAL_TOKEN_HEADER, token)
+          .contentType(MediaType.APPLICATION_JSON)
+          .body(body)
+          .retrieve()
+          .body(byte[].class);
+    } catch (HttpClientErrorException ex) {
+      throw new IllegalArgumentException(
+          "综合报告渲染被拒绝（" + ex.getStatusCode() + "）：" + errorDetail(ex), ex);
+    } catch (RestClientException ex) {
+      throw new IllegalStateException("综合报告渲染服务不可用：" + ex.getMessage(), ex);
     }
   }
 

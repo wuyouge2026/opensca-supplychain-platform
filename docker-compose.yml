@@ -116,7 +116,7 @@ services:
       - "127.0.0.1:9001:9001"
 
   api:
-    image: opensca-scanner:latest
+    image: opensca-scanner:${SCANNER_TAG:-latest}
     build:
       context: .
       dockerfile: Dockerfile
@@ -196,9 +196,16 @@ services:
       start_period: 20s
 
   spring-api:
+    # A-10：镜像 tag 版本化。SPRING_API_TAG 由 deploy-containers.ps1 注入
+    # （<VERSION>-<git_sha8>）；回滚 = 旧 tag 重新 up（见 docs/deploy/rollback-runbook）。
+    # 本地起服务忘了设 tag 时回落 local，与旧行为等价。
+    image: opensca/spring-api:${SPRING_API_TAG:-local}
     build:
       context: ./spring-api
       dockerfile: Dockerfile
+      args:
+        GIT_SHA: ${GIT_SHA:-unknown}
+        BUILD_TIME: ${BUILD_TIME:-unknown}
     container_name: opensca-spring-api
     restart: unless-stopped
     networks:
@@ -270,7 +277,7 @@ services:
       start_period: 40s
 
   worker:
-    image: opensca-scanner:latest
+    image: opensca-scanner:${SCANNER_TAG:-latest}
     container_name: opensca-worker
     restart: unless-stopped
     networks:
@@ -334,7 +341,7 @@ services:
 
   # 训练 worker：只消费 training 队列，与扫描 worker 隔离（训练吃 CPU/内存且耗时长）
   training-worker:
-    image: opensca-scanner:latest
+    image: opensca-scanner:${SCANNER_TAG:-latest}
     container_name: opensca-training-worker
     restart: unless-stopped
     networks:
@@ -368,7 +375,7 @@ services:
       start_period: 30s
 
   beat:
-    image: opensca-scanner:latest
+    image: opensca-scanner:${SCANNER_TAG:-latest}
     container_name: opensca-beat
     restart: unless-stopped
     networks:

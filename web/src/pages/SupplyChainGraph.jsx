@@ -19,7 +19,17 @@ import TableHead from '@mui/material/TableHead'
 import TableRow from '@mui/material/TableRow'
 import RefreshIcon from '@mui/icons-material/Refresh'
 import DownloadIcon from '@mui/icons-material/Download'
-import ReactECharts from 'echarts-for-react'
+// A-11：模块化按需引入（原先引全量 echarts-for-react，拉胖 vendor-echarts chunk）
+import QaxdChart from '../charts/QaxdChart'
+import * as echarts from 'echarts/core'
+import { GraphChart } from 'echarts/charts'
+import {
+  GridComponent,
+  TooltipComponent,
+  TitleComponent,
+  LegendComponent,
+} from 'echarts/components'
+import { CanvasRenderer } from 'echarts/renderers'
 import { downloadWithAuth, fetchProjects, fetchSupplyChainGraph, getTopologyAppendixUrl } from '../api/client'
 import { RISK_COLORS } from '../utils'
 
@@ -249,7 +259,7 @@ export default function SupplyChainGraph() {
                     <Typography variant="caption" sx={{ color: 'text.secondary' }}>暂无关键路径（需要有依赖边且节点带风险分）</Typography>
                   )}
                   <Box sx={{ height: 460, mt: 1 }} data-testid="topology-chart">
-                    <ReactECharts option={option} style={{ height: '100%', width: '100%' }} notMerge />
+                    <QaxdChart echarts={echarts} option={option} style={{ height: '100%', width: '100%' }} notMerge />
                   </Box>
                 </CardContent>
               </Card>

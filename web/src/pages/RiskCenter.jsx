@@ -19,6 +19,8 @@ import Select from '@mui/material/Select'
 import MenuItem from '@mui/material/MenuItem'
 import FormControl from '@mui/material/FormControl'
 import InputLabel from '@mui/material/InputLabel'
+import FormControlLabel from '@mui/material/FormControlLabel'
+import Switch from '@mui/material/Switch'
 import Grid from '@mui/material/Grid'
 import Alert from '@mui/material/Alert'
 import CircularProgress from '@mui/material/CircularProgress'
@@ -117,6 +119,9 @@ export default function RiskCenter() {
   const [severityFilter, setSeverityFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [vexFilter, setVexFilter] = useState('')
+  // Q-02 实测（扫描 #90）：2334/2364 条 info 级清单条目淹没 30 条真实风险。
+  // 默认隐藏 info，服务端 excludeInfo 同步过滤分页与统计；需要看全量时可关闭。
+  const [hideInfo, setHideInfo] = useState(true)
   // 引擎筛选：null = 不筛。两个来源：URL 上的 ?source=（工具页“看本引擎检出”深链进来），
   // 以及下方 EnginePanels 面板点击
   const [searchParams] = useSearchParams()
@@ -142,29 +147,32 @@ export default function RiskCenter() {
   const loadFindings = useCallback(async (targetPage = 0) => {
     setLoading(true)
     try {
-      // search / vex / 引擎 / 状态 这些维度服务端没有对应参数，先用一批（有限上限）后在页内过滤；
-      // 其余情况走真正的服务端分页，避免全量传输与全量渲染。
-      const clientOnly = Boolean(search || vexFilter || engineFilter || statusFilter)
-      const pageToLoad = clientOnly ? 0 : targetPage
+      // A-11：全部筛选维度均服务端下推（search/source/vex/status 走索引化列），
+      // 分页与 total 与筛选条件同口径，不再有"拉 500 条前端过滤"的正确性补偿。
       const { items, total: serverTotal } = await fetchFindingsPage({
-        page: pageToLoad,
-        size: clientOnly ? CLIENT_FILTER_FETCH_SIZE : pageSize,
+        page: targetPage,
+        size: pageSize,
         severity: severityFilter ? severityLabelRev[severityFilter] : undefined,
+        excludeInfo: hideInfo,
+        search: search || undefined,
+        source: engineFilter || undefined,
+        vexStatus: vexFilter || undefined,
+        status: statusFilter || undefined,
       })
       const rows = (items || []).map(normalizeFinding)
       setFindings(rows)
-      setTotal(clientOnly ? rows.length : (serverTotal ?? rows.length))
+      setTotal(serverTotal ?? rows.length)
       setError('')
     } catch (err) {
       setError(err.message || '风险数据加载失败')
     } finally {
       setLoading(false)
     }
-  }, [pageSize, search, vexFilter, engineFilter, statusFilter, severityFilter])
+  }, [pageSize, search, vexFilter, engineFilter, statusFilter, severityFilter, hideInfo])
 
   const loadStats = useCallback(async () => {
     try {
-      setStatData(await fetchFindingStats())
+      setStatData(await fetchFindingStats({ excludeInfo: hideInfo }))
     } catch {
       // 统计拿不到不影响列表可用性；卡片会退化为当前页口径
       setStatData(null)
@@ -248,7 +256,9 @@ export default function RiskCenter() {
     }
   }
 
-  const filtered = findings.filter(f => {
+  // Q-02：hideInfo 时服务端已过滤；这里再兜底本地批次（CLIENT_FILTER_FETCH_SIZE 拉批模式）
+  const visibleFindings = hideInfo ? findings.filter(f => f.severity !== '信息') : findings
+  const filtered = visibleFindings.filter(f => {
     // 引擎维度筛选：来源取自 rawJson.extra_data.source（与扫描服务侧同一口径）
     if (engineFilter && findingSource(f) !== engineFilter) return false
     const keyword = search.toLowerCase()
@@ -259,10 +269,8 @@ export default function RiskCenter() {
     return true
   })
 
-  const clientOnlyFilterActive = Boolean(search || vexFilter || engineFilter || statusFilter)
-  const pageRows = clientOnlyFilterActive
-    ? filtered.slice(page * pageSize, page * pageSize + pageSize)
-    : filtered
+  // A-11：筛选全部服务端下推后，filtered 就是当前页数据；本地再切片会二次分页
+  const pageRows = filtered
 
   const onlySelectedOnPage = pageRows.length > 0 && pageRows.every(f => selected.includes(f.id))
 
@@ -275,11 +283,18 @@ export default function RiskCenter() {
   }
 
   const handleExport = async () => {
-    // 服务端分页下 filtered 只是当前页，导出必须拉全量，否则导出的 CSV 会缺数据
+    // 服务端分页下 filtered 只是当前页，导出必须拉全量（携带当前筛选条件），否则 CSV 缺数据
     let source = filtered
-    if (!clientOnlyFilterActive && total > filtered.length) {
+    if (total > filtered.length) {
       try {
-        source = (await fetchFindings()).map(normalizeFinding)
+        source = (await fetchFindings({
+          severity: severityFilter ? severityLabelRev[severityFilter] : undefined,
+          search: search || undefined,
+          source: engineFilter || undefined,
+          vexStatus: vexFilter || undefined,
+          status: statusFilter || undefined,
+          excludeInfo: hideInfo,
+        })).map(normalizeFinding)
       } catch (err) {
         setNotice(err.message || '导出前拉取全量风险失败')
         return
@@ -338,9 +353,24 @@ export default function RiskCenter() {
       <Card sx={{ borderRadius: 2, mb: 2 }}>
         <CardContent sx={{ py: 1.5, '&:last-child': { pb: 1.5 }, px: 2.5 }}>
           <Grid container spacing={2} alignItems="center">
-            <Grid item xs={12} sm={3}>
+            <Grid item xs={12} sm={2}>
               <TextField fullWidth size="small" placeholder="搜索 CVE ID / 组件名..." value={search} onChange={(e) => setSearch(e.target.value)}
                 InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: 18, color: '#999999' }} /></InputAdornment> }} />
+            </Grid>
+            <Grid item xs={6} sm={2}>
+              <FormControlLabel
+                control={
+                  <Switch
+                    size="small"
+                    checked={hideInfo}
+                    onChange={(e) => setHideInfo(e.target.checked)}
+                    inputProps={{ 'aria-label': 'hide-info-toggle' }}
+                  />
+                }
+                label={<Typography variant="body2" sx={{ fontSize: 13 }}>隐藏信息级</Typography>}
+                title="隐藏 info 级组件清单条目（真实风险保留）；关闭后显示全部发现"
+                sx={{ m: 0 }}
+              />
             </Grid>
             <Grid item xs={6} sm={2}>
               <FormControl fullWidth size="small">
@@ -414,7 +444,7 @@ export default function RiskCenter() {
         <TableContainer>
           <TablePagination
             component="div"
-            count={clientOnlyFilterActive ? filtered.length : total}
+            count={total}
             page={page}
             onPageChange={(event, nextPage) => setPage(nextPage)}
             rowsPerPage={pageSize}

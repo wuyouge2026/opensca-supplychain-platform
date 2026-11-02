@@ -221,6 +221,13 @@ export default function RiskDetail() {
   const extra = raw.extra_data || raw.extraData || {}
   const isKev = Boolean(extra.kev)
   const epssValue = typeof extra.epss === 'number' ? extra.epss : null
+  // Q-03（扫描 #90）：critical BLOCK 的 6 条全部来自 AI 恶意包检测，
+  // 判定证据（置信度/模型）此前只在 JSON 报告里，人工复核无入口。
+  // 这里把 extra_data 的 ai_malicious_prob / ai_benign_prob / model_path 暴露成芯片。
+  const aiProb = typeof extra.ai_malicious_prob === 'number' ? extra.ai_malicious_prob : null
+  const aiBenignProb = typeof extra.ai_benign_prob === 'number' ? extra.ai_benign_prob : null
+  const aiModelPath = extra.model_path || ''
+  const showAiEvidence = aiProb !== null
 
   // 草稿可用性说明（按钮 title）：只在服务端已确认状态后才给原因，避免误报
   const draftDisabledReason = !remediation.checked
@@ -297,6 +304,23 @@ export default function RiskDetail() {
                         }}
                       />
                     ) : null}
+                    {/* Q-03：AI 恶意包判定证据（置信度 + 模型来源），支撑 BLOCK 结论的人工复核 */}
+                    {showAiEvidence ? (
+                      <Chip
+                        label={`AI 恶意置信度 ${(aiProb * 100).toFixed(1)}%`}
+                        size="small"
+                        title={
+                          `AI 模型判定恶意概率 ${(aiProb * 100).toFixed(2)}%`
+                          + (aiBenignProb !== null ? `，良性概率 ${(aiBenignProb * 100).toFixed(2)}%` : '')
+                          + (aiModelPath ? `；模型：${aiModelPath}` : '')
+                          + '。判定来自本地 NLP 模型（RoBERTa），可结合组件来源与行为证据复核'
+                        }
+                        sx={{
+                          bgcolor: aiProb >= 0.9 ? 'rgba(230, 45, 45, 0.12)' : 'rgba(255, 153, 0, 0.14)',
+                          color: aiProb >= 0.9 ? '#E62D2D' : '#B36B00', fontSize: 12,
+                        }}
+                      />
+                    ) : null}
                     <AiSuggestionBadge findingId={f.id} />
                     <Button
                       size="small"
@@ -326,6 +350,19 @@ export default function RiskDetail() {
                 </Box>
               </Box>
               <Divider sx={{ my: 1.5 }} />
+              {showAiEvidence ? (
+                <>
+                  <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 0.5 }}>AI 判定证据</Typography>
+                  <Grid container spacing={2} sx={{ mb: 1.5 }}>
+                    <Grid item xs={4}><Typography variant="caption" sx={{ color: 'text.secondary' }}>恶意概率</Typography><Typography variant="body2" sx={{ fontWeight: 500 }}>{(aiProb * 100).toFixed(2)}%</Typography></Grid>
+                    <Grid item xs={4}><Typography variant="caption" sx={{ color: 'text.secondary' }}>良性概率</Typography><Typography variant="body2" sx={{ fontWeight: 500 }}>{aiBenignProb !== null ? `${(aiBenignProb * 100).toFixed(2)}%` : '--'}</Typography></Grid>
+                    <Grid item xs={4}><Typography variant="caption" sx={{ color: 'text.secondary' }}>判定阈值</Typography><Typography variant="body2" sx={{ fontWeight: 500 }}>0.50（R-14 实测切换后）</Typography></Grid>
+                  </Grid>
+                  <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mb: 2 }}>
+                    模型：{aiModelPath || '--'}。证据随 raw_json.extra_data 落库，可与组件来源（SOURCE_RISK）和威胁情报（MALICIOUS_001）交叉复核。
+                  </Typography>
+                </>
+              ) : null}
               <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 0.5 }}>状态</Typography>
               <Typography variant="body2" sx={{ color: 'text.secondary', mb: 2 }}>{f.status}</Typography>
               <Grid container spacing={2}>

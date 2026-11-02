@@ -397,6 +397,20 @@ def _internal_token() -> str:
     return (os.environ.get("OPENSCA_INTERNAL_TOKEN") or "").strip()
 
 
+def _internal_token_previous() -> str:
+    """读取上一代内部凭据（A-09 双 key 平滑轮换宽限期）。
+
+    轮换流程：配置新的 OPENSCA_INTERNAL_TOKEN 并把旧值放入
+    OPENSCA_INTERNAL_TOKEN_PREVIOUS → 重启两侧服务 → 所有调用方更新到新 token →
+    宽限期结束后移除 PREVIOUS。校验时两代凭据均被接受（常量时间比较），
+    保证轮换期间扫描回调/派发不中断。
+
+    Returns:
+        上一代凭据；未配置时为空字符串。
+    """
+    return (os.environ.get("OPENSCA_INTERNAL_TOKEN_PREVIOUS") or "").strip()
+
+
 def require_internal_token(
     x_internal_token: str = Header("", alias="X-Internal-Token"),
 ) -> None:
@@ -417,6 +431,11 @@ def require_internal_token(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="内部接口未启用：请配置 OPENSCA_INTERNAL_TOKEN",
         )
+    # A-09 双 key 轮换宽限期：当前代或上一代凭据均被接受（各自常量时间比较，
+    # 不因轮换窗口引入时序侧信道）
+    previous = _internal_token_previous()
+    if previous and x_internal_token and hmac.compare_digest(x_internal_token, previous):
+        return
     if not x_internal_token or not hmac.compare_digest(x_internal_token, expected):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

@@ -1,0 +1,32 @@
+# 交叉印证映射：技术检测发现（Finding.category）↔ 检测表模块（A1..C5）
+#
+# 首期范围（2026-11-01 业务确认）：6 个 category 键承载 7 条语义。
+# - 映射键用 Finding.category（规范分类），不依赖 rule_id 命名格式；
+# - 模块用 A/B/C 前缀（不硬编码 item_id，检测表模板换版不受影响）；
+# - EOL/废弃组件在规则侧同样落 vulnerability 类，因此不单列；
+# - 未列出 all_modules 中模块的类别（code_clone/code_quality/cicd/misconfig/provenance）
+#   属首期范围外，不进交叉印证表。
+#
+# 同步约束（CON-2）：与 composite_template.docx、composite_template.map.yaml 同步维护。
+
+all_modules: [A1, A2, A3, A4, B1, B2, B3, B4, B5, C1, C2, C3, C4, C5]
+
+links:
+  - category: vulnerability
+    module: C2
+    note: 已知漏洞/废弃组件 ↔ C2 开源组件管理
+  - category: malicious
+    module: C2
+    note: 恶意包检出 ↔ C2 开源组件引入审核
+  - category: license
+    module: C2
+    note: 许可证风险 ↔ C2 组件合规使用
+  - category: secret
+    module: C3
+    note: 凭据泄漏 ↔ C3 源代码安全
+  - category: version_policy
+    module: B3
+    note: 版本未固定 ↔ B3 软件交付基线
+  - category: source_risk
+    module: B3
+    note: 来源不可信 ↔ B3 交付物可追溯

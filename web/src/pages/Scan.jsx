@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { submitScan, buildScanRequest, checkBackendStatus } from '../api/client'
+import { submitScan, buildScanRequest, checkBackendStatus, uploadFileDirect, createObjectScan } from '../api/client'
 import Grid from '@mui/material/Grid'
 import Card from '@mui/material/Card'
 import CardContent from '@mui/material/CardContent'
@@ -112,6 +112,48 @@ export default function Scan() {
 
     if (selectedFile) {
       try {
+        // A-04：大文件（>50MB）走预签名直传通道——绕开 nginx body/proxy 超时与
+        // Spring multipart 的三层限制链（扫描 #90 的 600MB 包修复了三处才通），
+        // 文件不经过应用进程；小文件保持原 multipart 通道兼容。
+        const DIRECT_UPLOAD_THRESHOLD = 50 * 1024 * 1024
+        if (selectedFile.size > DIRECT_UPLOAD_THRESHOLD) {
+          const objectKey = await uploadFileDirect(selectedFile)
+          const task = await createObjectScan({
+            projectName: projectName || selectedFile.name,
+            inputObjectKey: objectKey,
+            sourceObjectName: selectedFile.name,
+            formats: Object.keys(formats).filter(f => formats[f]).map(f => f.toLowerCase()).join(','),
+            reportTemplate,
+            enableAi: Boolean(rules.aiMalwareCheck),
+            flags: {
+              cnVuln: Boolean(rules.cnVulnDb),
+              malicious: Boolean(rules.malwareCheck),
+              sourceRisk: Boolean(rules.sourceRisk),
+              versionPolicy: Boolean(rules.versionPolicy),
+              licenseCheck: Boolean(rules.licenseCheck),
+              secretScan: Boolean(engineFlags.secretScan),
+              provenanceCheck: Boolean(engineFlags.provenanceCheck),
+              codeClone: Boolean(engineFlags.codeClone),
+              containerCheck: Boolean(engineFlags.containerCheck),
+              lifecycleCheck: Boolean(engineFlags.lifecycleCheck),
+              activityCheck: Boolean(engineFlags.activityCheck),
+              cicdCheck: Boolean(enableCicdCheck),
+              misconfigCheck: Boolean(engineFlags.misconfigCheck),
+            },
+            dastUrl: dastUrl.trim(),
+            dastPath: dastPath.trim(),
+            enableIast: Boolean(enableIast),
+            iastPath: iastPath.trim(),
+            iastReportPath: iastReportPath.trim(),
+            enableFuzzing: Boolean(enableFuzzing),
+            fuzzingPath: fuzzingPath.trim(),
+            fuzzingCorpusPath: fuzzingCorpusPath.trim(),
+            scanScope,
+          })
+          setScanning(false)
+          navigate(`/scans/${task.id}`)
+          return
+        }
         const upload = new FormData()
         upload.append('file', selectedFile)
         upload.append('projectName', projectName || selectedFile.name)

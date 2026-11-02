@@ -120,12 +120,24 @@ class OpenSCAWrapper:
                 if result.stderr:
                     logger.warning(f"CLI stderr: {result.stderr}")
 
-            # 尝试解析 stdout 为 JSON
+            # 尝试解析 stdout 为 JSON。
+            # E-03 实测（扫描 #90）：OpenSCA CLI v3 会把 banner/logo 写进 stdout、
+            # 真正的 JSON 走 -out 指定的 output.json —— 每次扫描都刷
+            # "stdout 不是有效 JSON" 警告。修复：先取首个 { 起始的 JSON 子串
+            # （兼容 stdout 混写 banner + JSON 的形态），仍失败则 debug 级
+            # 记录后走 output.json 主通道，不再刷无意义的 warning。
             if result.stdout:
-                try:
-                    return json.loads(result.stdout)
-                except json.JSONDecodeError:
-                    logger.warning("stdout 不是有效 JSON，检查输出文件")
+                stdout_text = result.stdout
+                brace_pos = stdout_text.find("{")
+                candidates = [stdout_text, stdout_text[brace_pos:]] if brace_pos >= 0 else [stdout_text]
+                for candidate in candidates:
+                    try:
+                        parsed, _ = json.JSONDecoder().raw_decode(candidate)
+                        if isinstance(parsed, dict):
+                            return parsed
+                    except (json.JSONDecodeError, ValueError):
+                        continue
+                logger.debug("stdout 非 JSON（CLI banner/logo），转 output.json 主通道")
 
             # 检查是否有输出文件
             output_path = Path("output.json")

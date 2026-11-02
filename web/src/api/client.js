@@ -110,6 +110,36 @@ export async function submitScan(config) {
   return request('/scans', { method: 'POST', body: config })
 }
 
+/**
+ * A-04：大文件直传通道。
+ *
+ * POST /scans/upload-url 取预签名 URL → PUT 直传 MinIO → POST /scans/object
+ * 登记。600MB 级安装包不经过 nginx/Spring 的 multipart 链（三层限制耦合整体绕开）。
+ */
+export async function presignUploadUrl(fileName) {
+  return request(`/scans/upload-url?fileName=${encodeURIComponent(fileName)}`, { method: 'POST' })
+}
+
+export async function uploadFileDirect(file, onProgress) {
+  const { uploadUrl, objectKey } = await presignUploadUrl(file.name)
+  // 直传走预签名 URL 的原始主机（MinIO），不经 nginx /api 代理，用原生 fetch。
+  const resp = await fetch(uploadUrl, {
+    method: 'PUT',
+    body: file,
+    headers: { 'Content-Type': file.type || 'application/octet-stream' },
+  })
+  if (!resp.ok) {
+    throw new Error(`直传对象存储失败（HTTP ${resp.status}）`)
+  }
+  if (onProgress) onProgress(100)
+  return objectKey
+}
+
+/** POST /scans（JSON 体）— 以已上传对象创建扫描（直传通道的登记步骤） */
+export async function createObjectScan(payload) {
+  return request('/scans', { method: 'POST', body: payload })
+}
+
 /** GET /scan/:scanId — 查询单个扫描结果 */
 export async function getScanResult(scanId) {
   return request(`/scans/${scanId}`)
@@ -542,6 +572,8 @@ export async function fetchFindings(filters = {}) {
   if (filters.project) params.set('project', filters.project)
   if (filters.component) params.set('component', filters.component)
   if (filters.search) params.set('search', filters.search)
+  // Q-02：过滤 info 级清单条目（扫描 #90 里 2334/2364 条 info 淹没 30 条真实风险）
+  if (filters.excludeInfo) params.set('excludeInfo', 'true')
   // 按扫描任务过滤：扫描结果页要按"本次扫描"分块展示各检测组件的产出，
   // 只按项目过滤会把同项目其他次扫描的发现也拉进来（分块计数就错了）
   if (filters.scanTaskId) params.set('scanTaskId', filters.scanTaskId)
@@ -577,6 +609,12 @@ export async function fetchFindingsPage(params = {}) {
   if (params.severity) query.set('severity', params.severity)
   if (params.status) query.set('status', params.status)
   if (params.scanTaskId) query.set('scanTaskId', params.scanTaskId)
+  // Q-02：过滤 info 级清单条目（服务端过滤，分页与 total 同口径）
+  if (params.excludeInfo) query.set('excludeInfo', 'true')
+  // A-11：服务端筛选补齐（search 模糊 / source 引擎生成列 / vexStatus 真实列）
+  if (params.search) query.set('search', params.search)
+  if (params.source) query.set('source', params.source)
+  if (params.vexStatus) query.set('vexStatus', params.vexStatus)
   const qs = query.toString()
   const result = await request(`/findings${qs ? '?' + qs : ''}`, { withMeta: true })
   if (result && Array.isArray(result.data)) {
@@ -592,6 +630,8 @@ export async function fetchFindingStats(params = {}) {
   if (params.scanTaskId) query.set('scanTaskId', params.scanTaskId)
   if (params.severity) query.set('severity', params.severity)
   if (params.status) query.set('status', params.status)
+  // Q-02：与列表同口径 —— 列表隐藏 info 时统计卡同步隐藏，否则数字对不上
+  if (params.excludeInfo) query.set('excludeInfo', 'true')
   const qs = query.toString()
   return request(`/findings/stats${qs ? '?' + qs : ''}`)
 }
@@ -918,6 +958,19 @@ export async function login(username, password) {
 /** GET /auth/me — 获取当前用户信息 */
 export async function fetchCurrentUser() {
   return request('/auth/me')
+}
+
+/**
+ * A-09：POST /auth/password — 修改自身口令（首登强制改密落地端点）。
+ * 成功后服务端签发新会话令牌，这里同步替换本地凭据。
+ */
+export async function changePassword(currentPassword, newPassword) {
+  const data = await request('/auth/password', {
+    method: 'POST',
+    body: { currentPassword, newPassword },
+  })
+  if (data?.token) setAuthToken(data.token)
+  return data
 }
 
 /** 清除本地登录态 */

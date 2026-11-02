@@ -12,7 +12,17 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from opensca_scanner.core.childenv import build_engine_env
+
 logger = logging.getLogger(__name__)
+
+# E-01 实测（扫描 #90）：Jelly 运行失败时 matches 文件为空/非 JSON，
+# 原 _parse_matches 直接 json.loads 抛 JSONDecodeError → ERROR 级日志，
+# 发现静默丢失且无降级痕迹。改为：空输出视为"无匹配"，坏输出降级登记。
+try:
+    from opensca_scanner.core import scan_degradations
+except ImportError:  # pragma: no cover - 测试环境无包上下文时允许缺失
+    scan_degradations = None
 
 
 DEFAULT_VULNERABILITIES_FILENAME = "jelly-vulnerabilities.json"
@@ -108,6 +118,8 @@ class JellyEngine:
                 capture_output=True,
                 text=True,
                 timeout=self.timeout,
+                # A-09：最小环境——引擎崩溃日志不再携带父进程业务凭据
+                env=build_engine_env("jelly"),
             )
 
             if result.returncode not in (0, 1):
@@ -117,7 +129,7 @@ class JellyEngine:
                 if result.stderr:
                     logger.warning(f"Jelly stderr: {result.stderr[:500]}")
 
-            # 读取 matches 文件
+            # 读取 matches 文件（E-01：空文件是运行失败的常见痕迹，与"不存在"同口径处理）
             if os.path.exists(matches_path):
                 with open(matches_path, encoding="utf-8") as f:
                     matches_data = f.read()
@@ -177,11 +189,31 @@ class JellyEngine:
             标准化发现列表
         """
         findings = []
+        stripped = (matches_data or "").strip()
+        if not stripped:
+            # E-01：空输出通常是 Jelly 进程失败/超时后的痕迹，属"无结果"而非坏数据；
+            # 记 warning + 降级登记（可观测），不再抛 ERROR
+            logger.warning("Jelly matches 输出为空（进程可能未正常完成），按无匹配处理")
+            if scan_degradations is not None:
+                scan_degradations.record(
+                    "jelly",
+                    "Jelly 调用图分析无输出（进程未正常完成），本次 JS/TS 暴露分析结果缺失",
+                    "matches-file empty",
+                    "warning",
+                )
+            return findings
 
         try:
-            matches = json.loads(matches_data)
+            matches = json.loads(stripped)
         except json.JSONDecodeError as e:
             logger.error(f"解析 Jelly matches JSON 失败: {e}")
+            if scan_degradations is not None:
+                scan_degradations.record(
+                    "jelly",
+                    "Jelly 输出无法解析为 JSON，本次 JS/TS 暴露分析结果缺失",
+                    f"{e}; head={stripped[:120]!r}",
+                    "warning",
+                )
             return findings
 
         if not isinstance(matches, dict):
@@ -227,6 +259,7 @@ class JellyEngine:
                 capture_output=True,
                 text=True,
                 timeout=10,
+                env=build_engine_env("jelly"),
             )
             return result.returncode == 0
         except (FileNotFoundError, subprocess.TimeoutExpired, PermissionError):

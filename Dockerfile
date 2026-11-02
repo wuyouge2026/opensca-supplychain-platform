@@ -347,7 +347,7 @@ RUN cd /app \
     && if [ "${HARDEN_PYTHON}" = "true" ]; then \
       python -OO -m compileall -b -q /app/opensca_scanner \
       && find /app/opensca_scanner -name '*.py' -delete \
-      && python -c "import opensca_scanner.core.scan_engine" \
+      && python -c "import opensca_scanner.cli.scan_engine" \
       && echo 'HARDEN_PYTHON: 字节码化交付完成（无 .py 源码残留）'; \
     else \
       echo 'HARDEN_PYTHON 关闭：交付物含源码（仅限内部开发镜像）'; \

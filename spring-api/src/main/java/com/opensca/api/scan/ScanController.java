@@ -3,6 +3,7 @@ package com.opensca.api.scan;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import java.util.List;
+import java.util.Map;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -106,6 +107,19 @@ public class ScanController {
   @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
   public ScanTaskDto createFromObject(@Valid @org.springframework.web.bind.annotation.RequestBody CreateObjectScanRequest request) {
     return scanService.createObjectTask(request);
+  }
+
+  /**
+   * A-04：签发 MinIO 直传预签名 URL。
+   *
+   * <p>大文件（>50MB 建议）前端先取 URL 直传对象存储，再拿返回的 objectKey
+   * 走 {@code createFromObject} 建扫描——600MB 级安装包不经过应用进程，
+   * nginx/Spring 的 multipart 限制链整体绕开。
+   */
+  @PostMapping("/upload-url")
+  public Map<String, Object> presignUpload(
+      @RequestParam("fileName") String fileName) {
+    return scanService.presignUpload(fileName);
   }
 
   /**

@@ -18,6 +18,8 @@ import json
 import logging
 import shutil
 import subprocess
+
+from opensca_scanner.core.childenv import build_engine_env
 from pathlib import Path
 from typing import Any
 
@@ -120,6 +122,8 @@ class ZizmorEngine:
                 text=True,
                 timeout=self.timeout,
                 check=False,
+                # A-09：最小环境——引擎崩溃日志不再携带父进程业务凭据
+                env=build_engine_env("zizmor"),
             )
         except (OSError, subprocess.SubprocessError) as exc:
             logger.warning("zizmor 执行失败: %s", exc)

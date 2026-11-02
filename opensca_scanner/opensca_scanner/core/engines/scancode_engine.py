@@ -59,7 +59,11 @@ LICENSE_HEADER_PATTERNS: dict[str, list[re.Pattern]] = {
     ],
     "mpl-2.0": [
         re.compile(r"Mozilla Public License", re.IGNORECASE),
-        re.compile(r"MPL", re.IGNORECASE),
+        # Q-01 实测（扫描 #90 冒烟）：裸 "MPL" 会命中 exa-MPL-e / te-MPL-ate /
+        # com-MPL-ete 等普通英文单词（case-insensitive 子串），100 个 YAML
+        # 全被误标成 MPL 许可证头。加词边界限定，只认独立缩写（MPL-2.0/
+        # SPDX-License-Identifier: MPL 等）。
+        re.compile(r"\bMPL\b", re.IGNORECASE),
     ],
 }
 
@@ -73,6 +77,14 @@ class CodeCloneEngine:
     3. 许可证头文件：最简单的正则匹配
     """
 
+    # P-01 实测教训（扫描 #90，600MB 安装包）：无上限的 MinHash 全量比较耗时 17 分钟
+    # （CPU 100%），产出 2280 条低价值克隆（大量结构雷同的 YAML 配置互相"相似"）。
+    # 三个闸门：文件大小上限（超大文件多为打包产物/资源文件，克隆信号无意义）、
+    # 文件数上限（超限时按"真源码优先"采样）、LSH 分带（O(n²) 对比改桶内对比）。
+    DEFAULT_MAX_FILE_BYTES = 512 * 1024          # 单文件 512KB 上限
+    DEFAULT_MAX_CLONE_FILES = 800                # 参与指纹比较的文件数上限
+    MINHASH_BANDS = 8                            # LSH 分带数（每带 len(sig)//8 个值）
+
     def __init__(
         self,
         scancode_image: str = "aboutcode/scancode-toolkit",
@@ -81,6 +93,8 @@ class CodeCloneEngine:
         enable_header_check: bool = True,
         minhash_threshold: float = 0.6,
         known_fingerprints_path: str = "",
+        max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
+        max_clone_files: int = DEFAULT_MAX_CLONE_FILES,
     ):
         """初始化 CodeCloneEngine。
 
@@ -91,12 +105,16 @@ class CodeCloneEngine:
             enable_header_check: 是否启用许可证头文件检查
             minhash_threshold: MinHash Jaccard 相似度阈值
             known_fingerprints_path: 已知开源指纹库路径
+            max_file_bytes: 单文件参与比较的字节上限（超过跳过，防止打包产物拖垮耗时）
+            max_clone_files: 参与指纹比较的文件数上限（超限按真源码优先采样）
         """
         self.scancode_image = scancode_image
         self.docker_timeout = docker_timeout
         self.enable_minhash = enable_minhash
         self.enable_header_check = enable_header_check
         self.minhash_threshold = minhash_threshold
+        self.max_file_bytes = max(64 * 1024, int(max_file_bytes))
+        self.max_clone_files = max(64, int(max_clone_files))
         self._fingerprints: dict[str, set[int]] = {}
         self._fingerprint_names: list[str] = []
 
@@ -328,7 +346,7 @@ class CodeCloneEngine:
         无指纹库时，使用自引用发现：跨文件复制检测。
         """
         clones = []
-        source_files = self._collect_source_files(project_path)
+        source_files = self._collect_source_files(project_path, apply_caps=True)
 
         if not source_files:
             return []
@@ -383,24 +401,28 @@ class CodeCloneEngine:
         if len(words) < shingle_size:
             return None
 
-        shingles: set[str] = set()
+        # P-01 性能修复：原实现对每个 (seed, shingle) 组合都算一次 SHA256，
+        # 即 64 × shingle 数次哈希——大文件上万 shingle 时是首要 CPU 热点。
+        # 改为每个 shingle 只哈希一次，再对哈希值做廉价的整数混合派生各 seed 的
+        # 签名值（乘法散列），保持"不同 seed 得到不同排列"的 MinHash 语义。
+        shingle_hashes: set[int] = set()
         for i in range(len(words) - shingle_size + 1):
             shingle = " ".join(words[i:i + shingle_size])
-            shingles.add(shingle)
+            shingle_hashes.add(
+                int(hashlib.sha256(shingle.encode()).hexdigest()[:8], 16)
+            )
 
-        if not shingles:
+        if not shingle_hashes:
             return None
 
-        # MinHash: 对每个哈希函数取 shingle 的最小哈希值
+        # MinHash: 对每个哈希函数取混合后的最小值；相异乘数保证各 seed 排列不同。
+        # 取模 2^32 维持与旧实现的值域一致（前 8 位十六进制）。
+        _MASK32 = 0xFFFFFFFF
         signatures: set[int] = set()
-        for seed in range(num_hashes):
-            min_hash = min(
-                hashlib.sha256(f"{seed}:{s}".encode()).hexdigest()
-                for s in shingles
-            )
-            # 取前 8 位十六进制作为 int 签名
-            sig_int = int(min_hash[:8], 16)
-            signatures.add(sig_int)
+        for seed in range(1, num_hashes + 1):
+            mult = (seed * 2 + 1) * 0x9E3779B1 & _MASK32  # 奇数乘数，避免退化
+            min_hash = min((h * mult) & _MASK32 for h in shingle_hashes)
+            signatures.add(min_hash)
 
         return signatures
 
@@ -465,34 +487,61 @@ class CodeCloneEngine:
         """检测项目内部的跨文件重复代码。
 
         当没有外部指纹库时，检测项目内高度相似的文件对。
+
+        P-01 性能修复：全量两两比较是 O(n²)（800 文件 ≈ 32 万对，每对还要算
+        集合交并），大项目必然 CPU 100%。改用 LSH 分带：把每个签名切成若干带，
+        只在带内完全相同的文件对之间算精确 Jaccard——相似文件几乎必然共享至少
+        一个带，不相似的文件对在桶阶段就被排除，代价从 O(n²·|sig|) 降到
+        O(n·bands + 候选对·|sig|)。
         """
         clones = []
-        files = list(file_signatures.items())
+        files = [(p, s) for p, s in file_signatures.items() if s]
+        if len(files) < 2:
+            return clones
 
-        for i in range(len(files)):
-            for j in range(i + 1, len(files)):
-                path_a, sig_a = files[i]
-                path_b, sig_b = files[j]
+        sig_len = min(len(s) for _, s in files)
+        band_size = max(1, sig_len // self.MINHASH_BANDS)
 
-                if not sig_a or not sig_b:
-                    continue
+        # LSH 分带建桶：key=(band_idx, tuple(band 内签名值)) → 文件下标列表
+        buckets: dict[tuple[int, tuple[int, ...]], list[int]] = {}
+        for idx, (_, sig) in enumerate(files):
+            ordered = sorted(sig)
+            for b in range(self.MINHASH_BANDS):
+                chunk = tuple(ordered[b * band_size:(b + 1) * band_size])
+                if len(chunk) == band_size:
+                    buckets.setdefault((b, chunk), []).append(idx)
 
-                intersection = len(sig_a & sig_b)
-                union = len(sig_a | sig_b)
-                if union == 0:
-                    continue
-                score = intersection / union
+        # 只对同桶候选对算精确相似度；去重候选对避免重复计算
+        candidate_pairs: set[tuple[int, int]] = set()
+        for members in buckets.values():
+            if len(members) < 2 or len(members) > 64:
+                # 单文件桶无对；超大桶（>64）是同质配置文件，两两比没有增量价值
+                continue
+            for i in range(len(members)):
+                for j in range(i + 1, len(members)):
+                    a, b = members[i], members[j]
+                    candidate_pairs.add((min(a, b), max(a, b)))
 
-                if score >= self.minhash_threshold:
-                    clones.append({
-                        "component_name": os.path.basename(path_a),
-                        "component_version": "",
-                        "match_type": "intra_project_clone",
-                        "file_path": f"{path_a} ↔ {path_b}",
-                        "confidence": round(score, 2),
-                        "description": f"项目内文件克隆 (相似度: {score:.0%})",
-                        "evidence": f"minhash_similarity={score:.3f}",
-                    })
+        for a, b in candidate_pairs:
+            path_a, sig_a = files[a]
+            path_b, sig_b = files[b]
+
+            intersection = len(sig_a & sig_b)
+            union = len(sig_a | sig_b)
+            if union == 0:
+                continue
+            score = intersection / union
+
+            if score >= self.minhash_threshold:
+                clones.append({
+                    "component_name": os.path.basename(path_a),
+                    "component_version": "",
+                    "match_type": "intra_project_clone",
+                    "file_path": f"{path_a} ↔ {path_b}",
+                    "confidence": round(score, 2),
+                    "description": f"项目内文件克隆 (相似度: {score:.0%})",
+                    "evidence": f"minhash_similarity={score:.3f}",
+                })
 
         return clones
 
@@ -557,12 +606,30 @@ class CodeCloneEngine:
         "go.sum", "composer.lock",
     }
 
-    def _collect_source_files(self, project_path: str) -> list[Path]:
-        """收集项目中所有可扫描的源文件。
+    # 真"源码"扩展名（优先采样）；配置/标记类（yaml/json/xml…）相似度天然偏高，
+    # 大项目里只作为第二梯队——这是扫描 #90 里 2280 条 YAML "克隆"的直接教训
+    FIRST_CLASS_SOURCE_EXTENSIONS = {
+        ".py", ".js", ".jsx", ".ts", ".tsx", ".java", ".go", ".rs",
+        ".c", ".cpp", ".h", ".hpp", ".cs", ".rb", ".php", ".swift",
+        ".kt", ".scala", ".m", ".mm", ".vue", ".svelte",
+    }
+
+    def _collect_source_files(
+        self,
+        project_path: str,
+        apply_caps: bool = False,
+    ) -> list[Path]:
+        """收集项目中可扫描的源文件。
 
         排除二进制文件、版本控制目录和构建产物。
+
+        Args:
+            project_path: 项目目录
+            apply_caps: 是否应用大小/数量闸门（P-01）。头文件正则检查按行读，
+                成本低，不需要闸门；MinHash 全量指纹需要。
         """
         files: list[Path] = []
+        oversized = 0
         path = Path(project_path)
 
         for f in path.rglob("*"):
@@ -585,7 +652,34 @@ class CodeCloneEngine:
             if ext in self.SOURCE_EXTENSIONS or name_lower in {
                 "makefile", "dockerfile", "gemfile", "cmakelists.txt",
             }:
+                if apply_caps:
+                    # 大小闸门：stat 失败按"不跳过"处理（宁可多算不可漏算）
+                    try:
+                        if f.stat().st_size > self.max_file_bytes:
+                            oversized += 1
+                            continue
+                    except OSError:
+                        pass
                 files.append(f)
+
+        if apply_caps and len(files) > self.max_clone_files:
+            # 数量闸门：真源码（.py/.java/…）优先保留，配置/标记类截断补位
+            first_class = [f for f in files
+                           if f.suffix.lower() in self.FIRST_CLASS_SOURCE_EXTENSIONS]
+            others = [f for f in files
+                      if f.suffix.lower() not in self.FIRST_CLASS_SOURCE_EXTENSIONS]
+            kept = first_class[: self.max_clone_files]
+            if len(kept) < self.max_clone_files:
+                kept.extend(others[: self.max_clone_files - len(kept)])
+            logger.warning(
+                "代码克隆：源文件 %d 个超过上限 %d，按真源码优先采样至 %d 个"
+                "（超限 %d 个大文件已跳过）。如需全量请缩小项目目录。",
+                len(files), self.max_clone_files, len(kept), oversized,
+            )
+            files = kept
+        elif oversized:
+            logger.info("代码克隆：跳过 %d 个超过 %dKB 的大文件", oversized,
+                        self.max_file_bytes // 1024)
 
         logger.debug(f"收集到 {len(files)} 个源文件")
         return files

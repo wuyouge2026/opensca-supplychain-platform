@@ -57,6 +57,9 @@ public class AuditService {
 
   /** 报告章节数据（12 张无事实源的表）的保存。 */
   public static final String ACTION_CHECKLIST_REPORT_BLOCKS_SAVE = "CHECKLIST_REPORT_BLOCKS_SAVE";
+
+  /** 综合报告（《软件供应链安全风险评估报告（综合）》）导出。 */
+  public static final String ACTION_COMPOSITE_REPORT_EXPORT = "COMPOSITE_REPORT_EXPORT";
   private final JdbcTemplate jdbcTemplate;
   private final JsonSupport json;
   private final SystemSettingsService settingsService;

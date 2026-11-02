@@ -30,6 +30,21 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 _DEFAULT_TIMEOUT = 300
+# E-02 实测（扫描 #90，600MB 安装包）：对整个项目目录全量扫描直接 300s 超时。
+# 改为定向扫描：只扫缺失许可证组件所在目录；组件无 paths 时退化为
+# 仅根目录浅层扫描（max-depth 1，抓根 LICENSE/COPYING 作为项目级证据）。
+_MAX_TARGET_DIRS = 30
+_ROOT_SCAN_MAX_DEPTH = 1
+
+
+def _record_degradation(reason: str) -> None:
+    """登记扫描降级（可观测），扫描域无包上下文时静默跳过。"""
+    try:
+        from opensca_scanner.core import scan_degradations
+
+        scan_degradations.record("scancode", reason, "scancode_license", "warning")
+    except Exception:  # noqa: BLE001 —— 降级登记绝不能反向影响主流程
+        pass
 
 
 class ScancodeLicenseEngine:
@@ -51,20 +66,45 @@ class ScancodeLicenseEngine:
         except (OSError, subprocess.SubprocessError):
             return False
 
-    def scan_licenses(self, project_path: str) -> list[dict[str, Any]]:
+    def scan_licenses(
+        self,
+        project_path: str,
+        target_dirs: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
         """对目录执行许可证+版权扫描，返回文件级结果。
+
+        Args:
+            project_path: 项目根目录（结果路径归一化的基准）
+            target_dirs: 定向扫描的子目录（项目相对路径）。为空时只做根目录
+                浅层扫描（max-depth 1）；传 ``["."]`` 表示全量扫描（小项目专用）。
 
         Returns:
             [{path, licenses: [key...], license_names: [...], copyrights: [...]}]
             失败返回 [] 并登记 warning（调用方决定是否降级提示）。
         """
+        root = Path(project_path)
+        dirs = [d for d in (target_dirs or []) if d]
+        if dirs == ["."] or not dirs:
+            # 空目标：根目录浅层扫描（只抓根目录的 LICENSE/NOTICE/COPYING）
+            targets = [str(root)]
+            extra_args = ["--max-depth", str(_ROOT_SCAN_MAX_DEPTH)] if not dirs else []
+        else:
+            # 定向扫描：存在的子目录全量（不限深度），一次进程带多个路径
+            existing = [str(root / d) for d in dirs if (root / d).is_dir()][:_MAX_TARGET_DIRS]
+            if not existing:
+                logger.info("ScanCode 定向目录均不存在，回退根目录浅层扫描")
+                targets, extra_args = [str(root)], ["--max-depth", str(_ROOT_SCAN_MAX_DEPTH)]
+            else:
+                targets, extra_args = existing, []
+
         cmd = [
             self.scancode_path,
             "--license", "--copyright",
             "--json", "-",
             "--timeout", "60.0",          # 单文件超时（scancode 自带）
             "--processes", "2",
-            project_path,
+            *extra_args,
+            *targets,
         ]
         # 安全红线（实测教训）：scancode 在异常时会把完整 os.environ 打进错误堆栈，
         # 而父进程环境里有 JWT secret / 内部凭据 —— 必须传最小环境，杜绝凭据经
@@ -81,8 +121,15 @@ class ScancodeLicenseEngine:
                 cmd, capture_output=True, text=True, timeout=self.timeout, check=False,
                 env=minimal_env,
             )
+        except subprocess.TimeoutExpired as exc:
+            logger.warning("ScanCode 许可证扫描超时（%ss）", self.timeout)
+            _record_degradation(
+                f"ScanCode 许可证深度扫描超时（{self.timeout}s），本次版权/非标许可证回填未完成"
+            )
+            return []
         except (OSError, subprocess.SubprocessError) as exc:
             logger.warning("ScanCode 许可证扫描失败: %s", exc)
+            _record_degradation(f"ScanCode 许可证深度扫描失败：{exc}")
             return []
         stdout = proc.stdout or ""
         if not stdout.strip():
@@ -93,11 +140,24 @@ class ScancodeLicenseEngine:
             doc, _ = json.JSONDecoder().raw_decode(stdout[stdout.index("{"):])
         except (ValueError, json.JSONDecodeError) as exc:
             logger.warning("ScanCode 输出无法解析: %s", exc)
+            _record_degradation(f"ScanCode 许可证扫描输出无法解析：{exc}")
             return []
 
         # 实测：输出路径带扫描目录名前缀（scancode-fixture/liba/x.py），
-        # 归一化为项目相对路径，便于与组件 paths 匹配
-        root_name = Path(project_path).name
+        # 归一化为项目相对路径，便于与组件 paths 匹配。
+        # E-02 定向扫描：多目标时输出路径以传入的绝对目标为前缀，
+        # 逐目标剥前缀并回补项目相对目录，保证与组件 paths 同一坐标系。
+        root = Path(project_path)
+        root_name = root.name
+        target_prefixes = []
+        for d in dirs:
+            if not (root / d).is_dir():
+                continue
+            rel_dir = d.replace("\\", "/").strip("/")
+            if rel_dir == ".":
+                rel_dir = ""
+            target_prefixes.append((str(root / d).rstrip("/"), rel_dir))
+        target_prefixes = target_prefixes[:_MAX_TARGET_DIRS]
         # 输出格式 4.1.0 实测：文件条目用 license_detections[].matches[].license_expression
         # （scancode key，如 mit）与 copyrights[].copyright —— 没有虚构的 licenses/value 键。
         # LicenseRef-scancode-* 是非标许可证（GB/T 43848 非标识别的证据本体），如实保留。
@@ -106,7 +166,14 @@ class ScancodeLicenseEngine:
             if not isinstance(f, dict) or f.get("type") == "directory":
                 continue
             path = str(f.get("path") or "")
-            if root_name and path.startswith(root_name + "/"):
+            norm_target = None
+            for abs_prefix, rel_dir in target_prefixes:
+                if path.startswith(abs_prefix + "/"):
+                    rest = path[len(abs_prefix) + 1:]
+                    path = f"{rel_dir}/{rest}" if rel_dir else rest
+                    norm_target = rel_dir or "."
+                    break
+            if norm_target is None and root_name and path.startswith(root_name + "/"):
                 path = path[len(root_name) + 1:]
             lic_keys: list[str] = []
             lic_spdx: list[str] = []
@@ -135,11 +202,22 @@ class ScancodeLicenseEngine:
         return out
 
     @staticmethod
-    def enrich_components(components: list[Any], file_results: list[dict[str, Any]]) -> int:
+    def enrich_components(
+        components: list[Any],
+        file_results: list[dict[str, Any]],
+        project_fallback: bool = True,
+    ) -> int:
         """用文件级结果回填缺许可证组件（就地修改；返回回填数）。
 
         匹配策略：组件 paths 中的文件 → 命中文件结果的许可证/版权。
         只回填 license_spdx_id 为空的组件，不覆盖既有结论。
+
+        Args:
+            components: 组件包装列表（ec.component）
+            file_results: scan_licenses 的文件级结果
+            project_fallback: E-02 兼容回填——组件无 paths（bare manifest）时，
+                用根目录文件结果作为项目级证据回填（根 LICENSE 是整个交付物的
+                许可证证据，而不是"无结论"）。
         """
         def _dir_key(p: str) -> str:
             d = str(Path(p).parent).lower()
@@ -150,14 +228,20 @@ class ScancodeLicenseEngine:
         for fr in file_results:
             by_dir.setdefault(_dir_key(fr["path"]), []).append(fr)
 
+        root_results = by_dir.get("", []) if project_fallback else []
         enriched = 0
         for ec in components or []:
             comp = getattr(ec, "component", None)
             if comp is None or getattr(comp, "license_spdx_id", ""):
                 continue
             hits: list[dict[str, Any]] = []
-            for p in getattr(comp, "paths", []) or []:
+            comp_paths = list(getattr(comp, "paths", []) or [])
+            for p in comp_paths:
                 hits.extend(by_dir.get(_dir_key(p), []))
+            if not hits and not comp_paths and root_results:
+                # E-02：bare manifest 组件无文件路径 → 根目录许可证作为项目级证据。
+                # 只回填 SPDX 归一结论与非标声明原文，不伪造版权归属。
+                hits = list(root_results)
             if not hits:
                 continue
             licenses: list[str] = []
@@ -186,6 +270,8 @@ class ScancodeLicenseEngine:
             meta["scancode_licenses"] = licenses[:8]
             meta["scancode_license_spdx"] = hits[0].get("license_spdx", [])[:8]
             meta["copyrights"] = copyrights[:5]
+            if not comp_paths and root_results:
+                meta["scancode_evidence_scope"] = "project_root"
             comp.raw_metadata = meta
             enriched += 1
         return enriched

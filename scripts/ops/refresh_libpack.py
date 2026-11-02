@@ -34,19 +34,23 @@ EPSS_TOP_DEFAULT = 50000
 def main() -> int:
     ap = argparse.ArgumentParser(description="libpack 知识库刷新 CLI")
     ap.add_argument("--out", default="libpack-refresh-out", help="输出目录")
-    ap.add_argument("--only", nargs="*", default=["eol", "spdx", "malicious", "kev", "epss"])
+    ap.add_argument(
+        "--only", nargs="*",
+        default=["eol", "spdx", "malicious", "kev", "epss", "activity"])
     ap.add_argument("--target", default="", help="直接写入的 libpack 根目录（挂载点）")
     ap.add_argument("--libpack-root", default="", help="读取既有库的根（合并保留中文描述用）")
     ap.add_argument("--merge-cnvuln", default="", help="本地 cn_vuln_db 导出文件（合并）")
     ap.add_argument("--epss-top", type=int, default=EPSS_TOP_DEFAULT)
     ap.add_argument("--max-malicious", type=int, default=0, help="0=不限制")
+    ap.add_argument("--activity-max-repos", type=int, default=200,
+                    help="活跃度快照最多抓取的仓库数（D-01；匿名配额 60/h，配 GITHUB_TOKEN 可加大）")
     args = ap.parse_args()
 
     out = Path(args.target) if args.target else Path(args.out)
     libpack_root = Path(args.libpack_root) if args.libpack_root else None
     merge = Path(args.merge_cnvuln) if args.merge_cnvuln else None
     results = run(out, set(args.only) or {"eol"}, libpack_root, merge,
-                  args.epss_top, args.max_malicious)
+                  args.epss_top, args.max_malicious, args.activity_max_repos)
     return 0 if all(not str(v).startswith("FAIL") for v in results.values()) else 1
 
 

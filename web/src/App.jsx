@@ -70,6 +70,8 @@ const ComplianceCenter = lazyPage(() => import('./pages/ComplianceCenter'))
 const ComplianceDetail = lazyPage(() => import('./pages/ComplianceDetail'))
 const AuditCenter = lazyPage(() => import('./pages/AuditCenter'))
 const SystemSetting = lazyPage(() => import('./pages/SystemSetting'))
+// A-09：首登强制改密页（引导期账号 mustChangePassword=true 时登录后直达）
+const ChangePassword = lazyPage(() => import('./pages/ChangePassword'))
 const AiDetection = lazyPage(() => import('./pages/AiDetection'))
 const BinaryCenter = lazyPage(() => import('./pages/BinaryCenter'))
 const EnterpriseDashboard = lazyPage(() => import('./pages/EnterpriseDashboard'))
@@ -277,6 +279,8 @@ export default function App() {
           <Route path="/tools" element={<ProtectedRoute><ToolInventory /></ProtectedRoute>} />
           <Route path="/tools/:toolKey" element={<ProtectedRoute><ToolDetail /></ProtectedRoute>} />
           <Route path="/settings" element={<ProtectedRoute><SystemSetting /></ProtectedRoute>} />
+    {/* A-09：首登强制改密（已登录但尚未完成改密也放行，因为改密本身就是登录后第一步） */}
+    <Route path="/change-password" element={<ProtectedRoute><ChangePassword /></ProtectedRoute>} />
 
           {/* ===== Legacy redirects ===== */}
           <Route path="/scan" element={<ProtectedRoute><Scan /></ProtectedRoute>} />

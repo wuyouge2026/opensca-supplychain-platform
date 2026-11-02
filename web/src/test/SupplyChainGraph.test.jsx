@@ -12,8 +12,9 @@ vi.mock('../api/client', () => ({
   downloadWithAuth: vi.fn(),
 }))
 
-vi.mock('echarts-for-react', () => ({
+vi.mock('../charts/QaxdChart', () => ({
   // 拓扑图用 ECharts 渲染，jsdom 里画不了 canvas；这里只关心"传进去的 option 对不对"
+  // （A-11：组件已改为 QaxdChart + 模块化 echarts/core 按需引入）
   default: ({ option }) => <div data-testid="echarts" data-option={JSON.stringify(option)} />,
 }))
 

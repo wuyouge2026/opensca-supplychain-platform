@@ -54,6 +54,8 @@ class JSONRenderer(ReportRenderer):
             可序列化的字典
         """
         return {
+            # A-05：报告载荷顶层 schema 版本（发现级见 _findings_to_list）
+            "schemaVersion": "1.0",
             "project_name": report.project_name,
             "scan_time": (
                 report.scan_time.isoformat()
@@ -122,8 +124,12 @@ class JSONRenderer(ReportRenderer):
         Returns:
             可序列化的字典列表
         """
+        # A-05：每条发现携带 schemaVersion——raw_json 是无约束 JSON 列，
+        # 消费方（VEX/报告/前端）此前只能按约定字段考古；引擎载荷演化时
+        # 无版本可判。1 = 当前契约：本函数产出的键集合。
         return [
             {
+                "schemaVersion": 1,
                 "rule_id": f.rule_id,
                 "rule_name": f.rule_name,
                 "category": f.category,

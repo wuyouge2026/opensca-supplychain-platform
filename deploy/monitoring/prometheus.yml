@@ -4,6 +4,12 @@ global:
   evaluation_interval: 15s
 
 scrape_configs:
+  - job_name: "opensca-spring-api"
+    # A-07：业务平台指标（HTTP 时延/连接池/Flyway/JVM），走 actuator prometheus 出口
+    static_configs:
+      - targets: ["spring-api:8080"]
+    metrics_path: "/actuator/prometheus"
+
   - job_name: "opensca-api"
     static_configs:
       - targets: ["api:8000"]

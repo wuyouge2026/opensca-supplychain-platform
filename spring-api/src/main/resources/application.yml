@@ -27,11 +27,16 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        # A-07：暴露 prometheus 指标出口（micrometer-registry-prometheus）
+        include: health,info,prometheus
   endpoint:
     health:
       probes:
         enabled: true
+  metrics:
+    tags:
+      # 指标打上应用标识，多环境聚合时可区分
+      application: ${spring.application.name:opensca-spring-api}
 
 opensca:
   # 二进制制品上传（单一前门：由本服务转发给扫描服务分析）

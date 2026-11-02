@@ -43,8 +43,8 @@ public class DataInitializer implements CommandLineRunner {
       }
       jdbcTemplate.update(
           """
-          INSERT INTO sys_user (username, password_hash, display_name, role, enabled)
-          VALUES (?, ?, ?, 'ADMIN', 1)
+          INSERT INTO sys_user (username, password_hash, display_name, role, enabled, must_change_password)
+          VALUES (?, ?, ?, 'ADMIN', 1, 1)
           """,
           admin.getUsername(),
           passwordEncoder.encode(admin.getPassword()),
