@@ -13,6 +13,7 @@ import {
 } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { checkBackendStatus } from '../api/client'
+import { getNavStats } from '../utils/navTelemetry'
 import request from '../sdk/request'
 import { BACKEND_ENGINES } from '../constants/toolInventory'
 import Grid from '@mui/material/Grid'
@@ -333,6 +334,8 @@ export default function Dashboard() {
     })
   }, [])
 
+  const navStats = getNavStats(10)
+
   const quickLinks = [
     { label: '发起扫描', path: '/scans', icon: <CloudUploadIcon color="primary" />, note: '上传制品或仓库扫描' },
     { label: '风险中心', path: '/risks', icon: <WarningAmberIcon color="error" />, note: '查看与处置风险发现' },
@@ -363,6 +366,28 @@ export default function Dashboard() {
           </Card>
         ))}
       </Box>
+
+      {/* R5 常用入口：本机导航点击统计 Top 10（无数据时提示，不占视觉重心） */}
+      {navStats.length > 0 && (
+        <Card sx={{ borderRadius: 2, mb: 3 }}>
+          <CardContent sx={{ py: 1.5, '&:last-child': { pb: 1.5 } }}>
+            <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600 }}>
+              常用入口（本机统计 Top {navStats.length}）
+            </Typography>
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mt: 1 }}>
+              {navStats.map((s) => (
+                <Chip
+                  key={s.path}
+                  size="small"
+                  label={`${s.label} ×${s.count}`}
+                  onClick={() => navigate(s.path)}
+                  sx={{ cursor: 'pointer', fontSize: 11 }}
+                />
+              ))}
+            </Box>
+          </CardContent>
+        </Card>
+      )}
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <Typography variant="h5" sx={{ fontWeight: 600 }}>

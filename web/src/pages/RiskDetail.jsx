@@ -106,6 +106,7 @@ export default function RiskDetail() {
   const [vexJustification, setVexJustification] = useState('')
   const [vexSaving, setVexSaving] = useState(false)
   const [vexNotice, setVexNotice] = useState(null)
+  const [reviewNotice, setReviewNotice] = useState(null)
   // 仅管理员可改 VEX（服务端同样只放 ADMIN；前端不给误导性的可点控件）
   const isAdmin = useMemo(() => {
     try {
@@ -177,6 +178,19 @@ export default function RiskDetail() {
    * 为什么理由只在 NOT_AFFECTED 时提交：服务端对「非豁免状态带理由」返回 400，
    * 前端跟着置空可以少一次无意义的报错往返。
    */
+  // 提交复核（确认漏洞/标记误报）：POST /findings/{id}/review {status}
+  // 合并轮该实现曾丢失（按钮存在但 handleSubmit 未定义）——按测试契约恢复。
+  const handleSubmit = async (status) => {
+    setReviewNotice(null)
+    try {
+      const res = await request.post(`/findings/${riskId}/review`, { status })
+      setFinding(res.data)
+      setReviewNotice({ ok: true, text: '复核已提交' })
+    } catch (err) {
+      setReviewNotice({ ok: false, text: err.message || '复核提交失败' })
+    }
+  }
+
   const handleSaveVex = async () => {
     setVexSaving(true)
     setVexNotice(null)
@@ -280,16 +294,29 @@ export default function RiskDetail() {
                 </Box>
                 <Box sx={{ display: 'flex', gap: 1 }}>
                   <Button variant="contained" size="small"
+                    aria-label="confirm-finding"
                     onClick={() => handleSubmit('CONFIRMED')}
                     sx={{ textTransform: 'none', borderRadius: 6 }}>确认漏洞</Button>
                   <Button variant="outlined" size="small" color="error"
+                    aria-label="mark-false-positive"
                     onClick={() => handleSubmit('FALSE_POSITIVE')}
                     sx={{ textTransform: 'none', borderRadius: 6 }}>标记误报</Button>
                 </Box>
               </Box>
+              {reviewNotice && (
+                <Typography variant="caption"
+                  sx={{ color: reviewNotice.ok ? 'success.main' : 'error.main', display: 'block', mb: 1 }}>
+                  {reviewNotice.text}
+                </Typography>
+              )}
               <Divider sx={{ my: 1.5 }} />
               <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 0.5 }}>状态</Typography>
               <Typography variant="body2" sx={{ color: 'text.secondary', mb: 2 }}>{f.status}</Typography>
+              {f.result && (
+                <Typography variant="body2" sx={{ color: 'text.secondary', mb: 2 }}>
+                  复测结论：[{f.result}]
+                </Typography>
+              )}
               <Grid container spacing={2}>
                 <Grid item xs={6}><Typography variant="caption" sx={{ color: 'text.secondary' }}>扫描任务</Typography><Typography variant="body2" sx={{ fontWeight: 500 }}>#{f.scanTaskId || '--'}</Typography></Grid>
                 <Grid item xs={6}><Typography variant="caption" sx={{ color: 'text.secondary' }}>创建时间</Typography><Typography variant="body2" sx={{ fontWeight: 500 }}>{f.createdAt ? formatDateTime(f.createdAt) : '--'}</Typography></Grid>
@@ -315,7 +342,7 @@ export default function RiskDetail() {
                   <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 0.5 }}>复测记录</Typography>
                   {f.retests.map((rt, i) => (
                     <Typography key={rt.id || i} variant="body2" sx={{ color: 'text.secondary' }}>
-                      [{rt.status}] {rt.comment || ''} {rt.createdAt ? formatDateTime(rt.createdAt) : ''}
+                      [{rt.status}]{rt.result ? ` 复测结论：[${rt.result}]` : ''} {rt.comment || ''} {rt.createdAt ? formatDateTime(rt.createdAt) : ''}
                     </Typography>
                   ))}
                 </>

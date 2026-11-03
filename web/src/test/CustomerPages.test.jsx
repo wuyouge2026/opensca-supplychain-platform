@@ -63,6 +63,8 @@ function renderDetail() {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // R4：管理评估等写入口仅 ADMIN 可见——测试以管理员身份运行
+  localStorage.setItem('user', JSON.stringify({ username: 'admin', role: 'ADMIN' }))
   api.fetchCustomers.mockResolvedValue(CUSTOMERS)
   api.fetchCustomer.mockResolvedValue(CUSTOMER_DETAIL)
   api.createCustomer.mockResolvedValue({ id: 2, name: '新客户' })

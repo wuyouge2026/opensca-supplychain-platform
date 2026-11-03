@@ -36,7 +36,16 @@ import { formatDateTime } from '../utils'
  * - 整体报告生成入口（P2）。
  */
 export default function CustomerDetail() {
-  const { customerId: id } = useParams()   // 路由参数名 :customerId（修复：解构名不一致导致 id 恒 undefined）
+  const { customerId: id } = useParams()
+
+  // R4 角色 gate：管理评估为管理侧写入口，仅 ADMIN 可见（后端另有判权）
+  const isAdmin = (() => {
+    try {
+      return String(JSON.parse(localStorage.getItem('user') || '{}').role || '').toLowerCase() === 'admin'
+    } catch {
+      return false
+    }
+  })()   // 路由参数名 :customerId（修复：解构名不一致导致 id 恒 undefined）
   const navigate = useNavigate()
   const [customer, setCustomer] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -198,9 +207,11 @@ export default function CustomerDetail() {
                 <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
                   管理评估（按客户一次，覆盖全部软件）
                 </Typography>
-                <Button size="small" variant="contained" startIcon={<AddIcon />} onClick={openAssessment} sx={{ textTransform: 'none' }}>
-                  发起管理评估
-                </Button>
+                {isAdmin && (
+                  <Button size="small" variant="contained" startIcon={<AddIcon />} onClick={openAssessment} sx={{ textTransform: 'none' }}>
+                    发起管理评估
+                  </Button>
+                )}
               </Box>
               <TableContainer>
                 <Table size="small">

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { TOOL_INVENTORY } from '../constants/toolInventory'
+import { recordNavClick } from '../utils/navTelemetry'
 import AppBar from '@mui/material/AppBar'
 import Toolbar from '@mui/material/Toolbar'
 import Avatar from '@mui/material/Avatar'
@@ -118,7 +119,7 @@ const navGroups = [
     ],
   },
   {
-    label: '系统',
+    label: '系统', adminOnly: true,
     items: [
       { label: 'AI 大模型配置', path: '/ai-config', icon: <SmartToyIcon /> },
       { label: '审计中心', path: '/audit', icon: <HistoryIcon /> },
@@ -165,7 +166,7 @@ export default function Layout({ children, mode, onToggleTheme }) {
   const isGroupActive = (group) => group.items.some(entryActive)
 
   useEffect(() => {
-    const activeGroup = navGroups.find(isGroupActive)
+    const activeGroup = visibleGroups.find(isGroupActive)
     if (!activeGroup) return
     setExpandedGroups((prev) => {
       if (prev.has(activeGroup.label)) return prev
@@ -231,6 +232,18 @@ export default function Layout({ children, mode, onToggleTheme }) {
 
   const effectiveTheme = themeMode === 'system' ? getSystemTheme() : themeMode
 
+  // ── 角色权限过滤（R4）：系统组仅 ADMIN 可见；未知/空角色按最小权限处理
+  const currentUser = (() => {
+    try {
+      return JSON.parse(localStorage.getItem('user') || '{}')
+    } catch {
+      return {}
+    }
+  })()
+  const roleKey = String(currentUser.role || '').toLowerCase()
+  const isAdmin = roleKey === 'admin'
+  const visibleGroups = navGroups.filter((g) => !g.adminOnly || isAdmin)
+
   // section 节点递归渲染：secKey 含完整祖先路径（保证唯一，并与自动展开链一致）
   const renderEntry = (prefix, entry, depth) => {
     if (entry.section) {
@@ -291,7 +304,10 @@ export default function Layout({ children, mode, onToggleTheme }) {
     return (
       <ListItem key={item.path} disablePadding sx={{ mb: 0.2 }}>
         <ListItemButton
-          onClick={() => handleNav(item.path)}
+          onClick={() => {
+            recordNavClick(item.path, item.label)   // R5 埋点：仅页面项跳转（旁路，异常不影响导航）
+            handleNav(item.path)
+          }}
           selected={active}
           sx={{
             pl: 2 + depth * 2,
@@ -375,7 +391,7 @@ export default function Layout({ children, mode, onToggleTheme }) {
 
       {/* Nav */}
       <Box sx={{ flexGrow: 1, overflow: 'auto', py: 1 }}>
-        {navGroups.map(group => {
+        {visibleGroups.map(group => {
           const expanded = expandedGroups.has(group.label)
           return (
             <Box key={group.label} sx={{ mb: 0.5 }}>
@@ -417,8 +433,14 @@ export default function Layout({ children, mode, onToggleTheme }) {
           A
         </Avatar>
         <Box sx={{ flexGrow: 1 }}>
-          <Typography variant="body2" sx={{ fontWeight: 600, fontSize: 13 }}>admin</Typography>
-          <Chip label="管理员" size="small" sx={{ height: 16, fontSize: 9, bgcolor: '#f0f5ff', color: '#1677FF' }} />
+          <Typography variant="body2" sx={{ fontWeight: 600, fontSize: 13 }}>
+            {currentUser.username || currentUser.name || 'admin'}
+          </Typography>
+          <Chip
+            label={isAdmin ? '管理员' : (currentUser.role || '用户')}
+            size="small"
+            sx={{ height: 16, fontSize: 9, bgcolor: '#f0f5ff', color: '#1677FF' }}
+          />
         </Box>
         <Tooltip title="主题">
           <IconButton size="small" onClick={(e) => setThemeMenuAnchor(e.currentTarget)} sx={{ color: '#8c8c8c' }}>
