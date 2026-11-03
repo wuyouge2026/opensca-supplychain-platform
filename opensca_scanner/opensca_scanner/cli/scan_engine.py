@@ -706,6 +706,7 @@ class ScanEngine:
 
                 secret_engine = SecretEngine()
                 if secret_engine.is_available():
+                    self._report_progress(progress_callback, 80, "正在执行敏感信息扫描…")
                     logger.info("正在执行 Secret 扫描...")
                     secret_results = secret_engine.scan(project_path)
                     if secret_results:
