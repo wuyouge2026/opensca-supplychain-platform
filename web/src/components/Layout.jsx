@@ -68,11 +68,6 @@ const navGroups = [
       { label: '仪表板', path: '/', icon: <DashboardIcon /> },
       { label: '企业仪表盘', path: '/enterprise', icon: <DashboardIcon /> },
       { label: '项目中心', path: '/projects', icon: <FolderOpenIcon /> },
-    ],
-  },
-  {
-    label: '项目中心',
-    items: [
       {
         label: '评估与交付', section: true,
         children: [
