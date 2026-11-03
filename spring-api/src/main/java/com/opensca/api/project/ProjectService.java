@@ -33,10 +33,12 @@ public class ProjectService {
     Long tenantId = tenantScope.requireTenantId();
     return jdbcTemplate.query(
         """
-        SELECT id, name, code, supplier_name, owner, status, description, created_at, updated_at
-        FROM project
-        WHERE tenant_id = ?
-        ORDER BY id DESC
+        SELECT p.id, p.name, p.code, p.supplier_name, p.owner, p.status, p.description,
+               p.created_at, p.updated_at, p.customer_id, c.name AS customer_name
+        FROM project p
+        LEFT JOIN customer c ON c.id = p.customer_id
+        WHERE p.tenant_id = ?
+        ORDER BY p.id DESC
         """,
         mapper(),
         tenantId);
@@ -47,9 +49,11 @@ public class ProjectService {
     try {
       return jdbcTemplate.queryForObject(
           """
-          SELECT id, name, code, supplier_name, owner, status, description, created_at, updated_at
-          FROM project
-          WHERE id = ? AND tenant_id = ?
+          SELECT p.id, p.name, p.code, p.supplier_name, p.owner, p.status, p.description,
+                 p.created_at, p.updated_at, p.customer_id, c.name AS customer_name
+          FROM project p
+          LEFT JOIN customer c ON c.id = p.customer_id
+          WHERE p.id = ? AND p.tenant_id = ?
           """,
           mapper(),
           id,
@@ -137,7 +141,9 @@ public class ProjectService {
         rs.getString("status"),
         rs.getString("description"),
         instant(rs, "created_at"),
-        instant(rs, "updated_at"));
+        instant(rs, "updated_at"),
+        rs.getObject("customer_id") == null ? null : rs.getLong("customer_id"),
+        rs.getString("customer_name"));
   }
 
   private Instant instant(ResultSet rs, String column) throws SQLException {
