@@ -40,30 +40,33 @@ describe('左侧导航 · 供应链分组', () => {
   it('客户中心组自动展开（仪表板可见），项目中心组默认收起', () => {
     renderAt('/')
     expect(screen.getAllByText('仪表板').length).toBeGreaterThan(0)
-    expect(screen.queryByText('供应商中心')).toBeNull()
+    // 合并后单一业务组：客户中心组激活即展开，供应商中心同组可见（2026-11-03 结构）
+    expect(screen.getByText('供应商中心')).toBeTruthy()
   })
 
   it('流程层级：项目中心组 → 评估与交付子组 → 检查表评估，逐级展开与收起', async () => {
     renderAt('/')
     // 展开一级组
-    fireEvent.click(screen.getByTestId('nav-group-项目中心'))
+    fireEvent.click(screen.getByTestId('nav-group-客户中心'))
     // 二级子组标题出现
-    fireEvent.click(screen.getByTestId('nav-section-项目中心/评估与交付'))
+    fireEvent.click(screen.getByTestId('nav-section-客户中心/评估与交付'))
     // 子组内页面项出现（含三级缩进的评估作业）
     expect(screen.getByText('检查表评估')).toBeTruthy()
     expect(screen.getByText('证据中心')).toBeTruthy()
     // 收起子组
-    fireEvent.click(screen.getByTestId('nav-section-项目中心/评估与交付'))
+    fireEvent.click(screen.getByTestId('nav-section-客户中心/评估与交付'))
     await waitFor(() => expect(screen.queryByText('检查表评估')).toBeNull())
   })
 
   it('风险与处置子组：复测中心孤儿路由已挂载', async () => {
     renderAt('/')
-    fireEvent.click(screen.getByTestId('nav-group-项目中心'))
-    fireEvent.click(screen.getByTestId('nav-section-项目中心/风险与处置'))
+    fireEvent.click(screen.getByTestId('nav-group-客户中心'))
+    fireEvent.click(screen.getByTestId('nav-section-客户中心/风险与处置'))
     expect(screen.getByText('风险中心')).toBeTruthy()
     expect(screen.getByText('复测中心')).toBeTruthy()
   })
 })
+
+
 
 
