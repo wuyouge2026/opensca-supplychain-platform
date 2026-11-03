@@ -21,8 +21,9 @@ public class ReportController {
   }
 
   @GetMapping
-  public List<ReportDto> list(@RequestParam(required = false) Long scanTaskId) {
-    return reportService.listReports(scanTaskId);
+  public List<ReportDto> list(@RequestParam(required = false) Long scanTaskId,
+                              @RequestParam(required = false) Long customerId) {
+    return reportService.listReports(scanTaskId, customerId);
   }
 
   @GetMapping("/{id}")

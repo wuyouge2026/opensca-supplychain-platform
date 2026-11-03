@@ -15,6 +15,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
  */
 const api = {
   fetchReports: vi.fn(),
+  fetchCustomers: vi.fn(),
   getReportDownloadUrl: vi.fn((id) => `/api/reports/${id}/download`),
   downloadWithAuth: vi.fn(),
   fetchChecklistAssessments: vi.fn(),
@@ -44,6 +45,7 @@ function renderPage() {
 beforeEach(() => {
   vi.clearAllMocks()
   api.fetchReports.mockResolvedValue(REPORTS)
+  api.fetchCustomers.mockResolvedValue([])
   api.fetchChecklistAssessments.mockResolvedValue(ASSESSMENTS)
   api.generateCompositeReport.mockResolvedValue({ reportId: 201, objectKey: 'composite-reports/1/8/x.docx', sizeBytes: 12345 })
 })
@@ -54,9 +56,10 @@ async function openAndPickAssessment() {
   await waitFor(() => expect(api.fetchChecklistAssessments).toHaveBeenCalled())
   await waitFor(() => {
     // MUI Select 需在数据就绪后 mouseDown 才会渲染选项到 portal
-    expect(screen.getByRole('combobox')).toBeTruthy()
+    // （页面新增了客户筛选下拉，故按 testid 定位评估作业下拉）
+    expect(screen.getByTestId('composite-assessment-select')).toBeTruthy()
   })
-  await act(async () => { fireEvent.mouseDown(screen.getByRole('combobox')) })
+  await act(async () => { fireEvent.mouseDown(screen.getByTestId('composite-assessment-select')) })
   fireEvent.click(await screen.findByText((content, el) =>
     el?.tagName === 'LI' && content.includes('OpenSCA 平台自评')))
 }

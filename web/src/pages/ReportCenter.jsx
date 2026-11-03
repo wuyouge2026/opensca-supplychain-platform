@@ -35,7 +35,7 @@ import FileDownloadIcon from '@mui/icons-material/FileDownload'
 import AddIcon from '@mui/icons-material/Add'
 import VisibilityIcon from '@mui/icons-material/Visibility'
 import { useNavigate } from 'react-router-dom'
-import { fetchReports, getReportDownloadUrl, downloadWithAuth, generateCompositeReport, fetchChecklistAssessments } from '../api/client'
+import { fetchReports, fetchCustomers, getReportDownloadUrl, downloadWithAuth, generateCompositeReport, fetchChecklistAssessments } from '../api/client'
 import { formatDateTime } from '../utils'
 
 const steps = ['选择项目', '选择格式', '配置选项']
@@ -45,12 +45,33 @@ export default function ReportCenter() {
   const [reports, setReports] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  // 客户维度筛选（R2）：三类报告（技术/综合/整体）混排，按客户聚合查看
+  const [customers, setCustomers] = useState([])
+  const [customerFilter, setCustomerFilter] = useState('')
+
+  const reportFilters = () => (customerFilter ? { customerId: customerFilter } : {})
+
+  const reloadReports = () => fetchReports(reportFilters())
 
   useEffect(() => {
-    fetchReports().then(data => {
-      if (data) setReports(data)
-    }).catch(err => setError(err.message || '加载报告失败')).finally(() => setLoading(false))
+    fetchCustomers()
+      .then(list => setCustomers(Array.isArray(list) ? list : []))
+      .catch(() => setCustomers([])) // 客户列表失败不阻塞报告列表（降级为“全部客户”）
   }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    setLoading(true)
+    setError('')
+    fetchReports(reportFilters()).then(data => {
+      if (!cancelled && data) setReports(data)
+    }).catch(err => {
+      if (!cancelled) setError(err.message || '加载报告失败')
+    }).finally(() => {
+      if (!cancelled) setLoading(false)
+    })
+    return () => { cancelled = true }
+  }, [customerFilter])
   const [dialogOpen, setDialogOpen] = useState(false)
   const [activeStep, setActiveStep] = useState(0)
   const [selectedProject, setSelectedProject] = useState('')
@@ -112,7 +133,7 @@ export default function ReportCenter() {
       await generateCompositeReport(target.projectId, { assessmentId: target.assessmentId })
       setCompositeSuccess(`已开始生成综合报告（作业 #${target.assessmentId}），完成后在列表中下载`)
       setCompositeOpen(false)
-      const fresh = await fetchReports()
+      const fresh = await reloadReports()
       if (fresh) setReports(fresh)
     } catch (err) {
       setCompositeError(err.message || '生成综合报告失败')
@@ -139,7 +160,24 @@ export default function ReportCenter() {
     <Box>
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3 }}>
         <Typography variant="h5" sx={{ fontWeight: 600 }}>报告中心</Typography>
-        <Box sx={{ display: 'flex', gap: 1 }}>
+        <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+          <FormControl size="small" sx={{ minWidth: 180 }}>
+            <InputLabel id="report-customer-filter-label">客户</InputLabel>
+            {/* displayEmpty：值为空串时 MUI 默认不渲染显示文本，需它才能显示「全部客户」 */}
+            <Select
+              labelId="report-customer-filter-label"
+              label="客户"
+              displayEmpty
+              value={customerFilter}
+              onChange={(e) => setCustomerFilter(e.target.value)}
+              SelectDisplayProps={{ 'data-testid': 'report-customer-filter' }}
+            >
+              <MenuItem value="">全部客户</MenuItem>
+              {customers.map(c => (
+                <MenuItem key={c.id} value={String(c.id)}>{c.name}</MenuItem>
+              ))}
+            </Select>
+          </FormControl>
           <Button variant="outlined" onClick={openComposite} sx={{ textTransform: 'none' }}>
             生成综合报告
           </Button>
@@ -161,6 +199,7 @@ export default function ReportCenter() {
             <TableHead>
               <TableRow>
                 <TableCell sx={{ fontWeight: 600 }}>报告名称</TableCell>
+                <TableCell sx={{ fontWeight: 600 }}>客户</TableCell>
                 <TableCell sx={{ fontWeight: 600 }}>生成时间</TableCell>
                 <TableCell sx={{ fontWeight: 600 }}>格式</TableCell>
                 <TableCell sx={{ fontWeight: 600 }}>状态</TableCell>
@@ -170,14 +209,14 @@ export default function ReportCenter() {
             <TableBody>
               {loading && (
                 <TableRow>
-                  <TableCell colSpan={5} align="center" sx={{ py: 5 }}>
+                  <TableCell colSpan={6} align="center" sx={{ py: 5 }}>
                     <CircularProgress size={28} />
                   </TableCell>
                 </TableRow>
               )}
               {!loading && reports.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={5} align="center" sx={{ py: 5, color: error ? 'error.main' : 'text.secondary' }}>{error || '暂无报告'}</TableCell>
+                  <TableCell colSpan={6} align="center" sx={{ py: 5, color: error ? 'error.main' : 'text.secondary' }}>{error || '暂无报告'}</TableCell>
                 </TableRow>
               )}
               {!loading && reports.map((raw, i) => {
@@ -188,6 +227,9 @@ export default function ReportCenter() {
                     <TableCell>
                       <Typography variant="body2" sx={{ fontWeight: 500 }}>{r.displayName}</Typography>
                       <Typography variant="caption" sx={{ color: 'text.secondary' }}>{r.businessTaskId || `任务 #${r.scanTaskId || '--'}`}</Typography>
+                    </TableCell>
+                    <TableCell>
+                      <Typography variant="body2" sx={{ fontSize: 13 }}>{r.customerName || '--'}</Typography>
                     </TableCell>
                     <TableCell>
                       <Typography variant="body2" sx={{ fontSize: 13 }}>{formatDateTime(r.generatedAt)}</Typography>
@@ -229,6 +271,7 @@ export default function ReportCenter() {
               value={selectedAssessment}
               onChange={(e) => setSelectedAssessment(e.target.value)}
               disabled={compositeLoading}
+              SelectDisplayProps={{ 'data-testid': 'composite-assessment-select' }}
             >
               {assessments.map(a => (
                 <MenuItem key={a.assessmentId} value={String(a.assessmentId)}>

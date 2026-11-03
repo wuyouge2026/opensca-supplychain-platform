@@ -831,10 +831,15 @@ export async function updatePolicyGates(gates) {
 // 报告中心 (Task 2)
 // ============================================================
 
-/** GET /reports — 获取报告列表 */
+/**
+ * GET /reports — 获取报告列表。
+ * @param {{scanTaskId?: number|string, customerId?: number|string}} [filters]
+ *   customerId 非空时后端按三条归属链（report.customer_id / 评估作业 / 扫描任务→项目）过滤
+ */
 export async function fetchReports(filters = {}) {
   const params = new URLSearchParams()
   if (filters.scanTaskId) params.set('scanTaskId', filters.scanTaskId)
+  if (filters.customerId) params.set('customerId', filters.customerId)
   const data = await request(`/reports${params.toString() ? '?' + params.toString() : ''}`)
   if (data) return data
   return shouldUseMockData() ? MOCK_DATA.reports : []

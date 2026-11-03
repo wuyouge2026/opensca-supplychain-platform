@@ -9,4 +9,6 @@ public record ReportDto(
     String name,
     String format,
     String objectKey,
-    Instant createdAt) {}
+    Instant createdAt,
+    Long customerId,
+    String customerName) {}

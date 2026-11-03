@@ -34,60 +34,78 @@ public class ReportService {
     this.tenantScope = tenantScope;
   }
 
-  public List<ReportDto> listReports(Long scanTaskId) {
+  /**
+   * 报告列表的基础 SELECT：
+   * <p>三类报告的归属链各自 LEFT JOIN customer，得到统一的 customer_id / customer_name 列：
+   * <ul>
+   *   <li>{@code cust:} 客户整体报告 —— {@code report.customer_id} 直连（V21 已回填）；</li>
+   *   <li>{@code composite:} / {@code chk:} 评估类报告 —— {@code assessment_id → checklist_assessment}，
+   *       scope=CUSTOMER 取 {@code ca.customer_id}，scope=PROJECT 取作业所属项目 {@code ap.customer_id}；</li>
+   *   <li>技术扫报告 —— {@code scan_task_id → scan_task → project.customer_id}。</li>
+   * </ul>
+   * 各 JOIN 均按主键 1:1 命中，不产生行放大；客户名列按上述优先级取第一可用值。
+   */
+  private static final String REPORT_SELECT = """
+      SELECT r.id, r.scan_task_id, r.business_task_id, r.name, r.format, r.object_key,
+             r.created_at, r.customer_id,
+             COALESCE(rc.name, cc.name, ac.name, pc.name) AS customer_name
+      FROM report r
+      LEFT JOIN customer rc ON rc.id = r.customer_id
+      LEFT JOIN checklist_assessment ca ON ca.id = r.assessment_id
+      LEFT JOIN customer cc ON cc.id = ca.customer_id
+      LEFT JOIN project ap ON ap.id = ca.project_id
+      LEFT JOIN customer ac ON ac.id = ap.customer_id
+      LEFT JOIN scan_task st ON st.id = r.scan_task_id
+      LEFT JOIN project p ON p.id = st.project_id
+      LEFT JOIN customer pc ON pc.id = p.customer_id
+      WHERE (
+        r.scan_task_id IN (
+          SELECT st2.id FROM scan_task st2
+          JOIN project p2 ON p2.id = st2.project_id
+          WHERE p2.tenant_id = ?
+        )
+           OR r.assessment_id IN (
+          SELECT ca2.id FROM checklist_assessment ca2 WHERE ca2.tenant_id = ?
+        )
+           OR r.customer_id IN (
+          SELECT c2.id FROM customer c2 WHERE c2.tenant_id = ?
+        )
+      )
+      """;
+
+  public List<ReportDto> listReports(Long scanTaskId, Long customerId) {
     Long tenantId = tenantScope.requireTenantId();
-    String sql = """
-        SELECT id, scan_task_id, business_task_id, name, format, object_key, created_at
-        FROM report
-        WHERE scan_task_id IN (
-          SELECT st.id FROM scan_task st
-          JOIN project p ON p.id = st.project_id
-          WHERE p.tenant_id = ?
-        )
-           OR assessment_id IN (
-          SELECT ca.id FROM checklist_assessment ca WHERE ca.tenant_id = ?
-        )
-           OR customer_id IN (
-          SELECT c.id FROM customer c WHERE c.tenant_id = ?
-        )
-        """;
-    if (scanTaskId == null) {
-      return jdbcTemplate.query(sql + " ORDER BY id DESC", mapper(), tenantId, tenantId, tenantId);
+    String sql = REPORT_SELECT;
+    if (customerId != null) {
+      sql += " AND (r.customer_id = ? OR ca.customer_id = ? OR ap.customer_id = ? OR p.customer_id = ?)";
     }
-    return jdbcTemplate.query(
-        "SELECT id, scan_task_id, business_task_id, name, format, object_key, created_at "
-            + "FROM report WHERE scan_task_id = ? AND scan_task_id IN ("
-            + "SELECT st.id FROM scan_task st JOIN project p ON p.id = st.project_id "
-            + "WHERE p.tenant_id = ?) ORDER BY id DESC",
-        mapper(), scanTaskId, tenantId);
+    if (scanTaskId == null) {
+      if (customerId != null) {
+        return jdbcTemplate.query(sql + " ORDER BY r.id DESC", mapper(),
+            tenantId, tenantId, tenantId, customerId, customerId, customerId, customerId);
+      }
+      return jdbcTemplate.query(sql + " ORDER BY r.id DESC", mapper(),
+          tenantId, tenantId, tenantId);
+    }
+    if (customerId != null) {
+      return jdbcTemplate.query(sql + " AND r.scan_task_id = ? ORDER BY r.id DESC", mapper(),
+          tenantId, tenantId, tenantId, customerId, customerId, customerId, customerId, scanTaskId);
+    }
+    return jdbcTemplate.query(sql + " AND r.scan_task_id = ? ORDER BY r.id DESC", mapper(),
+        tenantId, tenantId, tenantId, scanTaskId);
   }
 
   public ReportDto getReport(long id) {
     Long tenantId = tenantScope.requireTenantId();
     try {
+      // getReport 与列表共用同一 SELECT（含客户归属列），保证 mapper 列一致
       return jdbcTemplate.queryForObject(
-          """
-          SELECT id, scan_task_id, business_task_id, name, format, object_key, created_at
-          FROM report
-          WHERE id = ? AND (
-            scan_task_id IN (
-              SELECT st.id FROM scan_task st
-              JOIN project p ON p.id = st.project_id
-              WHERE p.tenant_id = ?
-            )
-            OR assessment_id IN (
-              SELECT ca.id FROM checklist_assessment ca WHERE ca.tenant_id = ?
-            )
-            OR customer_id IN (
-              SELECT c.id FROM customer c WHERE c.tenant_id = ?
-            )
-          )
-          """,
+          REPORT_SELECT + " AND r.id = ?",
           mapper(),
-          id,
           tenantId,
           tenantId,
-          tenantId);
+          tenantId,
+          id);
     } catch (EmptyResultDataAccessException ex) {
       throw new NotFoundException("报告不存在: " + id);
     }
@@ -138,7 +156,9 @@ public class ReportService {
         rs.getString("name"),
         rs.getString("format"),
         rs.getString("object_key"),
-        instant(rs, "created_at"));
+        instant(rs, "created_at"),
+        rs.getObject("customer_id") == null ? null : rs.getLong("customer_id"),
+        rs.getString("customer_name"));
   }
 
   private Long nullableLong(ResultSet rs, String column) throws SQLException {
