@@ -77,8 +77,6 @@ const navGroups = [
           { label: '许可证策略', path: '/license-policy', icon: <GavelIcon /> },
           { label: '报告中心', path: '/reports', icon: <AssessmentIcon /> },
           { label: '证据中心', path: '/evidence', icon: <FolderZipIcon /> },
-        ],
-      },
       {
         label: '检测与工具', section: true,
         children: [
@@ -103,6 +101,8 @@ const navGroups = [
           { label: '复核与复测', path: '/reviews', icon: <RateReviewIcon />,
             children: [{ label: '复测中心', path: '/retests' }] },
           { label: '修复建议草稿', path: '/remediation-drafts', icon: <RateReviewIcon /> },
+        ],
+      },
         ],
       },
       { label: '供应商中心', path: '/suppliers', icon: <PeopleIcon /> },
@@ -168,15 +168,28 @@ export default function Layout({ children, mode, onToggleTheme }) {
       next.add(activeGroup.label)
       return next
     })
-    const activeSection = activeGroup.items.find(
-      (item) => item.section && item.children.some(itemActive))
-    if (activeSection) {
-      const key = `${activeGroup.label}/${activeSection.label}`
+    // 递归收集激活项路径上的全部 section key（任意嵌套深度），全链展开
+    const collectActiveSections = (entries, prefix) => {
+      const keys = []
+      for (const entry of entries) {
+        if (!entry.section) continue
+        const key = `${prefix}/${entry.label}`
+        if ((entry.children || []).some(itemActive)) {
+          keys.push(key)
+          keys.push(...collectActiveSections(entry.children || [], key))
+        }
+      }
+      return keys
+    }
+    const activeKeys = collectActiveSections(activeGroup.items, activeGroup.label)
+    if (activeKeys.length) {
       setExpandedSections((prev) => {
-        if (prev.has(key)) return prev
         const next = new Set(prev)
-        next.add(key)
-        return next
+        let changed = false
+        for (const key of activeKeys) {
+          if (!next.has(key)) { next.add(key); changed = true }
+        }
+        return changed ? next : prev
       })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -212,6 +225,50 @@ export default function Layout({ children, mode, onToggleTheme }) {
   }
 
   const effectiveTheme = themeMode === 'system' ? getSystemTheme() : themeMode
+
+  // section 节点递归渲染：secKey 含完整祖先路径（保证唯一，并与自动展开链一致）
+  const renderEntry = (prefix, entry, depth) => {
+    if (entry.section) {
+      const secKey = `${prefix}/${entry.label}`
+      const secExpanded = expandedSections.has(secKey)
+      const secActive = (entry.children || []).some(itemActive)
+      const pad = 2 + depth * 2
+      return (
+        <React.Fragment key={secKey}>
+          <ListItemButton
+            onClick={() => toggleSection(secKey)}
+            sx={{ pl: pad + 2, pr: 2, py: 0.4, borderRadius: 0, minHeight: 26 }}
+          >
+            <Typography
+              data-testid={`nav-section-${secKey}`}
+              sx={{
+                flexGrow: 1,
+                fontSize: 11,
+                fontWeight: 600,
+                color: secActive ? 'primary.main' : 'text.primary',
+              }}
+            >
+              {entry.label}
+            </Typography>
+            {secExpanded
+              ? <ExpandLessIcon sx={{ fontSize: 14, color: 'text.secondary' }} />
+              : <ExpandMoreIcon sx={{ fontSize: 14, color: 'text.secondary' }} />}
+          </ListItemButton>
+          <Collapse in={secExpanded} timeout="auto" unmountOnExit>
+            <List dense disablePadding>
+              {(entry.children || []).map(child => renderEntry(secKey, child, depth + 1))}
+            </List>
+          </Collapse>
+        </React.Fragment>
+      )
+    }
+    return (
+      <React.Fragment key={entry.path}>
+        {renderNavItem(entry, depth)}
+        {(entry.children || []).map(child => renderNavItem(child, depth + 1))}
+      </React.Fragment>
+    )
+  }
 
   const renderNavItem = (item, depth = 0) => {
     const active = isActive(item.path)
@@ -329,52 +386,7 @@ export default function Layout({ children, mode, onToggleTheme }) {
               </ListItemButton>
               <Collapse in={expanded} timeout="auto" unmountOnExit>
                 <List dense disablePadding>
-                  {group.items.map(item => {
-                    if (item.section) {
-                      const secKey = `${group.label}/${item.label}`
-                      const secExpanded = expandedSections.has(secKey)
-                      const secActive = (item.children || []).some(itemActive)
-                      return (
-                        <React.Fragment key={secKey}>
-                          <ListItemButton
-                            onClick={() => toggleSection(secKey)}
-                            sx={{ pl: 2, pr: 2, py: 0.4, borderRadius: 0, minHeight: 26 }}
-                          >
-                            <Typography
-                              data-testid={`nav-section-${secKey}`}
-                              sx={{
-                                flexGrow: 1,
-                                fontSize: 11,
-                                fontWeight: 600,
-                                color: secActive ? 'primary.main' : 'text.primary',
-                              }}
-                            >
-                              {item.label}
-                            </Typography>
-                            {secExpanded
-                              ? <ExpandLessIcon sx={{ fontSize: 14, color: 'text.secondary' }} />
-                              : <ExpandMoreIcon sx={{ fontSize: 14, color: 'text.secondary' }} />}
-                          </ListItemButton>
-                          <Collapse in={secExpanded} timeout="auto" unmountOnExit>
-                            <List dense disablePadding>
-                              {(item.children || []).map(child => (
-                                <React.Fragment key={child.path}>
-                                  {renderNavItem(child, 1)}
-                                  {(child.children || []).map(g => renderNavItem(g, 2))}
-                                </React.Fragment>
-                              ))}
-                            </List>
-                          </Collapse>
-                        </React.Fragment>
-                      )
-                    }
-                    return (
-                      <React.Fragment key={item.path}>
-                        {renderNavItem(item)}
-                        {(item.children || []).map(child => renderNavItem(child, 1))}
-                      </React.Fragment>
-                    )
-                  })}
+                  {group.items.map(item => renderEntry(group.label, item, 0))}
                 </List>
               </Collapse>
             </Box>
