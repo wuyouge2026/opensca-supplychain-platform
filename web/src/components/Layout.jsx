@@ -262,7 +262,7 @@ export default function Layout({ children, mode, onToggleTheme }) {
               data-testid={`nav-section-${secKey}`}
               sx={{
                 flexGrow: 1,
-                fontSize: 11,
+                fontSize: 13,
                 fontWeight: 600,
                 color: secActive ? 'primary.main' : 'text.primary',
               }}
@@ -351,7 +351,7 @@ export default function Layout({ children, mode, onToggleTheme }) {
           <ListItemText
             primary={item.label}
             primaryTypographyProps={{
-              fontSize: depth > 0 ? 13 : 14,
+              fontSize: 13,
               fontWeight: active ? 600 : 400,
             }}
           />
@@ -403,11 +403,9 @@ export default function Layout({ children, mode, onToggleTheme }) {
                   data-testid={`nav-group-${group.label}`}
                   sx={{
                     flexGrow: 1,
-                    fontSize: 10,
+                    fontSize: 13,
                     fontWeight: 600,
                     color: isGroupActive(group) ? 'primary.main' : 'text.secondary',
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.08em',
                   }}
                 >
                   {group.label}
