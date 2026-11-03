@@ -36,7 +36,7 @@ import { formatDateTime } from '../utils'
  * - 整体报告生成入口（P2）。
  */
 export default function CustomerDetail() {
-  const { id } = useParams()
+  const { customerId: id } = useParams()   // 路由参数名 :customerId（修复：解构名不一致导致 id 恒 undefined）
   const navigate = useNavigate()
   const [customer, setCustomer] = useState(null)
   const [loading, setLoading] = useState(true)
