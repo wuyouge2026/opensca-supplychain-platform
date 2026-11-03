@@ -28,13 +28,15 @@ import WarningAmberIcon from '@mui/icons-material/WarningAmber'
 import CheckCircleIcon from '@mui/icons-material/CheckCircle'
 import ErrorIcon from '@mui/icons-material/Error'
 import TrendingUpIcon from '@mui/icons-material/TrendingUp'
+import CloudUploadIcon from '@mui/icons-material/CloudUpload'
+import AssessmentIcon from '@mui/icons-material/Assessment'
+import PeopleIcon from '@mui/icons-material/People'
 import GppGoodIcon from '@mui/icons-material/GppGood'
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward'
 import ArrowDropUpIcon from '@mui/icons-material/ArrowDropUp'
 import ArrowDropDownIcon from '@mui/icons-material/ArrowDropDown'
 import InsightsIcon from '@mui/icons-material/Insights'
 import FolderOpenIcon from '@mui/icons-material/FolderOpen'
-import CloudUploadIcon from '@mui/icons-material/CloudUpload'
 import { severityLabel, severityColor, COLORS, RISK_COLORS } from '../utils'
 
 echarts.use([PieChart, LineChart, BarChart, RadarChart, ScatterChart, GraphChart, GridComponent, TooltipComponent, TitleComponent, LegendComponent, CalendarComponent, VisualMapComponent, CanvasRenderer])
@@ -331,8 +333,36 @@ export default function Dashboard() {
     })
   }, [])
 
+  const quickLinks = [
+    { label: '发起扫描', path: '/scans', icon: <CloudUploadIcon color="primary" />, note: '上传制品或仓库扫描' },
+    { label: '风险中心', path: '/risks', icon: <WarningAmberIcon color="error" />, note: '查看与处置风险发现' },
+    { label: '报告中心', path: '/reports', icon: <AssessmentIcon color="primary" />, note: '综合/整体/技术报告' },
+    { label: '客户中心', path: '/customers', icon: <PeopleIcon color="primary" />, note: '客户与软件管理' },
+  ]
+
   return (
     <Box>
+      <Box sx={{ display: 'flex', gap: 1.5, mb: 3 }}>
+        {quickLinks.map((q) => (
+          <Card
+            key={q.path}
+            sx={{
+              flexGrow: 1, cursor: 'pointer', borderRadius: 2,
+              '&:hover': { boxShadow: 6, transform: 'translateY(-2px)' },
+              transition: 'all .15s ease',
+            }}
+            onClick={() => navigate(q.path)}
+          >
+            <CardContent sx={{ display: 'flex', alignItems: 'center', gap: 1.5, py: 1.5, '&:last-child': { pb: 1.5 } }}>
+              {q.icon}
+              <Box>
+                <Typography variant="body2" sx={{ fontWeight: 600 }}>{q.label}</Typography>
+                <Typography variant="caption" sx={{ color: 'text.secondary' }}>{q.note}</Typography>
+              </Box>
+            </CardContent>
+          </Card>
+        ))}
+      </Box>
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <Typography variant="h5" sx={{ fontWeight: 600 }}>

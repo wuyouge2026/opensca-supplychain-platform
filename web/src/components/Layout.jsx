@@ -27,6 +27,7 @@ import MenuItem from '@mui/material/MenuItem'
 import MenuIcon from '@mui/icons-material/Menu'
 import ExpandLessIcon from '@mui/icons-material/ExpandLess'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
+import ArrowForwardIcon from '@mui/icons-material/ArrowForward'
 import DashboardIcon from '@mui/icons-material/Dashboard'
 import FolderOpenIcon from '@mui/icons-material/FolderOpen'
 import CloudUploadIcon from '@mui/icons-material/CloudUpload'
@@ -45,6 +46,7 @@ import SettingsIcon from '@mui/icons-material/Settings'
 
 // AI Copilot：全局右侧浮层对话窗（任意页面可用，上下文由服务端按资源 id 取数）
 import CopilotDrawer from './CopilotDrawer'
+import NavBreadcrumb from './NavBreadcrumb'
 import DarkModeIcon from '@mui/icons-material/DarkMode'
 import LightModeIcon from '@mui/icons-material/LightMode'
 import SettingsBrightnessIcon from '@mui/icons-material/SettingsBrightness'
@@ -67,7 +69,9 @@ const navGroups = [
     items: [
       { label: '仪表板', path: '/', icon: <DashboardIcon /> },
       { label: '企业仪表盘', path: '/enterprise', icon: <DashboardIcon /> },
-      { label: '项目中心', path: '/projects', icon: <FolderOpenIcon /> },
+      {
+        label: '项目中心', section: true, path: '/projects',
+        children: [
       {
         label: '评估与交付', section: true,
         children: [
@@ -101,6 +105,8 @@ const navGroups = [
           { label: '复核与复测', path: '/reviews', icon: <RateReviewIcon />,
             children: [{ label: '复测中心', path: '/retests' }] },
           { label: '修复建议草稿', path: '/remediation-drafts', icon: <RateReviewIcon /> },
+        ],
+      },
         ],
       },
         ],
@@ -153,11 +159,10 @@ export default function Layout({ children, mode, onToggleTheme }) {
   const [expandedGroups, setExpandedGroups] = useState(() => new Set())
   const [expandedSections, setExpandedSections] = useState(() => new Set())
 
-  const itemActive = (item) => isActive(item.path) ||
-    (item.children || []).some((c) => isActive(c.path) ||
-      (c.children || []).some((g) => isActive(g.path)))
+  const entryActive = (entry) => (entry.path && isActive(entry.path)) ||
+    (entry.children || []).some(entryActive)
 
-  const isGroupActive = (group) => group.items.some(itemActive)
+  const isGroupActive = (group) => group.items.some(entryActive)
 
   useEffect(() => {
     const activeGroup = navGroups.find(isGroupActive)
@@ -174,7 +179,7 @@ export default function Layout({ children, mode, onToggleTheme }) {
       for (const entry of entries) {
         if (!entry.section) continue
         const key = `${prefix}/${entry.label}`
-        if ((entry.children || []).some(itemActive)) {
+        if ((entry.children || []).some(entryActive)) {
           keys.push(key)
           keys.push(...collectActiveSections(entry.children || [], key))
         }
@@ -231,13 +236,14 @@ export default function Layout({ children, mode, onToggleTheme }) {
     if (entry.section) {
       const secKey = `${prefix}/${entry.label}`
       const secExpanded = expandedSections.has(secKey)
-      const secActive = (entry.children || []).some(itemActive)
+      const secActive = (entry.path && isActive(entry.path)) ||
+        (entry.children || []).some(entryActive)
       const pad = 2 + depth * 2
       return (
         <React.Fragment key={secKey}>
           <ListItemButton
             onClick={() => toggleSection(secKey)}
-            sx={{ pl: pad + 2, pr: 2, py: 0.4, borderRadius: 0, minHeight: 26 }}
+            sx={{ pl: pad + 2, pr: entry.path ? 0 : 2, py: 0.4, borderRadius: 0, minHeight: 26 }}
           >
             <Typography
               data-testid={`nav-section-${secKey}`}
@@ -250,6 +256,16 @@ export default function Layout({ children, mode, onToggleTheme }) {
             >
               {entry.label}
             </Typography>
+            {entry.path && (
+              <IconButton
+                size="small"
+                aria-label={`进入${entry.label}`}
+                onClick={(e) => { e.stopPropagation(); navigate(entry.path) }}
+                sx={{ color: 'primary.main', mr: 1 }}
+              >
+                <ArrowForwardIcon sx={{ fontSize: 14 }} />
+              </IconButton>
+            )}
             {secExpanded
               ? <ExpandLessIcon sx={{ fontSize: 14, color: 'text.secondary' }} />
               : <ExpandMoreIcon sx={{ fontSize: 14, color: 'text.secondary' }} />}
@@ -278,7 +294,7 @@ export default function Layout({ children, mode, onToggleTheme }) {
           onClick={() => handleNav(item.path)}
           selected={active}
           sx={{
-            pl: depth > 0 ? 4 : 2,
+            pl: 2 + depth * 2,
             pr: 2,
             py: 0.8,
             borderRadius: 1.5,
@@ -502,6 +518,9 @@ export default function Layout({ children, mode, onToggleTheme }) {
             <Typography variant="caption" sx={{ color: 'text.secondary', mx: 0.5 }}>v3.0.0</Typography>
           </Box>
         </Box>
+
+        {/* 全局面包屑（R3）：层级越深越需要位置感；浅层页面组件自身返回 null */}
+        <NavBreadcrumb />
 
         <Box sx={{ flexGrow: 1, px: { xs: 2, md: 3 }, py: { xs: 2, md: 2.5 }, maxWidth: '100%', overflow: 'auto' }}>
           <Container maxWidth="xl" sx={{ px: { xs: 0, md: 1 } }}>
