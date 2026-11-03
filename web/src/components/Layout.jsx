@@ -58,88 +58,62 @@ import BuildCircleIcon from '@mui/icons-material/BuildCircle'
 
 const drawerWidth = 240
 
-// ===== 导航分组（2026-11 重组：一级 = 任务域，二级 = 域内对象/动作） =====
-// 重组原则：
-// 1) 同一业务对象的父子页面折叠为 children（扫描历史→扫描中心、评估作业→检查表评估），不再同级平铺；
-// 2) 孤儿路由补挂（批量扫描 /scans/batch、复测中心 /retests 原先只有 URL 可达）；
-// 3) 功能按相关性归组：修复建议草稿属风险处置（非 AI 能力），审计中心/系统设置属平台管理（非合规评估）；
-// 4) 路由零改动，仅重排本配置。分组与路由的对照关系见 Layout.nav.test.jsx。
+// ===== 导航分组（2026-11-03 流程化调整：登录 → 客户中心 → 项目中心 → 评估交付闭环 → 系统） =====
+// 结构：3 个一级组；项目中心组内以 section 二级子组呈现流程层级（评估与交付 / 检测与工具 / 风险与处置）。
+// 路由零改动；子组为纯分组标题（不可导航），页面入口全部为叶子项。
 const navGroups = [
   {
-    label: '总览',
+    label: '客户中心',
     items: [
       { label: '仪表板', path: '/', icon: <DashboardIcon /> },
       { label: '企业仪表盘', path: '/enterprise', icon: <DashboardIcon /> },
+      { label: '项目中心', path: '/projects', icon: <FolderOpenIcon /> },
     ],
   },
   {
-    label: '对象与资产',
+    label: '项目中心',
     items: [
-      { label: '客户中心', path: '/customers', icon: <PeopleIcon /> },
-      { label: '项目中心', path: '/projects', icon: <FolderOpenIcon /> },
-      { label: '资产中心', path: '/assets', icon: <Inventory2Icon /> },
+      {
+        label: '评估与交付', section: true,
+        children: [
+          { label: '检查表评估', path: '/checklist', icon: <AssessmentIcon />,
+            children: [{ label: '评估作业', path: '/checklist/assessments' }] },
+          { label: '合规中心', path: '/compliance', icon: <VerifiedIcon /> },
+          { label: '许可证策略', path: '/license-policy', icon: <GavelIcon /> },
+          { label: '报告中心', path: '/reports', icon: <AssessmentIcon /> },
+          { label: '证据中心', path: '/evidence', icon: <FolderZipIcon /> },
+        ],
+      },
+      {
+        label: '检测与工具', section: true,
+        children: [
+          { label: '扫描中心', path: '/scans', icon: <CloudUploadIcon />,
+            children: [
+              { label: '批量扫描', path: '/scans/batch' },
+              { label: '扫描历史', path: '/scans/history' },
+            ] },
+          { label: '工具与引擎', path: '/tools', icon: <BuildCircleIcon />,
+            // 有正文的工具（能力卡 / 运维说明）各自一个入口；其余只在总览里列出
+            children: TOOL_INVENTORY.filter((item) => (item.nav || '').startsWith('/tools/')).map((item) => ({
+              label: item.navLabel || item.name,
+              path: item.nav,
+            })) },
+        ],
+      },
+      {
+        label: '风险与处置', section: true,
+        children: [
+          { label: '风险中心', path: '/risks', icon: <WarningAmberIcon /> },
+          { label: '供应链拓扑', path: '/topology', icon: <AccountTreeIcon /> },
+          { label: '复核与复测', path: '/reviews', icon: <RateReviewIcon />,
+            children: [{ label: '复测中心', path: '/retests' }] },
+          { label: '修复建议草稿', path: '/remediation-drafts', icon: <RateReviewIcon /> },
+        ],
+      },
       { label: '供应商中心', path: '/suppliers', icon: <PeopleIcon /> },
       { label: 'SBOM 中心', path: '/sbom', icon: <DescriptionIcon /> },
       { label: '二进制制品', path: '/binary', icon: <Inventory2Icon /> },
-    ],
-  },
-  {
-    label: '检测与工具',
-    items: [
-      {
-        label: '扫描中心',
-        path: '/scans',
-        icon: <CloudUploadIcon />,
-        children: [
-          { label: '批量扫描', path: '/scans/batch' },
-          { label: '扫描历史', path: '/scans/history' },
-        ],
-      },
-      {
-        label: '工具与引擎',
-        path: '/tools',
-        icon: <BuildCircleIcon />,
-        // 有正文的工具（能力卡 / 运维说明）各自一个入口。原先分成两组挂（引擎 7 + 能力 5），
-        // 但两组工具零重叠、并集正好是有正文的那 12 个，已合成一组。
-        // 其余工具只在总览里列出——挂出来会点进空页。
-        children: TOOL_INVENTORY.filter((item) => (item.nav || '').startsWith('/tools/')).map((item) => ({
-          label: item.navLabel || item.name,
-          path: item.nav,
-        })),
-      },
-    ],
-  },
-  {
-    label: '风险与处置',
-    items: [
-      { label: '风险中心', path: '/risks', icon: <WarningAmberIcon /> },
-      { label: '供应链拓扑', path: '/topology', icon: <AccountTreeIcon /> },
-      {
-        label: '复核与复测',
-        path: '/reviews',
-        icon: <RateReviewIcon />,
-        children: [
-          { label: '复测中心', path: '/retests' },
-        ],
-      },
-      { label: '修复建议草稿', path: '/remediation-drafts', icon: <RateReviewIcon /> },
-    ],
-  },
-  {
-    label: '评估与交付',
-    items: [
-      {
-        label: '检查表评估',
-        path: '/checklist',
-        icon: <AssessmentIcon />,
-        children: [
-          { label: '评估作业', path: '/checklist/assessments' },
-        ],
-      },
-      { label: '合规中心', path: '/compliance', icon: <VerifiedIcon /> },
-      { label: '许可证策略', path: '/license-policy', icon: <GavelIcon /> },
-      { label: '报告中心', path: '/reports', icon: <AssessmentIcon /> },
-      { label: '证据中心', path: '/evidence', icon: <FolderZipIcon /> },
+      { label: '资产中心', path: '/assets', icon: <Inventory2Icon /> },
     ],
   },
   {
@@ -179,35 +153,50 @@ export default function Layout({ children, mode, onToggleTheme }) {
     setMobileOpen(false)
   }
 
-  // ── 分组折叠（下拉菜单）：非激活组默认收起，点击组标题展开/收起下一级；
-  //    路由变化时自动展开当前路由所在组，保证高亮项始终可见。
+  // ── 分组折叠（两级下拉）：一级组与二级子组均可展开/收起；路由变化时
+  //    自动展开当前路由所在的一级组与二级子组，保证高亮项始终可见。
   const [expandedGroups, setExpandedGroups] = useState(() => new Set())
+  const [expandedSections, setExpandedSections] = useState(() => new Set())
 
-  const isGroupActive = (group) => group.items.some(
-    (item) => isActive(item.path) || (item.children || []).some((c) => isActive(c.path)),
-  )
+  const itemActive = (item) => isActive(item.path) ||
+    (item.children || []).some((c) => isActive(c.path) ||
+      (c.children || []).some((g) => isActive(g.path)))
+
+  const isGroupActive = (group) => group.items.some(itemActive)
 
   useEffect(() => {
-    const active = navGroups.find(isGroupActive)
-    if (active) {
-      setExpandedGroups((prev) => {
-        if (prev.has(active.label)) return prev
+    const activeGroup = navGroups.find(isGroupActive)
+    if (!activeGroup) return
+    setExpandedGroups((prev) => {
+      if (prev.has(activeGroup.label)) return prev
+      const next = new Set(prev)
+      next.add(activeGroup.label)
+      return next
+    })
+    const activeSection = activeGroup.items.find(
+      (item) => item.section && item.children.some(itemActive))
+    if (activeSection) {
+      const key = `${activeGroup.label}/${activeSection.label}`
+      setExpandedSections((prev) => {
+        if (prev.has(key)) return prev
         const next = new Set(prev)
-        next.add(active.label)
+        next.add(key)
         return next
       })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.pathname])
 
-  const toggleGroup = (label) => {
-    setExpandedGroups((prev) => {
+  const toggleKey = (setter) => (key) => {
+    setter((prev) => {
       const next = new Set(prev)
-      if (next.has(label)) next.delete(label)
-      else next.add(label)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
       return next
     })
   }
+  const toggleGroup = toggleKey(setExpandedGroups)
+  const toggleSection = toggleKey(setExpandedSections)
 
   const handleSearch = useCallback((e) => {
     if (e.key === 'Enter' && searchQuery.trim()) {
@@ -327,6 +316,7 @@ export default function Layout({ children, mode, onToggleTheme }) {
                 sx={{ px: 2.5, py: 0.5, borderRadius: 0, minHeight: 28 }}
               >
                 <Typography
+                  data-testid={`nav-group-${group.label}`}
                   sx={{
                     flexGrow: 1,
                     fontSize: 10,
@@ -344,12 +334,52 @@ export default function Layout({ children, mode, onToggleTheme }) {
               </ListItemButton>
               <Collapse in={expanded} timeout="auto" unmountOnExit>
                 <List dense disablePadding>
-                  {group.items.map(item => (
-                    <React.Fragment key={item.path}>
-                      {renderNavItem(item)}
-                      {(item.children || []).map(child => renderNavItem(child, 1))}
-                    </React.Fragment>
-                  ))}
+                  {group.items.map(item => {
+                    if (item.section) {
+                      const secKey = `${group.label}/${item.label}`
+                      const secExpanded = expandedSections.has(secKey)
+                      const secActive = (item.children || []).some(itemActive)
+                      return (
+                        <React.Fragment key={secKey}>
+                          <ListItemButton
+                            onClick={() => toggleSection(secKey)}
+                            sx={{ pl: 2, pr: 2, py: 0.4, borderRadius: 0, minHeight: 26 }}
+                          >
+                            <Typography
+                              data-testid={`nav-section-${secKey}`}
+                              sx={{
+                                flexGrow: 1,
+                                fontSize: 11,
+                                fontWeight: 600,
+                                color: secActive ? 'primary.main' : 'text.primary',
+                              }}
+                            >
+                              {item.label}
+                            </Typography>
+                            {secExpanded
+                              ? <ExpandLessIcon sx={{ fontSize: 14, color: 'text.secondary' }} />
+                              : <ExpandMoreIcon sx={{ fontSize: 14, color: 'text.secondary' }} />}
+                          </ListItemButton>
+                          <Collapse in={secExpanded} timeout="auto" unmountOnExit>
+                            <List dense disablePadding>
+                              {(item.children || []).map(child => (
+                                <React.Fragment key={child.path}>
+                                  {renderNavItem(child, 1)}
+                                  {(child.children || []).map(g => renderNavItem(g, 2))}
+                                </React.Fragment>
+                              ))}
+                            </List>
+                          </Collapse>
+                        </React.Fragment>
+                      )
+                    }
+                    return (
+                      <React.Fragment key={item.path}>
+                        {renderNavItem(item)}
+                        {(item.children || []).map(child => renderNavItem(child, 1))}
+                      </React.Fragment>
+                    )
+                  })}
                 </List>
               </Collapse>
             </Box>
