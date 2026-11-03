@@ -126,10 +126,10 @@ export default function ProjectCenter() {
   const filtered = projects.filter(p => !search || p.name.toLowerCase().includes(search.toLowerCase()))
 
   const stats = [
-    { label: '项目总数', value: projects.length, color: '#2D6BE6' },
-    { label: '总扫描数', value: projects.reduce((s, p) => s + p.scans, 0), color: '#339900' },
-    { label: '高危项目', value: projects.filter(p => p.level === 'high' || p.level === 'critical').length, color: '#FF3333' },
-    { label: '总组件数', value: projects.reduce((s, p) => s + p.components, 0), color: '#3377FF' },
+    { label: '项目总数', value: projects.length, color: '#1677FF' },
+    { label: '总扫描数', value: projects.reduce((s, p) => s + p.scans, 0), color: '#52C41A' },
+    { label: '高危项目', value: projects.filter(p => p.level === 'high' || p.level === 'critical').length, color: '#F5222D' },
+    { label: '总组件数', value: projects.reduce((s, p) => s + p.components, 0), color: '#13C2C2' },
   ]
 
   return (
@@ -169,8 +169,8 @@ export default function ProjectCenter() {
           <TextField
             fullWidth size="small" placeholder="搜索项目名称..."
             value={search} onChange={(e) => setSearch(e.target.value)}
-            InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: 18, color: '#999999' }} /></InputAdornment> }}
-            sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#F2F2F2', borderRadius: 2, '& fieldset': { border: 'none' } } }}
+            InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: 18, color: '#8c8c8c' }} /></InputAdornment> }}
+            sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#f5f5f5', borderRadius: 2, '& fieldset': { border: 'none' } } }}
           />
         </CardContent>
       </Card>
@@ -221,7 +221,7 @@ export default function ProjectCenter() {
                     <TableCell><Typography variant="caption">{p.version}</Typography></TableCell>
                     <TableCell align="center"><Chip label={p.scans} size="small" variant="outlined" sx={{ fontSize: 11 }} /></TableCell>
                     <TableCell align="center">{p.components}</TableCell>
-                    <TableCell align="center"><Typography sx={{ fontWeight: 600, color: p.risks > 20 ? '#FF3333' : 'inherit' }}>{p.risks}</Typography></TableCell>
+                    <TableCell align="center"><Typography sx={{ fontWeight: 600, color: p.risks > 20 ? '#F5222D' : 'inherit' }}>{p.risks}</Typography></TableCell>
                     <TableCell align="center">
                       <Chip label={p.score} size="small" sx={{ bgcolor: rc.bg, color: rc.text, fontWeight: 600, fontSize: 12 }} />
                     </TableCell>

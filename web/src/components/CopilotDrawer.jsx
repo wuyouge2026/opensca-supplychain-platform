@@ -214,15 +214,11 @@ export default function CopilotDrawer() {
     }
   }, [refreshConversations, startNewConversation])
 
-  // 建议提问：按页面上下文给——不是装饰。引擎/组件维度的问题没人引导就想不到，
-  // 而这两类问题正好是助手新补齐的能力（findings.list / findings.context）。
   const quickAsks = context.resourceType === 'finding'
     ? ['这个风险的影响是什么？', '应该怎么修复？', '是否需要立即处理？']
     : context.resourceType === 'scan'
-      ? ['这次扫描各引擎都报了什么？', '有哪些高风险项？']
-      : context.resourceType === 'project'
-        ? ['这个项目各引擎都报了什么？', '哪个组件问题最多？', '高危风险应该怎么修？']
-        : ['这个平台能做什么？', '怎么发起一次扫描？', '怎么处理复核与复测？']
+      ? ['这次扫描的结果怎么看？', '有哪些高风险项？']
+      : ['这个平台能做什么？', '怎么发起一次扫描？', '怎么处理复核与复测？']
 
   const handleSend = useCallback(async (text) => {
     const question = (text || '').trim()

@@ -28,12 +28,12 @@ import { fetchScanTasks, cancelScan } from '../api/client'
 
 /** 任务状态展示口径：与后端 scan_task.status 对齐。 */
 export const STATUS_META = {
-  CREATED: { label: '已创建', color: '#999999', bg: '#F2F2F2' },
-  QUEUED: { label: '排队中', color: '#2D6BE6', bg: 'rgba(45, 107, 230, 0.10)' },
-  RUNNING: { label: '扫描中', color: '#FF8000', bg: 'rgba(255, 128, 0, 0.10)' },
-  COMPLETED: { label: '已完成', color: '#339900', bg: 'rgba(51, 153, 0, 0.10)' },
-  FAILED: { label: '失败', color: '#FF3333', bg: 'rgba(255, 51, 51, 0.10)' },
-  CANCELLED: { label: '已取消', color: '#999999', bg: '#F2F2F2' },
+  CREATED: { label: '已创建', color: '#8C8C8C', bg: '#F5F5F5' },
+  QUEUED: { label: '排队中', color: '#1677FF', bg: '#E6F7FF' },
+  RUNNING: { label: '扫描中', color: '#FA8C16', bg: '#FFF7E6' },
+  COMPLETED: { label: '已完成', color: '#52C41A', bg: '#F6FFED' },
+  FAILED: { label: '失败', color: '#F5222D', bg: '#FFF1F0' },
+  CANCELLED: { label: '已取消', color: '#8C8C8C', bg: '#F5F5F5' },
 }
 
 const FILTERS = [
@@ -133,7 +133,7 @@ export default function History() {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           sx={{ maxWidth: 360 }}
-          InputProps={{ startAdornment: (<InputAdornment position="start"><SearchIcon sx={{ color: '#999999' }} /></InputAdornment>) }}
+          InputProps={{ startAdornment: (<InputAdornment position="start"><SearchIcon sx={{ color: '#9e9e9e' }} /></InputAdornment>) }}
         />
         <Typography variant="body2" sx={{ color: 'text.secondary' }}>共 {filtered.length} 条任务</Typography>
       </Box>
@@ -174,7 +174,7 @@ export default function History() {
                 <TableRow>
                   <TableCell colSpan={7} align="center" sx={{ py: 6, color: 'text.secondary' }}>
                     <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 }}>
-                      <SearchIcon sx={{ fontSize: 40, color: '#CCCCCC' }} />
+                      <SearchIcon sx={{ fontSize: 40, color: '#cbd5e1' }} />
                       <Typography variant="body2">暂无匹配的扫描任务</Typography>
                       <Button size="small" variant="outlined" onClick={() => navigate('/scans')} sx={{ textTransform: 'none' }}>
                         新建扫描
@@ -184,7 +184,7 @@ export default function History() {
                 </TableRow>
               )}
               {!loading && filtered.map((task) => {
-                const meta = STATUS_META[task.status] || { label: task.status, color: '#999999', bg: '#F2F2F2' }
+                const meta = STATUS_META[task.status] || { label: task.status, color: '#8C8C8C', bg: '#F5F5F5' }
                 const summary = summaryOf(task)
                 return (
                   <TableRow
@@ -213,7 +213,7 @@ export default function History() {
                       <Typography variant="caption" sx={{ color: 'text.secondary' }}>{Number(task.progress) || 0}%</Typography>
                     </TableCell>
                     <TableCell align="center">
-                      <Typography variant="body2" sx={{ fontWeight: 600, color: (summary.total_findings || 0) > 0 ? '#FF3333' : 'inherit' }}>
+                      <Typography variant="body2" sx={{ fontWeight: 600, color: (summary.total_findings || 0) > 0 ? '#F5222D' : 'inherit' }}>
                         {summary.total_findings ?? 0}
                       </Typography>
                       <Typography variant="caption" sx={{ color: 'text.secondary' }}>组件 {summary.total_components ?? 0}</Typography>
@@ -221,7 +221,7 @@ export default function History() {
                     <TableCell><Typography variant="caption">{formatDateTime(task.createdAt)}</Typography></TableCell>
                     <TableCell align="center">
                       <Tooltip title="任务详情">
-                        <IconButton size="small" aria-label={`scan-task-detail-${task.id}`} onClick={(e) => { e.stopPropagation(); navigate(`/scans/${task.id}`) }} sx={{ color: '#2D6BE6' }}>
+                        <IconButton size="small" aria-label={`scan-task-detail-${task.id}`} onClick={(e) => { e.stopPropagation(); navigate(`/scans/${task.id}`) }} sx={{ color: '#1677FF' }}>
                           <VisibilityIcon fontSize="small" />
                         </IconButton>
                       </Tooltip>
@@ -232,7 +232,7 @@ export default function History() {
                       </Tooltip>
                       {canCancel(task.status) && (
                         <Tooltip title="取消任务">
-                          <IconButton size="small" aria-label={`scan-task-cancel-${task.id}`} onClick={(e) => handleCancel(task, e)} sx={{ color: '#FF3333' }}>
+                          <IconButton size="small" aria-label={`scan-task-cancel-${task.id}`} onClick={(e) => handleCancel(task, e)} sx={{ color: '#F5222D' }}>
                             <CancelIcon fontSize="small" />
                           </IconButton>
                         </Tooltip>

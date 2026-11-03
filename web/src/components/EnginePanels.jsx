@@ -164,7 +164,7 @@ export default function EnginePanels({ findings, activeSource = null, onSelectSo
                             label={`${sev[0].toUpperCase()}${panel.bySeverity[sev]}`}
                             sx={{
                               height: 20,
-                              bgcolor: RISK_COLORS?.[sev] || '#999999',
+                              bgcolor: RISK_COLORS?.[sev] || '#9e9e9e',
                               color: '#fff',
                               fontSize: 11,
                             }}

@@ -37,10 +37,10 @@ import { formatDateTime } from '../utils'
 
 /** 草稿状态展示口径。 */
 export const STATUS_META = {
-  DRAFT: { label: '待审核', color: '#2D6BE6', bg: 'rgba(45, 107, 230, 0.10)' },
-  APPROVED: { label: '已认可', color: '#339900', bg: 'rgba(51, 153, 0, 0.10)' },
-  REJECTED: { label: '已驳回', color: '#E62D2D', bg: 'rgba(255, 51, 51, 0.10)' },
-  SUPERSEDED: { label: '已被新稿取代', color: '#999999', bg: '#FAFAFA' },
+  DRAFT: { label: '待审核', color: '#1677FF', bg: '#E6F7FF' },
+  APPROVED: { label: '已认可', color: '#389E0D', bg: '#F6FFED' },
+  REJECTED: { label: '已驳回', color: '#CF1322', bg: '#FFF1F0' },
+  SUPERSEDED: { label: '已被新稿取代', color: '#8C8C8C', bg: '#FAFAFA' },
 }
 
 const FILTERS = [
@@ -267,7 +267,7 @@ export default function RemediationDrafts() {
                 </TableCell>
               </TableRow>
             ) : items.map((item) => {
-              const meta = STATUS_META[item.status] || { label: item.status, color: '#999999', bg: '#FAFAFA' }
+              const meta = STATUS_META[item.status] || { label: item.status, color: '#8C8C8C', bg: '#FAFAFA' }
               return (
                 <TableRow
                   key={item.id}

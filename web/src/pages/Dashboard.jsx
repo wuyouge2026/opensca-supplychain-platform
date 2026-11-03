@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import ReactEChartsCore from 'echarts-for-react/lib/core'
-import QaxdChart from '../charts/QaxdChart'
 import * as echarts from 'echarts/core'
 import { PieChart, LineChart, BarChart, RadarChart, ScatterChart, GraphChart } from 'echarts/charts'
 import {
@@ -43,12 +42,12 @@ echarts.use([PieChart, LineChart, BarChart, RadarChart, ScatterChart, GraphChart
 echarts.use([PieChart, LineChart, BarChart, GridComponent, TooltipComponent, TitleComponent, LegendComponent, CanvasRenderer])
 
 const kpiData = [
-  { label: '项目总数', value: '12', change: '+2', changeUp: true, color: '#2D6BE6', icon: <FolderOpenIcon /> },
-  { label: '今日扫描', value: '8', change: '+3', changeUp: true, color: '#339900', icon: <CloudUploadIcon /> },
-  { label: '极危风险', value: '3', change: '-1', changeUp: false, color: '#FF3333', icon: <WarningAmberIcon /> },
-  { label: '平均评分', value: '66.3', change: '+5.2', changeUp: true, color: '#FF8000', icon: <TrendingUpIcon /> },
-  { label: '合规率', value: '92%', change: '+2%', changeUp: true, color: '#3377FF', icon: <GppGoodIcon /> },
-  { label: '资产总数', value: '3,456', change: '+89', changeUp: true, color: '#3377FF', icon: <InsightsIcon /> },
+  { label: '项目总数', value: '12', change: '+2', changeUp: true, color: '#1677FF', icon: <FolderOpenIcon /> },
+  { label: '今日扫描', value: '8', change: '+3', changeUp: true, color: '#52C41A', icon: <CloudUploadIcon /> },
+  { label: '极危风险', value: '3', change: '-1', changeUp: false, color: '#F5222D', icon: <WarningAmberIcon /> },
+  { label: '平均评分', value: '66.3', change: '+5.2', changeUp: true, color: '#FA8C16', icon: <TrendingUpIcon /> },
+  { label: '合规率', value: '92%', change: '+2%', changeUp: true, color: '#13C2C2', icon: <GppGoodIcon /> },
+  { label: '资产总数', value: '3,456', change: '+89', changeUp: true, color: '#722ED1', icon: <InsightsIcon /> },
 ]
 
 const topCriticalComponents = [
@@ -78,10 +77,10 @@ const getRiskDonutOption = () => ({
       label: { show: false },
       emphasis: { label: { show: true, fontSize: 14, fontWeight: 'bold' } },
       data: [
-        { value: 15, name: '极危', itemStyle: { color: '#FF3333' } },
-        { value: 25, name: '高危', itemStyle: { color: '#FF8000' } },
-        { value: 35, name: '中危', itemStyle: { color: '#FF8000' } },
-        { value: 25, name: '低危', itemStyle: { color: '#339900' } },
+        { value: 15, name: '极危', itemStyle: { color: '#dc2626' } },
+        { value: 25, name: '高危', itemStyle: { color: '#f97316' } },
+        { value: 35, name: '中危', itemStyle: { color: '#eab308' } },
+        { value: 25, name: '低危', itemStyle: { color: '#22c55e' } },
       ],
     },
   ],
@@ -98,9 +97,9 @@ const getRiskTrendOption = () => ({
       type: 'line',
       smooth: true,
       data: [12, 18, 8, 25, 15, 20, 10],
-      lineStyle: { color: '#2D6BE6', width: 2 },
+      lineStyle: { color: '#2563eb', width: 2 },
       areaStyle: { color: 'rgba(37, 99, 235, 0.1)' },
-      itemStyle: { color: '#2D6BE6' },
+      itemStyle: { color: '#2563eb' },
     },
   ],
 })
@@ -114,12 +113,12 @@ const getProjectRiskOption = () => ({
     {
       type: 'bar',
       data: [
-        { value: 45, itemStyle: { color: '#FF3333' } },
-        { value: 72, itemStyle: { color: '#FF8000' } },
-        { value: 78, itemStyle: { color: '#FF8000' } },
-        { value: 85, itemStyle: { color: '#339900' } },
-        { value: 95, itemStyle: { color: '#339900' } },
-        { value: 88, itemStyle: { color: '#339900' } },
+        { value: 45, itemStyle: { color: '#dc2626' } },
+        { value: 72, itemStyle: { color: '#f97316' } },
+        { value: 78, itemStyle: { color: '#eab308' } },
+        { value: 85, itemStyle: { color: '#22c55e' } },
+        { value: 95, itemStyle: { color: '#22c55e' } },
+        { value: 88, itemStyle: { color: '#22c55e' } },
       ],
       barWidth: 16,
       label: { show: true, position: 'right', fontSize: 11, fontWeight: 500 },
@@ -142,7 +141,7 @@ const getEcosystemOption = () => ({
         { value: 76, name: 'Go', itemStyle: { color: '#00ADD8' } },
         { value: 124, name: 'Java', itemStyle: { color: '#ED8B00' } },
         { value: 45, name: 'Rust', itemStyle: { color: '#DEA584' } },
-        { value: 32, name: '其他', itemStyle: { color: '#999999' } },
+        { value: 32, name: '其他', itemStyle: { color: '#94a3b8' } },
       ],
     },
   ],
@@ -157,11 +156,11 @@ const getLicenseOption = () => ({
       radius: ['0%', '60%'],
       label: { show: true, formatter: '{b}\n{d}%', fontSize: 10 },
       data: [
-        { value: 45, name: 'MIT', itemStyle: { color: '#339900' } },
-        { value: 25, name: 'Apache 2.0', itemStyle: { color: '#2D6BE6' } },
-        { value: 15, name: 'GPL', itemStyle: { color: '#FF8000' } },
-        { value: 10, name: 'BSD', itemStyle: { color: '#3377FF' } },
-        { value: 5, name: '未识别', itemStyle: { color: '#FF3333' } },
+        { value: 45, name: 'MIT', itemStyle: { color: '#22c55e' } },
+        { value: 25, name: 'Apache 2.0', itemStyle: { color: '#1677FF' } },
+        { value: 15, name: 'GPL', itemStyle: { color: '#FA8C16' } },
+        { value: 10, name: 'BSD', itemStyle: { color: '#13C2C2' } },
+        { value: 5, name: '未识别', itemStyle: { color: '#F5222D' } },
       ],
     },
   ],
@@ -177,9 +176,9 @@ const getSbomGrowthOption = () => ({
   series: [{
     type: 'line', smooth: true,
     data: [12, 19, 25, 35, 42, 48],
-    lineStyle: { color: '#3377FF', width: 2 },
+    lineStyle: { color: '#13C2C2', width: 2 },
     areaStyle: { color: 'rgba(19,194,194,0.1)' },
-    itemStyle: { color: '#3377FF' },
+    itemStyle: { color: '#13C2C2' },
   }],
 })
 
@@ -207,8 +206,8 @@ const getScanSuccessOption = () => ({
   series: [{
     type: 'radar', data: [{ value: ENGINE_SUCCESS_RATES, name: '扫描成功率' }],
     areaStyle: { color: 'rgba(22,119,255,0.2)' },
-    lineStyle: { color: '#2D6BE6', width: 2 },
-    itemStyle: { color: '#2D6BE6' },
+    lineStyle: { color: '#1677FF', width: 2 },
+    itemStyle: { color: '#1677FF' },
   }],
 })
 
@@ -219,10 +218,10 @@ const getCompliancePassOption = () => ({
     avoidLabelOverlap: false,
     label: { show: false },
     data: [
-      { value: 50, name: '符合', itemStyle: { color: '#339900' } },
-      { value: 17, name: '部分符合', itemStyle: { color: '#FF8000' } },
-      { value: 17, name: '不符合', itemStyle: { color: '#FF3333' } },
-      { value: 16, name: '未覆盖', itemStyle: { color: '#E6E6E6' } },
+      { value: 50, name: '符合', itemStyle: { color: '#52C41A' } },
+      { value: 17, name: '部分符合', itemStyle: { color: '#FA8C16' } },
+      { value: 17, name: '不符合', itemStyle: { color: '#F5222D' } },
+      { value: 16, name: '未覆盖', itemStyle: { color: '#D9D9D9' } },
     ],
   }],
 })
@@ -242,7 +241,7 @@ const getRiskHeatmapOption = () => {
     xAxis: { type: 'category', data: categories, axisLabel: { fontSize: 11 } },
     yAxis: { type: 'category', data: projects, axisLabel: { fontSize: 11 } },
     visualMap: { min: 0, max: 15, calculable: true, orient: 'horizontal', left: 'center', bottom: 0,
-      inRange: { color: ['rgba(51, 153, 0, 0.10)', '#99CC66', '#FFCC99', '#FF9999', '#E62D2D'] } },
+      inRange: { color: ['#F6FFED', '#B7EB8F', '#FFD591', '#FFA39E', '#CF1322'] } },
     series: [{ type: 'scatter', data, symbolSize: function(val) { return val[2] * 6; }, itemStyle: { borderWidth: 1, borderColor: '#fff' } }],
   }
 }
@@ -255,12 +254,12 @@ const getSupplierRiskOption = () => ({
   series: [{
     type: 'bar', barWidth: 14,
     data: [
-      { value: 25, itemStyle: { color: '#FF3333' } },
-      { value: 45, itemStyle: { color: '#FF8000' } },
-      { value: 55, itemStyle: { color: '#FF8000' } },
-      { value: 65, itemStyle: { color: '#2D6BE6' } },
-      { value: 78, itemStyle: { color: '#339900' } },
-      { value: 85, itemStyle: { color: '#339900' } },
+      { value: 25, itemStyle: { color: '#F5222D' } },
+      { value: 45, itemStyle: { color: '#FA8C16' } },
+      { value: 55, itemStyle: { color: '#FA8C16' } },
+      { value: 65, itemStyle: { color: '#1677FF' } },
+      { value: 78, itemStyle: { color: '#52C41A' } },
+      { value: 85, itemStyle: { color: '#52C41A' } },
     ],
     label: { show: true, position: 'right', fontSize: 11, fontWeight: 500 },
   }],
@@ -274,11 +273,11 @@ const getTopVulnOption = () => ({
   series: [{
     type: 'bar', barWidth: 14,
     data: [
-      { value: 8, itemStyle: { color: '#FF3333' } },
-      { value: 6, itemStyle: { color: '#FF8000' } },
-      { value: 5, itemStyle: { color: '#FF8000' } },
-      { value: 4, itemStyle: { color: '#2D6BE6' } },
-      { value: 4, itemStyle: { color: '#2D6BE6' } },
+      { value: 8, itemStyle: { color: '#F5222D' } },
+      { value: 6, itemStyle: { color: '#FA8C16' } },
+      { value: 5, itemStyle: { color: '#FA8C16' } },
+      { value: 4, itemStyle: { color: '#1677FF' } },
+      { value: 4, itemStyle: { color: '#1677FF' } },
     ],
     label: { show: true, position: 'right', fontSize: 11 },
   }],
@@ -288,12 +287,12 @@ export default function Dashboard() {
   const navigate = useNavigate()
   const [backendOnline, setBackendOnline] = useState(null)
   const [kpiData, setKpiData] = useState([
-    { label: '项目总数', value: '-', change: '', changeUp: true, color: '#2D6BE6', icon: <FolderOpenIcon /> },
-    { label: '今日扫描', value: '-', change: '', changeUp: true, color: '#339900', icon: <CloudUploadIcon /> },
-    { label: '极危风险', value: '-', change: '', changeUp: true, color: '#FF3333', icon: <WarningAmberIcon /> },
-    { label: '平均评分', value: '-', change: '', changeUp: true, color: '#FF8000', icon: <TrendingUpIcon /> },
-    { label: '合规率', value: '-', change: '', changeUp: true, color: '#3377FF', icon: <GppGoodIcon /> },
-    { label: '资产总数', value: '-', change: '', changeUp: true, color: '#3377FF', icon: <InsightsIcon /> },
+    { label: '项目总数', value: '-', change: '', changeUp: true, color: '#1677FF', icon: <FolderOpenIcon /> },
+    { label: '今日扫描', value: '-', change: '', changeUp: true, color: '#52C41A', icon: <CloudUploadIcon /> },
+    { label: '极危风险', value: '-', change: '', changeUp: true, color: '#F5222D', icon: <WarningAmberIcon /> },
+    { label: '平均评分', value: '-', change: '', changeUp: true, color: '#FA8C16', icon: <TrendingUpIcon /> },
+    { label: '合规率', value: '-', change: '', changeUp: true, color: '#13C2C2', icon: <GppGoodIcon /> },
+    { label: '资产总数', value: '-', change: '', changeUp: true, color: '#722ED1', icon: <InsightsIcon /> },
   ])
 
   useEffect(() => {
@@ -322,12 +321,12 @@ export default function Dashboard() {
       const totalAssets = projects.reduce((s, p) => s + (p.total_assets || p.components || 0), 0)
 
       setKpiData([
-        { label: '项目总数', value: String(projects.length), change: '', changeUp: true, color: '#2D6BE6', icon: <FolderOpenIcon /> },
-        { label: '今日扫描', value: String(scans.length), change: '', changeUp: true, color: '#339900', icon: <CloudUploadIcon /> },
-        { label: '极危风险', value: String(critical), change: '', changeUp: true, color: '#FF3333', icon: <WarningAmberIcon /> },
-        { label: '平均评分', value: String(avgScore), change: '', changeUp: true, color: '#FF8000', icon: <TrendingUpIcon /> },
-        { label: '合规率', value: '-', change: '', changeUp: true, color: '#3377FF', icon: <GppGoodIcon /> },
-        { label: '资产总数', value: String(totalAssets), change: '', changeUp: true, color: '#3377FF', icon: <InsightsIcon /> },
+        { label: '项目总数', value: String(projects.length), change: '', changeUp: true, color: '#1677FF', icon: <FolderOpenIcon /> },
+        { label: '今日扫描', value: String(scans.length), change: '', changeUp: true, color: '#52C41A', icon: <CloudUploadIcon /> },
+        { label: '极危风险', value: String(critical), change: '', changeUp: true, color: '#F5222D', icon: <WarningAmberIcon /> },
+        { label: '平均评分', value: String(avgScore), change: '', changeUp: true, color: '#FA8C16', icon: <TrendingUpIcon /> },
+        { label: '合规率', value: '-', change: '', changeUp: true, color: '#13C2C2', icon: <GppGoodIcon /> },
+        { label: '资产总数', value: String(totalAssets), change: '', changeUp: true, color: '#722ED1', icon: <InsightsIcon /> },
       ])
     })
   }, [])
@@ -345,8 +344,8 @@ export default function Dashboard() {
             icon={backendOnline ? <CheckCircleIcon /> : backendOnline === false ? <ErrorIcon /> : null}
             sx={{
               fontSize: 11,
-              bgcolor: backendOnline === null ? '#F2F2F2' : backendOnline ? 'rgba(51, 153, 0, 0.10)' : 'rgba(255, 51, 51, 0.10)',
-              color: backendOnline === null ? '#999999' : backendOnline ? '#339900' : '#FF3333',
+              bgcolor: backendOnline === null ? '#f1f5f9' : backendOnline ? '#f0fdf4' : '#fef2f2',
+              color: backendOnline === null ? '#64748b' : backendOnline ? '#16a34a' : '#dc2626',
             }}
           />
         </Box>
@@ -383,7 +382,7 @@ export default function Dashboard() {
                     display: 'inline-flex',
                     alignItems: 'center',
                     mt: 0.3,
-                    color: kpi.changeUp ? '#339900' : '#FF3333',
+                    color: kpi.changeUp ? '#22c55e' : '#dc2626',
                     fontSize: 11,
                     fontWeight: 500,
                   }}
@@ -403,7 +402,7 @@ export default function Dashboard() {
           <Card sx={{ borderRadius: 2 }}>
             <CardContent>
               <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>风险等级分布</Typography>
-              <QaxdChart echarts={echarts} option={getRiskDonutOption()} style={{ height: 260 }} />
+              <ReactEChartsCore echarts={echarts} option={getRiskDonutOption()} style={{ height: 260 }} />
             </CardContent>
           </Card>
         </Grid>
@@ -411,7 +410,7 @@ export default function Dashboard() {
           <Card sx={{ borderRadius: 2 }}>
             <CardContent>
               <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>风险趋势（近 7 天）</Typography>
-              <QaxdChart echarts={echarts} option={getRiskTrendOption()} style={{ height: 260 }} />
+              <ReactEChartsCore echarts={echarts} option={getRiskTrendOption()} style={{ height: 260 }} />
             </CardContent>
           </Card>
         </Grid>
@@ -419,7 +418,7 @@ export default function Dashboard() {
           <Card sx={{ borderRadius: 2 }}>
             <CardContent>
               <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>项目风险排行</Typography>
-              <QaxdChart echarts={echarts} option={getProjectRiskOption()} style={{ height: 260 }} />
+              <ReactEChartsCore echarts={echarts} option={getProjectRiskOption()} style={{ height: 260 }} />
             </CardContent>
           </Card>
         </Grid>
@@ -427,7 +426,7 @@ export default function Dashboard() {
           <Card sx={{ borderRadius: 2 }}>
             <CardContent>
               <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>组件生态分布</Typography>
-              <QaxdChart echarts={echarts} option={getEcosystemOption()} style={{ height: 260 }} />
+              <ReactEChartsCore echarts={echarts} option={getEcosystemOption()} style={{ height: 260 }} />
             </CardContent>
           </Card>
         </Grid>
@@ -439,7 +438,7 @@ export default function Dashboard() {
           <Card sx={{ borderRadius: 2 }}>
             <CardContent>
               <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>SBOM 增长趋势</Typography>
-              <QaxdChart echarts={echarts} option={getSbomGrowthOption()} style={{ height: 220 }} />
+              <ReactEChartsCore echarts={echarts} option={getSbomGrowthOption()} style={{ height: 220 }} />
             </CardContent>
           </Card>
         </Grid>
@@ -447,7 +446,7 @@ export default function Dashboard() {
           <Card sx={{ borderRadius: 2 }}>
             <CardContent>
               <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>扫描成功率（引擎维度）</Typography>
-              <QaxdChart echarts={echarts} option={getScanSuccessOption()} style={{ height: 220 }} />
+              <ReactEChartsCore echarts={echarts} option={getScanSuccessOption()} style={{ height: 220 }} />
             </CardContent>
           </Card>
         </Grid>
@@ -455,7 +454,7 @@ export default function Dashboard() {
           <Card sx={{ borderRadius: 2 }}>
             <CardContent>
               <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>合规通过率</Typography>
-              <QaxdChart echarts={echarts} option={getCompliancePassOption()} style={{ height: 220 }} />
+              <ReactEChartsCore echarts={echarts} option={getCompliancePassOption()} style={{ height: 220 }} />
             </CardContent>
           </Card>
         </Grid>
@@ -463,7 +462,7 @@ export default function Dashboard() {
           <Card sx={{ borderRadius: 2 }}>
             <CardContent>
               <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>风险热力图（项目×等级）</Typography>
-              <QaxdChart echarts={echarts} option={getRiskHeatmapOption()} style={{ height: 240 }} />
+              <ReactEChartsCore echarts={echarts} option={getRiskHeatmapOption()} style={{ height: 240 }} />
             </CardContent>
           </Card>
         </Grid>
@@ -471,7 +470,7 @@ export default function Dashboard() {
           <Card sx={{ borderRadius: 2 }}>
             <CardContent>
               <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>供应商安全评分排行</Typography>
-              <QaxdChart echarts={echarts} option={getSupplierRiskOption()} style={{ height: 240 }} />
+              <ReactEChartsCore echarts={echarts} option={getSupplierRiskOption()} style={{ height: 240 }} />
             </CardContent>
           </Card>
         </Grid>
@@ -487,7 +486,7 @@ export default function Dashboard() {
                 <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>Top 漏洞组件</Typography>
                 <Chip label="漏洞数" size="small" variant="outlined" sx={{ fontSize: 10 }} />
               </Box>
-              <QaxdChart echarts={echarts} option={getTopVulnOption()} style={{ height: 200 }} />
+              <ReactEChartsCore echarts={echarts} option={getTopVulnOption()} style={{ height: 200 }} />
             </CardContent>
           </Card>
         </Grid>
@@ -497,7 +496,7 @@ export default function Dashboard() {
           <Card sx={{ borderRadius: 2, height: '100%' }}>
             <CardContent>
               <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>许可证合规概览</Typography>
-              <QaxdChart echarts={echarts} option={getLicenseOption()} style={{ height: 220 }} />
+              <ReactEChartsCore echarts={echarts} option={getLicenseOption()} style={{ height: 220 }} />
             </CardContent>
           </Card>
         </Grid>
@@ -519,7 +518,7 @@ export default function Dashboard() {
                     display: 'flex', justifyContent: 'space-between', alignItems: 'center', py: 1.2,
                     borderBottom: i < recentScans.length - 1 ? '1px solid' : 'none',
                     borderColor: 'divider', cursor: 'pointer',
-                    '&:hover': { bgcolor: '#F2F2F2', mx: -1, px: 1, borderRadius: 1 },
+                    '&:hover': { bgcolor: '#F5F5F5', mx: -1, px: 1, borderRadius: 1 },
                   }} onClick={() => navigate(`/scans/${item.name}`)}>
                     <Box>
                       <Typography variant="body2" sx={{ fontWeight: 500 }}>{item.name}</Typography>
@@ -536,9 +535,9 @@ export default function Dashboard() {
               <Box sx={{ mt: 2, pt: 2, borderTop: '1px solid', borderColor: 'divider' }}>
                 <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.5 }}>
                   <Typography variant="caption" sx={{ color: 'text.secondary' }}>整体合规率</Typography>
-                  <Typography variant="caption" sx={{ fontWeight: 600, color: '#339900' }}>82%</Typography>
+                  <Typography variant="caption" sx={{ fontWeight: 600, color: '#52C41A' }}>82%</Typography>
                 </Box>
-                <LinearProgress variant="determinate" value={82} sx={{ height: 6, borderRadius: 3, bgcolor: '#F2F2F2', '& .MuiLinearProgress-bar': { bgcolor: '#339900' } }} />
+                <LinearProgress variant="determinate" value={82} sx={{ height: 6, borderRadius: 3, bgcolor: '#F5F5F5', '& .MuiLinearProgress-bar': { bgcolor: '#52C41A' } }} />
               </Box>
             </CardContent>
           </Card>

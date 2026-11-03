@@ -13,6 +13,11 @@ import TableRow from '@mui/material/TableRow'
 import Button from '@mui/material/Button'
 import Chip from '@mui/material/Chip'
 import Dialog from '@mui/material/Dialog'
+import Alert from '@mui/material/Alert'
+import Select from '@mui/material/Select'
+import MenuItem from '@mui/material/MenuItem'
+import FormControl from '@mui/material/FormControl'
+import InputLabel from '@mui/material/InputLabel'
 import DialogTitle from '@mui/material/DialogTitle'
 import DialogContent from '@mui/material/DialogContent'
 import DialogActions from '@mui/material/DialogActions'
@@ -30,7 +35,7 @@ import FileDownloadIcon from '@mui/icons-material/FileDownload'
 import AddIcon from '@mui/icons-material/Add'
 import VisibilityIcon from '@mui/icons-material/Visibility'
 import { useNavigate } from 'react-router-dom'
-import { fetchReports, getReportDownloadUrl, downloadWithAuth } from '../api/client'
+import { fetchReports, getReportDownloadUrl, downloadWithAuth, generateCompositeReport, fetchChecklistAssessments } from '../api/client'
 import { formatDateTime } from '../utils'
 
 const steps = ['选择项目', '选择格式', '配置选项']
@@ -77,10 +82,49 @@ export default function ReportCenter() {
     setIncludeAi(false)
   }
 
+  // ── 综合报告（技术检测 × 检测表）：选择评估作业 → POST /projects/{id}/reports/composite ──
+  const [compositeOpen, setCompositeOpen] = useState(false)
+  const [compositeLoading, setCompositeLoading] = useState(false)
+  const [compositeError, setCompositeError] = useState('')
+  const [compositeSuccess, setCompositeSuccess] = useState('')
+  const [assessments, setAssessments] = useState([])
+  const [selectedAssessment, setSelectedAssessment] = useState('')
+
+  const openComposite = () => {
+    setCompositeOpen(true)
+    setCompositeError('')
+    setCompositeSuccess('')
+    setSelectedAssessment('')
+    fetchChecklistAssessments()
+      .then(data => setAssessments(Array.isArray(data) ? data : []))
+      .catch(err => setCompositeError(err.message || '加载评估作业失败'))
+  }
+
+  const handleCompositeGenerate = async () => {
+    const target = assessments.find(a => String(a.assessmentId) === String(selectedAssessment))
+    if (!target) {
+      setCompositeError('请选择评估作业')
+      return
+    }
+    setCompositeLoading(true)
+    setCompositeError('')
+    try {
+      await generateCompositeReport(target.projectId, { assessmentId: target.assessmentId })
+      setCompositeSuccess(`已开始生成综合报告（作业 #${target.assessmentId}），完成后在列表中下载`)
+      setCompositeOpen(false)
+      const fresh = await fetchReports()
+      if (fresh) setReports(fresh)
+    } catch (err) {
+      setCompositeError(err.message || '生成综合报告失败')
+    } finally {
+      setCompositeLoading(false)
+    }
+  }
+
   const statusColor = (status) => {
-    if (status === '已完成' || status === 'ready') return { bg: 'rgba(51, 153, 0, 0.10)', color: '#339900' }
-    if (status === '生成中') return { bg: 'rgba(45, 107, 230, 0.08)', color: '#2D6BE6' }
-    return { bg: '#F2F2F2', color: '#999999' }
+    if (status === '已完成' || status === 'ready') return { bg: '#f0fdf4', color: '#16a34a' }
+    if (status === '生成中') return { bg: '#eff6ff', color: '#2563eb' }
+    return { bg: '#f1f5f9', color: '#64748b' }
   }
 
   const normalizeReport = (report) => ({
@@ -95,10 +139,21 @@ export default function ReportCenter() {
     <Box>
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3 }}>
         <Typography variant="h5" sx={{ fontWeight: 600 }}>报告中心</Typography>
-        <Button variant="contained" startIcon={<AddIcon />} onClick={() => setDialogOpen(true)} sx={{ textTransform: 'none' }}>
-          生成报告
-        </Button>
+        <Box sx={{ display: 'flex', gap: 1 }}>
+          <Button variant="outlined" onClick={openComposite} sx={{ textTransform: 'none' }}>
+            生成综合报告
+          </Button>
+          <Button variant="contained" startIcon={<AddIcon />} onClick={() => setDialogOpen(true)} sx={{ textTransform: 'none' }}>
+            生成报告
+          </Button>
+        </Box>
       </Box>
+
+      {compositeSuccess && (
+        <Alert severity="success" onClose={() => setCompositeSuccess('')} sx={{ mb: 2 }}>
+          {compositeSuccess}
+        </Alert>
+      )}
 
       <Card sx={{ borderRadius: 2 }}>
         <TableContainer>
@@ -156,6 +211,50 @@ export default function ReportCenter() {
           </Table>
         </TableContainer>
       </Card>
+
+      {/* Composite Report（技术检测 × 检测表合并报告）：选评估作业 → 编排到扫描服务渲染 */}
+      <Dialog open={compositeOpen} onClose={() => !compositeLoading && setCompositeOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle sx={{ fontWeight: 600 }}>生成综合报告</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" sx={{ color: 'text.secondary', mb: 2 }}>
+            综合报告合并技术检测（SBOM/漏洞/可达性等）与检测表评估（A/B/C 模块符合度），
+            首页给出双结论卡与综合判定。选择一个检测表评估作业作为锚点：
+          </Typography>
+          {compositeError && <Alert severity="error" sx={{ mb: 2 }}>{compositeError}</Alert>}
+          <FormControl fullWidth size="small">
+            <InputLabel id="composite-assessment-label">评估作业</InputLabel>
+            <Select
+              labelId="composite-assessment-label"
+              label="评估作业"
+              value={selectedAssessment}
+              onChange={(e) => setSelectedAssessment(e.target.value)}
+              disabled={compositeLoading}
+            >
+              {assessments.map(a => (
+                <MenuItem key={a.assessmentId} value={String(a.assessmentId)}>
+                  #{a.assessmentId} {a.name}（{a.status}）
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+          {assessments.length === 0 && !compositeError && (
+            <Typography variant="caption" sx={{ color: 'text.secondary', mt: 1, display: 'block' }}>
+              加载评估作业中…
+            </Typography>
+          )}
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={() => setCompositeOpen(false)} disabled={compositeLoading} sx={{ textTransform: 'none' }}>取消</Button>
+          <Button
+            variant="contained"
+            onClick={handleCompositeGenerate}
+            disabled={compositeLoading || !selectedAssessment}
+            sx={{ textTransform: 'none' }}
+          >
+            {compositeLoading ? <CircularProgress size={18} /> : '开始生成'}
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       {/* Generate Report Wizard */}
       <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="sm" fullWidth>

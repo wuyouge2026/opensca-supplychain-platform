@@ -84,7 +84,7 @@ export default function ReportPreview() {
           </Box>
           <Grid container spacing={2}>
             <Grid item xs={3}><Typography variant="caption" sx={{ color: 'text.secondary' }}>格式</Typography><Chip label={(r.format || 'file').toUpperCase()} size="small" variant="outlined" sx={{ fontSize: 11, mt: 0.3 }} /></Grid>
-            <Grid item xs={3}><Typography variant="caption" sx={{ color: 'text.secondary' }}>状态</Typography><Chip label="已完成" size="small" sx={{ bgcolor: 'rgba(51, 153, 0, 0.10)', color: '#339900', fontSize: 11, mt: 0.3 }} /></Grid>
+            <Grid item xs={3}><Typography variant="caption" sx={{ color: 'text.secondary' }}>状态</Typography><Chip label="已完成" size="small" sx={{ bgcolor: '#f6ffed', color: '#52C41A', fontSize: 11, mt: 0.3 }} /></Grid>
             <Grid item xs={3}><Typography variant="caption" sx={{ color: 'text.secondary' }}>扫描任务</Typography><Typography variant="body2" sx={{ fontWeight: 500 }}>#{r.scanTaskId || '--'}</Typography></Grid>
             <Grid item xs={3}><Typography variant="caption" sx={{ color: 'text.secondary' }}>对象路径</Typography><Typography variant="body2" sx={{ fontWeight: 500, wordBreak: 'break-all' }}>{r.objectKey || '--'}</Typography></Grid>
           </Grid>
@@ -93,7 +93,7 @@ export default function ReportPreview() {
       <Card sx={{ borderRadius: 2, minHeight: 400 }}>
         <CardContent>
           <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: 300, flexDirection: 'column' }}>
-            <VisibilityIcon sx={{ fontSize: 48, color: '#E6E6E6', mb: 2 }} />
+            <VisibilityIcon sx={{ fontSize: 48, color: '#D9D9D9', mb: 2 }} />
             <Typography variant="body1" sx={{ color: 'text.secondary' }}>报告预览区域</Typography>
             <Typography variant="caption" sx={{ color: 'text.secondary', mt: 0.5 }}>下载报告以查看完整内容</Typography>
           </Box>

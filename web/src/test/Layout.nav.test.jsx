@@ -1,6 +1,6 @@
 import React from 'react'
 import { MemoryRouter } from 'react-router-dom'
-import { render, screen } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import Layout from '../components/Layout'
 import { TOOL_INVENTORY } from '../constants/toolInventory'
@@ -29,13 +29,29 @@ describe('左侧导航 · 供应链分组', () => {
 
   it('两个工具分组已合并，不留第二个父节点', () => {
     render(
-      <MemoryRouter initialEntries={['/']}>
+      <MemoryRouter initialEntries={['/tools']}>
         <Layout mode="light">内容</Layout>
       </MemoryRouter>
     )
     expect(screen.queryByText('供应链安全工具')).toBeNull()
     expect(screen.queryByText('引擎与工具总览')).toBeNull()
-    // 供应链分组本身还在（供应商中心等）
-    expect(screen.getAllByText('供应商中心').length).toBeGreaterThan(0)
+  })
+
+  it('分组默认收起，点击组标题展开/收起下一级；当前路由所在组自动展开', async () => {
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <Layout mode="light">内容</Layout>
+      </MemoryRouter>
+    )
+    // 当前路由（/）所在组「总览」自动展开
+    expect(screen.getAllByText('仪表板').length).toBeGreaterThan(0)
+    // 非激活组默认收起：菜单项不在 DOM
+    expect(screen.queryByText('供应商中心')).toBeNull()
+    // 点击组标题 → 展开下一级
+    fireEvent.click(screen.getByText('对象与资产'))
+    expect(screen.getByText('供应商中心')).toBeTruthy()
+    // 再次点击 → 收起（MUI Collapse 过渡结束后 unmountOnExit 卸载子项）
+    fireEvent.click(screen.getByText('对象与资产'))
+    await waitFor(() => expect(screen.queryByText('供应商中心')).toBeNull())
   })
 })

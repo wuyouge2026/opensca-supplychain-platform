@@ -179,7 +179,7 @@ export default function ToolInventory() {
       <Card sx={{ borderRadius: 2 }}>
         <CardContent>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5 }}>
-            <BuildCircleIcon sx={{ color: '#2D6BE6' }} />
+            <BuildCircleIcon sx={{ color: '#1677FF' }} />
             <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
               四处对不上的地方（{issues.length} 条待办）
             </Typography>
@@ -233,27 +233,27 @@ export default function ToolInventory() {
           <Box
             sx={{
               display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1,
-              p: 2, bgcolor: '#F2F2F2', borderRadius: 2,
+              p: 2, bgcolor: '#f8fafc', borderRadius: 2,
             }}
           >
             {FLOW_STEPS.map((step, index) => (
               <React.Fragment key={step}>
                 {index > 0 ? (
-                  <Chip label="→" sx={{ bgcolor: 'transparent', minWidth: 0, fontWeight: 700, color: '#999999' }} />
+                  <Chip label="→" sx={{ bgcolor: 'transparent', minWidth: 0, fontWeight: 700, color: '#94a3b8' }} />
                 ) : null}
                 <Chip
                   label={step}
                   variant={index === 2 || index === 4 ? 'filled' : 'outlined'}
                   sx={{
-                    bgcolor: index === 2 ? '#3377FF' : index === 4 ? '#339900' : 'transparent',
-                    color: index === 2 || index === 4 ? '#fff' : '#666666',
-                    borderColor: index === 2 || index === 4 ? 'transparent' : '#CCCCCC',
+                    bgcolor: index === 2 ? '#13C2C2' : index === 4 ? '#16a34a' : 'transparent',
+                    color: index === 2 || index === 4 ? '#fff' : '#475569',
+                    borderColor: index === 2 || index === 4 ? 'transparent' : '#cbd5e1',
                     fontWeight: index === 2 || index === 4 ? 600 : 400,
                   }}
                 />
               </React.Fragment>
             ))}
-            <Chip label="SLSA 溯源留证" variant="filled" sx={{ bgcolor: '#2D6BE6', color: '#fff', fontWeight: 600 }} />
+            <Chip label="SLSA 溯源留证" variant="filled" sx={{ bgcolor: '#1677FF', color: '#fff', fontWeight: 600 }} />
           </Box>
         </CardContent>
       </Card>

@@ -12,9 +12,8 @@ vi.mock('../api/client', () => ({
   downloadWithAuth: vi.fn(),
 }))
 
-vi.mock('../charts/QaxdChart', () => ({
+vi.mock('echarts-for-react', () => ({
   // 拓扑图用 ECharts 渲染，jsdom 里画不了 canvas；这里只关心"传进去的 option 对不对"
-  // （A-11：组件已改为 QaxdChart + 模块化 echarts/core 按需引入）
   default: ({ option }) => <div data-testid="echarts" data-option={JSON.stringify(option)} />,
 }))
 
@@ -89,8 +88,8 @@ describe('供应链拓扑页', () => {
     const root = data.find((n) => n.id === 'pkg:generic/project:root')
 
     expect(axios.symbolSize).toBeGreaterThan(root.symbolSize)
-    expect(axios.itemStyle.color).not.toBe('#999999')
-    expect(root.itemStyle.color).toBe('#999999')
+    expect(axios.itemStyle.color).not.toBe('#8c8c8c')
+    expect(root.itemStyle.color).toBe('#8c8c8c')
   })
 
   it('加载失败时展示可读错误', async () => {

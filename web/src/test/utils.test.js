@@ -9,7 +9,6 @@ import {
   RISK_COLORS,
   severityLabel,
 } from "../utils";
-import { Brand } from "../design-tokens";
 
 describe("formatScore", () => {
   it("returns '--' for null", () => {
@@ -68,8 +67,7 @@ describe("getRiskColor", () => {
   it("returns known risk color config", () => {
     const critical = getRiskColor("critical");
     expect(critical).toBe(RISK_COLORS.critical);
-    // 锁语义而不是锁色值：极危必须用 QAXD 的 danger，这样换色板时不会两边各写一份
-    expect(critical.text).toBe(Brand.danger);
+    expect(critical.text).toBe("#A8071A");
   });
 
   it("falls back to 'none' for unknown levels", () => {
@@ -85,7 +83,7 @@ describe("getStatusColor", () => {
 
   it("falls back to default for unknown status", () => {
     const fallback = getStatusColor("unknown_status");
-    expect(fallback.text).toBe("#999999");
+    expect(fallback.text).toBe("#8C8C8C");
   });
 });
 
@@ -118,8 +116,8 @@ describe("severityLabel", () => {
 
 describe("COLORS", () => {
   it("has basic brand colors defined", () => {
-    expect(COLORS.primary).toBe("#2D6BE6");
-    expect(COLORS.success).toBe("#339900");
-    expect(COLORS.danger).toBe("#FF3333");
+    expect(COLORS.primary).toBe("#1677FF");
+    expect(COLORS.success).toBe("#52C41A");
+    expect(COLORS.danger).toBe("#F5222D");
   });
 });

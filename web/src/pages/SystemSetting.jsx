@@ -218,7 +218,7 @@ export default function SystemSetting() {
                       <Chip
                         label={u.enabled ? '启用' : '停用'}
                         size="small"
-                        sx={{ bgcolor: u.enabled ? '#f6ffed' : '#fff1f0', color: u.enabled ? '#339900' : '#FF3333', fontSize: 10 }}
+                        sx={{ bgcolor: u.enabled ? '#f6ffed' : '#fff1f0', color: u.enabled ? '#52C41A' : '#F5222D', fontSize: 10 }}
                       />
                       <Typography variant="caption" sx={{ color: 'text.secondary' }}>{formatDateTime(u.createdAt)}</Typography>
                     </Box>
@@ -385,8 +385,8 @@ export default function SystemSetting() {
                                     size="small"
                                     label={row.status === 'updated' ? '已更新' : '无需更新'}
                                     sx={row.status === 'updated'
-                                      ? { bgcolor: '#f6ffed', color: '#339900', fontSize: 10 }
-                                      : { bgcolor: '#f5f5f5', color: '#999999', fontSize: 10 }}
+                                      ? { bgcolor: '#f6ffed', color: '#52C41A', fontSize: 10 }
+                                      : { bgcolor: '#f5f5f5', color: '#595959', fontSize: 10 }}
                                   />
                                   <Typography variant="body2">{row.version}</Typography>
                                 </Box>
@@ -439,11 +439,11 @@ export default function SystemSetting() {
                       size="small"
                       label={libpack.networkMode === 'offline' ? '断网离线模式' : '联网模式'}
                       sx={libpack.networkMode === 'offline'
-                        ? { bgcolor: '#fff7e6', color: '#FF8000' }
-                        : { bgcolor: '#e6f7ff', color: '#2D6BE6' }}
+                        ? { bgcolor: '#fff7e6', color: '#FA8C16' }
+                        : { bgcolor: '#e6f7ff', color: '#1677FF' }}
                     />
-                    <Chip size="small" label={`库包版本 ${libpack.packageVersion || '--'}`} sx={{ bgcolor: '#f6ffed', color: '#339900' }} />
-                    <Chip size="small" label={`生成时间 ${formatDateTime(libpack.generatedAt)}`} sx={{ bgcolor: '#f5f5f5', color: '#999999' }} />
+                    <Chip size="small" label={`库包版本 ${libpack.packageVersion || '--'}`} sx={{ bgcolor: '#f6ffed', color: '#52C41A' }} />
+                    <Chip size="small" label={`生成时间 ${formatDateTime(libpack.generatedAt)}`} sx={{ bgcolor: '#f5f5f5', color: '#595959' }} />
                   </Box>
 
                   {(libpack.components || []).length === 0 ? (
@@ -470,8 +470,8 @@ export default function SystemSetting() {
                                   size="small"
                                   label={component.present ? '已就位' : '缺失'}
                                   sx={component.present
-                                    ? { bgcolor: '#f6ffed', color: '#339900', fontSize: 11 }
-                                    : { bgcolor: '#fff1f0', color: '#FF3333', fontSize: 11 }}
+                                    ? { bgcolor: '#f6ffed', color: '#52C41A', fontSize: 11 }
+                                    : { bgcolor: '#fff1f0', color: '#F5222D', fontSize: 11 }}
                                 />
                                 {component.present && (
                                   <Typography variant="caption" sx={{ ml: 1, color: 'text.secondary' }}>
@@ -528,7 +528,7 @@ export default function SystemSetting() {
                       <Chip
                         label={u.enabled ? '启用' : '停用'}
                         size="small"
-                        sx={{ bgcolor: u.enabled ? '#f6ffed' : '#fff1f0', color: u.enabled ? '#339900' : '#FF3333', fontSize: 11 }}
+                        sx={{ bgcolor: u.enabled ? '#f6ffed' : '#fff1f0', color: u.enabled ? '#52C41A' : '#F5222D', fontSize: 11 }}
                       />
                     </TableCell>
                     <TableCell align="center">

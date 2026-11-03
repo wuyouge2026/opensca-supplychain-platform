@@ -66,13 +66,13 @@ export default function SBOMCompare() {
 
   const tabs = [
     { key: 'all', label: `全部 (${added.length + removed.length + versionChanged.length + licenseChanged.length})` },
-    { key: 'added', label: `新增 (${added.length})`, color: '#339900' },
-    { key: 'removed', label: `删除 (${removed.length})`, color: '#FF3333' },
-    { key: 'changed', label: `版本变化 (${versionChanged.length})`, color: '#FF8000' },
-    { key: 'license', label: `License变化 (${licenseChanged.length})`, color: '#2D6BE6' },
+    { key: 'added', label: `新增 (${added.length})`, color: '#52C41A' },
+    { key: 'removed', label: `删除 (${removed.length})`, color: '#F5222D' },
+    { key: 'changed', label: `版本变化 (${versionChanged.length})`, color: '#FA8C16' },
+    { key: 'license', label: `License变化 (${licenseChanged.length})`, color: '#1677FF' },
   ]
 
-  const severityInfo = { patch: { label: '补丁', color: '#339900', bg: 'rgba(51, 153, 0, 0.10)' }, minor: { label: '次要', color: '#2D6BE6', bg: 'rgba(45, 107, 230, 0.10)' }, major: { label: '主要', color: '#FF8000', bg: 'rgba(255, 128, 0, 0.10)' } }
+  const severityInfo = { patch: { label: '补丁', color: '#52C41A', bg: '#F6FFED' }, minor: { label: '次要', color: '#1677FF', bg: '#E6F7FF' }, major: { label: '主要', color: '#FA8C16', bg: '#FFF7E6' } }
 
   return (
     <Box>
@@ -98,9 +98,9 @@ export default function SBOMCompare() {
             </Grid>
             <Grid item xs={12} sm={2} sx={{ textAlign: 'center' }}>
               <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.5 }}>
-                <Box sx={{ width: 32, height: 2, bgcolor: '#E6E6E6' }} />
-                <ArrowForwardIcon sx={{ color: '#2D6BE6' }} />
-                <Box sx={{ width: 32, height: 2, bgcolor: '#E6E6E6' }} />
+                <Box sx={{ width: 32, height: 2, bgcolor: '#D9D9D9' }} />
+                <ArrowForwardIcon sx={{ color: '#1677FF' }} />
+                <Box sx={{ width: 32, height: 2, bgcolor: '#D9D9D9' }} />
               </Box>
             </Grid>
             <Grid item xs={12} sm={5}>
@@ -120,34 +120,34 @@ export default function SBOMCompare() {
       {/* Summary Cards */}
       <Grid container spacing={2} sx={{ mb: 2.5 }}>
         <Grid item xs={6} sm={3}>
-          <Card sx={{ borderRadius: 2, borderLeft: '4px solid #339900' }}>
+          <Card sx={{ borderRadius: 2, borderLeft: '4px solid #52C41A' }}>
             <CardContent sx={{ py: 2, '&:last-child': { pb: 2 } }}>
               <Typography variant="caption" sx={{ color: 'text.secondary' }}>新增组件</Typography>
-              <Typography variant="h4" sx={{ fontWeight: 700, color: '#339900', mt: 0.3 }}>+{summary.added}</Typography>
+              <Typography variant="h4" sx={{ fontWeight: 700, color: '#52C41A', mt: 0.3 }}>+{summary.added}</Typography>
             </CardContent>
           </Card>
         </Grid>
         <Grid item xs={6} sm={3}>
-          <Card sx={{ borderRadius: 2, borderLeft: '4px solid #FF3333' }}>
+          <Card sx={{ borderRadius: 2, borderLeft: '4px solid #F5222D' }}>
             <CardContent sx={{ py: 2, '&:last-child': { pb: 2 } }}>
               <Typography variant="caption" sx={{ color: 'text.secondary' }}>删除组件</Typography>
-              <Typography variant="h4" sx={{ fontWeight: 700, color: '#FF3333', mt: 0.3 }}>-{summary.removed}</Typography>
+              <Typography variant="h4" sx={{ fontWeight: 700, color: '#F5222D', mt: 0.3 }}>-{summary.removed}</Typography>
             </CardContent>
           </Card>
         </Grid>
         <Grid item xs={6} sm={3}>
-          <Card sx={{ borderRadius: 2, borderLeft: '4px solid #FF8000' }}>
+          <Card sx={{ borderRadius: 2, borderLeft: '4px solid #FA8C16' }}>
             <CardContent sx={{ py: 2, '&:last-child': { pb: 2 } }}>
               <Typography variant="caption" sx={{ color: 'text.secondary' }}>版本变化</Typography>
-              <Typography variant="h4" sx={{ fontWeight: 700, color: '#FF8000', mt: 0.3 }}>{summary.versionChanged}</Typography>
+              <Typography variant="h4" sx={{ fontWeight: 700, color: '#FA8C16', mt: 0.3 }}>{summary.versionChanged}</Typography>
             </CardContent>
           </Card>
         </Grid>
         <Grid item xs={6} sm={3}>
-          <Card sx={{ borderRadius: 2, borderLeft: '4px solid #2D6BE6' }}>
+          <Card sx={{ borderRadius: 2, borderLeft: '4px solid #1677FF' }}>
             <CardContent sx={{ py: 2, '&:last-child': { pb: 2 } }}>
               <Typography variant="caption" sx={{ color: 'text.secondary' }}>许可变化</Typography>
-              <Typography variant="h4" sx={{ fontWeight: 700, color: '#2D6BE6', mt: 0.3 }}>{summary.licenseChanged}</Typography>
+              <Typography variant="h4" sx={{ fontWeight: 700, color: '#1677FF', mt: 0.3 }}>{summary.licenseChanged}</Typography>
             </CardContent>
           </Card>
         </Grid>
@@ -156,7 +156,7 @@ export default function SBOMCompare() {
       {/* Diff Overview bar */}
       <Box sx={{ display: 'flex', gap: 0.5, mb: 2.5, alignItems: 'center' }}>
         <Typography variant="body2" sx={{ color: 'text.secondary', mr: 1 }}>组件总数:</Typography>
-        <Chip label={`${summary.totalBefore} → ${summary.totalAfter}`} size="small" sx={{ bgcolor: '#F2F2F2', fontSize: 12 }} />
+        <Chip label={`${summary.totalBefore} → ${summary.totalAfter}`} size="small" sx={{ bgcolor: '#F5F5F5', fontSize: 12 }} />
         <Box sx={{ flexGrow: 1 }} />
         {tabs.map((tab) => (
           <Chip
@@ -166,8 +166,8 @@ export default function SBOMCompare() {
             onClick={() => setActiveTab(tab.key)}
             sx={{
               cursor: 'pointer', fontSize: 12,
-              bgcolor: activeTab === tab.key ? (tab.color || '#2D6BE6') : '#F2F2F2',
-              color: activeTab === tab.key ? '#FFF' : '#999999',
+              bgcolor: activeTab === tab.key ? (tab.color || '#1677FF') : '#F5F5F5',
+              color: activeTab === tab.key ? '#FFF' : '#595959',
               '&:hover': { opacity: 0.85 },
             }}
           />
@@ -179,8 +179,8 @@ export default function SBOMCompare() {
         {/* Added Components */}
         {(activeTab === 'all' || activeTab === 'added') && added.map((item, i) => (
           <Box key={`add-${i}`} sx={{ display: 'flex', borderBottom: '1px solid', borderColor: 'divider', '&:last-child': { borderBottom: 'none' } }}>
-            <Box sx={{ width: 48, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: 'rgba(51, 153, 0, 0.10)', flexShrink: 0 }}>
-              <AddCircleIcon sx={{ fontSize: 18, color: '#339900' }} />
+            <Box sx={{ width: 48, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: '#F6FFED', flexShrink: 0 }}>
+              <AddCircleIcon sx={{ fontSize: 18, color: '#52C41A' }} />
             </Box>
             <Box sx={{ px: 2, py: 1.5, flex: 1 }}>
               <Typography variant="body2" sx={{ fontWeight: 500 }}>{item.name}@{item.version}</Typography>
@@ -192,14 +192,14 @@ export default function SBOMCompare() {
         {/* Removed Components */}
         {(activeTab === 'all' || activeTab === 'removed') && removed.map((item, i) => (
           <Box key={`rm-${i}`} sx={{ display: 'flex', borderBottom: '1px solid', borderColor: 'divider' }}>
-            <Box sx={{ width: 48, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: 'rgba(255, 51, 51, 0.10)', flexShrink: 0 }}>
-              <RemoveCircleIcon sx={{ fontSize: 18, color: '#FF3333' }} />
+            <Box sx={{ width: 48, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: '#FFF2F0', flexShrink: 0 }}>
+              <RemoveCircleIcon sx={{ fontSize: 18, color: '#F5222D' }} />
             </Box>
             <Box sx={{ px: 2, py: 1.5, flex: 1 }}>
-              <Typography variant="body2" sx={{ fontWeight: 500, color: '#999999', textDecoration: 'line-through' }}>
+              <Typography variant="body2" sx={{ fontWeight: 500, color: '#8C8C8C', textDecoration: 'line-through' }}>
                 {item.name}@{item.version}
               </Typography>
-              <Typography variant="caption" sx={{ color: '#999999' }}>{item.reason}</Typography>
+              <Typography variant="caption" sx={{ color: '#8C8C8C' }}>{item.reason}</Typography>
             </Box>
           </Box>
         ))}
@@ -209,14 +209,14 @@ export default function SBOMCompare() {
           const info = severityInfo[item.severity] || {}
           return (
             <Box key={`chg-${i}`} sx={{ display: 'flex', borderBottom: '1px solid', borderColor: 'divider' }}>
-              <Box sx={{ width: 48, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: 'rgba(255, 128, 0, 0.10)', flexShrink: 0 }}>
-                <SwapHorizIcon sx={{ fontSize: 18, color: '#FF8000' }} />
+              <Box sx={{ width: 48, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: '#FFF7E6', flexShrink: 0 }}>
+                <SwapHorizIcon sx={{ fontSize: 18, color: '#FA8C16' }} />
               </Box>
               <Box sx={{ px: 2, py: 1.5, flex: 1, display: 'flex', alignItems: 'center', gap: 2 }}>
                 <Typography variant="body2" sx={{ fontWeight: 500, minWidth: 120 }}>{item.name}</Typography>
-                <Typography variant="body2" sx={{ color: '#FF3333', textDecoration: 'line-through', fontSize: 13 }}>{item.from}</Typography>
-                <ArrowForwardIcon sx={{ fontSize: 16, color: '#999999' }} />
-                <Typography variant="body2" sx={{ color: '#339900', fontWeight: 600, fontSize: 13 }}>{item.to}</Typography>
+                <Typography variant="body2" sx={{ color: '#F5222D', textDecoration: 'line-through', fontSize: 13 }}>{item.from}</Typography>
+                <ArrowForwardIcon sx={{ fontSize: 16, color: '#8C8C8C' }} />
+                <Typography variant="body2" sx={{ color: '#52C41A', fontWeight: 600, fontSize: 13 }}>{item.to}</Typography>
                 <Chip label={info.label} size="small" sx={{ bgcolor: info.bg, color: info.color, fontSize: 10, height: 20 }} />
               </Box>
             </Box>
@@ -226,15 +226,15 @@ export default function SBOMCompare() {
         {/* License Changed */}
         {(activeTab === 'all' || activeTab === 'license') && licenseChanged.map((item, i) => (
           <Box key={`lic-${i}`} sx={{ display: 'flex', borderBottom: '1px solid', borderColor: 'divider' }}>
-            <Box sx={{ width: 48, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: 'rgba(45, 107, 230, 0.10)', flexShrink: 0 }}>
-              <GppGoodIcon sx={{ fontSize: 18, color: '#2D6BE6' }} />
+            <Box sx={{ width: 48, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: '#E6F7FF', flexShrink: 0 }}>
+              <GppGoodIcon sx={{ fontSize: 18, color: '#1677FF' }} />
             </Box>
             <Box sx={{ px: 2, py: 1.5, flex: 1, display: 'flex', alignItems: 'center', gap: 2 }}>
               <Typography variant="body2" sx={{ fontWeight: 500, minWidth: 120 }}>{item.name}</Typography>
-              <Chip label={item.from} size="small" sx={{ bgcolor: 'rgba(255, 51, 51, 0.10)', color: '#FF3333', fontSize: 11, textDecoration: 'line-through' }} />
-              <ArrowForwardIcon sx={{ fontSize: 16, color: '#999999' }} />
-              <Chip label={item.to} size="small" sx={{ bgcolor: 'rgba(51, 153, 0, 0.10)', color: '#339900', fontSize: 11, fontWeight: 600 }} />
-              <Chip label="许可证改善" size="small" sx={{ bgcolor: 'rgba(45, 107, 230, 0.10)', color: '#2D6BE6', fontSize: 10, height: 20 }} />
+              <Chip label={item.from} size="small" sx={{ bgcolor: '#FFF2F0', color: '#F5222D', fontSize: 11, textDecoration: 'line-through' }} />
+              <ArrowForwardIcon sx={{ fontSize: 16, color: '#8C8C8C' }} />
+              <Chip label={item.to} size="small" sx={{ bgcolor: '#F6FFED', color: '#52C41A', fontSize: 11, fontWeight: 600 }} />
+              <Chip label="许可证改善" size="small" sx={{ bgcolor: '#E6F7FF', color: '#1677FF', fontSize: 10, height: 20 }} />
             </Box>
           </Box>
         ))}

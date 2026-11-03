@@ -43,7 +43,7 @@ import { RISK_COLORS, formatDateTime } from '../utils'
 import request from '../sdk/request'
 
 const severityMap = { critical: '极危', high: '高危', medium: '中危', low: '低危', info: '信息' }
-const severityColor = { critical: '#FF3333', high: '#FF8000', medium: '#2D6BE6', low: '#339900', info: '#999999' }
+const severityColor = { critical: '#F5222D', high: '#FA8C16', medium: '#1677FF', low: '#52C41A', info: '#8C8C8C' }
 
 // VEX 词表：与后端 FindingVex / OpenVEX 对齐，前端不自行发明取值
 const VEX_STATUS_OPTIONS = [
@@ -140,25 +140,13 @@ export default function RiskDetail() {
     return () => { mounted = false }
   }, [])
 
-  /**
-   * 提交复核。status 可由调用方显式给出（卡片上的「确认漏洞 / 标记误报」快捷按钮），
-   * 缺省时取弹窗里选的状态——两条入口共用同一份请求逻辑，避免再出现
-   * “快捷按钮调了个不存在的函数”那种事故。
-   *
-   * 为什么只认字符串：本函数同时挂在 `onClick={handleReview}`（弹窗按钮）这种裸绑定上，
-   * React 会把 SyntheticEvent 当作第一个实参传进来；事件对象里挂着 DOM 节点和 React
-   * fiber（互相引用），一旦被塞进请求体，`JSON.stringify` 会抛
-   * “Converting circular structure to JSON ... __reactFiber ... closes the circle”，
-   * 用户看到的就是一句天书。这里显式做类型收口，任何非字符串一律回落到下拉框的选择值。
-   */
-  const handleReview = async (status) => {
-    const nextStatus = typeof status === 'string' && status ? status : reviewStatus
+  const handleReview = async () => {
     setSubmitting(true)
     try {
       const res = await request.post('/findings/' + riskId + '/review', {
         reviewer: localStorage.getItem('user') ? JSON.parse(localStorage.getItem('user')).username || '' : '',
-        status: nextStatus,
-        comment: typeof reviewComment === 'string' ? reviewComment : '',
+        status: reviewStatus,
+        comment: reviewComment,
       })
       setFinding(res.data)
       setReviewOpen(false)
@@ -217,17 +205,6 @@ export default function RiskDetail() {
   const sevLabel = severityMap[f.severity] || f.severity
   const rc = RISK_COLORS[f.severity] || {}
   const raw = f.rawJson || {}
-  // R-15：KEV/EPSS 优先级标注（来自评分器 threat_intel，随 raw_json.extra_data 落库）
-  const extra = raw.extra_data || raw.extraData || {}
-  const isKev = Boolean(extra.kev)
-  const epssValue = typeof extra.epss === 'number' ? extra.epss : null
-  // Q-03（扫描 #90）：critical BLOCK 的 6 条全部来自 AI 恶意包检测，
-  // 判定证据（置信度/模型）此前只在 JSON 报告里，人工复核无入口。
-  // 这里把 extra_data 的 ai_malicious_prob / ai_benign_prob / model_path 暴露成芯片。
-  const aiProb = typeof extra.ai_malicious_prob === 'number' ? extra.ai_malicious_prob : null
-  const aiBenignProb = typeof extra.ai_benign_prob === 'number' ? extra.ai_benign_prob : null
-  const aiModelPath = extra.model_path || ''
-  const showAiEvidence = aiProb !== null
 
   // 草稿可用性说明（按钮 title）：只在服务端已确认状态后才给原因，避免误报
   const draftDisabledReason = !remediation.checked
@@ -275,52 +252,13 @@ export default function RiskDetail() {
           {/* 基本信息卡片 */}
           <Card sx={{ borderRadius: 2, mb: 2.5 }}>
             <CardContent>
-              {/* minWidth:0 + flexShrink:0：OSV 那种整句长标题会把右侧按钮挤成折行小方块
-                  （实测被压到 64×54、文字折成两行，看上去就像按钮没显示）*/}
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 2, mb: 2 }}>
-                <Box sx={{ minWidth: 0 }}>
-                  <Typography variant="h5" title={f.title} sx={{ fontWeight: 600, mb: 0.5, overflowWrap: 'anywhere' }}>{f.title}</Typography>
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 2 }}>
+                <Box>
+                  <Typography variant="h5" sx={{ fontWeight: 600, mb: 0.5 }}>{f.title}</Typography>
                   <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <Chip label={`#${f.id}`} size="small" sx={{ bgcolor: 'rgba(45, 107, 230, 0.10)', color: '#2D6BE6', fontSize: 12 }} />
+                    <Chip label={`#${f.id}`} size="small" sx={{ bgcolor: '#E6F7FF', color: '#1677FF', fontSize: 12 }} />
                     <Chip label={sevLabel} size="small"
-                      sx={{ bgcolor: rc.bg || 'rgba(255, 51, 51, 0.10)', color: rc.text || '#E62D2D', fontWeight: 600, fontSize: 12 }} />
-                    {/* G-04 前端暴露：KEV/EPSS 优先级标注 —— 修复排序的核心依据 */}
-                    {isKev ? (
-                      <Chip
-                        label="CISA KEV 在野利用"
-                        size="small"
-                        title="该 CVE 已被 CISA KEV 收录（确认存在在野利用），优先修复"
-                        sx={{ bgcolor: 'rgba(230, 45, 45, 0.12)', color: '#E62D2D', fontWeight: 600, fontSize: 12 }}
-                      />
-                    ) : null}
-                    {epssValue !== null ? (
-                      <Chip
-                        label={`EPSS ${(epssValue * 100).toFixed(1)}%`}
-                        size="small"
-                        title="FIRST EPSS 利用预测分：未来 30 天内被在野利用的概率估计"
-                        sx={{
-                          bgcolor: epssValue >= 0.5 ? 'rgba(255, 153, 0, 0.14)' : 'rgba(45, 107, 230, 0.10)',
-                          color: epssValue >= 0.5 ? '#B36B00' : '#2D6BE6', fontSize: 12,
-                        }}
-                      />
-                    ) : null}
-                    {/* Q-03：AI 恶意包判定证据（置信度 + 模型来源），支撑 BLOCK 结论的人工复核 */}
-                    {showAiEvidence ? (
-                      <Chip
-                        label={`AI 恶意置信度 ${(aiProb * 100).toFixed(1)}%`}
-                        size="small"
-                        title={
-                          `AI 模型判定恶意概率 ${(aiProb * 100).toFixed(2)}%`
-                          + (aiBenignProb !== null ? `，良性概率 ${(aiBenignProb * 100).toFixed(2)}%` : '')
-                          + (aiModelPath ? `；模型：${aiModelPath}` : '')
-                          + '。判定来自本地 NLP 模型（RoBERTa），可结合组件来源与行为证据复核'
-                        }
-                        sx={{
-                          bgcolor: aiProb >= 0.9 ? 'rgba(230, 45, 45, 0.12)' : 'rgba(255, 153, 0, 0.14)',
-                          color: aiProb >= 0.9 ? '#E62D2D' : '#B36B00', fontSize: 12,
-                        }}
-                      />
-                    ) : null}
+                      sx={{ bgcolor: rc.bg || '#FFF1F0', color: rc.text || '#CF1322', fontWeight: 600, fontSize: 12 }} />
                     <AiSuggestionBadge findingId={f.id} />
                     <Button
                       size="small"
@@ -340,29 +278,16 @@ export default function RiskDetail() {
                     <Typography variant="caption" sx={{ color: 'text.secondary' }}>组件: {f.componentName}@{f.componentVersion}</Typography>
                   </Box>
                 </Box>
-                <Box sx={{ display: 'flex', gap: 1, flexShrink: 0 }}>
-                  <Button variant="contained" size="small" aria-label="confirm-finding"
-                    onClick={() => handleReview('CONFIRMED')}
-                    sx={{ textTransform: 'none', borderRadius: 6, whiteSpace: 'nowrap' }}>确认漏洞</Button>
-                  <Button variant="outlined" size="small" color="error" aria-label="mark-false-positive"
-                    onClick={() => handleReview('FALSE_POSITIVE')}
-                    sx={{ textTransform: 'none', borderRadius: 6, whiteSpace: 'nowrap' }}>标记误报</Button>
+                <Box sx={{ display: 'flex', gap: 1 }}>
+                  <Button variant="contained" size="small"
+                    onClick={() => handleSubmit('CONFIRMED')}
+                    sx={{ textTransform: 'none', borderRadius: 6 }}>确认漏洞</Button>
+                  <Button variant="outlined" size="small" color="error"
+                    onClick={() => handleSubmit('FALSE_POSITIVE')}
+                    sx={{ textTransform: 'none', borderRadius: 6 }}>标记误报</Button>
                 </Box>
               </Box>
               <Divider sx={{ my: 1.5 }} />
-              {showAiEvidence ? (
-                <>
-                  <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 0.5 }}>AI 判定证据</Typography>
-                  <Grid container spacing={2} sx={{ mb: 1.5 }}>
-                    <Grid item xs={4}><Typography variant="caption" sx={{ color: 'text.secondary' }}>恶意概率</Typography><Typography variant="body2" sx={{ fontWeight: 500 }}>{(aiProb * 100).toFixed(2)}%</Typography></Grid>
-                    <Grid item xs={4}><Typography variant="caption" sx={{ color: 'text.secondary' }}>良性概率</Typography><Typography variant="body2" sx={{ fontWeight: 500 }}>{aiBenignProb !== null ? `${(aiBenignProb * 100).toFixed(2)}%` : '--'}</Typography></Grid>
-                    <Grid item xs={4}><Typography variant="caption" sx={{ color: 'text.secondary' }}>判定阈值</Typography><Typography variant="body2" sx={{ fontWeight: 500 }}>0.50（R-14 实测切换后）</Typography></Grid>
-                  </Grid>
-                  <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mb: 2 }}>
-                    模型：{aiModelPath || '--'}。证据随 raw_json.extra_data 落库，可与组件来源（SOURCE_RISK）和威胁情报（MALICIOUS_001）交叉复核。
-                  </Typography>
-                </>
-              ) : null}
               <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 0.5 }}>状态</Typography>
               <Typography variant="body2" sx={{ color: 'text.secondary', mb: 2 }}>{f.status}</Typography>
               <Grid container spacing={2}>
@@ -390,7 +315,7 @@ export default function RiskDetail() {
                   <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 0.5 }}>复测记录</Typography>
                   {f.retests.map((rt, i) => (
                     <Typography key={rt.id || i} variant="body2" sx={{ color: 'text.secondary' }}>
-                      [{rt.result || rt.status}] {rt.comment || ''} {rt.createdAt ? formatDateTime(rt.createdAt) : ''}
+                      [{rt.status}] {rt.comment || ''} {rt.createdAt ? formatDateTime(rt.createdAt) : ''}
                     </Typography>
                   ))}
                 </>
@@ -472,7 +397,7 @@ export default function RiskDetail() {
               <TextField fullWidth multiline rows={2} size="small" label="备注" value={reviewComment}
                 onChange={e => setReviewComment(e.target.value)} sx={{ mb: 2 }} />
               <Box sx={{ display: 'flex', gap: 1 }}>
-                <Button variant="contained" disabled={submitting} onClick={() => handleReview()}
+                <Button variant="contained" disabled={submitting} onClick={handleReview}
                   sx={{ textTransform: 'none', borderRadius: 6 }}>
                   {submitting ? '提交中...' : '提交复核'}
                 </Button>
@@ -495,7 +420,7 @@ export default function RiskDetail() {
                   {f.reviews.map((rv, i) => (
                     <TimelineItem key={rv.id || i} sx={{ '&::before': { display: 'none' } }}>
                       <TimelineSeparator>
-                        <TimelineDot sx={{ bgcolor: '#2D6BE6', m: 0 }} />
+                        <TimelineDot sx={{ bgcolor: '#1677FF', m: 0 }} />
                         {i < f.reviews.length - 1 && <TimelineConnector />}
                       </TimelineSeparator>
                       <TimelineContent sx={{ py: 0, px: 2, mb: 1.5 }}>

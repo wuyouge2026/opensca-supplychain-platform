@@ -8,7 +8,6 @@ import Table from '@mui/material/Table'
 import TableBody from '@mui/material/TableBody'
 import TableCell from '@mui/material/TableCell'
 import TableContainer from '@mui/material/TableContainer'
-import TablePagination from '@mui/material/TablePagination'
 import TableHead from '@mui/material/TableHead'
 import TableRow from '@mui/material/TableRow'
 import Button from '@mui/material/Button'
@@ -19,8 +18,6 @@ import Select from '@mui/material/Select'
 import MenuItem from '@mui/material/MenuItem'
 import FormControl from '@mui/material/FormControl'
 import InputLabel from '@mui/material/InputLabel'
-import FormControlLabel from '@mui/material/FormControlLabel'
-import Switch from '@mui/material/Switch'
 import Grid from '@mui/material/Grid'
 import Alert from '@mui/material/Alert'
 import CircularProgress from '@mui/material/CircularProgress'
@@ -31,7 +28,7 @@ import DialogContent from '@mui/material/DialogContent'
 import DialogActions from '@mui/material/DialogActions'
 import SearchIcon from '@mui/icons-material/Search'
 import { RISK_COLORS, STATUS_COLORS, formatDateTime, exportCsv, severityLabel } from '../utils'
-import { fetchFindings, fetchFindingsPage, fetchFindingStats, bulkUpdateFindingStatus, getVexSummary, exportOpenVex, importOpenVex, getVexAppendixUrl, downloadWithAuth } from '../api/client'
+import { fetchFindings, bulkUpdateFindingStatus, getVexSummary, exportOpenVex, importOpenVex, getVexAppendixUrl, downloadWithAuth } from '../api/client'
 import EnginePanels, { findingSource } from '../components/EnginePanels'
 
 /** 批量处理可选的目标状态：与后端 submitReview 能真正改状态的值对齐。 */
@@ -100,18 +97,12 @@ const VEX_STATUS_LABEL = {
   UNDER_INVESTIGATION: '调查中',
 }
 const VEX_STATUS_COLOR = {
-  NOT_STARTED: { bg: '#F2F2F2', text: '#999999' },
-  NOT_AFFECTED: { bg: 'rgba(51, 153, 0, 0.10)', text: '#339900' },
-  AFFECTED: { bg: 'rgba(255, 51, 51, 0.10)', text: '#E62D2D' },
-  FIXED: { bg: 'rgba(45, 107, 230, 0.10)', text: '#2D6BE6' },
-  UNDER_INVESTIGATION: { bg: 'rgba(255, 128, 0, 0.10)', text: '#FF8000' },
+  NOT_STARTED: { bg: '#f5f5f5', text: '#8c8c8c' },
+  NOT_AFFECTED: { bg: '#f6ffed', text: '#52C41A' },
+  AFFECTED: { bg: '#fff1f0', text: '#CF1322' },
+  FIXED: { bg: '#e6f7ff', text: '#1677FF' },
+  UNDER_INVESTIGATION: { bg: '#fff7e6', text: '#FA8C16' },
 }
-
-/**
- * 有本地过滤条件（关键词/引擎/VEX/状态）时，服务端没有对应查询参数：
- * 取这一批后在页内过滤与分页。上限是刻意的——避免又退化成全量传输。
- */
-const CLIENT_FILTER_FETCH_SIZE = 500
 
 export default function RiskCenter() {
   const navigate = useNavigate()
@@ -119,9 +110,6 @@ export default function RiskCenter() {
   const [severityFilter, setSeverityFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [vexFilter, setVexFilter] = useState('')
-  // Q-02 实测（扫描 #90）：2334/2364 条 info 级清单条目淹没 30 条真实风险。
-  // 默认隐藏 info，服务端 excludeInfo 同步过滤分页与统计；需要看全量时可关闭。
-  const [hideInfo, setHideInfo] = useState(true)
   // 引擎筛选：null = 不筛。两个来源：URL 上的 ?source=（工具页“看本引擎检出”深链进来），
   // 以及下方 EnginePanels 面板点击
   const [searchParams] = useSearchParams()
@@ -137,50 +125,21 @@ export default function RiskCenter() {
   const [submitting, setSubmitting] = useState(false)
   const [batchError, setBatchError] = useState('')
   const [notice, setNotice] = useState('')
-  // 服务端分页状态（缺陷 D8）：以前一次拉全量（500+ 条时首屏 DOM 1.4MB）再由前端切片，
-  // 现改为按页请求 + X-Total-Count；有本地过滤条件时退回“取一批 + 前端分页”（见 loadFindings）
-  const [page, setPage] = useState(0)
-  const [pageSize, setPageSize] = useState(50)
-  const [total, setTotal] = useState(0)
-  const [statData, setStatData] = useState(null)
 
-  const loadFindings = useCallback(async (targetPage = 0) => {
+  const loadFindings = useCallback(async () => {
     setLoading(true)
     try {
-      // A-11：全部筛选维度均服务端下推（search/source/vex/status 走索引化列），
-      // 分页与 total 与筛选条件同口径，不再有"拉 500 条前端过滤"的正确性补偿。
-      const { items, total: serverTotal } = await fetchFindingsPage({
-        page: targetPage,
-        size: pageSize,
-        severity: severityFilter ? severityLabelRev[severityFilter] : undefined,
-        excludeInfo: hideInfo,
-        search: search || undefined,
-        source: engineFilter || undefined,
-        vexStatus: vexFilter || undefined,
-        status: statusFilter || undefined,
-      })
-      const rows = (items || []).map(normalizeFinding)
-      setFindings(rows)
-      setTotal(serverTotal ?? rows.length)
+      const data = await fetchFindings()
+      setFindings((data || []).map(normalizeFinding))
       setError('')
     } catch (err) {
       setError(err.message || '风险数据加载失败')
     } finally {
       setLoading(false)
     }
-  }, [pageSize, search, vexFilter, engineFilter, statusFilter, severityFilter, hideInfo])
-
-  const loadStats = useCallback(async () => {
-    try {
-      setStatData(await fetchFindingStats({ excludeInfo: hideInfo }))
-    } catch {
-      // 统计拿不到不影响列表可用性；卡片会退化为当前页口径
-      setStatData(null)
-    }
   }, [])
 
-  useEffect(() => { loadFindings(page) }, [loadFindings, page])
-  useEffect(() => { loadStats() }, [loadStats])
+  useEffect(() => { loadFindings() }, [loadFindings])
 
   /**
    * 拉取 VEX 双口径统计（含豁免 / 不含豁免）。
@@ -256,9 +215,7 @@ export default function RiskCenter() {
     }
   }
 
-  // Q-02：hideInfo 时服务端已过滤；这里再兜底本地批次（CLIENT_FILTER_FETCH_SIZE 拉批模式）
-  const visibleFindings = hideInfo ? findings.filter(f => f.severity !== '信息') : findings
-  const filtered = visibleFindings.filter(f => {
+  const filtered = findings.filter(f => {
     // 引擎维度筛选：来源取自 rawJson.extra_data.source（与扫描服务侧同一口径）
     if (engineFilter && findingSource(f) !== engineFilter) return false
     const keyword = search.toLowerCase()
@@ -269,39 +226,19 @@ export default function RiskCenter() {
     return true
   })
 
-  // A-11：筛选全部服务端下推后，filtered 就是当前页数据；本地再切片会二次分页
-  const pageRows = filtered
-
-  const onlySelectedOnPage = pageRows.length > 0 && pageRows.every(f => selected.includes(f.id))
+  const onlySelectedOnPage = filtered.length > 0 && filtered.every(f => selected.includes(f.id))
 
   const toggleOne = (id) => {
     setSelected(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]))
   }
 
   const toggleAll = () => {
-    setSelected(onlySelectedOnPage ? [] : pageRows.map(f => f.id))
+    setSelected(onlySelectedOnPage ? [] : filtered.map(f => f.id))
   }
 
-  const handleExport = async () => {
-    // 服务端分页下 filtered 只是当前页，导出必须拉全量（携带当前筛选条件），否则 CSV 缺数据
-    let source = filtered
-    if (total > filtered.length) {
-      try {
-        source = (await fetchFindings({
-          severity: severityFilter ? severityLabelRev[severityFilter] : undefined,
-          search: search || undefined,
-          source: engineFilter || undefined,
-          vexStatus: vexFilter || undefined,
-          status: statusFilter || undefined,
-          excludeInfo: hideInfo,
-        })).map(normalizeFinding)
-      } catch (err) {
-        setNotice(err.message || '导出前拉取全量风险失败')
-        return
-      }
-    }
+  const handleExport = () => {
     const headers = ['CVE ID', '严重程度', '组件', '项目', '状态', '发现时间']
-    const rows = source.map(f => [
+    const rows = filtered.map(f => [
       f.cveId, f.severity, f.component, f.project,
       (STATUS_COLORS[f.status] || {}).label || f.status,
       formatDateTime(f.createdAt),
@@ -328,10 +265,9 @@ export default function RiskCenter() {
   }
 
   const stats = [
-    { label: '极危', value: statData ? (statData.bySeverity?.critical ?? 0) : findings.filter(f => f.severity === '极危').length, color: RISK_COLORS.critical.text },
-    { label: '高危', value: statData ? (statData.bySeverity?.high ?? 0) : findings.filter(f => f.severity === '高危').length, color: RISK_COLORS.high.text },
-    { label: '中危', value: statData ? (statData.bySeverity?.medium ?? 0) : findings.filter(f => f.severity === '中危').length, color: RISK_COLORS.medium.text },
-    { label: '低危', value: statData ? (statData.bySeverity?.low ?? 0) : findings.filter(f => f.severity === '低危').length, color: RISK_COLORS.low.text },
+    { label: '极危', value: findings.filter(f => f.severity === '极危').length, color: RISK_COLORS.critical.text },    { label: '高危', value: findings.filter(f => f.severity === '高危').length, color: RISK_COLORS.high.text },
+    { label: '中危', value: findings.filter(f => f.severity === '中危').length, color: RISK_COLORS.medium.text },
+    { label: '低危', value: findings.filter(f => f.severity === '低危').length, color: RISK_COLORS.low.text },
   ]
 
   return (
@@ -353,24 +289,9 @@ export default function RiskCenter() {
       <Card sx={{ borderRadius: 2, mb: 2 }}>
         <CardContent sx={{ py: 1.5, '&:last-child': { pb: 1.5 }, px: 2.5 }}>
           <Grid container spacing={2} alignItems="center">
-            <Grid item xs={12} sm={2}>
+            <Grid item xs={12} sm={3}>
               <TextField fullWidth size="small" placeholder="搜索 CVE ID / 组件名..." value={search} onChange={(e) => setSearch(e.target.value)}
-                InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: 18, color: '#999999' }} /></InputAdornment> }} />
-            </Grid>
-            <Grid item xs={6} sm={2}>
-              <FormControlLabel
-                control={
-                  <Switch
-                    size="small"
-                    checked={hideInfo}
-                    onChange={(e) => setHideInfo(e.target.checked)}
-                    inputProps={{ 'aria-label': 'hide-info-toggle' }}
-                  />
-                }
-                label={<Typography variant="body2" sx={{ fontSize: 13 }}>隐藏信息级</Typography>}
-                title="隐藏 info 级组件清单条目（真实风险保留）；关闭后显示全部发现"
-                sx={{ m: 0 }}
-              />
+                InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: 18, color: '#8c8c8c' }} /></InputAdornment> }} />
             </Grid>
             <Grid item xs={6} sm={2}>
               <FormControl fullWidth size="small">
@@ -442,18 +363,6 @@ export default function RiskCenter() {
 
       <Card sx={{ borderRadius: 2 }}>
         <TableContainer>
-          <TablePagination
-            component="div"
-            count={total}
-            page={page}
-            onPageChange={(event, nextPage) => setPage(nextPage)}
-            rowsPerPage={pageSize}
-            onRowsPerPageChange={(event) => { setPageSize(Number(event.target.value)); setPage(0) }}
-            rowsPerPageOptions={[20, 50, 100]}
-            labelRowsPerPage="每页条数"
-            labelDisplayedRows={({ from, to, count }) => `${from}-${to} / ${count}`}
-            data-testid="risk-pagination"
-          />
           <Table size="small">
             <TableHead>
               <TableRow>
@@ -498,7 +407,7 @@ export default function RiskCenter() {
                   </TableCell>
                 </TableRow>
               )}
-              {!loading && !error && pageRows.map((f) => {
+              {!loading && !error && filtered.map((f) => {
                 const rc = RISK_COLORS[severityLabelRev[f.severity]] || {}
                 const sc = STATUS_COLORS[f.status] || {}
                 return (
@@ -512,7 +421,7 @@ export default function RiskCenter() {
                         onChange={() => toggleOne(f.id)}
                       />
                     </TableCell>
-                    <TableCell><Typography variant="body2" sx={{ fontWeight: 500, color: '#2D6BE6', fontSize: 12 }}>{f.cveId}</Typography></TableCell>
+                    <TableCell><Typography variant="body2" sx={{ fontWeight: 500, color: '#1677FF', fontSize: 12 }}>{f.cveId}</Typography></TableCell>
                     <TableCell><Chip label={f.severity} size="small" sx={{ bgcolor: rc.bg, color: rc.text, fontSize: 11, fontWeight: 600 }} /></TableCell>
                     <TableCell>{f.component}</TableCell>
                     <TableCell>{f.project}</TableCell>

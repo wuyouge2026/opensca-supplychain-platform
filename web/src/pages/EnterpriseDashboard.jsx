@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import ReactEChartsCore from 'echarts-for-react/lib/core'
-import QaxdChart from '../charts/QaxdChart'
 import * as echarts from 'echarts/core'
 import { PieChart, LineChart, BarChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, TitleComponent, LegendComponent } from 'echarts/components'
@@ -72,12 +71,12 @@ export default function EnterpriseDashboard() {
   const topRisk = data?.top_risk_projects || []
 
   const kpiCards = [
-    { label: '项目总数', value: kpi.total_projects, color: '#2D6BE6', icon: <FolderOpenIcon /> },
-    { label: '扫描总数', value: kpi.total_scans, color: '#339900', icon: <CloudUploadIcon /> },
-    { label: '资产总数', value: kpi.total_assets, color: '#3377FF', icon: <BugReportIcon /> },
-    { label: '发现总数', value: kpi.total_findings, color: '#FF3333', icon: <WarningAmberIcon /> },
-    { label: '平均评分', value: kpi.overall_avg_score, suffix: '/100', color: '#FF8000', icon: <TrendingUpIcon /> },
-    { label: '合规率', value: kpi.compliance_rate, suffix: '%', color: '#3377FF', icon: <GppGoodIcon /> },
+    { label: '项目总数', value: kpi.total_projects, color: '#1677FF', icon: <FolderOpenIcon /> },
+    { label: '扫描总数', value: kpi.total_scans, color: '#52C41A', icon: <CloudUploadIcon /> },
+    { label: '资产总数', value: kpi.total_assets, color: '#722ED1', icon: <BugReportIcon /> },
+    { label: '发现总数', value: kpi.total_findings, color: '#F5222D', icon: <WarningAmberIcon /> },
+    { label: '平均评分', value: kpi.overall_avg_score, suffix: '/100', color: '#FA8C16', icon: <TrendingUpIcon /> },
+    { label: '合规率', value: kpi.compliance_rate, suffix: '%', color: '#13C2C2', icon: <GppGoodIcon /> },
   ]
 
   // 风险分布饼图
@@ -86,11 +85,11 @@ export default function EnterpriseDashboard() {
     series: [{
       type: 'pie', radius: ['40%', '70%'], center: ['50%', '55%'],
       data: [
-        { value: severityDist.critical || 0, name: '严重', itemStyle: { color: '#FF3333' } },
-        { value: severityDist.high || 0, name: '高危', itemStyle: { color: '#FF8000' } },
-        { value: severityDist.medium || 0, name: '中危', itemStyle: { color: '#FF8000' } },
-        { value: severityDist.low || 0, name: '低危', itemStyle: { color: '#339900' } },
-        { value: severityDist.info || 0, name: '信息', itemStyle: { color: '#2D6BE6' } },
+        { value: severityDist.critical || 0, name: '严重', itemStyle: { color: '#F5222D' } },
+        { value: severityDist.high || 0, name: '高危', itemStyle: { color: '#FA8C16' } },
+        { value: severityDist.medium || 0, name: '中危', itemStyle: { color: '#FAAD14' } },
+        { value: severityDist.low || 0, name: '低危', itemStyle: { color: '#52C41A' } },
+        { value: severityDist.info || 0, name: '信息', itemStyle: { color: '#1677FF' } },
       ].filter(d => d.value > 0),
       label: { formatter: '{b}: {d}%' },
       emphasis: { itemStyle: { shadowBlur: 10, shadowOffsetX: 0, shadowColor: 'rgba(0,0,0,0.5)' } },
@@ -104,8 +103,8 @@ export default function EnterpriseDashboard() {
     xAxis: { type: 'category', data: trend.map(t => t.date.slice(5)) },
     yAxis: { type: 'value', minInterval: 1 },
     series: [
-      { name: '扫描数', type: 'line', data: trend.map(t => t.scans), smooth: true, lineStyle: { width: 2, color: '#2D6BE6' }, areaStyle: { color: 'rgba(22,119,255,0.1)' } },
-      { name: '发现数', type: 'line', data: trend.map(t => t.findings), smooth: true, lineStyle: { width: 2, color: '#FF3333' }, areaStyle: { color: 'rgba(245,34,45,0.1)' } },
+      { name: '扫描数', type: 'line', data: trend.map(t => t.scans), smooth: true, lineStyle: { width: 2, color: '#1677FF' }, areaStyle: { color: 'rgba(22,119,255,0.1)' } },
+      { name: '发现数', type: 'line', data: trend.map(t => t.findings), smooth: true, lineStyle: { width: 2, color: '#F5222D' }, areaStyle: { color: 'rgba(245,34,45,0.1)' } },
     ],
     grid: { left: 60, right: 20, bottom: 50, top: 20 },
   }
@@ -119,7 +118,7 @@ export default function EnterpriseDashboard() {
       type: 'bar',
       data: topRisk.map(p => ({
         value: p.score,
-        itemStyle: { color: p.level === 'critical' ? '#FF3333' : p.level === 'high' ? '#FF8000' : '#FF8000' },
+        itemStyle: { color: p.level === 'critical' ? '#F5222D' : p.level === 'high' ? '#FA8C16' : '#FAAD14' },
       })),
       barWidth: '40%',
       label: { show: true, position: 'top', formatter: (p) => p.value },
@@ -157,7 +156,7 @@ export default function EnterpriseDashboard() {
           <Card>
             <CardContent>
               <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>风险分布</Typography>
-              <QaxdChart echarts={echarts} option={pieOption} style={{ height: 280 }} />
+              <ReactEChartsCore echarts={echarts} option={pieOption} style={{ height: 280 }} />
             </CardContent>
           </Card>
         </Grid>
@@ -167,7 +166,7 @@ export default function EnterpriseDashboard() {
           <Card>
             <CardContent>
               <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>过去 7 天趋势</Typography>
-              <QaxdChart echarts={echarts} option={lineOption} style={{ height: 280 }} />
+              <ReactEChartsCore echarts={echarts} option={lineOption} style={{ height: 280 }} />
             </CardContent>
           </Card>
         </Grid>
@@ -180,7 +179,7 @@ export default function EnterpriseDashboard() {
               {topRisk.length === 0 ? (
                 <Typography color="text.secondary" sx={{ py: 4, textAlign: 'center' }}>暂无项目数据</Typography>
               ) : (
-                <QaxdChart echarts={echarts} option={barOption} style={{ height: 280 }} />
+                <ReactEChartsCore echarts={echarts} option={barOption} style={{ height: 280 }} />
               )}
             </CardContent>
           </Card>
@@ -202,10 +201,10 @@ export default function EnterpriseDashboard() {
                         <Typography variant="body2" sx={{ fontWeight: 500 }}>{p.name}</Typography>
                       </Box>
                       <Box sx={{ textAlign: 'right' }}>
-                        <Typography variant="body2" sx={{ fontWeight: 600, color: severityColor[p.level] || '#999999' }}>
+                        <Typography variant="body2" sx={{ fontWeight: 600, color: severityColor[p.level] || '#8C8C8C' }}>
                           {p.score}/100
                         </Typography>
-                        <Chip label={p.level} size="small" sx={{ bgcolor: severityColor[p.level] || '#999999', color: '#fff', fontSize: 11 }} />
+                        <Chip label={p.level} size="small" sx={{ bgcolor: severityColor[p.level] || '#8C8C8C', color: '#fff', fontSize: 11 }} />
                       </Box>
                     </Box>
                   ))}

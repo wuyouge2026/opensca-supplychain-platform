@@ -77,14 +77,14 @@ export const dashboardStats: DashboardStats = {
     { name: 'JavaScript (NPM)', count: 245, color: '#F7DF1E' },
     { name: 'Python (PyPI)', count: 189, color: '#3776AB' },
     { name: 'Go', count: 98,   color: '#00ADD8' },
-    { name: 'System (OS)', count: 49, color: '#999999' },
+    { name: 'System (OS)', count: 49, color: '#888888' },
   ],
 
   severityDistribution: [
-    { name: '严重 Critical', count: 10, color: '#FF3333' },
-    { name: '高危 High',     count: 24, color: '#FF8000' },
-    { name: '中危 Medium',   count: 28, color: '#FF8000' },
-    { name: '低危 Low',      count: 19, color: '#339900' },
+    { name: '严重 Critical', count: 10, color: '#DC2626' },
+    { name: '高危 High',     count: 24, color: '#EA580C' },
+    { name: '中危 Medium',   count: 28, color: '#CA8A04' },
+    { name: '低危 Low',      count: 19, color: '#16A34A' },
   ],
 
   topRiskComponents: [

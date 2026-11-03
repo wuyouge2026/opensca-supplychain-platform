@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { submitScan, buildScanRequest, checkBackendStatus, uploadFileDirect, createObjectScan } from '../api/client'
+import { submitScan, buildScanRequest, checkBackendStatus } from '../api/client'
 import Grid from '@mui/material/Grid'
 import Card from '@mui/material/Card'
 import CardContent from '@mui/material/CardContent'
@@ -40,7 +40,6 @@ const ruleSwitches = [
  */
 const engineSwitches = [
   { key: 'secretScan', label: '密钥/凭据泄露（内置）', field: 'enableSecretScan' },
-  { key: 'misconfigCheck', label: 'IaC/镜像配置合规（trivy config）', field: 'enableMisconfigCheck' },
   { key: 'provenanceCheck', label: '来源证明检查（SLSA/in-toto）', field: 'enableProvenanceCheck' },
   { key: 'codeClone', label: '代码克隆检测（scancode/MinHash）', field: 'enableCodeClone' },
   { key: 'containerCheck', label: '容器配置检查', field: 'enableContainerCheck' },
@@ -64,18 +63,6 @@ export default function Scan() {
   const [reportTemplate, setReportTemplate] = useState('default')
   const [enableLlm, setEnableLlm] = useState(false)
   const [enableCicdCheck, setEnableCicdCheck] = useState(false)
-  // G-17：扫描范围 —— all=全量依赖；direct_only=仅直接依赖（按 trivy 依赖图剔除传递依赖）
-  const [scanScope, setScanScope] = useState('all')
-  // DAST（动态测试）：目标 URL + 工具路径；两者都填才会真正执行（后端 ScanController 已透传）
-  const [dastUrl, setDastUrl] = useState('')
-  const [dastPath, setDastPath] = useState('')
-  // IAST / 模糊测试（与 DAST 同一“外部工具接入”口径）：平台只负责下发参数与接收产物
-  const [enableIast, setEnableIast] = useState(false)
-  const [iastPath, setIastPath] = useState('')
-  const [iastReportPath, setIastReportPath] = useState('')
-  const [enableFuzzing, setEnableFuzzing] = useState(false)
-  const [fuzzingPath, setFuzzingPath] = useState('')
-  const [fuzzingCorpusPath, setFuzzingCorpusPath] = useState('')
   const [engineFlags, setEngineFlags] = useState(
     Object.fromEntries(engineSwitches.map((s) => [s.key, false])),
   )
@@ -112,48 +99,6 @@ export default function Scan() {
 
     if (selectedFile) {
       try {
-        // A-04：大文件（>50MB）走预签名直传通道——绕开 nginx body/proxy 超时与
-        // Spring multipart 的三层限制链（扫描 #90 的 600MB 包修复了三处才通），
-        // 文件不经过应用进程；小文件保持原 multipart 通道兼容。
-        const DIRECT_UPLOAD_THRESHOLD = 50 * 1024 * 1024
-        if (selectedFile.size > DIRECT_UPLOAD_THRESHOLD) {
-          const objectKey = await uploadFileDirect(selectedFile)
-          const task = await createObjectScan({
-            projectName: projectName || selectedFile.name,
-            inputObjectKey: objectKey,
-            sourceObjectName: selectedFile.name,
-            formats: Object.keys(formats).filter(f => formats[f]).map(f => f.toLowerCase()).join(','),
-            reportTemplate,
-            enableAi: Boolean(rules.aiMalwareCheck),
-            flags: {
-              cnVuln: Boolean(rules.cnVulnDb),
-              malicious: Boolean(rules.malwareCheck),
-              sourceRisk: Boolean(rules.sourceRisk),
-              versionPolicy: Boolean(rules.versionPolicy),
-              licenseCheck: Boolean(rules.licenseCheck),
-              secretScan: Boolean(engineFlags.secretScan),
-              provenanceCheck: Boolean(engineFlags.provenanceCheck),
-              codeClone: Boolean(engineFlags.codeClone),
-              containerCheck: Boolean(engineFlags.containerCheck),
-              lifecycleCheck: Boolean(engineFlags.lifecycleCheck),
-              activityCheck: Boolean(engineFlags.activityCheck),
-              cicdCheck: Boolean(enableCicdCheck),
-              misconfigCheck: Boolean(engineFlags.misconfigCheck),
-            },
-            dastUrl: dastUrl.trim(),
-            dastPath: dastPath.trim(),
-            enableIast: Boolean(enableIast),
-            iastPath: iastPath.trim(),
-            iastReportPath: iastReportPath.trim(),
-            enableFuzzing: Boolean(enableFuzzing),
-            fuzzingPath: fuzzingPath.trim(),
-            fuzzingCorpusPath: fuzzingCorpusPath.trim(),
-            scanScope,
-          })
-          setScanning(false)
-          navigate(`/scans/${task.id}`)
-          return
-        }
         const upload = new FormData()
         upload.append('file', selectedFile)
         upload.append('projectName', projectName || selectedFile.name)
@@ -161,8 +106,6 @@ export default function Scan() {
         upload.append('reportTemplate', reportTemplate)
         upload.append('enableAi', String(Boolean(rules.aiMalwareCheck)))
         upload.append('enableCicdCheck', String(Boolean(enableCicdCheck)))
-        // G-17：扫描范围（all | direct_only）—— 后端 ScanController 已透传
-        upload.append('scanScope', scanScope)
         // 规则级开关：后端默认 true，这里显式发送当前勾选值（以前前端勾了也传不到后端）
         upload.append('enableCnVuln', String(Boolean(rules.cnVulnDb)))
         upload.append('enableMalicious', String(Boolean(rules.malwareCheck)))
@@ -173,16 +116,6 @@ export default function Scan() {
         engineSwitches.forEach((s) => {
           upload.append(s.field, String(Boolean(engineFlags[s.key])))
         })
-        // DAST 参数：此前 Java 侧没有这两个字段，前端传了也被丢弃；现在逐字透传到扫描器
-        if (dastUrl.trim()) upload.append('dastUrl', dastUrl.trim())
-        if (dastPath.trim()) upload.append('dastPath', dastPath.trim())
-        // IAST / 模糊测试参数（与 DAST 同一通道）：Java 侧原先没有这些字段，web 发了也被丢弃
-        upload.append('enableIast', String(enableIast))
-        if (iastPath.trim()) upload.append('iastPath', iastPath.trim())
-        if (iastReportPath.trim()) upload.append('iastReportPath', iastReportPath.trim())
-        upload.append('enableFuzzing', String(enableFuzzing))
-        if (fuzzingPath.trim()) upload.append('fuzzingPath', fuzzingPath.trim())
-        if (fuzzingCorpusPath.trim()) upload.append('fuzzingCorpusPath', fuzzingCorpusPath.trim())
         const task = await submitScan(upload)
         setScanning(false)
         navigate(`/scans/${task.id}`)
@@ -267,7 +200,7 @@ export default function Scan() {
                   p: 3,
                   textAlign: 'center',
                   cursor: 'pointer',
-                  '&:hover': { borderColor: '#2D6BE6', bgcolor: 'rgba(45, 107, 230, 0.08)' },
+                  '&:hover': { borderColor: '#2563eb', bgcolor: '#f0f7ff' },
                 }}
               >
                 <CloudUploadIcon sx={{ fontSize: 40, color: '#bbb', mb: 1 }} />
@@ -357,23 +290,6 @@ export default function Scan() {
                 label={<Typography variant="body2">CI/CD 工作流安全检测（zizmor，需已安装二进制）</Typography>}
               />
 
-              <Grid container spacing={1} sx={{ mt: 1 }}>
-                <Grid item xs={12} sm={6}>
-                  <TextField
-                    select
-                    fullWidth
-                    size="small"
-                    label="扫描范围"
-                    value={scanScope}
-                    onChange={(event) => setScanScope(event.target.value)}
-                    helperText="direct_only：仅直接依赖（按依赖图剔除传递依赖，需提供依赖清单文件）"
-                  >
-                    <MenuItem value="all">全部依赖（默认）</MenuItem>
-                    <MenuItem value="direct_only">仅直接依赖（direct_only）</MenuItem>
-                  </TextField>
-                </Grid>
-              </Grid>
-
               <Divider sx={{ my: 2 }} />
               <Typography variant="body2" sx={{ fontWeight: 500, mb: 1 }}>
                 扩展检测引擎
@@ -394,60 +310,6 @@ export default function Scan() {
                     />
                   </Grid>
                 ))}
-              </Grid>
-
-              <Grid container spacing={1} sx={{ mt: 1 }}>
-                <Grid item xs={12} sm={6}>
-                  <TextField
-                    fullWidth
-                    size="small"
-                    label="DAST 目标 URL（如 http://app:8080）"
-                    value={dastUrl}
-                    onChange={(event) => setDastUrl(event.target.value)}
-                    helperText="填了才会执行动态测试；本地无 nuclei/ZAP 时自动走 Docker 镜像"
-                  />
-                </Grid>
-                <Grid item xs={12} sm={6}>
-                  <TextField
-                    fullWidth
-                    size="small"
-                    label="DAST 工具路径（可选，如 /usr/local/bin/nuclei）"
-                    value={dastPath}
-                    onChange={(event) => setDastPath(event.target.value)}
-                    helperText="留空则用 Docker 镜像；两者都不具备时扫描会登记降级项"
-                  />
-                </Grid>
-              </Grid>
-
-              <Divider sx={{ my: 2 }} />
-              <Typography variant="body2" sx={{ fontWeight: 500, mb: 1 }}>
-                IAST / 模糊测试（需外部探针或工具；未接入时扫描会登记降级项）
-              </Typography>
-              <FormControlLabel
-                control={<Switch size="small" checked={enableIast} onChange={() => setEnableIast(!enableIast)} />}
-                label={<Typography variant="body2">接入 IAST 运行时探针产物</Typography>}
-              />
-              <FormControlLabel
-                control={<Switch size="small" checked={enableFuzzing} onChange={() => setEnableFuzzing(!enableFuzzing)} />}
-                label={<Typography variant="body2">接入模糊测试结果</Typography>}
-              />
-              <Grid container spacing={1} sx={{ mt: 0.5 }}>
-                <Grid item xs={12} sm={6}>
-                  <TextField fullWidth size="small" label="IAST 探针报告路径（如 /data/iast/report.json）"
-                    value={iastReportPath} onChange={(event) => setIastReportPath(event.target.value)} />
-                </Grid>
-                <Grid item xs={12} sm={6}>
-                  <TextField fullWidth size="small" label="IAST 工具路径（可选）"
-                    value={iastPath} onChange={(event) => setIastPath(event.target.value)} />
-                </Grid>
-                <Grid item xs={12} sm={6}>
-                  <TextField fullWidth size="small" label="模糊测试工具路径（如 /usr/local/bin/atheris）"
-                    value={fuzzingPath} onChange={(event) => setFuzzingPath(event.target.value)} />
-                </Grid>
-                <Grid item xs={12} sm={6}>
-                  <TextField fullWidth size="small" label="模糊测试语料目录"
-                    value={fuzzingCorpusPath} onChange={(event) => setFuzzingCorpusPath(event.target.value)} />
-                </Grid>
               </Grid>
 
               <Divider sx={{ my: 2 }} />
@@ -531,7 +393,7 @@ export default function Scan() {
                 max={1.0}
                 step={0.05}
                 valueLabelDisplay="auto"
-                sx={{ color: '#2D6BE6' }}
+                sx={{ color: '#2563eb' }}
               />
               <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
                 <Typography variant="caption" sx={{ color: 'text.secondary' }}>0.5 (高召回)</Typography>
@@ -547,7 +409,7 @@ export default function Scan() {
               <Typography variant="body2" sx={{ fontWeight: 500, mb: 1 }}>扫描参数摘要</Typography>
               <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mb: 2 }}>
                 {Object.keys(formats).filter(f => formats[f]).map(f => (
-                  <Chip key={f} label={f} size="small" sx={{ bgcolor: 'rgba(45, 107, 230, 0.08)', color: '#2D6BE6', fontSize: 11 }} />
+                  <Chip key={f} label={f} size="small" sx={{ bgcolor: '#eff6ff', color: '#2563eb', fontSize: 11 }} />
                 ))}
                 {Object.entries(rules).filter(([, v]) => v).map(([k]) => (
                   <Chip key={k} label={k} size="small" variant="outlined" sx={{ fontSize: 11 }} />
@@ -575,7 +437,7 @@ export default function Scan() {
               startIcon={scanning ? null : <PlayArrowIcon />}
               onClick={handleStartScan}
               disabled={scanning || (!selectedFile && !projectPath)}
-              sx={{ bgcolor: '#2D6BE6', px: 4 }}
+              sx={{ bgcolor: '#2563eb', px: 4 }}
             >
               {scanning ? '扫描中...' : '开始扫描'}
             </Button>

@@ -70,9 +70,9 @@ export default function RetestDetail() {
             <Box>
               <Typography variant="h5" sx={{ fontWeight: 600 }}>{finding.title}</Typography>
               <Box sx={{ display: 'flex', gap: 1, mt: 0.5 }}>
-                <Chip label={`#${finding.id}`} size="small" sx={{ bgcolor: 'rgba(45, 107, 230, 0.10)', color: '#2D6BE6', fontSize: 11 }} />
-                <Chip label={finding.severity || '--'} size="small" sx={{ bgcolor: rc.bg || '#F2F2F2', color: rc.text || '#999999', fontSize: 11 }} />
-                <Chip label={finding.status || '--'} size="small" sx={{ bgcolor: 'rgba(255, 128, 0, 0.10)', color: '#FF8000', fontSize: 11 }} />
+                <Chip label={`#${finding.id}`} size="small" sx={{ bgcolor: '#E6F7FF', color: '#1677FF', fontSize: 11 }} />
+                <Chip label={finding.severity || '--'} size="small" sx={{ bgcolor: rc.bg || '#f5f5f5', color: rc.text || '#8c8c8c', fontSize: 11 }} />
+                <Chip label={finding.status || '--'} size="small" sx={{ bgcolor: '#fff7e6', color: '#FA8C16', fontSize: 11 }} />
               </Box>
             </Box>
           </Box>
@@ -95,7 +95,7 @@ export default function RetestDetail() {
                 {retests.map((rt, i) => (
                   <ListItem key={rt.id || i} sx={{ bgcolor: '#FAFAFA', borderRadius: 1, mb: 0.5 }}>
                     <ListItemText
-                      primary={<Typography variant="body2" sx={{ fontWeight: 500 }}>{rt.result || rt.status || '--'}</Typography>}
+                      primary={<Typography variant="body2" sx={{ fontWeight: 500 }}>{rt.status || '--'}</Typography>}
                       secondary={<Typography variant="caption">{rt.comment}{rt.createdAt ? ` | ${formatDateTime(rt.createdAt)}` : ''}</Typography>}
                     />
                   </ListItem>

@@ -37,8 +37,6 @@ import {
   updateAiConfig,
   uploadDataset,
   exportModelOnnx,
-  getOnnxDownloadUrl,
-  downloadWithAuth,
 } from '../api/client'
 /** 默认（预训练）模型路径：「切回预训练模型」即回滚到它。 */
 const DEFAULT_MODEL_PATH = '/models/chinese-roberta-wwm-ext'
@@ -207,13 +205,7 @@ export default function ModelManagement() {
     }
   }
 
-  /**
-   * 导出并**下载** ONNX（加速推理用）。
-   *
-   * 为什么导出后要立即下载：产物目录在服务端容器内，界面不给路径也没法让用户自己取；
-   * 导出功能的交付形态统一为“附件下载到本地”——后端 `onnx/download` 带
-   * Content-Disposition: attachment，拿到的是 ZIP（模型 + 外部权重 + tokenizer）。
-   */
+  /** 导出 ONNX（加速推理；写入产物目录内，随产物交付）。 */
   const handleExportOnnx = async (version, quantize = '') => {
     const busyKey = quantize === 'int8' ? 'onnx-int8:' + version : 'onnx:' + version
     setBusy(busyKey)
@@ -228,11 +220,7 @@ export default function ModelManagement() {
         quant.disagreements !== undefined
           ? `；INT8 与 FP32 判定不一致 ${quant.disagreements}/${quant.samples} 条`
           : ''
-      // 导出成功即取回附件（ZIP）：让“导出”的产物直接落到用户本地，而不是只留在服务端目录
-      await downloadWithAuth(getOnnxDownloadUrl(version, quantize))
-      setNotice(
-        `${quantize === 'int8' ? '已导出 ONNX（INT8 量化）' : '已导出 ONNX'}，共 ${files.length} 个文件${agreement}，已开始下载`,
-      )
+      setNotice(`${quantize === 'int8' ? '已导出 ONNX（INT8 量化）' : '已导出 ONNX'}，共 ${files.length} 个文件${agreement}`)
       await refresh({ silent: true })
     } catch (err) {
       setError(err.message || 'ONNX 导出失败')
@@ -278,7 +266,7 @@ export default function ModelManagement() {
               <CardHeader
                 title="训练数据集"
                 titleTypographyProps={{ variant: 'subtitle1', fontWeight: 600 }}
-                avatar={<CloudUploadIcon sx={{ color: '#2D6BE6' }} />}
+                avatar={<CloudUploadIcon sx={{ color: '#1677FF' }} />}
                 action={
                   <>
                     <input
@@ -353,7 +341,7 @@ export default function ModelManagement() {
               <CardHeader
                 title="训练作业"
                 titleTypographyProps={{ variant: 'subtitle1', fontWeight: 600 }}
-                avatar={<PlayArrowIcon sx={{ color: '#339900' }} />}
+                avatar={<PlayArrowIcon sx={{ color: '#52C41A' }} />}
                 action={
                   <Button
                     size="small"
@@ -446,7 +434,7 @@ export default function ModelManagement() {
               <CardHeader
                 title="模型产物（启用 / 回滚）"
                 titleTypographyProps={{ variant: 'subtitle1', fontWeight: 600 }}
-                avatar={<SmartToyIcon sx={{ color: '#3377FF' }} />}
+                avatar={<SmartToyIcon sx={{ color: '#7c3aed' }} />}
                 action={
                   <Button
                     size="small"
@@ -526,7 +514,7 @@ export default function ModelManagement() {
                                 disabled={busy === 'onnx:' + art.version}
                                 onClick={() => handleExportOnnx(art.version)}
                               >
-                                {busy === 'onnx:' + art.version ? '导出中…' : art.onnx ? '重新导出并下载' : '导出并下载'}
+                                {busy === 'onnx:' + art.version ? '导出中…' : art.onnx ? '重新导出 ONNX' : '导出 ONNX'}
                               </Button>
                               <Button
                                 size="small"
@@ -535,7 +523,7 @@ export default function ModelManagement() {
                                 onClick={() => handleExportOnnx(art.version, 'int8')}
                                 title="INT8 动态量化：体积更小、CPU 提速；导出后会给出与 FP32 的判定一致性对比"
                               >
-                                {busy === 'onnx-int8:' + art.version ? '量化中…' : '导出并下载(INT8)'}
+                                {busy === 'onnx-int8:' + art.version ? '量化中…' : '导出 ONNX(INT8)'}
                               </Button>
                             </TableCell>
                           </TableRow>

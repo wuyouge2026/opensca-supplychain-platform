@@ -128,8 +128,8 @@ export default function SupplierCenter() {
       <Card sx={{ borderRadius: 2, mb: 2 }}>
         <CardContent sx={{ py: 1.5, '&:last-child': { pb: 1.5 }, px: 2.5 }}>
           <TextField fullWidth size="small" placeholder="搜索供应商名称..." value={search} onChange={(e) => setSearch(e.target.value)}
-            InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: 18, color: '#999999' }} /></InputAdornment> }}
-            sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#F2F2F2', borderRadius: 2, '& fieldset': { border: 'none' } } }} />
+            InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: 18, color: '#8c8c8c' }} /></InputAdornment> }}
+            sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#f5f5f5', borderRadius: 2, '& fieldset': { border: 'none' } } }} />
         </CardContent>
       </Card>
 
@@ -175,21 +175,21 @@ export default function SupplierCenter() {
                   <TableRow key={s.id} hover sx={{ cursor: 'pointer' }} onClick={() => navigate(`/suppliers/${s.id}`)}>
                     <TableCell>
                       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-                        <Avatar sx={{ width: 28, height: 28, fontSize: 11, bgcolor: s.status === 'blacklisted' ? '#999999' : '#2D6BE6' }}>
+                        <Avatar sx={{ width: 28, height: 28, fontSize: 11, bgcolor: s.status === 'blacklisted' ? '#8c8c8c' : '#1677FF' }}>
                           {s.name.charAt(0)}
                         </Avatar>
                         <Typography variant="body2" sx={{ fontWeight: 500 }}>{s.name}</Typography>
                       </Box>
                     </TableCell>
                     <TableCell align="center">{s.packages}</TableCell>
-                    <TableCell align="center"><Typography sx={{ fontWeight: 600, color: s.risks > 10 ? '#FF3333' : 'inherit' }}>{s.risks}</Typography></TableCell>
+                    <TableCell align="center"><Typography sx={{ fontWeight: 600, color: s.risks > 10 ? '#F5222D' : 'inherit' }}>{s.risks}</Typography></TableCell>
                     <TableCell align="center">
                       <Chip label={s.score} size="small" sx={{ bgcolor: rc.bg, color: rc.text, fontWeight: 600, fontSize: 12 }} />
                     </TableCell>
                     <TableCell>
                       <Chip label={s.status === 'blacklisted' ? '黑名单' : '正常'} size="small"
                         icon={s.status === 'blacklisted' ? <BlockIcon sx={{ fontSize: 12 }} /> : undefined}
-                        sx={{ bgcolor: s.status === 'blacklisted' ? 'rgba(255, 51, 51, 0.10)' : 'rgba(51, 153, 0, 0.10)', color: s.status === 'blacklisted' ? '#FF3333' : '#339900', fontSize: 11 }} />
+                        sx={{ bgcolor: s.status === 'blacklisted' ? '#fff1f0' : '#f6ffed', color: s.status === 'blacklisted' ? '#F5222D' : '#52C41A', fontSize: 11 }} />
                     </TableCell>
                     <TableCell><Typography variant="caption">{s.contact || '--'}</Typography></TableCell>
                     <TableCell align="center">

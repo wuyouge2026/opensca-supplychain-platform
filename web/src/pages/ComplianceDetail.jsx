@@ -46,9 +46,9 @@ export default function ComplianceDetail() {
                 <Box>
                   <Typography variant="h5" sx={{ fontWeight: 600 }}>{c.name}</Typography>
                   <Box sx={{ display: 'flex', gap: 1, mt: 0.5 }}>
-                    <Chip label={c.id} size="small" sx={{ bgcolor: 'rgba(45, 107, 230, 0.10)', color: '#2D6BE6', fontSize: 11 }} />
-                    <Chip label={c.severity} size="small" sx={{ bgcolor: 'rgba(255, 51, 51, 0.10)', color: '#E62D2D', fontSize: 11 }} />
-                    <Chip label={c.status} size="small" sx={{ bgcolor: 'rgba(255, 51, 51, 0.10)', color: '#FF3333', fontSize: 11 }} />
+                    <Chip label={c.id} size="small" sx={{ bgcolor: '#E6F7FF', color: '#1677FF', fontSize: 11 }} />
+                    <Chip label={c.severity} size="small" sx={{ bgcolor: '#fff1f0', color: '#CF1322', fontSize: 11 }} />
+                    <Chip label={c.status} size="small" sx={{ bgcolor: '#fff1f0', color: '#F5222D', fontSize: 11 }} />
                   </Box>
                 </Box>
                 <Button variant="contained" size="small" aria-label="compliance-view-remediation" onClick={() => navigate('/remediation-drafts')} sx={{ textTransform: 'none', borderRadius: 6 }}>查看整改建议</Button>
@@ -58,7 +58,7 @@ export default function ComplianceDetail() {
               <List dense>
                 {c.evaluationItems.map((item, i) => (
                   <ListItem key={i} sx={{ py: 0.3 }}>
-                    <ListItemIcon sx={{ minWidth: 28 }}><WarningAmberIcon sx={{ fontSize: 16, color: '#FF8000' }} /></ListItemIcon>
+                    <ListItemIcon sx={{ minWidth: 28 }}><WarningAmberIcon sx={{ fontSize: 16, color: '#FA8C16' }} /></ListItemIcon>
                     <ListItemText primary={item} primaryTypographyProps={{ fontSize: 13 }} />
                   </ListItem>
                 ))}
@@ -67,7 +67,7 @@ export default function ComplianceDetail() {
               <List dense>
                 {c.relatedFindings.map((f, i) => (
                   <ListItem key={i} sx={{ py: 0.3 }}>
-                    <ListItemIcon sx={{ minWidth: 28 }}><CheckCircleIcon sx={{ fontSize: 16, color: '#FF3333' }} /></ListItemIcon>
+                    <ListItemIcon sx={{ minWidth: 28 }}><CheckCircleIcon sx={{ fontSize: 16, color: '#F5222D' }} /></ListItemIcon>
                     <ListItemText primary={f.desc} secondary={`${f.rule} | ${f.severity}`}
                       primaryTypographyProps={{ fontSize: 13 }} secondaryTypographyProps={{ fontSize: 11 }} />
                   </ListItem>

@@ -5,59 +5,59 @@
 
 // ---- 1. 品牌色板 ----
 export const Brand = {
-  primary: "#2D6BE6",
-  primaryHover: "#3377FF",
-  primaryActive: "#285FCC",
-  primaryBg: "rgba(45, 107, 230, 0.10)",
-  success: "#339900",
-  successHover: "#3BB300",
-  warning: "#FF8000",
-  warningHover: "#FF9933",
-  danger: "#FF3333",
-  dangerHover: "#FF4D4D",
-  info: "#2D6BE6",
+  primary: "#1677FF",
+  primaryHover: "#4096FF",
+  primaryActive: "#0958D9",
+  primaryBg: "#E6F7FF",
+  success: "#52C41A",
+  successHover: "#73D13D",
+  warning: "#FA8C16",
+  warningHover: "#FFA940",
+  danger: "#F5222D",
+  dangerHover: "#FF4D4F",
+  info: "#13C2C2",
 } as const;
 
-// ---- 2. 风险等级色板（QAXD 语义：danger/warning/success/accent）----
+// ---- 2. 风险等级色板 ----
 export const Risk = {
-  critical: { text: "#FF3333", bg: "rgba(255, 51, 51, 0.10)", border: "#FF9999" },
-  high: { text: "#FF8000", bg: "rgba(255, 128, 0, 0.10)", border: "#FFCC99" },
-  medium: { text: "#E07B00", bg: "rgba(255, 153, 51, 0.12)", border: "#FFCC99" },
-  low: { text: "#339900", bg: "rgba(51, 153, 0, 0.10)", border: "#99CC66" },
-  info: { text: "#2D6BE6", bg: "rgba(45, 107, 230, 0.10)", border: "#A8C4F5" },
-  none: { text: "#999999", bg: "#F2F2F2", border: "#E6E6E6" },
+  critical: { text: "#A8071A", bg: "#FFF1F0", border: "#FFA39E" },
+  high: { text: "#CF1322", bg: "#FFF2F0", border: "#FFBB96" },
+  medium: { text: "#FA8C16", bg: "#FFF7E6", border: "#FFD591" },
+  low: { text: "#52C41A", bg: "#F6FFED", border: "#B7EB8F" },
+  info: { text: "#1677FF", bg: "#E6F7FF", border: "#91D5FF" },
+  none: { text: "#8C8C8C", bg: "#F5F5F5", border: "#D9D9D9" },
 } as const;
 
-// ---- 3. 状态色板（QAXD）----
+// ---- 3. 状态色板 ----
 export const Status = {
-  pending: { text: "#999999", bg: "#F2F2F2", label: "待处理" },
-  open: { text: "#FF3333", bg: "rgba(255, 51, 51, 0.10)", label: "待确认" },
-  confirmed: { text: "#2D6BE6", bg: "rgba(45, 107, 230, 0.10)", label: "已确认" },
-  inReview: { text: "#2D6BE6", bg: "rgba(45, 107, 230, 0.10)", label: "复核中" },
-  remediating: { text: "#FF8000", bg: "rgba(255, 128, 0, 0.10)", label: "整改中" },
-  retested: { text: "#339900", bg: "rgba(51, 153, 0, 0.10)", label: "已复测" },
-  resolved: { text: "#339900", bg: "rgba(51, 153, 0, 0.10)", label: "已解决" },
-  closed: { text: "#2E8A00", bg: "rgba(51, 153, 0, 0.10)", label: "已关闭" },
-  falsePositive: { text: "#999999", bg: "#F2F2F2", label: "误报" },
-  accepted: { text: "#FF8000", bg: "rgba(255, 128, 0, 0.10)", label: "已接受" },
-  failed: { text: "#FF3333", bg: "rgba(255, 51, 51, 0.10)", label: "失败" },
-  running: { text: "#2D6BE6", bg: "rgba(45, 107, 230, 0.10)", label: "进行中" },
-  completed: { text: "#339900", bg: "rgba(51, 153, 0, 0.10)", label: "已完成" },
+  pending: { text: "#8C8C8C", bg: "#F5F5F5", label: "待处理" },
+  open: { text: "#CF1322", bg: "#FFF2F0", label: "待确认" },
+  confirmed: { text: "#1677FF", bg: "#E6F7FF", label: "已确认" },
+  inReview: { text: "#1677FF", bg: "#E6F7FF", label: "复核中" },
+  remediating: { text: "#FA8C16", bg: "#FFF7E6", label: "整改中" },
+  retested: { text: "#52C41A", bg: "#F6FFED", label: "已复测" },
+  resolved: { text: "#52C41A", bg: "#F6FFED", label: "已解决" },
+  closed: { text: "#237804", bg: "#F6FFED", label: "已关闭" },
+  falsePositive: { text: "#8C8C8C", bg: "#F5F5F5", label: "误报" },
+  accepted: { text: "#FA8C16", bg: "#FFF7E6", label: "已接受" },
+  failed: { text: "#F5222D", bg: "#FFF2F0", label: "失败" },
+  running: { text: "#1677FF", bg: "#E6F7FF", label: "进行中" },
+  completed: { text: "#52C41A", bg: "#F6FFED", label: "已完成" },
 } as const;
 
-// ---- 4. 中性色板（对齐 QAXD：text_primary #333 / text_tertiary #999 / border #CCC / border_disabled #E6E6E6）----
+// ---- 4. 中性色板 ----
 export const Neutral = {
   1: "#FFFFFF",
   2: "#FAFAFA",
-  3: "#F2F2F2",
+  3: "#F5F5F5",
   4: "#F0F0F0",
-  5: "#E6E6E6",
-  6: "#CCCCCC",
-  7: "#999999",
-  8: "#666666",
-  9: "#4D4D4D",
-  10: "#333333",
-  11: "#1D2939",
+  5: "#D9D9D9",
+  6: "#BFBFBF",
+  7: "#8C8C8C",
+  8: "#595959",
+  9: "#434343",
+  10: "#262626",
+  11: "#1F1F1F",
   12: "#141414",
 } as const;
 

@@ -31,9 +31,6 @@ export const BACKEND_ENGINES = [
 export const RESULT_PANELS = [
   { source: 'osv-scanner', label: 'OSV 漏洞库' },
   { source: 'trivy', label: 'Trivy（依赖/容器）' },
-  // 去重会把多引擎命中的同一条 finding 合并成 "A+B" 形态 source（见 scan_engine 去重逻辑），
-  // 不声明它，结果页就会多出一个裸块——库里实测已有 56 条 osv-scanner+trivy。
-  { source: 'osv-scanner+trivy', label: '多引擎一致命中（OSV + Trivy）' },
   { source: 'semgrep', label: 'Semgrep（代码）' },
   { source: 'secret-builtin', label: '密钥/凭据泄露' },
   { source: 'depreach', label: '可达性分析 depeReach' },
@@ -73,8 +70,8 @@ export const TOOL_INVENTORY = [
     nav: '/tools/trivy',
     kind: 'engine',
     backendEngine: 'trivy',
-    emits: ['trivy', 'osv-scanner+trivy'],
-    panels: ['trivy', 'osv-scanner+trivy'],
+    emits: ['trivy'],
+    panels: ['trivy'],
     docs: ['settings'],
     status: 'ready',
   },
@@ -109,8 +106,8 @@ export const TOOL_INVENTORY = [
     nav: '/tools/osvscanner',
     kind: 'engine',
     backendEngine: 'osvscanner',
-    emits: ['osv-scanner', 'osv-scanner+trivy'],
-    panels: ['osv-scanner', 'osv-scanner+trivy'],
+    emits: ['osv-scanner'],
+    panels: ['osv-scanner'],
     docs: ['settings'],
     status: 'ready',
   },
@@ -156,11 +153,8 @@ export const TOOL_INVENTORY = [
     panels: [],
     expectsPanel: false,
     docs: [],
-    status: 'pending',
-    note: '运行时判定：容器内 /opt/opensca/bin/opensca-cli 目前是几 KB 的占位 shim（非真实 Go 二进制），'
-      + '扫描会走 demo 数据并在结果里登记降级（见 capabilities.engines 的 real 字段）。'
-      + '放入真实 CLI 或设置 OPENSCA_CLI_PATH 后即恢复 ready。组件清单进 SBOM；'
-      + '漏洞由其它引擎与 Pipeline 规则产出，本身不单独分块是设计如此。',
+    status: 'ready',
+    note: '核心 SCA 的组件清单进 SBOM，漏洞由其它引擎与 Pipeline 规则产出，本身不标注来源——不单独分块是设计如此。',
   },
   {
     key: 'secret',
@@ -324,11 +318,7 @@ export const TOOL_INVENTORY = [
     name: 'Pipeline 规则（国内漏洞库 / 来源风险 / 版本策略 / 许可证 / 恶意包库）',
     kind: 'detector',
     backendEngine: null,
-    // 这些是规则库“来源”（rule_id 前缀 / 规则库字段），不是 finding 的 source 串：
-    // 核对过库里真实数据，这些 source 从未出现（真实分布见 scripts/qa/inventory-issues.mjs）。
-    // 因此不再写进 emits（避免“声明了却从不出现”的对不上，也避免总览页把它当成待办）。
-    // 若产品确定要把它们做成结果分块，需同时：① 在 RESULT_PANELS 补分块；② 让规则写 finding 时带上这些 source。
-    ruleSources: ['cn', 'source', 'version', 'license', 'malicious', 'PyPI', 'npm', 'Maven'],
+    emits: ['cn', 'source', 'version', 'license', 'malicious', 'PyPI', 'npm', 'Maven'],
     panels: [],
     expectsPanel: false,
     docs: [],

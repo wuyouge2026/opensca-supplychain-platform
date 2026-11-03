@@ -33,14 +33,8 @@ export default function Login({ onLoginSuccess }) {
         username: user.username || username,
         role: user.role || '',
         displayName: user.displayName || user.username || username,
-        // A-09：引导期账号首登必须改密，改完才放行进入系统
-        mustChangePassword: Boolean(user.mustChangePassword),
       }))
       onLoginSuccess?.(data.token || '')
-      if (user.mustChangePassword) {
-        navigate('/change-password', { replace: true })
-        return
-      }
       navigate('/', { replace: true })
     } catch (err) {
       setError(err.message || '登录失败，请检查凭据')
@@ -52,15 +46,15 @@ export default function Login({ onLoginSuccess }) {
   return (
     <Box sx={{
       minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center',
-      bgcolor: '#F2F2F2', backgroundImage: 'radial-gradient(circle at 20% 50%, rgba(22,119,255,0.03) 0%, transparent 50%)',
+      bgcolor: '#f5f7fa', backgroundImage: 'radial-gradient(circle at 20% 50%, rgba(22,119,255,0.03) 0%, transparent 50%)',
     }}>
       <Card sx={{ width: 400, borderRadius: 3, boxShadow: '0 8px 32px rgba(0,0,0,0.08)' }}>
         <CardContent sx={{ p: 4 }}>
           <Box sx={{ textAlign: 'center', mb: 3 }}>
-            <Avatar sx={{ mx: 'auto', mb: 1.5, width: 56, height: 56, bgcolor: '#2D6BE6' }}>
+            <Avatar sx={{ mx: 'auto', mb: 1.5, width: 56, height: 56, bgcolor: '#1677FF' }}>
               <SecurityIcon sx={{ fontSize: 28 }} />
             </Avatar>
-            <Typography variant="h4" sx={{ fontWeight: 700, color: '#2D6BE6', letterSpacing: '-0.02em' }}>
+            <Typography variant="h4" sx={{ fontWeight: 700, color: '#1677FF', letterSpacing: '-0.02em' }}>
               OpenSCA
             </Typography>
             <Typography variant="body2" sx={{ color: 'text.secondary', mt: 0.3 }}>

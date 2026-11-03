@@ -59,9 +59,9 @@ export default function AiSuggestionBadge({ findingId, onResult }) {
             cursor: 'pointer',
             fontWeight: 500,
             fontSize: 11,
-            borderColor: '#E62D2D',
-            color: '#E62D2D',
-            bgcolor: 'rgba(255, 128, 0, 0.10)',
+            borderColor: '#D4380D',
+            color: '#D4380D',
+            bgcolor: '#FFF2E8',
             '&:hover': { opacity: 0.85 },
           }}
         />
@@ -100,9 +100,9 @@ export default function AiSuggestionBadge({ findingId, onResult }) {
             cursor: 'pointer',
             fontWeight: 500,
             fontSize: 11,
-            borderColor: suggestion.is_fp ? '#FF8000' : '#339900',
-            color: suggestion.is_fp ? '#FF8000' : '#339900',
-            bgcolor: suggestion.is_fp ? 'rgba(255, 128, 0, 0.10)' : 'rgba(51, 153, 0, 0.10)',
+            borderColor: suggestion.is_fp ? '#FA8C16' : '#52C41A',
+            color: suggestion.is_fp ? '#FA8C16' : '#52C41A',
+            bgcolor: suggestion.is_fp ? '#FFF7E6' : '#F6FFED',
             '&:hover': { opacity: 0.85 },
           }}
         />
@@ -133,11 +133,11 @@ export default function AiSuggestionBadge({ findingId, onResult }) {
         cursor: 'pointer',
         fontWeight: 500,
         fontSize: 11,
-        borderColor: '#3377FF',
-        color: '#3377FF',
-        bgcolor: 'rgba(45, 107, 230, 0.08)',
+        borderColor: '#722ED1',
+        color: '#722ED1',
+        bgcolor: '#F9F0FF',
         transition: 'all 0.2s',
-        '&:hover': { bgcolor: 'rgba(45, 107, 230, 0.12)', transform: 'scale(1.05)' },
+        '&:hover': { bgcolor: '#EFDBFF', transform: 'scale(1.05)' },
       }}
     />
   )
