@@ -11,4 +11,6 @@ public record ProjectDto(
     String status,
     String description,
     Instant createdAt,
-    Instant updatedAt) {}
+    Instant updatedAt,
+    Long customerId,
+    String customerName) {}

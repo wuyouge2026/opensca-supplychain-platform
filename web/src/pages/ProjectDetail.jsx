@@ -60,6 +60,14 @@ export default function ProjectDetail() {
                   供应商: {project.supplierName}
                 </Typography>
               )}
+              {project.customerId && (
+                <Chip
+                  size="small"
+                  label={`所属客户: ${project.customerName || '--'}`}
+                  onClick={() => navigate(`/customers/${project.customerId}`)}
+                  sx={{ mt: 0.5, cursor: 'pointer', fontSize: 12 }}
+                />
+              )}
             </Box>
             <Box sx={{ display: 'flex', gap: 1 }}>
               <Button variant="contained" onClick={() => navigate('/scans?projectId=' + project.id)} sx={{ textTransform: 'none', borderRadius: 6 }}>
