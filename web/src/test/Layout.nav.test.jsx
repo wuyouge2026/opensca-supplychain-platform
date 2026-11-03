@@ -1,15 +1,20 @@
 import React from 'react'
-import { MemoryRouter, Routes, Route } from 'react-router-dom'
+import { MemoryRouter } from 'react-router-dom'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import Layout from '../components/Layout'
 import { TOOL_INVENTORY } from '../constants/toolInventory'
 
 /**
- * 左侧导航测试（2026-11-03 流程化结构）：
- * - 3 个一级组：客户中心 / 项目中心 / 系统；
- * - 项目中心组内 3 个二级子组（评估与交付 / 检测与工具 / 风险与处置）；
- * - 两级折叠：组标题与子组标题均可展开/收起；当前路由所在组与子组自动展开。
+ * 左侧导航测试（2026-11-03 三级嵌套流程结构）：
+ * - 客户中心（唯一业务一级组）
+ *   ├ 仪表板 / 企业仪表盘 / 项目中心
+ *   └ ▸ 评估与交付（二级子组）
+ *       ├ 检查表评估 / 合规中心 / 许可证策略 / 报告中心 / 证据中心
+ *       └ ▸ 检测与工具（三级子组）：扫描中心（▸批量·历史）/ 工具与引擎（▸12）
+ *       └ ▸ 风险与处置（三级子组）：风险中心 / 拓扑 / 复核复测（▸复测）/ 修复草稿
+ * - 系统（AI 配置 / 审计中心 / 系统设置）
+ * 两级以上折叠；当前路由所在整条链自动展开。
  */
 
 function renderAt(path) {
@@ -21,7 +26,7 @@ function renderAt(path) {
 }
 
 describe('左侧导航 · 供应链分组', () => {
-  it('逐个列出 12 个有正文的工具（检测与工具子组自动展开）', () => {
+  it('逐个列出 12 个有正文的工具（检测与工具三级子组自动展开）', () => {
     const navigable = TOOL_INVENTORY.filter((item) => (item.nav || '').startsWith('/tools/'))
     expect(navigable.length).toBe(12)
     renderAt('/tools/trivy')
@@ -37,36 +42,43 @@ describe('左侧导航 · 供应链分组', () => {
     expect(screen.queryByText('引擎与工具总览')).toBeNull()
   })
 
-  it('客户中心组自动展开（仪表板可见），项目中心组默认收起', () => {
+  it('客户中心组自动展开（仪表板可见），无独立的“项目中心”一级组', () => {
     renderAt('/')
     expect(screen.getAllByText('仪表板').length).toBeGreaterThan(0)
-    // 合并后单一业务组：客户中心组激活即展开，供应商中心同组可见（2026-11-03 结构）
-    expect(screen.getByText('供应商中心')).toBeTruthy()
+    expect(screen.queryByTestId('nav-group-项目中心')).toBeNull()
   })
 
-  it('流程层级：项目中心组 → 评估与交付子组 → 检查表评估，逐级展开与收起', async () => {
+  it('三级流程层级：评估与交付 → 检测与工具 → 扫描中心/工具与引擎，逐级展开与收起', async () => {
     renderAt('/')
-    // 展开一级组
+    // 展开一级组 → 二级子组 → 三级子组
     fireEvent.click(screen.getByTestId('nav-group-客户中心'))
-    // 二级子组标题出现
     fireEvent.click(screen.getByTestId('nav-section-客户中心/评估与交付'))
-    // 子组内页面项出现（含三级缩进的评估作业）
     expect(screen.getByText('检查表评估')).toBeTruthy()
-    expect(screen.getByText('证据中心')).toBeTruthy()
-    // 收起子组
-    fireEvent.click(screen.getByTestId('nav-section-客户中心/评估与交付'))
-    await waitFor(() => expect(screen.queryByText('检查表评估')).toBeNull())
+    fireEvent.click(screen.getByTestId('nav-section-客户中心/评估与交付/检测与工具'))
+    expect(screen.getByText('扫描中心')).toBeTruthy()
+    expect(screen.getByText('工具与引擎')).toBeTruthy()
+    // 收起三级子组
+    fireEvent.click(screen.getByTestId('nav-section-客户中心/评估与交付/检测与工具'))
+    await waitFor(() => expect(screen.queryByText('扫描中心')).toBeNull())
   })
 
-  it('风险与处置子组：复测中心孤儿路由已挂载', async () => {
+  it('风险与处置三级子组：风险中心与复测中心（孤儿路由已挂载）', async () => {
     renderAt('/')
     fireEvent.click(screen.getByTestId('nav-group-客户中心'))
-    fireEvent.click(screen.getByTestId('nav-section-客户中心/风险与处置'))
+    fireEvent.click(screen.getByTestId('nav-section-客户中心/评估与交付'))
+    fireEvent.click(screen.getByTestId('nav-section-客户中心/评估与交付/风险与处置'))
     expect(screen.getByText('风险中心')).toBeTruthy()
     expect(screen.getByText('复测中心')).toBeTruthy()
   })
+
+  it('供应商/SBOM/二进制/资产 为客户中心组内对象页（评估与交付之外）', async () => {
+    renderAt('/')
+    fireEvent.click(screen.getByTestId('nav-group-客户中心'))
+    expect(screen.getByText('供应商中心')).toBeTruthy()
+    expect(screen.getByText('SBOM 中心')).toBeTruthy()
+    expect(screen.getByText('二进制制品')).toBeTruthy()
+    expect(screen.getByText('资产中心')).toBeTruthy()
+    // 它们不属于评估与交付子组——子组未展开时也可见
+    expect(screen.queryByTestId('nav-section-客户中心/评估与交付')).toBeTruthy()
+  })
 })
-
-
-
-
