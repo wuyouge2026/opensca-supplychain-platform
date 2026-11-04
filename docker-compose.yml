@@ -107,12 +107,14 @@ services:
       MINIO_ROOT_PASSWORD: "${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}"
     command: server /data --console-address ":9001"
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      # 镜像无 curl，用 bash /dev/tcp 探测 S3 API 端口（语义等价：端口可达即服务就绪）
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9000"]
       interval: 10s
       timeout: 5s
       retries: 5
     ports:
-      - "127.0.0.1:9000:9000"
+      # 主机侧 S3 API 挪到 9002，把 9000 让给业务后端；容器网络内仍为 minio:9000
+      - "127.0.0.1:9002:9000"
       - "127.0.0.1:9001:9001"
 
   api:
@@ -268,7 +270,8 @@ services:
       OPENSCA_REMEDIATION_MAX_CONTENT_CHARS: ${OPENSCA_REMEDIATION_MAX_CONTENT_CHARS:-20000}
       OPENSCA_REMEDIATION_RATE_LIMIT_PER_MINUTE: ${OPENSCA_REMEDIATION_RATE_LIMIT_PER_MINUTE:-10}
     ports:
-      - "127.0.0.1:8080:8080"
+      # 业务后端主机侧端口 8080 → 9000（容器内仍 8080，healthcheck 不变）
+      - "127.0.0.1:9000:8080"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/api/health"]
       interval: 20s

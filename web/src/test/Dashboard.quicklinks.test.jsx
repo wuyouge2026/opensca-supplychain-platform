@@ -10,6 +10,14 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 const api = {
   checkBackendStatus: vi.fn(),
   request: vi.fn(),
+  // 2026-11-04 合并后 Dashboard 主数据走 api.get('/enterprise/dashboard')；
+  // 快捷入口用例不关心大盘数据，默认让接口 reject（页面渲染错误 Alert，不影响快捷卡）
+  api: { get: vi.fn() },
+  // 客户上下文导出（useActiveCustomer hook 依赖）
+  getActiveCustomerId: () => '',
+  setActiveCustomerId: vi.fn(),
+  ACTIVE_CUSTOMER_EVENT: 'activecustomerchanged',
+  ACTIVE_CUSTOMER_KEY: 'activeCustomerId',
 }
 vi.mock('../api/client', () => api)
 vi.mock('../sdk/request', () => ({ default: { get: vi.fn().mockResolvedValue({ data: {} }), post: vi.fn().mockResolvedValue({ data: {} }) } }))
@@ -24,6 +32,8 @@ const Dashboard = (await import('../pages/Dashboard')).default
 beforeEach(() => {
   vi.clearAllMocks()
   api.checkBackendStatus.mockResolvedValue({ online: false })
+  api.api.get.mockReset()
+  api.api.get.mockRejectedValue(new Error('offline'))
 })
 
 // 面包屑/跳转断言用：把当前 location.pathname 暴露到 DOM，避免依赖路由渲染整棵树

@@ -6,6 +6,10 @@ import SupplierCenter from '../pages/SupplierCenter'
 import { fetchSuppliers, upsertSupplier } from '../api/client'
 
 vi.mock('../api/client', () => ({
+  getActiveCustomerId: () => '',
+  setActiveCustomerId: vi.fn(),
+  ACTIVE_CUSTOMER_EVENT: 'activecustomerchanged',
+  ACTIVE_CUSTOMER_KEY: 'activeCustomerId',
   fetchSuppliers: vi.fn(),
   upsertSupplier: vi.fn(),
 }))

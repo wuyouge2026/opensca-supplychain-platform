@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Box from '@mui/material/Box'
+import MenuItem from '@mui/material/MenuItem'
 import Typography from '@mui/material/Typography'
 import Card from '@mui/material/Card'
 import CardContent from '@mui/material/CardContent'
@@ -24,7 +25,8 @@ import DialogActions from '@mui/material/DialogActions'
 import SearchIcon from '@mui/icons-material/Search'
 import AddIcon from '@mui/icons-material/Add'
 import { RISK_COLORS, getLevelFromScore, formatDateTime } from '../utils'
-import { fetchProjects, upsertProject } from '../api/client'
+import { fetchProjects, upsertProject, fetchCustomers } from '../api/client'
+import { useActiveCustomer } from '../hooks/useActiveCustomer'
 
 function normalizeProject(project) {
   const score = Math.round(project.latest_score ?? project.score ?? 0)
@@ -42,7 +44,7 @@ function normalizeProject(project) {
 }
 
 /** 新建项目表单的初始值：与后端 CreateProjectRequest 字段一一对应。 */
-const EMPTY_FORM = { name: '', code: '', supplierName: '', owner: '', description: '' }
+const EMPTY_FORM = { name: '', code: '', supplierName: '', owner: '', description: '', customerId: '' }
 
 export default function ProjectCenter() {
   const navigate = useNavigate()
@@ -56,10 +58,13 @@ export default function ProjectCenter() {
   const [formError, setFormError] = useState('')
   const [notice, setNotice] = useState('')
 
+  const customerId = useActiveCustomer()
+  const [customers, setCustomers] = useState([])
+
   const loadProjects = useCallback(async () => {
     setLoading(true)
     try {
-      const data = await fetchProjects()
+      const data = await fetchProjects({ customerId })
       setProjects((data || []).map(normalizeProject))
       setError('')
     } catch (err) {
@@ -67,11 +72,16 @@ export default function ProjectCenter() {
     } finally {
       setLoading(false)
     }
+  }, [customerId])
+
+  // 新建项目表单的客户下拉
+  useEffect(() => {
+    fetchCustomers().then((list) => setCustomers(list || [])).catch(() => setCustomers([]))
   }, [])
 
   useEffect(() => {
     let mounted = true
-    fetchProjects()
+    fetchProjects({ customerId })
       .then(data => {
         if (mounted) setProjects((data || []).map(normalizeProject))
       })
@@ -82,7 +92,7 @@ export default function ProjectCenter() {
         if (mounted) setLoading(false)
       })
     return () => { mounted = false }
-  }, [])
+  }, [customerId])
 
   const openCreate = () => {
     setForm(EMPTY_FORM)
@@ -111,6 +121,8 @@ export default function ProjectCenter() {
         supplierName: form.supplierName.trim(),
         owner: form.owner.trim(),
         description: form.description.trim(),
+        // 客户归属：表单选择优先；表单未选时回落到当前激活客户上下文
+        customerId: form.customerId || customerId || null,
       })
       setCreateOpen(false)
       setForm(EMPTY_FORM)
@@ -256,6 +268,17 @@ export default function ProjectCenter() {
             value={form.code}
             onChange={(e) => setForm({ ...form, code: e.target.value })}
           />
+          <TextField
+            select fullWidth label="所属客户" size="small" sx={{ mb: 2 }}
+            helperText="决定该项目在哪个客户的视角下可见"
+            value={form.customerId || (customerId ? String(customerId) : '')}
+            onChange={(e) => setForm({ ...form, customerId: e.target.value })}
+          >
+            <MenuItem value="">（不归属客户）</MenuItem>
+            {customers.map((c) => (
+              <MenuItem key={c.id} value={String(c.id)}>{c.name}</MenuItem>
+            ))}
+          </TextField>
           <TextField
             fullWidth label="供应商" size="small" sx={{ mb: 2 }}
             value={form.supplierName}

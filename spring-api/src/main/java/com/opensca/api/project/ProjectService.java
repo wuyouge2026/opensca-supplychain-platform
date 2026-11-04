@@ -2,11 +2,13 @@ package com.opensca.api.project;
 
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.audit.AuditService;
+import com.opensca.api.customer.CustomerScope;
 import com.opensca.api.security.TenantScope;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -22,26 +24,34 @@ public class ProjectService {
   private final JdbcTemplate jdbcTemplate;
   private final AuditService auditService;
   private final TenantScope tenantScope;
+  private final CustomerScope customerScope;
 
-  public ProjectService(JdbcTemplate jdbcTemplate, AuditService auditService, TenantScope tenantScope) {
+  public ProjectService(JdbcTemplate jdbcTemplate, AuditService auditService, TenantScope tenantScope,
+      CustomerScope customerScope) {
     this.jdbcTemplate = jdbcTemplate;
     this.auditService = auditService;
     this.tenantScope = tenantScope;
+    this.customerScope = customerScope;
   }
 
-  public List<ProjectDto> listProjects() {
+  public List<ProjectDto> listProjects(Long customerId) {
     Long tenantId = tenantScope.requireTenantId();
-    return jdbcTemplate.query(
-        """
+    customerScope.requireOwnedCustomer(customerId);
+    var sql = new StringBuilder("""
         SELECT p.id, p.name, p.code, p.supplier_name, p.owner, p.status, p.description,
                p.created_at, p.updated_at, p.customer_id, c.name AS customer_name
         FROM project p
         LEFT JOIN customer c ON c.id = p.customer_id
         WHERE p.tenant_id = ?
-        ORDER BY p.id DESC
-        """,
-        mapper(),
-        tenantId);
+        """);
+    var params = new ArrayList<Object>();
+    params.add(tenantId);
+    if (customerId != null) {
+      sql.append(" AND p.customer_id = ?");
+      params.add(customerId);
+    }
+    sql.append(" ORDER BY p.id DESC");
+    return jdbcTemplate.query(sql.toString(), mapper(), params.toArray());
   }
 
   public ProjectDto getProject(long id) {
@@ -65,15 +75,17 @@ public class ProjectService {
 
   public ProjectDto createProject(ProjectController.CreateProjectRequest request) {
     String code = normalizeCode(request.code(), request.name());
-    // 归属：新项目必须落在当前用户的租户下（不再硬编码 default 租户）
+    // 归属：新项目必须落在当前用户的租户下（不再硬编码 default 租户）；
+    // 客户归属可选：创建时指定则校验客户归属当前租户（多客户隔离，2026-11）
     Long tenantId = tenantScope.requireTenantId();
     Long workspaceId = workspaceIdForTenant(tenantId);
+    Long customerId = customerScope.requireOwnedCustomer(request.customerId());
     KeyHolder keyHolder = new GeneratedKeyHolder();
     jdbcTemplate.update(con -> {
       var ps = con.prepareStatement(
           """
-          INSERT INTO project (tenant_id, workspace_id, name, code, supplier_name, owner, description)
-          VALUES (?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO project (tenant_id, workspace_id, name, code, supplier_name, owner, description, customer_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
           """,
           new String[] {"id"});
       ps.setObject(1, tenantId);
@@ -83,6 +95,7 @@ public class ProjectService {
       ps.setString(5, blankToEmpty(request.supplierName()));
       ps.setString(6, blankToEmpty(request.owner()));
       ps.setString(7, blankToEmpty(request.description()));
+      ps.setObject(8, customerId);
       return ps;
     }, keyHolder);
     long projectId = keyHolder.getKey().longValue();

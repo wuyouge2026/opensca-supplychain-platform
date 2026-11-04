@@ -48,6 +48,8 @@ import SettingsIcon from '@mui/icons-material/Settings'
 // AI Copilot：全局右侧浮层对话窗（任意页面可用，上下文由服务端按资源 id 取数）
 import CopilotDrawer from './CopilotDrawer'
 import NavBreadcrumb from './NavBreadcrumb'
+// 全局客户切换器（2026-11 多客户隔离）："数据随客户走"的交互入口
+import CustomerSwitcher from './CustomerSwitcher'
 import DarkModeIcon from '@mui/icons-material/DarkMode'
 import LightModeIcon from '@mui/icons-material/LightMode'
 import SettingsBrightnessIcon from '@mui/icons-material/SettingsBrightness'
@@ -61,15 +63,19 @@ import BuildCircleIcon from '@mui/icons-material/BuildCircle'
 
 const drawerWidth = 240
 
+// 微信公众号风格主色：导航选中态用绿色文字（参照 mp.weixin.qq.com 后台侧栏）
+const ACCENT = '#07c160'
+
 // ===== 导航分组（2026-11-03 流程化调整：登录 → 客户中心 → 项目中心 → 评估交付闭环 → 系统） =====
 // 结构：3 个一级组；项目中心组内以 section 二级子组呈现流程层级（评估与交付 / 检测与工具 / 风险与处置）。
 // 路由零改动；子组为纯分组标题（不可导航），页面入口全部为叶子项。
 const navGroups = [
   {
     label: '客户中心',
+    icon: <PeopleIcon />,
     items: [
       { label: '仪表板', path: '/', icon: <DashboardIcon /> },
-      { label: '企业仪表盘', path: '/enterprise', icon: <DashboardIcon /> },
+      // 企业仪表盘已并入仪表板（2026-11-04）：/enterprise 重定向到 /
       {
         label: '项目中心', section: true, path: '/projects',
         children: [
@@ -119,7 +125,7 @@ const navGroups = [
     ],
   },
   {
-    label: '系统', adminOnly: true,
+    label: '系统', adminOnly: true, icon: <SettingsIcon />,
     items: [
       { label: 'AI 大模型配置', path: '/ai-config', icon: <SmartToyIcon /> },
       { label: '审计中心', path: '/audit', icon: <HistoryIcon /> },
@@ -256,15 +262,18 @@ export default function Layout({ children, mode, onToggleTheme }) {
         <React.Fragment key={secKey}>
           <ListItemButton
             onClick={() => toggleSection(secKey)}
-            sx={{ pl: pad + 2, pr: entry.path ? 0 : 2, py: 0.4, borderRadius: 0, minHeight: 26 }}
+            sx={{
+              pl: pad + 2, pr: entry.path ? 0 : 2, py: 0, borderRadius: 0, minHeight: 34,
+              '&:hover': { bgcolor: effectiveTheme === 'dark' ? 'rgba(255,255,255,0.05)' : '#f5f5f5' },
+            }}
           >
             <Typography
               data-testid={`nav-section-${secKey}`}
               sx={{
                 flexGrow: 1,
-                fontSize: 13,
-                fontWeight: 600,
-                color: secActive ? 'primary.main' : 'text.primary',
+                fontSize: 14,
+                fontWeight: 500,
+                color: secActive ? ACCENT : 'text.primary',
               }}
             >
               {entry.label}
@@ -310,40 +319,30 @@ export default function Layout({ children, mode, onToggleTheme }) {
           }}
           selected={active}
           sx={{
-            pl: 2 + depth * 2,
+            pl: 3 + depth * 3,
             pr: 2,
-            py: 0.8,
-            borderRadius: 1.5,
-            mx: 0.5,
-            transition: 'all 0.15s ease',
-            minHeight: 36,
+            py: 0,
+            borderRadius: 0,
+            mx: 0,
+            transition: 'background-color 0.15s ease',
+            minHeight: 40,
+            // 微信公众号风格：选中 = 绿色文字，无底色块、无左侧色条；hover 浅灰全宽行
             '&.Mui-selected': {
-              bgcolor: effectiveTheme === 'dark' ? 'rgba(22,119,255,0.15)' : '#e6f7ff',
-              color: '#1677FF',
-              '&:hover': { bgcolor: effectiveTheme === 'dark' ? 'rgba(22,119,255,0.2)' : '#bae7ff' },
-              '& .MuiListItemIcon-root': { color: '#1677FF' },
-              '&::before': {
-                content: '""',
-                position: 'absolute',
-                left: 0,
-                top: '50%',
-                transform: 'translateY(-50%)',
-                width: 3,
-                height: 18,
-                borderRadius: '0 3px 3px 0',
-                bgcolor: '#1677FF',
-              },
+              bgcolor: 'transparent',
+              color: ACCENT,
+              '&:hover': { bgcolor: effectiveTheme === 'dark' ? 'rgba(255,255,255,0.05)' : '#f5f5f5' },
+              '& .MuiListItemIcon-root': { color: ACCENT },
             },
             '&:hover:not(.Mui-selected)': {
-              bgcolor: effectiveTheme === 'dark' ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.03)',
+              bgcolor: effectiveTheme === 'dark' ? 'rgba(255,255,255,0.05)' : '#f5f5f5',
             },
           }}
         >
           <ListItemIcon
             sx={{
-              minWidth: depth > 0 ? 28 : 36,
-              color: active ? '#1677FF' : '#8c8c8c',
-              '& .MuiSvgIcon-root': { fontSize: depth > 0 ? 16 : 20 },
+              minWidth: depth > 0 ? 28 : 34,
+              color: active ? ACCENT : '#585858',
+              '& .MuiSvgIcon-root': { fontSize: depth > 0 ? 16 : 18 },
             }}
           >
             {item.icon}
@@ -351,7 +350,7 @@ export default function Layout({ children, mode, onToggleTheme }) {
           <ListItemText
             primary={item.label}
             primaryTypographyProps={{
-              fontSize: 13,
+              fontSize: 14,
               fontWeight: active ? 600 : 400,
             }}
           />
@@ -366,24 +365,22 @@ export default function Layout({ children, mode, onToggleTheme }) {
       <Box
         sx={{
           px: 2.5,
-          py: 2,
+          py: 2.25,
           display: 'flex',
           alignItems: 'center',
           gap: 1.5,
           cursor: 'pointer',
-          borderBottom: '1px solid',
-          borderColor: 'divider',
         }}
         onClick={() => navigate('/')}
       >
-        <Avatar sx={{ bgcolor: '#1677FF', width: 34, height: 34, fontSize: 15, fontWeight: 700 }}>
+        <Avatar sx={{ bgcolor: ACCENT, width: 36, height: 36, fontSize: 15, fontWeight: 700 }}>
           S
         </Avatar>
         <Box>
-          <Typography sx={{ fontWeight: 700, color: '#1677FF', fontSize: 15, lineHeight: 1.2, letterSpacing: '-0.02em' }}>
+          <Typography sx={{ fontWeight: 700, color: 'text.primary', fontSize: 17, lineHeight: 1.2 }}>
             OpenSCA
           </Typography>
-          <Typography sx={{ fontSize: 10, color: 'text.secondary', lineHeight: 1.2 }}>
+          <Typography sx={{ fontSize: 11, color: 'text.secondary', lineHeight: 1.3 }}>
             供应链安全评估
           </Typography>
         </Box>
@@ -391,21 +388,30 @@ export default function Layout({ children, mode, onToggleTheme }) {
 
       {/* Nav */}
       <Box sx={{ flexGrow: 1, overflow: 'auto', py: 1 }}>
-        {visibleGroups.map(group => {
+        {visibleGroups.map((group, gi) => {
           const expanded = expandedGroups.has(group.label)
           return (
-            <Box key={group.label} sx={{ mb: 0.5 }}>
+            <Box key={group.label} sx={{ mb: 0 }}>
+              {gi > 0 && (
+                <Divider sx={{ mx: 2, my: 0.5, borderColor: effectiveTheme === 'dark' ? 'rgba(255,255,255,0.08)' : '#f0f0f0' }} />
+              )}
               <ListItemButton
                 onClick={() => toggleGroup(group.label)}
-                sx={{ px: 2.5, py: 0.5, borderRadius: 0, minHeight: 28 }}
+                sx={{
+                  px: 2, py: 0, borderRadius: 0, minHeight: 40,
+                  '&:hover': { bgcolor: effectiveTheme === 'dark' ? 'rgba(255,255,255,0.05)' : '#f5f5f5' },
+                }}
               >
+                <ListItemIcon sx={{ minWidth: 34, color: isGroupActive(group) ? ACCENT : '#585858', '& .MuiSvgIcon-root': { fontSize: 18 } }}>
+                  {group.icon}
+                </ListItemIcon>
                 <Typography
                   data-testid={`nav-group-${group.label}`}
                   sx={{
                     flexGrow: 1,
-                    fontSize: 13,
-                    fontWeight: 600,
-                    color: isGroupActive(group) ? 'primary.main' : 'text.secondary',
+                    fontSize: 14,
+                    fontWeight: 500,
+                    color: isGroupActive(group) ? ACCENT : 'text.primary',
                   }}
                 >
                   {group.label}
@@ -522,7 +528,8 @@ export default function Layout({ children, mode, onToggleTheme }) {
           bgcolor: effectiveTheme === 'dark' ? 'rgba(15,23,42,0.8)' : 'rgba(255,255,255,0.8)',
           backdropFilter: 'blur(20px)', position: 'sticky', top: 0, zIndex: 10,
         }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flex: 1, maxWidth: 420 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flex: 1 }}>
+            <CustomerSwitcher />
             <TextField
               size="small" placeholder="搜索组件、CVE、项目..." fullWidth
               value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)}

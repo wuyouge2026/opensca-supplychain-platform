@@ -6,6 +6,10 @@ import ProjectCenter from '../pages/ProjectCenter'
 import { fetchProjects, upsertProject } from '../api/client'
 
 vi.mock('../api/client', () => ({
+  getActiveCustomerId: () => '',
+  setActiveCustomerId: vi.fn(),
+  ACTIVE_CUSTOMER_EVENT: 'activecustomerchanged',
+  ACTIVE_CUSTOMER_KEY: 'activeCustomerId',
   fetchProjects: vi.fn(),
   upsertProject: vi.fn(),
 }))

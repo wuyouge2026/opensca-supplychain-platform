@@ -3,6 +3,7 @@ package com.opensca.api.finding;
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.config.JsonSupport;
+import com.opensca.api.customer.CustomerScope;
 import com.opensca.api.security.AdminGuard;
 import com.opensca.api.security.TenantScope;
 import java.sql.ResultSet;
@@ -31,12 +32,15 @@ public class FindingService {
   private final JsonSupport json;
   private final AuditService auditService;
   private final TenantScope tenantScope;
+  private final CustomerScope customerScope;
 
-  public FindingService(JdbcTemplate jdbcTemplate, JsonSupport json, AuditService auditService, TenantScope tenantScope) {
+  public FindingService(JdbcTemplate jdbcTemplate, JsonSupport json, AuditService auditService, TenantScope tenantScope,
+      CustomerScope customerScope) {
     this.jdbcTemplate = jdbcTemplate;
     this.json = json;
     this.auditService = auditService;
     this.tenantScope = tenantScope;
+    this.customerScope = customerScope;
   }
 
   public List<FindingDto> listFindings(Long projectId, String severity, String status) {
@@ -53,17 +57,22 @@ public class FindingService {
    */
   public List<FindingDto> listFindings(Long projectId, String severity, String status,
                                        Long scanTaskId) {
-    var sql = new StringBuilder("""
+    return listFindings(projectId, severity, status, scanTaskId, null);
+  }
+
+  public List<FindingDto> listFindings(Long projectId, String severity, String status,
+                                       Long scanTaskId, Long customerId) {
+    customerScope.requireOwnedCustomer(customerId);
+    var filter = customerScope.projectFilter(customerId, "f.project_id");
+    var sql = new StringBuilder(("""
         SELECT f.id, f.scan_task_id, f.project_id, f.title, f.severity, f.component_name,
                f.component_version, f.status,
                f.vex_status, f.vex_justification, f.vex_source, f.vex_updated_by, f.vex_updated_at,
                f.raw_json, f.created_at, f.updated_at
          FROM finding f
-         WHERE f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
-        """);
-    var params = new ArrayList<>();
-    // 租户归属：无条件过滤（fail-closed），无租户绑定直接 403
-    params.add(tenantScope.requireTenantId());
+         WHERE %s
+        """).formatted(filter.sql()));
+    var params = new ArrayList<>(filter.params());
     if (projectId != null) {
       sql.append(" AND f.project_id = ?");
       params.add(projectId);

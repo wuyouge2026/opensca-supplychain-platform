@@ -24,6 +24,7 @@ import VisibilityIcon from '@mui/icons-material/Visibility'
 import FileDownloadIcon from '@mui/icons-material/FileDownload'
 import AddIcon from '@mui/icons-material/Add'
 import { fetchSbomProjects, downloadWithAuth, uploadSbom, fetchProjects } from '../api/client'
+import { useActiveCustomer } from '../hooks/useActiveCustomer'
 import { severityLabel, severityColor } from '../utils'
 
 /**
@@ -66,14 +67,16 @@ export default function SBOMCenter() {
   const [formError, setFormError] = useState('')
   const [notice, setNotice] = useState('')
 
+  const customerId = useActiveCustomer()
+
   const loadSboms = useCallback(async () => {
     try {
-      const data = await fetchSbomProjects()
+      const data = await fetchSbomProjects({ customerId })
       if (data) setSboms(data)
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [customerId])
 
   useEffect(() => { loadSboms() }, [loadSboms])
 

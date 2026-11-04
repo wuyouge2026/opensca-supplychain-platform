@@ -27,8 +27,9 @@ public class SbomController {
   @GetMapping
   public List<SbomDto> list(
       @RequestParam(required = false) Long projectId,
-      @RequestParam(required = false) Long scanTaskId) {
-    return sbomService.listSboms(projectId, scanTaskId);
+      @RequestParam(required = false) Long scanTaskId,
+      @RequestParam(required = false) Long customerId) {
+    return sbomService.listSboms(projectId, scanTaskId, customerId);
   }
 
   @PostMapping

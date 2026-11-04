@@ -6,6 +6,10 @@ import SBOMCenter, { readSbomFile } from '../pages/SBOMCenter'
 import { fetchSbomProjects, uploadSbom, fetchProjects } from '../api/client'
 
 vi.mock('../api/client', () => ({
+  getActiveCustomerId: () => '',
+  setActiveCustomerId: vi.fn(),
+  ACTIVE_CUSTOMER_EVENT: 'activecustomerchanged',
+  ACTIVE_CUSTOMER_KEY: 'activeCustomerId',
   fetchSbomProjects: vi.fn(),
   uploadSbom: vi.fn(),
   fetchProjects: vi.fn(),

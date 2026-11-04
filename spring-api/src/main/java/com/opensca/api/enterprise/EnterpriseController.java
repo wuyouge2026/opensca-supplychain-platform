@@ -4,10 +4,12 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import com.opensca.api.customer.CustomerScope;
 import com.opensca.api.security.TenantScope;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -15,80 +17,89 @@ import org.springframework.web.bind.annotation.RestController;
 public class EnterpriseController {
   private final JdbcTemplate jdbcTemplate;
   private final TenantScope tenantScope;
+  private final CustomerScope customerScope;
 
-  public EnterpriseController(JdbcTemplate jdbcTemplate, TenantScope tenantScope) {
+  public EnterpriseController(JdbcTemplate jdbcTemplate, TenantScope tenantScope,
+      CustomerScope customerScope) {
     this.jdbcTemplate = jdbcTemplate;
     this.tenantScope = tenantScope;
+    this.customerScope = customerScope;
   }
 
   @GetMapping("/dashboard")
-  public Map<String, Object> dashboard() {
-    Long tenantId = tenantScope.requireTenantId();
-    // KPI — 全部按当前租户统计（project 为租户归属根，其余资源经 project 关联）
-    int totalProjects = getCount("SELECT COUNT(*) FROM project WHERE tenant_id = ?", tenantId);
+  public Map<String, Object> dashboard(@RequestParam(required = false) Long customerId) {
+    customerScope.requireOwnedCustomer(customerId);
+    var filter = customerScope.projectFilter(customerId, "project_id");
+    Object[] fp = filter.params().toArray();
+    // project 集合子查询（scan_task/asset/finding 经 project_id 关联）
+    String inProject = filter.sql();
+    // project 自身统计时把关联列换成 id
+    String selfWhere = filter.sql().replace("project_id", "id");
+    // KPI — 租户过滤为基底，客户过滤叠加在 project 维度（project 为归属根，其余资源经 project 关联）
+    int totalProjects = getCount("SELECT COUNT(*) FROM project WHERE " + selfWhere, fp);
     int totalScans = getCount(
-        "SELECT COUNT(*) FROM scan_task WHERE project_id IN (SELECT id FROM project WHERE tenant_id = ?)", tenantId);
+        "SELECT COUNT(*) FROM scan_task WHERE " + inProject, fp);
     int totalAssets = getCount(
-        "SELECT COUNT(*) FROM asset WHERE project_id IN (SELECT id FROM project WHERE tenant_id = ?)", tenantId);
+        "SELECT COUNT(*) FROM asset WHERE " + inProject, fp);
     int totalFindings = getCount(
-        "SELECT COUNT(*) FROM finding WHERE project_id IN (SELECT id FROM project WHERE tenant_id = ?)", tenantId);
+        "SELECT COUNT(*) FROM finding WHERE " + inProject, fp);
 
-    // Average score from scan_result（经 scan_task → project 归入租户）
+    // Average score from scan_result（经 scan_task → project 归入租户/客户）
     Double avgScore = jdbcTemplate.queryForObject(
-        """
+        ("""
         SELECT COALESCE(AVG(rs.overall_score), 0)
         FROM scan_result rs
         JOIN scan_task st ON st.id = rs.scan_task_id
         WHERE rs.overall_score IS NOT NULL
-          AND st.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
-        """,
+          AND st.%s
+        """).formatted(inProject),
         Double.class,
-        tenantId);
+        fp);
 
     // Severity distribution
     List<Map<String, Object>> severityRows = jdbcTemplate.queryForList(
-        """
+        ("""
         SELECT COALESCE(f.severity, 'unknown') AS name, COUNT(*) AS value
         FROM finding f
-        WHERE f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
+        WHERE f.%s
         GROUP BY f.severity
         ORDER BY value DESC
-        """,
-        tenantId);
+        """).formatted(inProject),
+        fp);
 
     // Trend — last 7 days scan/finding counts
-    List<Map<String, Object>> trend = jdbcTemplate.queryForList("""
+    List<Map<String, Object>> trend = jdbcTemplate.queryForList(("""
         SELECT DATE(st.created_at) AS date,
                COUNT(*) AS scans,
                0 AS findings
         FROM scan_task st
         WHERE st.created_at >= DATE_SUB(CURRENT_DATE, INTERVAL 7 DAY)
-          AND st.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
+          AND st.%s
         GROUP BY DATE(st.created_at)
         ORDER BY date ASC
-        """, tenantId);
+        """).formatted(inProject), fp);
 
     // Top risk projects
-    List<Map<String, Object>> topRiskProjects = jdbcTemplate.queryForList("""
+    List<Map<String, Object>> topRiskProjects = jdbcTemplate.queryForList(("""
         SELECT p.id, p.name,
                COUNT(f.id) AS finding_count,
                SUM(CASE WHEN f.severity IN ('critical','CRITICAL') THEN 1 ELSE 0 END) AS critical_count
         FROM project p
         LEFT JOIN finding f ON f.project_id = p.id
-        WHERE p.tenant_id = ?
+        WHERE p.%s
         GROUP BY p.id, p.name
         ORDER BY critical_count DESC, finding_count DESC
         LIMIT 10
-        """, tenantId);
+        """).formatted(selfWhere), fp);
 
     // Compliance rate — approximate: findings with status=FIXED or CONFIRMED as "compliant"
     int totalResolved = getCount(
-        """
+        ("""
         SELECT COUNT(*) FROM finding
         WHERE status IN ('FIXED','CONFIRMED','FALSE_POSITIVE','WONT_FIX')
-          AND project_id IN (SELECT id FROM project WHERE tenant_id = ?)
-        """,
-        tenantId);
+          AND %s
+        """).formatted(inProject),
+        fp);
     double complianceRate = totalFindings > 0 ? Math.round((double) totalResolved / totalFindings * 100.0) : 100.0;
 
     Map<String, Object> result = new LinkedHashMap<>();
@@ -106,27 +117,31 @@ public class EnterpriseController {
   }
 
   @GetMapping("/dashboard/export")
-  public Map<String, Object> export() {
-    Long tenantId = tenantScope.requireTenantId();
+  public Map<String, Object> export(@RequestParam(required = false) Long customerId) {
+    customerScope.requireOwnedCustomer(customerId);
+    var filter = customerScope.projectFilter(customerId, "project_id");
+    Object[] fp = filter.params().toArray();
+    String inProject = filter.sql();
+    String selfWhere = filter.sql().replace("project_id", "id");
     StringBuilder csv = new StringBuilder("name,value\n");
-    int totalProjects = getCount("SELECT COUNT(*) FROM project WHERE tenant_id = ?", tenantId);
+    int totalProjects = getCount("SELECT COUNT(*) FROM project WHERE " + selfWhere, fp);
     int totalScans = getCount(
-        "SELECT COUNT(*) FROM scan_task WHERE project_id IN (SELECT id FROM project WHERE tenant_id = ?)", tenantId);
+        "SELECT COUNT(*) FROM scan_task WHERE " + inProject, fp);
     int totalFindings = getCount(
-        "SELECT COUNT(*) FROM finding WHERE project_id IN (SELECT id FROM project WHERE tenant_id = ?)", tenantId);
+        "SELECT COUNT(*) FROM finding WHERE " + inProject, fp);
     csv.append("total_projects,").append(totalProjects).append("\n");
     csv.append("total_scans,").append(totalScans).append("\n");
     csv.append("total_findings,").append(totalFindings).append("\n");
 
     List<Map<String, Object>> severityRows = jdbcTemplate.queryForList(
-        """
+        ("""
         SELECT f.severity, COUNT(*) AS cnt
         FROM finding f
-        WHERE f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
+        WHERE f.%s
         GROUP BY f.severity
         ORDER BY cnt DESC
-        """,
-        tenantId);
+        """).formatted(inProject),
+        fp);
     for (Map<String, Object> row : severityRows) {
       csv.append("severity_").append(row.get("severity")).append(",").append(row.get("cnt")).append("\n");
     }

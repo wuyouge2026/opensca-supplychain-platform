@@ -7,6 +7,10 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
  * 客户中心 P1 冒烟（opensca 仓适配版）：import 路径指向 ../pages/*。
  */
 const api = {
+  getActiveCustomerId: () => '',
+  setActiveCustomerId: vi.fn(),
+  ACTIVE_CUSTOMER_EVENT: 'activecustomerchanged',
+  ACTIVE_CUSTOMER_KEY: 'activeCustomerId',
   fetchCustomers: vi.fn(),
   fetchCustomer: vi.fn(),
   createCustomer: vi.fn(),

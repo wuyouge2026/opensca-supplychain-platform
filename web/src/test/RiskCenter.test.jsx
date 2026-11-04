@@ -9,6 +9,10 @@ import {
 } from '../api/client'
 
 vi.mock('../api/client', () => ({
+  getActiveCustomerId: () => '',
+  setActiveCustomerId: vi.fn(),
+  ACTIVE_CUSTOMER_EVENT: 'activecustomerchanged',
+  ACTIVE_CUSTOMER_KEY: 'activeCustomerId',
   fetchFindings: vi.fn(),
   bulkUpdateFindingStatus: vi.fn(),
   getVexSummary: vi.fn(),

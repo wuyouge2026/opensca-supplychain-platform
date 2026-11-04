@@ -14,6 +14,29 @@ export function setAuthToken(token) {
   else window.localStorage.removeItem(TOKEN_KEY)
 }
 
+// ============================================================
+// 客户上下文（2026-11 多客户隔离）："数据随客户走"
+// - 值存 localStorage 跨会话保持；切换时派发全局事件，已挂载页面监听后重新拉取
+// - 各 fetch* 函数由页面显式传入 customerId，不在此层隐式注入（避免污染无关接口）
+// ============================================================
+export const ACTIVE_CUSTOMER_KEY = 'activeCustomerId'
+export const ACTIVE_CUSTOMER_EVENT = 'activecustomerchanged'
+
+/** 当前激活客户 id（字符串，空串 = 全部客户视角） */
+export function getActiveCustomerId() {
+  if (typeof window === 'undefined') return ''
+  return window.localStorage.getItem(ACTIVE_CUSTOMER_KEY) || ''
+}
+
+/** 设置激活客户；空值清除回"全部客户"视角并广播事件 */
+export function setActiveCustomerId(id) {
+  if (typeof window === 'undefined') return
+  const normalized = id ? String(id) : ''
+  if (normalized) window.localStorage.setItem(ACTIVE_CUSTOMER_KEY, normalized)
+  else window.localStorage.removeItem(ACTIVE_CUSTOMER_KEY)
+  window.dispatchEvent(new CustomEvent(ACTIVE_CUSTOMER_EVENT, { detail: normalized }))
+}
+
 /**
  * 向服务端确认当前令牌是否仍然有效。
  *
@@ -220,9 +243,10 @@ export function buildScanRequest(formData) {
 // 资产清单 (Task 1)
 // ============================================================
 
-/** GET /assets — 获取资产清单 */
-export async function fetchAssets() {
-  const data = await request('/assets')
+/** GET /assets — 获取资产清单（customerId：可选客户过滤，2026-11 多客户隔离） */
+export async function fetchAssets(filters = {}) {
+  const qs = filters.customerId ? `?customerId=${encodeURIComponent(filters.customerId)}` : ''
+  const data = await request(`/assets${qs}`)
   if (data) return data
   return shouldUseMockData() ? MOCK_DATA.assets : []
 }
@@ -285,6 +309,8 @@ export async function fetchProjects(filters = {}) {
   const params = new URLSearchParams()
   if (filters.tenantId) params.set('tenant_id', filters.tenantId)
   if (filters.workspaceId) params.set('workspace_id', filters.workspaceId)
+  // 多客户隔离：customerId 由页面从客户上下文 hook 传入（可选）
+  if (filters.customerId) params.set('customerId', filters.customerId)
   const qs = params.toString()
   const data = await request(`/projects${qs ? '?' + qs : ''}`)
   return data || []
@@ -366,8 +392,9 @@ export function getProjectEvidenceExportUrl(id) {
 }
 
 /** GET /suppliers — 获取供应商列表 */
-export async function fetchSuppliers() {
-  const data = await request('/suppliers')
+export async function fetchSuppliers(filters = {}) {
+  const qs = filters.customerId ? `?customerId=${encodeURIComponent(filters.customerId)}` : ''
+  const data = await request(`/suppliers${qs}`)
   return data || []
 }
 
@@ -388,9 +415,10 @@ export async function deleteSupplier(id) {
 // SBOM 中心 (Task 1)
 // ============================================================
 
-/** GET /sbom — 获取 SBOM 项目列表 */
-export async function fetchSbomProjects() {
-  const data = await request('/sbom')
+/** GET /sbom — 获取 SBOM 项目列表（customerId：可选客户过滤） */
+export async function fetchSbomProjects(filters = {}) {
+  const qs = filters.customerId ? `?customerId=${encodeURIComponent(filters.customerId)}` : ''
+  const data = await request(`/sbom${qs}`)
   if (data) return data
   return shouldUseMockData() ? MOCK_DATA.sboms : []
 }
@@ -577,6 +605,8 @@ export async function fetchFindings(filters = {}) {
   // 按扫描任务过滤：扫描结果页要按"本次扫描"分块展示各检测组件的产出，
   // 只按项目过滤会把同项目其他次扫描的发现也拉进来（分块计数就错了）
   if (filters.scanTaskId) params.set('scanTaskId', filters.scanTaskId)
+  // 多客户隔离：customerId 由页面从客户上下文 hook 传入（可选）
+  if (filters.customerId) params.set('customerId', filters.customerId)
   const qs = params.toString()
   const url = `/findings${qs ? '?' + qs : ''}`
   const data = await request(url)
@@ -613,6 +643,8 @@ export async function fetchFindingsPage(params = {}) {
   if (params.excludeInfo) query.set('excludeInfo', 'true')
   // A-11：服务端筛选补齐（search 模糊 / source 引擎生成列 / vexStatus 真实列）
   if (params.search) query.set('search', params.search)
+  // 多客户隔离（可选）
+  if (params.customerId) query.set('customerId', params.customerId)
   if (params.source) query.set('source', params.source)
   if (params.vexStatus) query.set('vexStatus', params.vexStatus)
   const qs = query.toString()
@@ -632,6 +664,8 @@ export async function fetchFindingStats(params = {}) {
   if (params.status) query.set('status', params.status)
   // Q-02：与列表同口径 —— 列表隐藏 info 时统计卡同步隐藏，否则数字对不上
   if (params.excludeInfo) query.set('excludeInfo', 'true')
+  // 多客户隔离（可选）
+  if (params.customerId) query.set('customerId', params.customerId)
   const qs = query.toString()
   return request(`/findings/stats${qs ? '?' + qs : ''}`)
 }

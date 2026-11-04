@@ -25,7 +25,8 @@ import InputLabel from '@mui/material/InputLabel'
 import Alert from '@mui/material/Alert'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import AddIcon from '@mui/icons-material/Add'
-import { fetchCustomer, createChecklistAssessment, fetchChecklistTemplates, fetchProjects, linkSoftwareToCustomer, generateCustomerReport } from '../api/client'
+import { fetchCustomer, createChecklistAssessment, fetchChecklistTemplates, fetchProjects, linkSoftwareToCustomer, generateCustomerReport, setActiveCustomerId, getActiveCustomerId } from '../api/client'
+import LoginIcon from '@mui/icons-material/Login'
 import { formatDateTime } from '../utils'
 
 /**
@@ -159,6 +160,18 @@ export default function CustomerDetail() {
         <Typography variant="h5" sx={{ fontWeight: 600 }}>{customer.name}</Typography>
         <Chip label={customer.code} size="small" variant="outlined" />
         <Chip label={customer.industry || '未设行业'} size="small" variant="outlined" />
+        {/* 进入客户视图：激活全局客户上下文，六大中心/仪表板/风险中心随此客户过滤 */}
+        <Button
+          size="small"
+          variant={getActiveCustomerId() === String(id) ? 'contained' : 'outlined'}
+          color="success"
+          startIcon={<LoginIcon />}
+          onClick={() => { setActiveCustomerId(id); navigate('/') }}
+          sx={{ textTransform: 'none', ml: 'auto' }}
+          data-testid="enter-customer-view"
+        >
+          {getActiveCustomerId() === String(id) ? '当前客户视角' : '进入客户视图'}
+        </Button>
       </Box>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}

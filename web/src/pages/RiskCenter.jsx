@@ -29,6 +29,7 @@ import DialogActions from '@mui/material/DialogActions'
 import SearchIcon from '@mui/icons-material/Search'
 import { RISK_COLORS, STATUS_COLORS, formatDateTime, exportCsv, severityLabel } from '../utils'
 import { fetchFindings, bulkUpdateFindingStatus, getVexSummary, exportOpenVex, importOpenVex, getVexAppendixUrl, downloadWithAuth } from '../api/client'
+import { useActiveCustomer } from '../hooks/useActiveCustomer'
 import EnginePanels, { findingSource } from '../components/EnginePanels'
 
 /** 批量处理可选的目标状态：与后端 submitReview 能真正改状态的值对齐。 */
@@ -126,10 +127,12 @@ export default function RiskCenter() {
   const [batchError, setBatchError] = useState('')
   const [notice, setNotice] = useState('')
 
+  const customerId = useActiveCustomer()
+
   const loadFindings = useCallback(async () => {
     setLoading(true)
     try {
-      const data = await fetchFindings()
+      const data = await fetchFindings({ customerId })
       setFindings((data || []).map(normalizeFinding))
       setError('')
     } catch (err) {
@@ -139,7 +142,7 @@ export default function RiskCenter() {
     }
   }, [])
 
-  useEffect(() => { loadFindings() }, [loadFindings])
+  useEffect(() => { loadFindings() }, [loadFindings, customerId])
 
   /**
    * 拉取 VEX 双口径统计（含豁免 / 不含豁免）。

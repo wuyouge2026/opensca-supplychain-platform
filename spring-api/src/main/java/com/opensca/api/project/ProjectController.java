@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -20,8 +21,8 @@ public class ProjectController {
   }
 
   @GetMapping
-  public List<ProjectDto> list() {
-    return projectService.listProjects();
+  public List<ProjectDto> list(@RequestParam(required = false) Long customerId) {
+    return projectService.listProjects(customerId);
   }
 
   @GetMapping("/{id}")
@@ -39,5 +40,6 @@ public class ProjectController {
       String code,
       String supplierName,
       String owner,
-      String description) {}
+      String description,
+      Long customerId) {}
 }

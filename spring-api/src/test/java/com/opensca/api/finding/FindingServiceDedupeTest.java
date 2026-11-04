@@ -13,6 +13,7 @@ import static org.mockito.Mockito.when;
 import org.mockito.ArgumentCaptor;
 
 import com.opensca.api.audit.AuditService;
+import com.opensca.api.customer.CustomerScope;
 import com.opensca.api.config.JsonSupport;
 import com.opensca.api.security.TenantScope;
 import java.util.List;
@@ -39,7 +40,8 @@ class FindingServiceDedupeTest {
     jdbcTemplate = mock(JdbcTemplate.class);
     jsonSupport = mock(JsonSupport.class);
     findingService =
-        new FindingService(jdbcTemplate, jsonSupport, mock(AuditService.class), mock(TenantScope.class));
+        new FindingService(jdbcTemplate, jsonSupport, mock(AuditService.class), mock(TenantScope.class),
+            new CustomerScope(jdbcTemplate, mock(TenantScope.class)));
   }
 
   private Map<String, Object> finding(String title, String component, String version) {

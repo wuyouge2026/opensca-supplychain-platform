@@ -28,6 +28,7 @@ import DialogActions from '@mui/material/DialogActions'
 import MenuItem from '@mui/material/MenuItem'
 import { RISK_COLORS } from '../utils'
 import { fetchSuppliers, upsertSupplier } from '../api/client'
+import { useActiveCustomer } from '../hooks/useActiveCustomer'
 
 function normalizeSupplier(supplier) {
   const components = supplier.components || []
@@ -59,10 +60,12 @@ export default function SupplierCenter() {
   const [formError, setFormError] = useState('')
   const [notice, setNotice] = useState('')
 
+  const customerId = useActiveCustomer()
+
   const loadSuppliers = useCallback(async () => {
     setLoading(true)
     try {
-      const data = await fetchSuppliers()
+      const data = await fetchSuppliers({ customerId })
       setSuppliers((data || []).map(normalizeSupplier))
       setError('')
     } catch (err) {
@@ -72,7 +75,7 @@ export default function SupplierCenter() {
     }
   }, [])
 
-  useEffect(() => { loadSuppliers() }, [loadSuppliers])
+  useEffect(() => { loadSuppliers() }, [loadSuppliers, customerId])
 
   const openCreate = () => {
     setForm(EMPTY_SUPPLIER_FORM)

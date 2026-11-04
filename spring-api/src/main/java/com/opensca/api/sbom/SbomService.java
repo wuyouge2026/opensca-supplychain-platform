@@ -4,6 +4,7 @@ import com.opensca.api.common.NotFoundException;
 import com.opensca.api.common.ForbiddenException;
 import com.opensca.api.config.AppProperties;
 import com.opensca.api.config.JsonSupport;
+import com.opensca.api.customer.CustomerScope;
 import com.opensca.api.security.TenantScope;
 import io.minio.BucketExistsArgs;
 import io.minio.GetObjectArgs;
@@ -42,21 +43,30 @@ public class SbomService {
   private final AppProperties properties;
   private final JsonSupport json;
   private final TenantScope tenantScope;
+  private final CustomerScope customerScope;
 
   public SbomService(
       JdbcTemplate jdbcTemplate,
       MinioClient minioClient,
       AppProperties properties,
       JsonSupport json,
-      TenantScope tenantScope) {
+      TenantScope tenantScope,
+      CustomerScope customerScope) {
     this.jdbcTemplate = jdbcTemplate;
     this.minioClient = minioClient;
     this.properties = properties;
     this.json = json;
     this.tenantScope = tenantScope;
+    this.customerScope = customerScope;
   }
 
   public List<SbomDto> listSboms(Long projectId, Long scanTaskId) {
+    return listSboms(projectId, scanTaskId, null);
+  }
+
+  public List<SbomDto> listSboms(Long projectId, Long scanTaskId, Long customerId) {
+    customerScope.requireOwnedCustomer(customerId);
+    var filter = customerScope.projectFilter(customerId, "s.project_id");
     var sql = new StringBuilder("""
         SELECT s.id, s.scan_task_id, s.project_id, p.name AS project_name,
                st.project_name AS scan_project_name, st.summary_json,
@@ -64,8 +74,8 @@ public class SbomService {
         FROM sbom_record s
         LEFT JOIN project p ON p.id = s.project_id
         LEFT JOIN scan_task st ON st.id = s.scan_task_id
-        WHERE s.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
-        """);
+        WHERE %s
+        """.formatted(filter.sql()));
     if (projectId != null) {
       sql.append(" AND s.project_id = ?");
     }
@@ -74,8 +84,7 @@ public class SbomService {
     }
     sql.append(" ORDER BY s.created_at DESC");
 
-    List<Object> params = new java.util.ArrayList<>();
-    params.add(tenantScope.requireTenantId());
+    List<Object> params = new java.util.ArrayList<>(filter.params());
     if (projectId != null) {
       params.add(projectId);
     }

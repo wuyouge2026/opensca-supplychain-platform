@@ -33,8 +33,9 @@ public class FindingController {
       @RequestParam(required = false) Long projectId,
       @RequestParam(required = false) String severity,
       @RequestParam(required = false) String status,
-      @RequestParam(required = false) Long scanTaskId) {
-    return findingService.listFindings(projectId, severity, status, scanTaskId);
+      @RequestParam(required = false) Long scanTaskId,
+      @RequestParam(required = false) Long customerId) {
+    return findingService.listFindings(projectId, severity, status, scanTaskId, customerId);
   }
 
   @GetMapping("/{id}")

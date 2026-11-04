@@ -2,6 +2,7 @@ package com.opensca.api.supplier;
 
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.common.NotFoundException;
+import com.opensca.api.customer.CustomerScope;
 import com.opensca.api.security.TenantScope;
 import java.sql.ResultSet;
 import java.sql.Timestamp;
@@ -22,16 +23,24 @@ public class SupplierService {
   private final JdbcTemplate jdbcTemplate;
   private final AuditService auditService;
   private final TenantScope tenantScope;
+  private final CustomerScope customerScope;
 
-  public SupplierService(JdbcTemplate jdbcTemplate, AuditService auditService, TenantScope tenantScope) {
+  public SupplierService(JdbcTemplate jdbcTemplate, AuditService auditService, TenantScope tenantScope,
+      CustomerScope customerScope) {
     this.jdbcTemplate = jdbcTemplate;
     this.auditService = auditService;
     this.tenantScope = tenantScope;
+    this.customerScope = customerScope;
   }
 
-  public List<SupplierDto> listSuppliers() {
-    Long tenantId = tenantScope.requireTenantId();
-    return jdbcTemplate.query("""
+  public List<SupplierDto> listSuppliers(Long customerId) {
+    customerScope.requireOwnedCustomer(customerId);
+    // 客户过滤：供应商与客户是两个方向（提供方/被评估方），仅按"该客户软件的供应商名称集合"限定；
+    // project.supplier_name 为文本弱关联（设计文档 §6），强外键化列入后续迭代
+    String customerClause = customerId == null ? ""
+        : " AND s.name IN (SELECT p.supplier_name FROM project p "
+            + "WHERE p.tenant_id = ? AND p.customer_id = ? AND p.supplier_name IS NOT NULL)";
+    var sql = """
         SELECT s.id, s.name, s.code, s.contact, s.status,
                (SELECT COUNT(*) FROM asset a
                 JOIN project p ON p.id = a.project_id
@@ -44,9 +53,13 @@ public class SupplierService {
                 WHERE p.supplier_name = s.name AND p.tenant_id = s.tenant_id AND f.severity IN ('critical','CRITICAL')) AS critical,
                s.created_at, s.updated_at
         FROM supplier s
-        WHERE s.tenant_id = ?
+        WHERE s.tenant_id = ?%s
         ORDER BY s.name ASC
-        """, supplierMapper(), tenantId);
+        """.formatted(customerClause);
+    if (customerId == null) {
+      return jdbcTemplate.query(sql, supplierMapper(), tenantScope.requireTenantId());
+    }
+    return jdbcTemplate.query(sql, supplierMapper(), tenantScope.requireTenantId(), customerId);
   }
 
   public SupplierDto getSupplier(long id) {

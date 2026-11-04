@@ -11,6 +11,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.opensca.api.audit.AuditService;
+import com.opensca.api.customer.CustomerScope;
 import com.opensca.api.security.TenantScope;
 import java.util.List;
 import java.util.Map;
@@ -32,7 +33,8 @@ class AssetServiceSyncTest {
   @BeforeEach
   void setUp() {
     jdbcTemplate = mock(JdbcTemplate.class);
-    assetService = new AssetService(jdbcTemplate, mock(AuditService.class), mock(TenantScope.class));
+    assetService = new AssetService(jdbcTemplate, mock(AuditService.class), mock(TenantScope.class),
+        new CustomerScope(jdbcTemplate, mock(TenantScope.class)));
   }
 
   @Test

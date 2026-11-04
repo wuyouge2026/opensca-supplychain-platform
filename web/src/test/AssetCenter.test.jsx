@@ -6,6 +6,10 @@ import AssetCenter, { summarizeLicenses } from '../pages/AssetCenter'
 import { fetchAssets } from '../api/client'
 
 vi.mock('../api/client', () => ({
+  getActiveCustomerId: () => '',
+  setActiveCustomerId: vi.fn(),
+  ACTIVE_CUSTOMER_EVENT: 'activecustomerchanged',
+  ACTIVE_CUSTOMER_KEY: 'activeCustomerId',
   fetchAssets: vi.fn(),
 }))
 

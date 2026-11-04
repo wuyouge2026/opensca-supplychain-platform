@@ -6,6 +6,7 @@ import static org.mockito.Mockito.mock;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.opensca.api.audit.AuditService;
+import com.opensca.api.customer.CustomerScope;
 import com.opensca.api.auth.AuthService;
 import com.opensca.api.config.JsonSupport;
 import com.opensca.api.security.TenantContext;
@@ -106,7 +107,8 @@ class FindingVexTest {
             mock(JdbcTemplate.class),
             new JsonSupport(new ObjectMapper()),
             mock(AuditService.class),
-            mock(TenantScope.class));
+            mock(TenantScope.class),
+            new CustomerScope(mock(JdbcTemplate.class), mock(TenantScope.class)));
     // 业务用户（非 ADMIN）：必须在 AdminGuard 这一步就被拦下
     TenantContext.set(new AuthService.SessionUser(2L, "user", "普通用户", "USER", 0L, 7L));
 

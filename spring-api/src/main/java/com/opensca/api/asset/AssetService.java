@@ -3,6 +3,7 @@ package com.opensca.api.asset;
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.common.ForbiddenException;
+import com.opensca.api.customer.CustomerScope;
 import com.opensca.api.security.TenantScope;
 import java.sql.ResultSet;
 import java.sql.Timestamp;
@@ -23,24 +24,29 @@ public class AssetService {
   private final JdbcTemplate jdbcTemplate;
   private final AuditService auditService;
   private final TenantScope tenantScope;
+  private final CustomerScope customerScope;
 
-  public AssetService(JdbcTemplate jdbcTemplate, AuditService auditService, TenantScope tenantScope) {
+  public AssetService(JdbcTemplate jdbcTemplate, AuditService auditService, TenantScope tenantScope,
+      CustomerScope customerScope) {
     this.jdbcTemplate = jdbcTemplate;
     this.auditService = auditService;
     this.tenantScope = tenantScope;
+    this.customerScope = customerScope;
   }
 
-  public List<AssetDto> listAssets() {
-    Long tenantId = tenantScope.requireTenantId();
-    return jdbcTemplate.query("""
+  public List<AssetDto> listAssets(Long customerId) {
+    customerScope.requireOwnedCustomer(customerId);
+    var filter = customerScope.projectFilter(customerId, "a.project_id");
+    var sql = """
         SELECT a.id, a.project_id, a.name, a.version, a.ecosystem, a.purl, a.license,
                (SELECT COUNT(*) FROM finding f WHERE f.component_name = a.name) AS vulns,
                (SELECT COUNT(*) FROM finding f WHERE f.component_name = a.name AND f.severity IN ('critical','CRITICAL')) AS critical,
                a.created_at, a.updated_at
         FROM asset a
-        WHERE a.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
+        WHERE %s
         ORDER BY a.name ASC
-        """, assetMapper(), tenantId);
+        """.formatted(filter.sql());
+    return jdbcTemplate.query(sql, assetMapper(), filter.params().toArray());
   }
 
   public AssetDto getAsset(long id) {

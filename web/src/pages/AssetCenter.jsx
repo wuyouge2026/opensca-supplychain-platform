@@ -25,6 +25,7 @@ import SearchIcon from '@mui/icons-material/Search'
 import FileDownloadIcon from '@mui/icons-material/FileDownload'
 import { RISK_COLORS, exportCsv } from '../utils'
 import { fetchAssets } from '../api/client'
+import { useActiveCustomer } from '../hooks/useActiveCustomer'
 
 /**
  * 统计许可证分布供「许可证分析」弹窗使用。
@@ -60,6 +61,7 @@ function normalizeAsset(asset) {
 
 export default function AssetCenter() {
   const navigate = useNavigate()
+  const customerId = useActiveCustomer()
   const [search, setSearch] = useState('')
   const [assets, setAssets] = useState([])
   const [loading, setLoading] = useState(true)
@@ -69,7 +71,7 @@ export default function AssetCenter() {
   useEffect(() => {
     let mounted = true
     setLoading(true)
-    fetchAssets()
+    fetchAssets({ customerId })
       .then(data => {
         if (mounted) setAssets((data || []).map(normalizeAsset))
       })
@@ -80,7 +82,7 @@ export default function AssetCenter() {
         if (mounted) setLoading(false)
       })
     return () => { mounted = false }
-  }, [])
+  }, [customerId])
 
   const filtered = assets.filter(a => !search || a.name.toLowerCase().includes(search.toLowerCase()))
 

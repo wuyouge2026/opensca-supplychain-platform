@@ -75,7 +75,7 @@ const AuditCenter = lazyPage(() => import('./pages/AuditCenter'))
 const SystemSetting = lazyPage(() => import('./pages/SystemSetting'))
 const AiDetection = lazyPage(() => import('./pages/AiDetection'))
 const BinaryCenter = lazyPage(() => import('./pages/BinaryCenter'))
-const EnterpriseDashboard = lazyPage(() => import('./pages/EnterpriseDashboard'))
+// 企业仪表盘已并入仪表板（2026-11-04 合并方案 A）：/enterprise 重定向到 /
 const RemediationDrafts = lazyPage(() => import('./pages/RemediationDrafts'))
 const ToolInventory = lazyPage(() => import('./pages/ToolInventory'))
 const ToolDetail = lazyPage(() => import('./pages/ToolDetail'))
@@ -274,7 +274,7 @@ export default function App() {
           <Route path="/compliance/:controlId" element={<ProtectedRoute><ComplianceDetail /></ProtectedRoute>} />
           <Route path="/audit" element={<ProtectedRoute><AuditCenter /></ProtectedRoute>} />
           <Route path="/binary" element={<ProtectedRoute><BinaryCenter /></ProtectedRoute>} />
-          <Route path="/enterprise" element={<ProtectedRoute><EnterpriseDashboard /></ProtectedRoute>} />
+          <Route path="/enterprise" element={<Navigate to="/" replace />} />
           <Route path="/supply-tools" element={<Navigate to="/tools" replace />} />
           <Route path="/supply-tools/:toolKey" element={<LegacyToolRedirect />} />
           <Route path="/tools" element={<ProtectedRoute><ToolInventory /></ProtectedRoute>} />
