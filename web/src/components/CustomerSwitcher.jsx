@@ -16,6 +16,14 @@ import { fetchCustomers, setActiveCustomerId } from '../api/client'
 export default function CustomerSwitcher() {
   const [customers, setCustomers] = useState([])
   const [value, setValue] = useState('')
+  // 角色分支：仅 ADMIN 可切"全部客户"总览；业务用户锁定单客户会话（与 CustomerGate 一致）
+  const isAdmin = (() => {
+    try {
+      return String(JSON.parse(localStorage.getItem('user') || '{}').role || '').toLowerCase() === 'admin'
+    } catch {
+      return false
+    }
+  })()
 
   useEffect(() => {
     let mounted = true
@@ -60,9 +68,11 @@ export default function CustomerSwitcher() {
           }}
           SelectProps={{ displayEmpty: true }}
         >
-          <MenuItem value="">
-            <em style={{ fontStyle: 'normal', color: '#8c8c8c' }}>全部客户</em>
-          </MenuItem>
+          {isAdmin && (
+            <MenuItem value="">
+              <em style={{ fontStyle: 'normal', color: '#8c8c8c' }}>全部客户</em>
+            </MenuItem>
+          )}
           {customers.map((c) => (
             <MenuItem key={c.id} value={String(c.id)}>{c.name}</MenuItem>
           ))}

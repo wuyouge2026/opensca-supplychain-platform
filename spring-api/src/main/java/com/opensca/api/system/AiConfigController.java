@@ -2,6 +2,7 @@ package com.opensca.api.system;
 
 import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -18,9 +19,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class AiConfigController {
 
   private final AiConfigService aiConfigService;
+  private final AiConfigTestService aiConfigTestService;
 
-  public AiConfigController(AiConfigService aiConfigService) {
+  public AiConfigController(AiConfigService aiConfigService, AiConfigTestService aiConfigTestService) {
     this.aiConfigService = aiConfigService;
+    this.aiConfigTestService = aiConfigTestService;
   }
 
   /**
@@ -42,5 +45,16 @@ public class AiConfigController {
   @PutMapping("/ai-config")
   public Map<String, Object> update(@RequestBody Map<String, Object> payload) {
     return aiConfigService.update(payload);
+  }
+
+  /**
+   * LLM 连接测试（管理员）。
+   *
+   * <p>请求体可空：缺省用已存配置；可携带表单未保存值（llm_endpoint/llm_model/
+   * llm_api_key/llm_timeout_seconds）先测后存。返回 {@code {ok, latencyMs, model, error?}}。
+   */
+  @PostMapping("/ai-config/test")
+  public Map<String, Object> test(@RequestBody(required = false) Map<String, Object> payload) {
+    return aiConfigTestService.test(payload == null ? Map.of() : payload);
   }
 }

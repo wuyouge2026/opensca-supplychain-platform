@@ -1,0 +1,5 @@
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9
+# 可选：RULEHUB_BROKER_URL 配置后的同步任务执行器（redis 作 broker/backend）
+celery[redis]>=5.3

@@ -37,11 +37,28 @@ public class CustomerService {
 
   /** 创建客户。code 未提供时自动生成（CUST-yyyyMMdd-序号）。 */
   @Transactional
+  /** 客户建档字段（2026-11-04 扩展：网络安全检查所需被评估单位信息）。 */
+  public record CreatePayload(
+      String name, String code, String contact, String industry, String description,
+      String creditCode, String orgType, String contactPhone, String contactEmail,
+      String address, String securityLevel) {}
+
   public Map<String, Object> create(String name, String code, String contact,
                                     String industry, String description) {
+    // 兼容旧签名：委托全字段建档（新增网络安全检查字段为空，建档后可在客户中心补录）
+    return create(new CreatePayload(name, code, contact, industry, description,
+        null, null, null, null, null, null));
+  }
+
+  public Map<String, Object> create(CreatePayload payload) {
+    String name = payload.name();
     if (name == null || name.isBlank()) {
       throw new IllegalArgumentException("客户名称不能为空");
     }
+    String code = payload.code();
+    String contact = payload.contact();
+    String industry = payload.industry();
+    String description = payload.description();
     Long tenantId = tenantScope.requireTenantId();
     String resolvedCode = code == null || code.isBlank()
         ? "CUST-" + System.currentTimeMillis()
@@ -50,8 +67,9 @@ public class CustomerService {
     jdbcTemplate.update(con -> {
       var ps = con.prepareStatement(
           """
-          INSERT INTO customer (tenant_id, name, code, contact, industry, description)
-          VALUES (?, ?, ?, ?, ?, ?)
+          INSERT INTO customer (tenant_id, name, code, contact, industry, description,
+                                credit_code, org_type, contact_phone, contact_email, address, security_level)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           """, new String[] {"id"});
       ps.setLong(1, tenantId);
       ps.setString(2, name.trim());
@@ -59,6 +77,12 @@ public class CustomerService {
       ps.setString(4, contact == null ? "" : contact.trim());
       ps.setString(5, industry == null ? "" : industry.trim());
       ps.setString(6, description == null ? "" : description);
+      ps.setString(7, payload.creditCode() == null ? "" : payload.creditCode().trim());
+      ps.setString(8, payload.orgType() == null ? "" : payload.orgType().trim());
+      ps.setString(9, payload.contactPhone() == null ? "" : payload.contactPhone().trim());
+      ps.setString(10, payload.contactEmail() == null ? "" : payload.contactEmail().trim());
+      ps.setString(11, payload.address() == null ? "" : payload.address().trim());
+      ps.setString(12, payload.securityLevel() == null ? "" : payload.securityLevel().trim());
       return ps;
     }, keyHolder);
     long id = keyHolder.getKey().longValue();
@@ -73,6 +97,7 @@ public class CustomerService {
     return jdbcTemplate.query(
         """
         SELECT c.id, c.name, c.code, c.contact, c.industry, c.status, c.description,
+               c.credit_code, c.org_type, c.contact_phone, c.contact_email, c.address, c.security_level,
                c.created_at,
                (SELECT COUNT(*) FROM project p WHERE p.customer_id = c.id) AS software_count,
                (SELECT COUNT(*) FROM checklist_assessment ca WHERE ca.customer_id = c.id
@@ -90,7 +115,8 @@ public class CustomerService {
     List<Map<String, Object>> rows = jdbcTemplate.query(
         """
         SELECT c.id, c.tenant_id, c.name, c.code, c.contact, c.industry, c.status,
-               c.description, c.created_at, c.updated_at
+               c.description, c.credit_code, c.org_type, c.contact_phone, c.contact_email,
+               c.address, c.security_level, c.created_at, c.updated_at
         FROM customer c
         WHERE c.id = ? AND c.tenant_id = ?
         """,
@@ -153,7 +179,8 @@ public class CustomerService {
     requireCustomer(tenantId, id);
     List<String> sets = new java.util.ArrayList<>();
     List<Object> args = new java.util.ArrayList<>();
-    for (String field : List.of("name", "contact", "industry", "description", "status")) {
+    for (String field : List.of("name", "contact", "industry", "description", "status",
+        "credit_code", "org_type", "contact_phone", "contact_email", "address", "security_level")) {
       Object value = patch.get(field);
       if (value != null) {
         sets.add(field + " = ?");
@@ -230,6 +257,13 @@ public class CustomerService {
       row.put("industry", rs.getString("industry"));
       row.put("status", rs.getString("status"));
       row.put("description", rs.getString("description"));
+      // 网络安全检查字段（V22）：整体传给报告服务 → python cust.* 概况章
+      row.put("creditCode", rs.getString("credit_code"));
+      row.put("orgType", rs.getString("org_type"));
+      row.put("contactPhone", rs.getString("contact_phone"));
+      row.put("contactEmail", rs.getString("contact_email"));
+      row.put("address", rs.getString("address"));
+      row.put("securityLevel", rs.getString("security_level"));
       row.put("createdAt", rs.getTimestamp("created_at") == null
           ? null : rs.getTimestamp("created_at").toInstant().toString());
       if (hasColumn(rs, "software_count")) {

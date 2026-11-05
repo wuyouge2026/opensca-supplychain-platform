@@ -914,6 +914,15 @@ export async function getAiConfig() {
  * 密钥语义：`llm_api_key` 缺省=保持不变；传空串=清除；传非空值=设置新密钥。
  * 密钥一旦保存不会再回显，前端不得把它写入 localStorage。
  */
+/**
+ * POST /system/ai-config/test — LLM 连接测试（管理员）。
+ * 用表单当前值（未保存也可）向端点发最小请求；密钥缺省用已存配置。
+ * 返回 {ok, latencyMs, model, sample?} 或 {ok:false, error, status?}。
+ */
+export async function testAiConfig(payload = {}) {
+  return request('/system/ai-config/test', { method: 'POST', body: payload })
+}
+
 export async function updateAiConfig(payload) {
   return request('/system/ai-config', { method: 'PUT', body: payload })
 }

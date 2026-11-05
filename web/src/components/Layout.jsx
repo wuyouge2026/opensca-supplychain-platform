@@ -61,13 +61,14 @@ import SmartToyIcon from '@mui/icons-material/SmartToy'
 import PrecisionManufacturingIcon from '@mui/icons-material/PrecisionManufacturing'
 import BuildCircleIcon from '@mui/icons-material/BuildCircle'
 
-const drawerWidth = 240
+const drawerWidth = 256
 
 // 微信公众号风格主色：导航选中态用绿色文字（参照 mp.weixin.qq.com 后台侧栏）
 const ACCENT = '#07c160'
 
 // ===== 导航分组（2026-11-03 流程化调整：登录 → 客户中心 → 项目中心 → 评估交付闭环 → 系统） =====
-// 结构：3 个一级组；项目中心组内以 section 二级子组呈现流程层级（评估与交付 / 检测与工具 / 风险与处置）。
+  // 结构：3 个一级组；项目中心组内以 section 二级子组呈现流程层级（评估与交付 / 技术检测 / 风险与处置）。
+  // 2026-11-04 调序：技术检测提到评估与交付首位（先扫描后评估的流程顺序），检查表评估次之。
 // 路由零改动；子组为纯分组标题（不可导航），页面入口全部为叶子项。
 const navGroups = [
   {
@@ -82,14 +83,8 @@ const navGroups = [
       {
         label: '评估与交付', section: true,
         children: [
-          { label: '检查表评估', path: '/checklist', icon: <AssessmentIcon />,
-            children: [{ label: '评估作业', path: '/checklist/assessments' }] },
-          { label: '合规中心', path: '/compliance', icon: <VerifiedIcon /> },
-          { label: '许可证策略', path: '/license-policy', icon: <GavelIcon /> },
-          { label: '报告中心', path: '/reports', icon: <AssessmentIcon /> },
-          { label: '证据中心', path: '/evidence', icon: <FolderZipIcon /> },
       {
-        label: '检测与工具', section: true,
+        label: '技术检测', section: true,
         children: [
           { label: '扫描中心', path: '/scans', icon: <CloudUploadIcon />,
             children: [
@@ -104,6 +99,10 @@ const navGroups = [
             })) },
         ],
       },
+          { label: '检查表评估', path: '/checklist', icon: <AssessmentIcon />,
+            children: [{ label: '评估作业', path: '/checklist/assessments' }] },
+          { label: '合规中心', path: '/compliance', icon: <VerifiedIcon /> },
+          { label: '许可证策略', path: '/license-policy', icon: <GavelIcon /> },
       {
         label: '风险与处置', section: true,
         children: [
@@ -114,6 +113,8 @@ const navGroups = [
           { label: '修复建议草稿', path: '/remediation-drafts', icon: <RateReviewIcon /> },
         ],
       },
+          { label: '报告中心', path: '/reports', icon: <AssessmentIcon /> },
+          { label: '证据中心', path: '/evidence', icon: <FolderZipIcon /> },
         ],
       },
         ],
@@ -165,47 +166,16 @@ export default function Layout({ children, mode, onToggleTheme }) {
   //    自动展开当前路由所在的一级组与二级子组，保证高亮项始终可见。
   const [expandedGroups, setExpandedGroups] = useState(() => new Set())
   const [expandedSections, setExpandedSections] = useState(() => new Set())
+  // 叶子项子级（评估作业/批量扫描/工具引擎子项等）与组同级受控：点击上一级才展示
+  const [expandedItems, setExpandedItems] = useState(() => new Set())
 
   const entryActive = (entry) => (entry.path && isActive(entry.path)) ||
     (entry.children || []).some(entryActive)
 
   const isGroupActive = (group) => group.items.some(entryActive)
 
-  useEffect(() => {
-    const activeGroup = visibleGroups.find(isGroupActive)
-    if (!activeGroup) return
-    setExpandedGroups((prev) => {
-      if (prev.has(activeGroup.label)) return prev
-      const next = new Set(prev)
-      next.add(activeGroup.label)
-      return next
-    })
-    // 递归收集激活项路径上的全部 section key（任意嵌套深度），全链展开
-    const collectActiveSections = (entries, prefix) => {
-      const keys = []
-      for (const entry of entries) {
-        if (!entry.section) continue
-        const key = `${prefix}/${entry.label}`
-        if ((entry.children || []).some(entryActive)) {
-          keys.push(key)
-          keys.push(...collectActiveSections(entry.children || [], key))
-        }
-      }
-      return keys
-    }
-    const activeKeys = collectActiveSections(activeGroup.items, activeGroup.label)
-    if (activeKeys.length) {
-      setExpandedSections((prev) => {
-        const next = new Set(prev)
-        let changed = false
-        for (const key of activeKeys) {
-          if (!next.has(key)) { next.add(key); changed = true }
-        }
-        return changed ? next : prev
-      })
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [location.pathname])
+  // 2026-11-04 交互调整：导航改为纯手动展开/收起——下一级目录只在点击上一级目录后展示，
+  // 不再随路由自动展开激活链。位置感由父级链的绿色高亮保证（组/子组标题在子项激活时仍变绿）。
 
   const toggleKey = (setter) => (key) => {
     setter((prev) => {
@@ -217,6 +187,7 @@ export default function Layout({ children, mode, onToggleTheme }) {
   }
   const toggleGroup = toggleKey(setExpandedGroups)
   const toggleSection = toggleKey(setExpandedSections)
+  const toggleItem = toggleKey(setExpandedItems)
 
   const handleSearch = useCallback((e) => {
     if (e.key === 'Enter' && searchQuery.trim()) {
@@ -269,6 +240,7 @@ export default function Layout({ children, mode, onToggleTheme }) {
           >
             <Typography
               data-testid={`nav-section-${secKey}`}
+              noWrap
               sx={{
                 flexGrow: 1,
                 fontSize: 14,
@@ -300,27 +272,35 @@ export default function Layout({ children, mode, onToggleTheme }) {
         </React.Fragment>
       )
     }
-    return (
-      <React.Fragment key={entry.path}>
-        {renderNavItem(entry, depth)}
-        {(entry.children || []).map(child => renderNavItem(child, depth + 1))}
-      </React.Fragment>
-    )
+    // 叶子项子级已在 renderNavItem 内受控渲染（Collapse），不再无条件直出
+    return renderNavItem(entry, depth)
   }
 
   const renderNavItem = (item, depth = 0) => {
     const active = isActive(item.path)
+    const children = item.children || []
+    const hasChildren = children.length > 0
+    const expanded = expandedItems.has(item.path)
+    // 子级激活时父项保持绿色（位置感）：即使子级被手动收起也能看出当前在哪条链上
+    const childActive = hasChildren && children.some(entryActive)
+    const lit = active || childActive
+    const hasIcon = Boolean(item.icon)
+    // 2026-11-04 单行优化：缩进步由 3 收窄到 2；无图标子项不渲染占位容器，
+    // 文字与父项文字左缘对齐（父 = 缩进 + 图标容器），避免深层级被挤出换行
+    const pl = hasIcon ? 3 + depth * 2 : 3 + depth * 2 + 3.5
     return (
-      <ListItem key={item.path} disablePadding sx={{ mb: 0.2 }}>
+      <ListItem key={item.path} disablePadding sx={{ mb: 0.2, display: 'block' }}>
         <ListItemButton
           onClick={() => {
             recordNavClick(item.path, item.label)   // R5 埋点：仅页面项跳转（旁路，异常不影响导航）
+            // 有子级：点击 = 跳转 + 切换子级展示（2026-11-04 纯手动展开，含叶子项子级）
+            if (hasChildren) toggleItem(item.path)
             handleNav(item.path)
           }}
           selected={active}
           sx={{
-            pl: 3 + depth * 3,
-            pr: 2,
+            pl,
+            pr: 1.5,
             py: 0,
             borderRadius: 0,
             mx: 0,
@@ -338,23 +318,37 @@ export default function Layout({ children, mode, onToggleTheme }) {
             },
           }}
         >
-          <ListItemIcon
-            sx={{
-              minWidth: depth > 0 ? 28 : 34,
-              color: active ? ACCENT : '#585858',
-              '& .MuiSvgIcon-root': { fontSize: depth > 0 ? 16 : 18 },
-            }}
-          >
-            {item.icon}
-          </ListItemIcon>
+          {hasIcon && (
+            <ListItemIcon
+              sx={{
+                minWidth: depth > 0 ? 28 : 34,
+                color: lit ? ACCENT : '#585858',
+                '& .MuiSvgIcon-root': { fontSize: depth > 0 ? 16 : 18 },
+              }}
+            >
+              {item.icon}
+            </ListItemIcon>
+          )}
           <ListItemText
             primary={item.label}
             primaryTypographyProps={{
+              noWrap: true,
               fontSize: 14,
-              fontWeight: active ? 600 : 400,
+              fontWeight: lit ? 600 : 400,
+              color: childActive && !active ? ACCENT : undefined,
             }}
           />
+          {hasChildren && (expanded
+            ? <ExpandLessIcon sx={{ fontSize: 14, color: 'text.secondary' }} />
+            : <ExpandMoreIcon sx={{ fontSize: 14, color: 'text.secondary' }} />)}
         </ListItemButton>
+        {hasChildren && (
+          <Collapse in={expanded} timeout="auto" unmountOnExit>
+            <List dense disablePadding component="div">
+              {children.map(child => renderNavItem(child, depth + 1))}
+            </List>
+          </Collapse>
+        )}
       </ListItem>
     )
   }
@@ -407,6 +401,7 @@ export default function Layout({ children, mode, onToggleTheme }) {
                 </ListItemIcon>
                 <Typography
                   data-testid={`nav-group-${group.label}`}
+                  noWrap
                   sx={{
                     flexGrow: 1,
                     fontSize: 14,

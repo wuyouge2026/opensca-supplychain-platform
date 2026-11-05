@@ -81,6 +81,8 @@ export default function CustomerDetail() {
   const [templates, setTemplates] = useState([])
   const [selectedVersion, setSelectedVersion] = useState('')
   const [assessName, setAssessName] = useState('')
+  // 被评估方：默认自动带自客户档案（可覆盖），不再仅隐式填名称
+  const [assessOrg, setAssessOrg] = useState('')
   const [assessError, setAssessError] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
@@ -117,14 +119,24 @@ export default function CustomerDetail() {
   const openAssessment = () => {
     setAssessOpen(true)
     setAssessError('')
+    setAssessOrg(customer?.name || '')   // 自动带自客户档案，表单可覆盖
+    // 契约对齐后端 listTemplates：扁平结构 latestVersion（无 versions 数组）；
+    // 未上传其他模板时，内置"供应链安全检查表"已发布版本会自然出现在下拉中
     fetchChecklistTemplates().then(data => {
       const released = []
       for (const t of (Array.isArray(data) ? data : data?.items || [])) {
-        for (const v of (t.versions || [])) {
-          if (String(v.status).toUpperCase() === 'RELEASED' || v.released) released.push({ versionId: v.id, label: `${t.name} v${v.versionNo ?? v.version}` })
+        const latest = t.latestVersion
+        if (latest && String(latest.status || '').toUpperCase() === 'RELEASED') {
+          released.push({
+            versionId: latest.versionId,
+            label: `${t.name} · v${latest.versionNo}（${latest.itemCount ?? 0} 条）`,
+          })
         }
       }
       setTemplates(released)
+      if (!released.length) {
+        setAssessError('暂无已发布的检查表模板版本——请先到「检查表评估 → 模板中心」上传/发布')
+      }
     }).catch(err => setAssessError(err.message || '加载模板失败'))
   }
 
@@ -138,7 +150,7 @@ export default function CustomerDetail() {
         customerId: Number(customer?.id ?? id),
         templateVersionId: Number(selectedVersion),
         name: assessName || `${customer?.name || '客户'} 管理评估`,
-        assessorOrg: customer?.name || '',
+        assessorOrg: assessOrg.trim() || customer?.name || '',
       })
       setAssessOpen(false)
       navigate(`/checklist/assessments/${result.assessmentId}`)
@@ -175,6 +187,33 @@ export default function CustomerDetail() {
       </Box>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+
+      {/* 网络安全检查单位信息（V22 客户档案扩展）：报告概况章同源 */}
+      <Card sx={{ borderRadius: 2, mb: 2 }}>
+        <CardContent>
+          <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>单位信息（网络安全检查）</Typography>
+          <Grid container spacing={2}>
+            {[
+              ['统一社会信用代码', customer.creditCode],
+              ['单位性质', customer.orgType],
+              ['联系人手机号', customer.contactPhone],
+              ['联系人邮箱', customer.contactEmail],
+              ['单位地址', customer.address],
+              ['数据安全级别', customer.securityLevel],
+            ].map(([label, value]) => (
+              <Grid item xs={12} sm={6} md={4} key={label}>
+                <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block' }}>{label}</Typography>
+                <Typography variant="body2" sx={{ fontWeight: 500 }}>{value || '--'}</Typography>
+              </Grid>
+            ))}
+          </Grid>
+          {!customer.creditCode && !customer.orgType && !customer.address && (
+            <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mt: 1 }}>
+              提示：以上字段可在客户中心“新建客户”或后续编辑中补录
+            </Typography>
+          )}
+        </CardContent>
+      </Card>
 
       <Grid container spacing={2}>
         <Grid item xs={12} md={7}>
@@ -313,7 +352,12 @@ export default function CustomerDetail() {
               {templates.map(t => <MenuItem key={t.versionId} value={t.versionId}>{t.label}</MenuItem>)}
             </Select>
           </FormControl>
-          <TextField fullWidth size="small" label="评估名称（留空自动命名）" sx={{ mt: 2 }}
+          <TextField
+            fullWidth size="small" label="被评估方（自动带自客户档案，可覆盖）" sx={{ mt: 2, mb: 2 }}
+            value={assessOrg} onChange={e => setAssessOrg(e.target.value)}
+            helperText={customer?.industry ? `来自客户档案：${customer.name}${customer.industry ? ' · ' + customer.industry : ''}` : '来自客户档案'}
+          />
+          <TextField fullWidth size="small" label="评估名称（留空自动命名）" sx={{ mb: 2 }}
             value={assessName} onChange={e => setAssessName(e.target.value)} />
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2 }}>

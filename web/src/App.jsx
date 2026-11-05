@@ -3,6 +3,7 @@ import { Routes, Route, Navigate, useParams } from 'react-router-dom'
 import { ThemeProvider, createTheme } from '@mui/material/styles'
 import CssBaseline from '@mui/material/CssBaseline'
 import Layout from './components/Layout'
+import CustomerGate from './components/CustomerGate'
 import ChunkErrorBoundary from './components/ChunkErrorBoundary'
 import Box from '@mui/material/Box'
 import CircularProgress from '@mui/material/CircularProgress'
@@ -41,6 +42,7 @@ const ProjectCenter = lazyPage(() => import('./pages/ProjectCenter'))
 const ChangePassword = lazyPage(() => import('./pages/ChangePassword'))
 const CustomerCenter = lazyPage(() => import('./pages/CustomerCenter'))
 const CustomerDetail = lazyPage(() => import('./pages/CustomerDetail'))
+const SelectCustomer = lazyPage(() => import('./pages/SelectCustomer'))
 const ProjectDetail = lazyPage(() => import('./pages/ProjectDetail'))
 const Scan = lazyPage(() => import('./pages/Scan'))
 const BatchScan = lazyPage(() => import('./pages/BatchScan'))
@@ -127,6 +129,9 @@ export default function App() {
     }
     return <>{children}</>
   }
+
+  // 多客户隔离强制门：独立组件 components/CustomerGate.jsx（可测试），此处引入
+  // （角色分支：USER 强制先选客户；ADMIN 保留全租户总览。豁免页见路由层注释）
 
   function LoginRoute() {
     if (isAuthenticated) {
@@ -237,63 +242,64 @@ export default function App() {
             <Layout mode={mode} onToggleTheme={toggleTheme}>
               <Routes>
                 {/* ===== Protected Routes ===== */}
-          <Route path="/" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
-          <Route path="/projects" element={<ProtectedRoute><ProjectCenter /></ProtectedRoute>} />
+          <Route path="/" element={<ProtectedRoute><CustomerGate><Dashboard /></CustomerGate></ProtectedRoute>} />
+          <Route path="/projects" element={<ProtectedRoute><CustomerGate><ProjectCenter /></CustomerGate></ProtectedRoute>} />
 <Route path="/customers" element={<ProtectedRoute><CustomerCenter /></ProtectedRoute>} />
+<Route path="/select-customer" element={<ProtectedRoute><SelectCustomer /></ProtectedRoute>} />
 <Route path="/customers/:customerId" element={<ProtectedRoute><CustomerDetail /></ProtectedRoute>} />
-          <Route path="/projects/:projectId" element={<ProtectedRoute><ProjectDetail /></ProtectedRoute>} />
+          <Route path="/projects/:projectId" element={<ProtectedRoute><CustomerGate><ProjectDetail /></CustomerGate></ProtectedRoute>} />
     <Route path="/change-password" element={<ProtectedRoute><ChangePassword /></ProtectedRoute>} />
-          <Route path="/checklist" element={<ProtectedRoute><ChecklistTemplateCenter /></ProtectedRoute>} />
-          <Route path="/checklist/assessments" element={<ProtectedRoute><AssessmentCenter /></ProtectedRoute>} />
-          <Route path="/checklist/assessments/:assessmentId" element={<ProtectedRoute><AssessmentDetail /></ProtectedRoute>} />
-          <Route path="/scans" element={<ProtectedRoute><Scan /></ProtectedRoute>} />
-          <Route path="/scans/batch" element={<ProtectedRoute><BatchScan /></ProtectedRoute>} />
-          <Route path="/scans/history" element={<ProtectedRoute><ScanHistory /></ProtectedRoute>} />
-          <Route path="/scans/:scanId" element={<ProtectedRoute><ScanDetail /></ProtectedRoute>} />
-          <Route path="/scans/:scanId/result" element={<ProtectedRoute><ScanResult /></ProtectedRoute>} />
-          <Route path="/assets" element={<ProtectedRoute><AssetCenter /></ProtectedRoute>} />
-          <Route path="/assets/:assetId" element={<ProtectedRoute><AssetDetail /></ProtectedRoute>} />
-          <Route path="/suppliers" element={<ProtectedRoute><SupplierCenter /></ProtectedRoute>} />
-          <Route path="/suppliers/:supplierId" element={<ProtectedRoute><SupplierDetail /></ProtectedRoute>} />
-          <Route path="/sbom" element={<ProtectedRoute><SBOMCenter /></ProtectedRoute>} />
-          <Route path="/sbom/:projectName" element={<ProtectedRoute><SBOMDetail /></ProtectedRoute>} />
-          <Route path="/sbom/compare/:a/:b" element={<ProtectedRoute><SBOMCompare /></ProtectedRoute>} />
-          <Route path="/risks" element={<ProtectedRoute><RiskCenter /></ProtectedRoute>} />
-          <Route path="/risks/:riskId" element={<ProtectedRoute><RiskDetail /></ProtectedRoute>} />
-          <Route path="/topology" element={<ProtectedRoute><SupplyChainGraph /></ProtectedRoute>} />
-          <Route path="/license-policy" element={<ProtectedRoute><LicensePolicy /></ProtectedRoute>} />
-          <Route path="/reviews" element={<ProtectedRoute><ReviewCenter /></ProtectedRoute>} />
-          <Route path="/remediation-drafts" element={<ProtectedRoute><RemediationDrafts /></ProtectedRoute>} />
-          <Route path="/reviews/:reviewId" element={<ProtectedRoute><ReviewDetail /></ProtectedRoute>} />
-          <Route path="/retests" element={<ProtectedRoute><RetestCenter /></ProtectedRoute>} />
-          <Route path="/retests/:retestId" element={<ProtectedRoute><RetestDetail /></ProtectedRoute>} />
-          <Route path="/reports" element={<ProtectedRoute><ReportCenter /></ProtectedRoute>} />
-          <Route path="/reports/:reportId/preview" element={<ProtectedRoute><ReportPreview /></ProtectedRoute>} />
-          <Route path="/evidence" element={<ProtectedRoute><EvidenceCenter /></ProtectedRoute>} />
-          <Route path="/compliance" element={<ProtectedRoute><ComplianceCenter /></ProtectedRoute>} />
-          <Route path="/compliance/:controlId" element={<ProtectedRoute><ComplianceDetail /></ProtectedRoute>} />
-          <Route path="/audit" element={<ProtectedRoute><AuditCenter /></ProtectedRoute>} />
-          <Route path="/binary" element={<ProtectedRoute><BinaryCenter /></ProtectedRoute>} />
+          <Route path="/checklist" element={<ProtectedRoute><CustomerGate><ChecklistTemplateCenter /></CustomerGate></ProtectedRoute>} />
+          <Route path="/checklist/assessments" element={<ProtectedRoute><CustomerGate><AssessmentCenter /></CustomerGate></ProtectedRoute>} />
+          <Route path="/checklist/assessments/:assessmentId" element={<ProtectedRoute><CustomerGate><AssessmentDetail /></CustomerGate></ProtectedRoute>} />
+          <Route path="/scans" element={<ProtectedRoute><CustomerGate><Scan /></CustomerGate></ProtectedRoute>} />
+          <Route path="/scans/batch" element={<ProtectedRoute><CustomerGate><BatchScan /></CustomerGate></ProtectedRoute>} />
+          <Route path="/scans/history" element={<ProtectedRoute><CustomerGate><ScanHistory /></CustomerGate></ProtectedRoute>} />
+          <Route path="/scans/:scanId" element={<ProtectedRoute><CustomerGate><ScanDetail /></CustomerGate></ProtectedRoute>} />
+          <Route path="/scans/:scanId/result" element={<ProtectedRoute><CustomerGate><ScanResult /></CustomerGate></ProtectedRoute>} />
+          <Route path="/assets" element={<ProtectedRoute><CustomerGate><AssetCenter /></CustomerGate></ProtectedRoute>} />
+          <Route path="/assets/:assetId" element={<ProtectedRoute><CustomerGate><AssetDetail /></CustomerGate></ProtectedRoute>} />
+          <Route path="/suppliers" element={<ProtectedRoute><CustomerGate><SupplierCenter /></CustomerGate></ProtectedRoute>} />
+          <Route path="/suppliers/:supplierId" element={<ProtectedRoute><CustomerGate><SupplierDetail /></CustomerGate></ProtectedRoute>} />
+          <Route path="/sbom" element={<ProtectedRoute><CustomerGate><SBOMCenter /></CustomerGate></ProtectedRoute>} />
+          <Route path="/sbom/:projectName" element={<ProtectedRoute><CustomerGate><SBOMDetail /></CustomerGate></ProtectedRoute>} />
+          <Route path="/sbom/compare/:a/:b" element={<ProtectedRoute><CustomerGate><SBOMCompare /></CustomerGate></ProtectedRoute>} />
+          <Route path="/risks" element={<ProtectedRoute><CustomerGate><RiskCenter /></CustomerGate></ProtectedRoute>} />
+          <Route path="/risks/:riskId" element={<ProtectedRoute><CustomerGate><RiskDetail /></CustomerGate></ProtectedRoute>} />
+          <Route path="/topology" element={<ProtectedRoute><CustomerGate><SupplyChainGraph /></CustomerGate></ProtectedRoute>} />
+          <Route path="/license-policy" element={<ProtectedRoute><CustomerGate><LicensePolicy /></CustomerGate></ProtectedRoute>} />
+          <Route path="/reviews" element={<ProtectedRoute><CustomerGate><ReviewCenter /></CustomerGate></ProtectedRoute>} />
+          <Route path="/remediation-drafts" element={<ProtectedRoute><CustomerGate><RemediationDrafts /></CustomerGate></ProtectedRoute>} />
+          <Route path="/reviews/:reviewId" element={<ProtectedRoute><CustomerGate><ReviewDetail /></CustomerGate></ProtectedRoute>} />
+          <Route path="/retests" element={<ProtectedRoute><CustomerGate><RetestCenter /></CustomerGate></ProtectedRoute>} />
+          <Route path="/retests/:retestId" element={<ProtectedRoute><CustomerGate><RetestDetail /></CustomerGate></ProtectedRoute>} />
+          <Route path="/reports" element={<ProtectedRoute><CustomerGate><ReportCenter /></CustomerGate></ProtectedRoute>} />
+          <Route path="/reports/:reportId/preview" element={<ProtectedRoute><CustomerGate><ReportPreview /></CustomerGate></ProtectedRoute>} />
+          <Route path="/evidence" element={<ProtectedRoute><CustomerGate><EvidenceCenter /></CustomerGate></ProtectedRoute>} />
+          <Route path="/compliance" element={<ProtectedRoute><CustomerGate><ComplianceCenter /></CustomerGate></ProtectedRoute>} />
+          <Route path="/compliance/:controlId" element={<ProtectedRoute><CustomerGate><ComplianceDetail /></CustomerGate></ProtectedRoute>} />
+          <Route path="/audit" element={<ProtectedRoute><CustomerGate><AuditCenter /></CustomerGate></ProtectedRoute>} />
+          <Route path="/binary" element={<ProtectedRoute><CustomerGate><BinaryCenter /></CustomerGate></ProtectedRoute>} />
           <Route path="/enterprise" element={<Navigate to="/" replace />} />
           <Route path="/supply-tools" element={<Navigate to="/tools" replace />} />
           <Route path="/supply-tools/:toolKey" element={<LegacyToolRedirect />} />
-          <Route path="/tools" element={<ProtectedRoute><ToolInventory /></ProtectedRoute>} />
-          <Route path="/tools/:toolKey" element={<ProtectedRoute><ToolDetail /></ProtectedRoute>} />
-          <Route path="/settings" element={<ProtectedRoute><SystemSetting /></ProtectedRoute>} />
+          <Route path="/tools" element={<ProtectedRoute><CustomerGate><ToolInventory /></CustomerGate></ProtectedRoute>} />
+          <Route path="/tools/:toolKey" element={<ProtectedRoute><CustomerGate><ToolDetail /></CustomerGate></ProtectedRoute>} />
+          <Route path="/settings" element={<ProtectedRoute><CustomerGate><SystemSetting /></CustomerGate></ProtectedRoute>} />
 
           {/* ===== Legacy redirects ===== */}
-          <Route path="/scan" element={<ProtectedRoute><Scan /></ProtectedRoute>} />
-          <Route path="/scan/batch" element={<ProtectedRoute><BatchScan /></ProtectedRoute>} />
+          <Route path="/scan" element={<ProtectedRoute><CustomerGate><Scan /></CustomerGate></ProtectedRoute>} />
+          <Route path="/scan/batch" element={<ProtectedRoute><CustomerGate><BatchScan /></CustomerGate></ProtectedRoute>} />
           <Route path="/history" element={<Navigate to="/scans/history" replace />} />
-          <Route path="/history/:scanId" element={<ProtectedRoute><ScanDetail /></ProtectedRoute>} />
+          <Route path="/history/:scanId" element={<ProtectedRoute><CustomerGate><ScanDetail /></CustomerGate></ProtectedRoute>} />
           <Route path="/findings" element={<Navigate to="/risks" replace />} />
-          <Route path="/findings/:cveId" element={<ProtectedRoute><RiskDetail /></ProtectedRoute>} />
+          <Route path="/findings/:cveId" element={<ProtectedRoute><CustomerGate><RiskDetail /></CustomerGate></ProtectedRoute>} />
           <Route path="/policy" element={<Navigate to="/compliance" replace />} />
           <Route path="/rules" element={<Navigate to="/settings" replace />} />
           <Route path="/engines" element={<Navigate to="/tools" replace />} />
           {/* AI 大模型配置已独立成一个功能（功能栏「AI 能力」分组），旧链接保留兼容 */}
           <Route path="/ai-detection" element={<Navigate to="/ai-config" replace />} />
-          <Route path="/ai-config" element={<ProtectedRoute><AiDetection /></ProtectedRoute>} />
+          <Route path="/ai-config" element={<ProtectedRoute><CustomerGate><AiDetection /></CustomerGate></ProtectedRoute>} />
           <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
             </Layout>

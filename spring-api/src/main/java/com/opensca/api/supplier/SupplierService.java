@@ -59,7 +59,9 @@ public class SupplierService {
     if (customerId == null) {
       return jdbcTemplate.query(sql, supplierMapper(), tenantScope.requireTenantId());
     }
-    return jdbcTemplate.query(sql, supplierMapper(), tenantScope.requireTenantId(), customerId);
+    // 占位符按 SQL 出现顺序：子查询内 (tenant_id, customer_id) + 外层 s.tenant_id
+    return jdbcTemplate.query(sql, supplierMapper(),
+        tenantScope.requireTenantId(), customerId, tenantScope.requireTenantId());
   }
 
   public SupplierDto getSupplier(long id) {

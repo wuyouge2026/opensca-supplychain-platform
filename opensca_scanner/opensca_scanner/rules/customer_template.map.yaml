@@ -26,6 +26,13 @@ fields:
   cust.industry:        { hint: 行业 }
   cust.contact:         { hint: 联系人 }
   cust.description:     { hint: 客户描述 }
+  # 网络安全检查所需被评估单位信息（V22 客户档案扩展，2026-11-04，CON-2 同步）
+  cust.credit_code:     { hint: 统一社会信用代码 }
+  cust.org_type:        { hint: 单位性质 }
+  cust.contact_phone:   { hint: 联系人手机号 }
+  cust.contact_email:   { hint: 联系人邮箱 }
+  cust.address:         { hint: 单位地址 }
+  cust.security_level:  { hint: 数据安全级别 }
   cust.software_count:  { hint: 纳入评估软件数 }
   t0.tech_card:         { hint: 客户技术整体等级（N 软件取最严，方向标注） }
   t0.checklist_card:    { hint: 管理评估结论卡（含符合率/覆盖率与方向标注） }

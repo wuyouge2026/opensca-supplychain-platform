@@ -9,7 +9,7 @@ import Layout from '../components/Layout'
  * 全局面包屑（plan.md R3）：
  * 1. 深层页面显示与左侧导航一致的层级链；
  * 2. 上级节点可点击回列表（渲染为真实链接）；
- * 3. 分组标题（评估与交付/检测与工具/风险与处置）无页面，不可点；
+ * 3. 分组标题（评估与交付/技术检测/风险与处置）无页面，不可点；
  * 4. 浅层页面（仪表板）不渲染。
  */
 
@@ -42,14 +42,14 @@ describe('NavBreadcrumb · 渲染', () => {
     expect(screen.getByText('客户详情')).toHaveAttribute('aria-current', 'page')
   })
 
-  it('/scans/12 渲染「项目中心 / 检测与工具 / 扫描中心 / 扫描详情」', () => {
+  it('/scans/12 渲染「项目中心 / 技术检测 / 扫描中心 / 扫描详情」', () => {
     renderAt('/scans/12')
 
     expect(screen.getByRole('link', { name: '项目中心' })).toHaveAttribute('href', '/projects')
     expect(screen.getByRole('link', { name: '扫描中心' })).toHaveAttribute('href', '/scans')
     // 分组标题没有对应页面：只作文字，不是链接
-    expect(screen.getByText('检测与工具')).toBeTruthy()
-    expect(screen.queryByRole('link', { name: '检测与工具' })).toBeNull()
+    expect(screen.getByText('技术检测')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: '技术检测' })).toBeNull()
     expect(screen.getByText('扫描详情')).toHaveAttribute('aria-current', 'page')
   })
 

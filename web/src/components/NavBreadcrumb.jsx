@@ -8,7 +8,7 @@ import Typography from '@mui/material/Typography'
 /**
  * 全局导航面包屑（plan.md R3）。
  *
- * <p>左侧导航是"流程式四级结构"（客户中心 → 项目中心 → 评估与交付 → 检测与工具 → 页面），
+ * <p>左侧导航是"流程式四级结构"（客户中心 → 项目中心 → 评估与交付 → 技术检测 → 页面），
  * 层级越深越容易丢位置感，且"项目中心"既是组名也是页面名。这里在内容区顶部给出一条
  * 与导航结构一致的层级链：组名（不可点）→ 页面名（可点回列表）→ 当前页（不可点）。
  *
@@ -28,7 +28,7 @@ const node = (label, path) => ({ label, path })
 const GROUP_CUSTOMER = node('客户中心', '/customers')
 const GROUP_PROJECT = node('项目中心', '/projects')
 const SEC_DELIVERY = node('评估与交付')
-const SEC_TOOLS = node('检测与工具')
+const SEC_TOOLS = node('技术检测')
 const SEC_RISK = node('风险与处置')
 const SYS = node('系统')
 
@@ -55,7 +55,7 @@ const RULES = [
   { prefix: '/compliance', trail: [GROUP_PROJECT, SEC_DELIVERY, node('合规中心', '/compliance')], detail: '控制项详情' },
   { prefix: '/license-policy', trail: [GROUP_PROJECT, SEC_DELIVERY, node('许可证策略', '/license-policy')] },
 
-  // ── 检测与工具 ──
+  // ── 技术检测 ──
   {
     prefix: '/scans/batch',
     trail: [GROUP_PROJECT, SEC_TOOLS, node('扫描中心', '/scans'), node('批量扫描', '/scans/batch')],

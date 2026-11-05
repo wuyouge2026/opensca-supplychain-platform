@@ -18,11 +18,12 @@ import Typography from '@mui/material/Typography'
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline'
 import PsychologyIcon from '@mui/icons-material/Psychology'
 import RefreshIcon from '@mui/icons-material/Refresh'
+import NetworkCheckIcon from '@mui/icons-material/NetworkCheck'
 import SaveIcon from '@mui/icons-material/Save'
 import SmartToyIcon from '@mui/icons-material/SmartToy'
 import Tab from '@mui/material/Tab'
 import Tabs from '@mui/material/Tabs'
-import { getAiConfig, updateAiConfig } from '../api/client'
+import { getAiConfig, updateAiConfig, testAiConfig } from '../api/client'
 import ModelManagement from '../components/ModelManagement'
 
 /** 表单默认值（与服务端 present() 的默认值保持一致）。 */
@@ -51,8 +52,11 @@ const EMPTY_FORM = {
 function AiConfigPanel() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [testing, setTesting] = useState(false)
+  const [testResult, setTestResult] = useState(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+
   const [forbidden, setForbidden] = useState(false)
   const [hasApiKey, setHasApiKey] = useState(false)
   const [form, setForm] = useState(EMPTY_FORM)
@@ -105,6 +109,32 @@ function AiConfigPanel() {
     }
   }
 
+  // 连接测试：用表单当前值（未保存也可）向 LLM 端点发最小请求，验证连通/鉴权/模型
+  const handleTestConnection = async () => {
+    setTesting(true)
+    setNotice('')
+    setError('')
+    setTestResult(null)
+    try {
+      const payload = {
+        llm_endpoint: form.llm_endpoint,
+        llm_model: form.llm_model,
+        llm_timeout_seconds: form.llm_timeout_seconds,
+      }
+      // 用户本次输入了新密钥就用新密钥测试；否则用已存密钥（后端兑底）
+      if (apiKeyInput.trim()) payload.llm_api_key = apiKeyInput.trim()
+      const data = await testAiConfig(payload)
+      setTestResult(data)
+      if (data?.ok) {
+        setNotice(`连接成功：${data.model || form.llm_model} · ${data.latencyMs}ms`)
+      }
+    } catch (err) {
+      setTestResult({ ok: false, error: err.message || '测试请求失败' })
+    } finally {
+      setTesting(false)
+    }
+  }
+
   const handleClearApiKey = async () => {
     setSaving(true)
     setError('')
@@ -146,8 +176,15 @@ function AiConfigPanel() {
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
         <Typography variant="h5" sx={{ fontWeight: 600 }}>AI 大模型配置</Typography>
         <Box sx={{ display: 'flex', gap: 1 }}>
-          <Button size="small" startIcon={<RefreshIcon />} onClick={load} disabled={saving}>重新加载</Button>
-          <Button size="small" variant="contained" startIcon={<SaveIcon />} onClick={handleSave} disabled={saving}>
+          <Button size="small" startIcon={<RefreshIcon />} onClick={load} disabled={saving || testing}>重新加载</Button>
+          <Button
+            size="small" startIcon={<NetworkCheckIcon />}
+            onClick={handleTestConnection} disabled={saving || testing}
+            data-testid="ai-config-test"
+          >
+            {testing ? '测试中…' : '测试连接'}
+          </Button>
+          <Button size="small" variant="contained" startIcon={<SaveIcon />} onClick={handleSave} disabled={saving || testing}>
             {saving ? '保存中…' : '保存'}
           </Button>
         </Box>
@@ -161,6 +198,30 @@ function AiConfigPanel() {
 
       {notice && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNotice('')}>{notice}</Alert>}
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
+      {testResult && (
+        <Alert
+          severity={testResult.ok ? 'success' : 'error'}
+          sx={{ mb: 2 }} onClose={() => setTestResult(null)}
+          data-testid="ai-config-test-result"
+        >
+          {testResult.ok ? (
+            <>
+              <AlertTitle>连接成功（{testResult.latencyMs}ms）</AlertTitle>
+              模型 <b>{testResult.model}</b> 已可达；返回示例：{testResult.sample || '（空回复）'}
+              {testResult.normalizedEndpoint && (
+                <Typography variant="caption" sx={{ display: 'block', mt: 0.5, color: 'text.secondary' }}>
+                  实际请求：{testResult.normalizedEndpoint}
+                </Typography>
+              )}
+            </>
+          ) : (
+            <>
+              <AlertTitle>连接失败{testResult.status ? `（HTTP ${testResult.status}）` : ''}</AlertTitle>
+              {testResult.error || '未知错误'}
+            </>
+          )}
+        </Alert>
+      )}
 
       <Grid container spacing={2}>
         <Grid item xs={12} md={6}>
@@ -227,7 +288,7 @@ function AiConfigPanel() {
                 label="接口地址（Endpoint）"
                 value={form.llm_endpoint}
                 onChange={(e) => setField('llm_endpoint', e.target.value)}
-                helperText="仅支持 http(s) 地址，需为 OpenAI 兼容的 chat completions 接口"
+                helperText="支持 base URL（如 https://host/v1）或完整 chat/completions 地址，测试时自动补全"
                 sx={{ mb: 2 }}
               />
               <Grid container spacing={2} sx={{ mb: 1 }}>

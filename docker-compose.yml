@@ -47,6 +47,8 @@ volumes:
   appthreat-data:
   libpack:
     driver: local
+  rulehub-data:
+    driver: local
   opensca-mysql:
     driver: local
 
@@ -424,3 +426,45 @@ services:
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
     ports:
       - "80:80"
+
+  # ── RuleHub：规则库/特征库中心服务 ──────────────────────────
+  # 平台各检测组件的规则/特征更新统一连接本服务：
+  #   - 管理页: http://localhost:8300/admin
+  #   - API:    http://rulehub:8300/api/v1/...
+  # 各组件节点运行更新代理（见 rulehub/README.md §2.2）定时拉取并
+  # 原子应用到 libpack 卷；亦可在下方注释取消来启动平台内置代理。
+  rulehub:
+    build:
+      context: ./rulehub
+      dockerfile: Dockerfile
+    image: opensca/rulehub:1.0.0
+    container_name: opensca-rulehub
+    restart: unless-stopped
+    networks:
+      - opensca-net
+    ports:
+      - "8300:8300"
+    environment:
+      RULEHUB_TOKENS: "admin:${RULEHUB_ADMIN_TOKEN:-admin-change-me},scanner:${RULEHUB_READER_TOKEN:-scanner-change-me}"
+      RULEHUB_DATA_DIR: /data
+      RULEHUB_KEEP_VERSIONS: "5"
+    volumes:
+      - rulehub-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8300/api/v1/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # 可选：平台内置更新代理（共享 libpack 卷，每小时拉取一次规则）
+  # rulehub-agent:
+  #   image: opensca/rulehub:1.0.0
+  #   container_name: opensca-rulehub-agent
+  #   restart: unless-stopped
+  #   depends_on:
+  #     - rulehub
+  #   entrypoint: ["python", "-m", "rulehub_client"]
+  #   command: daemon --hub http://rulehub:8300 --token ${RULEHUB_READER_TOKEN:-scanner-change-me} --root /opt/opensca/libpack/current --interval 3600
+  #   volumes:
+  #     - libpack:/opt/opensca/libpack

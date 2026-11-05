@@ -33,21 +33,21 @@ const CustomerCenter = (await import('../pages/CustomerCenter')).default
 const CustomerDetail = (await import('../pages/CustomerDetail')).default
 
 const CUSTOMERS = [
-  { id: 1, name: '某航空公司', code: 'CUST-1', industry: '民航', softwareCount: 2, assessmentCount: 1, createdAt: '2026-11-02T10:00:00Z' },
+  { id: 1, name: '某科技有限公司', code: 'CUST-1', industry: '信息技术', softwareCount: 2, assessmentCount: 1, createdAt: '2026-11-02T10:00:00Z' },
 ]
 
 const CUSTOMER_DETAIL = {
   id: 1,
-  name: '某航空公司',
+  name: '某科技有限公司',
   code: 'CUST-1',
   contact: '张工',
-  industry: '民航',
+  industry: '信息技术',
   createdAt: '2026-11-02T10:00:00Z',
   softwares: [
     { id: 50, name: '订座系统', supplierName: '中航信', lastScanStatus: 'COMPLETED' },
   ],
   assessments: [
-    { assessmentId: 8, name: '某航空公司 管理评估', status: 'DRAFT', softwareCount: 2 },
+    { assessmentId: 8, name: '某科技有限公司 管理评估', status: 'DRAFT', softwareCount: 2 },
   ],
 }
 
@@ -74,8 +74,9 @@ beforeEach(() => {
   api.createCustomer.mockResolvedValue({ id: 2, name: '新客户' })
   api.createChecklistAssessment.mockResolvedValue({ assessmentId: 99 })
   api.fetchProjects.mockResolvedValue([{ id: 77, name: '待登记软件' }])
+  // 契约对齐后端 listTemplates：扁平 latestVersion 结构（修复下拉为空的历史 bug）
   api.fetchChecklistTemplates.mockResolvedValue([
-    { id: 1, name: '供应链检查表', versions: [{ id: 9, status: 'RELEASED', versionNo: 1 }] },
+    { id: 1, name: '供应链安全检查表', latestVersion: { versionId: 9, status: 'RELEASED', versionNo: 1, itemCount: 42 } },
   ])
   api.linkSoftwareToCustomer.mockResolvedValue(CUSTOMER_DETAIL)
   api.generateCustomerReport.mockResolvedValue({ reportId: 301, objectKey: 'customer-reports/1/1/x.docx', sizeBytes: 12345 })
@@ -84,7 +85,7 @@ beforeEach(() => {
 describe('客户中心（客户维度 P1）', () => {
   it('客户列表渲染：名称/软件数/管理评估数', async () => {
     renderCenter()
-    expect(await screen.findByText('某航空公司')).toBeTruthy()
+    expect(await screen.findByText('某科技有限公司')).toBeTruthy()
     expect(screen.getByText('2')).toBeTruthy()
   })
 
@@ -100,7 +101,7 @@ describe('客户中心（客户维度 P1）', () => {
   it('客户详情：聚合软件列表与管理评估列表', async () => {
     renderDetail()
     expect(await screen.findByText('订座系统')).toBeTruthy()
-    expect(screen.getByText('某航空公司 管理评估')).toBeTruthy()
+    expect(screen.getByText('某科技有限公司 管理评估')).toBeTruthy()
     expect(screen.getByText('发起管理评估')).toBeTruthy()
   })
 
@@ -119,13 +120,28 @@ describe('客户中心（客户维度 P1）', () => {
     fireEvent.click(await screen.findByText('发起管理评估'))
     await waitFor(() => expect(api.fetchChecklistTemplates).toHaveBeenCalled())
     fireEvent.mouseDown(screen.getAllByRole('combobox')[0])
-    fireEvent.click(await screen.findByText((c, el) => el?.tagName === 'LI' && c.includes('供应链检查表')))
+    fireEvent.click(await screen.findByText((c, el) => el?.tagName === 'LI' && c.includes('供应链安全检查表')))
     fireEvent.click(screen.getByRole('button', { name: '创建评估' }))
     await waitFor(() => {
       const payload = api.createChecklistAssessment.mock.calls[0][0]
       expect(payload.scope).toBe('CUSTOMER')
       expect(String(payload.customerId)).toBe('1')
     })
+  })
+
+  it('删除客户（ADMIN）：确认后调用 deleteCustomer', async () => {
+    api.deleteCustomer.mockResolvedValue({ deleted: true })
+    renderCenter()
+    fireEvent.click(await screen.findByTestId('customer-delete-1'))
+    fireEvent.click(screen.getByTestId('customer-delete-confirm'))
+    await waitFor(() => expect(api.deleteCustomer).toHaveBeenCalledWith(1))
+  })
+
+  it('删除按钮（USER）：不可见（删除仅 ADMIN）', async () => {
+    localStorage.setItem('user', JSON.stringify({ username: 'tester', role: 'USER' }))
+    renderCenter()
+    await waitFor(() => expect(screen.getByText('某科技有限公司')).toBeTruthy())
+    expect(screen.queryByTestId('customer-delete-1')).toBeNull()
   })
 
   it('生成整体报告：调用 generateCustomerReport', async () => {

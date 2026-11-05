@@ -1,0 +1,86 @@
+# RuleHub 独立部署（可并入平台主 docker-compose.yml）
+#
+#   docker compose -f docker-compose.rulehub.yml up -d                # API 服务
+#   docker compose -f docker-compose.rulehub.yml --profile worker up -d  # 加同步 worker
+#
+# 服务: 规则库/特征库中心（API + 管理页 http://<host>:8300/admin）
+networks:
+  rulehub-net:
+    driver: bridge
+
+volumes:
+  rulehub-data:
+    driver: local
+
+services:
+  rulehub:
+    build: .
+    image: opensca/rulehub:1.0.0
+    container_name: rulehub
+    restart: unless-stopped
+    ports:
+      - "8300:8300"
+    environment:
+      # Token 表：admin 拥有发布权限；scanner 供各检测组件只读拉取
+      # 同名可写多个以支持轮换并存: "admin:旧token,admin:新token,scanner:t1"
+      # 生产环境务必更换为强随机值（>= 16 字符，弱 Token 启动时告警）
+      RULEHUB_TOKENS: "admin:${RULEHUB_ADMIN_TOKEN:?请在 .env 设置},scanner:${RULEHUB_READER_TOKEN:?请在 .env 设置}"
+      RULEHUB_DATA_DIR: /data
+      RULEHUB_KEEP_VERSIONS: "5"
+      # 可选：同步任务交由 Celery worker 执行（多实例部署时开启）
+      # RULEHUB_BROKER_URL: redis://redis:6379/2
+      # 可选：单文件下载上限（MB），防误配超大源写满磁盘
+      RULEHUB_MAX_DOWNLOAD_MB: "2048"
+      # 可选：running 任务超时判定（秒），超时后查询时标记失败并允许重触发
+      RULEHUB_JOB_STALE_SECONDS: "3600"
+    volumes:
+      - rulehub-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8300/api/v1/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # 可选：独立同步 worker（API 配置 RULEHUB_BROKER_URL 后启用）
+  # 与 API 共享数据卷（SQLite + objects）；生产多实例时 API 可水平扩展
+  rulehub-worker:
+    image: opensca/rulehub:1.0.0
+    container_name: rulehub-worker
+    restart: unless-stopped
+    profiles: ["worker"]
+    depends_on:
+      - rulehub
+    environment:
+      RULEHUB_BROKER_URL: redis://redis:6379/2
+      RULEHUB_DATA_DIR: /data
+    entrypoint: ["python", "-m", "rulehub"]
+    command: ["worker"]
+    volumes:
+      - rulehub-data:/data
+    networks:
+      - rulehub-net
+
+  # worker 使用的 redis（仅 --profile worker 时创建）
+  redis:
+    image: public.ecr.aws/docker/library/redis:7-alpine
+    container_name: rulehub-redis
+    restart: unless-stopped
+    profiles: ["worker"]
+    networks:
+      - rulehub-net
+
+  # 可选：平台节点上的定时更新代理示例（每 1 小时拉取一次规则应用到 libpack）
+  # 实际部署时把它放到各检测组件所在节点，而非规则库服务端。
+  rulehub-agent:
+    image: opensca/rulehub:1.0.0
+    container_name: rulehub-agent
+    restart: unless-stopped
+    depends_on:
+      - rulehub
+    entrypoint: ["python", "-m", "rulehub_client"]
+    command: >
+      daemon --hub http://rulehub:8300 --token ${RULEHUB_READER_TOKEN}
+      --root /opt/opensca/libpack --interval 3600
+    volumes:
+      - ${OPENSCA_LIBPACK_ROOT:-./libpack}:/opt/opensca/libpack

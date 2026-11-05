@@ -187,6 +187,13 @@ def build_customer_context(
         "industry": customer.get("industry", ""),
         "contact": customer.get("contact", ""),
         "description": customer.get("description", ""),
+        # 网络安全检查所需被评估单位信息（V22 客户档案扩展，Java rowMapper 输出驼峰键）
+        "credit_code": customer.get("creditCode", ""),
+        "org_type": customer.get("orgType", ""),
+        "contact_phone": customer.get("contactPhone", ""),
+        "contact_email": customer.get("contactEmail", ""),
+        "address": customer.get("address", ""),
+        "security_level": customer.get("securityLevel", ""),
         "software_count": len(softwares),
     }
     context["software_summary_rows"] = software_rows

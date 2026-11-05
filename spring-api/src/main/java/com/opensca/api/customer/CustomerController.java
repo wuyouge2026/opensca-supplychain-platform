@@ -41,8 +41,10 @@ public class CustomerController {
 
   @PostMapping
   public Map<String, Object> create(@Valid @RequestBody CreateCustomerRequest request) {
-    return customerService.create(request.name(), request.code(), request.contact(),
-        request.industry(), request.description());
+    return customerService.create(new com.opensca.api.customer.CustomerService.CreatePayload(
+        request.name(), request.code(), request.contact(), request.industry(), request.description(),
+        request.creditCode(), request.orgType(), request.contactPhone(), request.contactEmail(),
+        request.address(), request.securityLevel()));
   }
 
   /** 生成客户整体报告（N 软件技术评估 + 1 管理评估；assessmentId 可空 → 取最新客户级评估）。 */
@@ -78,7 +80,13 @@ public class CustomerController {
       String code,
       String contact,
       String industry,
-      String description) {}
+      String description,
+      String creditCode,
+      String orgType,
+      String contactPhone,
+      String contactEmail,
+      String address,
+      String securityLevel) {}
 
   public record LinkSoftwareRequest(@NotNull Long projectId) {}
 

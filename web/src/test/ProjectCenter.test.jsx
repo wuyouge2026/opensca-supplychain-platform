@@ -12,6 +12,7 @@ vi.mock('../api/client', () => ({
   ACTIVE_CUSTOMER_KEY: 'activeCustomerId',
   fetchProjects: vi.fn(),
   upsertProject: vi.fn(),
+  fetchCustomers: vi.fn().mockResolvedValue([]),
 }))
 
 // 「新建项目」按钮曾经是个没有任何 onClick 的死按钮（点了没反应）。
@@ -70,12 +71,14 @@ describe('项目中心 · 新建项目', () => {
     fireEvent.click(screen.getByLabelText('project-create-submit'))
 
     await waitFor(() => expect(upsertProject).toHaveBeenCalledTimes(1))
+    // 2026-11 多客户隔离：白名单新增 customerId（表单未选且无激活客户时为 null）
     expect(upsertProject.mock.calls[0][0]).toEqual({
       name: '新项目A',
       code: 'new-a',
       supplierName: '某供应商',
       owner: 'zhangsan',
       description: '用于验证',
+      customerId: null,
     })
     // 创建成功后：弹窗关闭 + 重新拉列表 + 成功提示
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())

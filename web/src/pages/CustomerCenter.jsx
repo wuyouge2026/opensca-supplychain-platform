@@ -17,9 +17,11 @@ import DialogTitle from '@mui/material/DialogTitle'
 import DialogContent from '@mui/material/DialogContent'
 import DialogActions from '@mui/material/DialogActions'
 import TextField from '@mui/material/TextField'
+import MenuItem from '@mui/material/MenuItem'
+import Grid from '@mui/material/Grid'
 import Alert from '@mui/material/Alert'
 import AddIcon from '@mui/icons-material/Add'
-import { fetchCustomers, createCustomer } from '../api/client'
+import { fetchCustomers, createCustomer, deleteCustomer, setActiveCustomerId } from '../api/client'
 import { formatDateTime } from '../utils'
 
 /**
@@ -34,7 +36,23 @@ export default function CustomerCenter() {
   const [dialogOpen, setDialogOpen] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState('')
-  const [form, setForm] = useState({ name: '', code: '', contact: '', industry: '', description: '' })
+  const [deleteError, setDeleteError] = useState('')
+  const [notice, setNotice] = useState('')
+  // 删除客户（R4）：仅 ADMIN 可见——删除不可逆，且需清理激活上下文
+  const isAdmin = (() => {
+    try {
+      return String(JSON.parse(localStorage.getItem('user') || '{}').role || '').toLowerCase() === 'admin'
+    } catch {
+      return false
+    }
+  })()
+  const [deleteTarget, setDeleteTarget] = useState(null)
+  const [deleting, setDeleting] = useState(false)
+  const EMPTY_CUSTOMER_FORM = {
+  name: '', code: '', contact: '', industry: '', description: '',
+  creditCode: '', orgType: '', contactPhone: '', contactEmail: '', address: '', securityLevel: '',
+}
+const [form, setForm] = useState(EMPTY_CUSTOMER_FORM)
 
   const load = () => {
     setLoading(true)
@@ -52,7 +70,7 @@ export default function CustomerCenter() {
     try {
       const created = await createCustomer(form)
       setDialogOpen(false)
-      setForm({ name: '', code: '', contact: '', industry: '', description: '' })
+      setForm(EMPTY_CUSTOMER_FORM)
       navigate(`/customers/${created.id}`)
     } catch (err) {
       setFormError(err.message || '创建失败')
@@ -74,6 +92,8 @@ export default function CustomerCenter() {
           新建客户
         </Button>
       </Box>
+
+      {notice && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNotice('')}>{notice}</Alert>}
 
       <Card sx={{ borderRadius: 2 }}>
         <TableContainer>
@@ -112,6 +132,14 @@ export default function CustomerCenter() {
                       onClick={(e) => { e.stopPropagation(); navigate(`/customers/${c.id}`) }}>
                       进入
                     </Button>
+                    {isAdmin && (
+                      <Button
+                        size="small" variant="text" color="error" sx={{ textTransform: 'none', fontSize: 12 }}
+                        data-testid={`customer-delete-${c.id}`}
+                        onClick={(e) => { e.stopPropagation(); setDeleteTarget(c) }}>
+                        删除
+                      </Button>
+                    )}
                   </TableCell>
                 </TableRow>
               ))}
@@ -119,6 +147,48 @@ export default function CustomerCenter() {
           </Table>
         </TableContainer>
       </Card>
+
+      {/* 删除确认（防误删；后端另有引用保护：有软件/管理评估时拒绝） */}
+      <Dialog open={Boolean(deleteTarget)} onClose={() => !deleting && setDeleteTarget(null)} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ fontWeight: 600 }}>删除客户</DialogTitle>
+        <DialogContent>
+          {deleteError && <Alert severity="error" sx={{ mb: 2 }}>{deleteError}</Alert>}
+          <Typography variant="body2">
+            确认删除客户 <b>{deleteTarget?.name}</b>（{deleteTarget?.code}）？
+          </Typography>
+          <Typography variant="caption" sx={{ display: 'block', mt: 1, color: 'text.secondary' }}>
+            客户下已登记软件或存在管理评估时将无法删除；若该客户正处激活视角，删除后自动退出该视角。
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={() => setDeleteTarget(null)} disabled={deleting} sx={{ textTransform: 'none' }}>取消</Button>
+          <Button
+            variant="contained" color="error" disabled={deleting}
+            data-testid="customer-delete-confirm"
+            onClick={async () => {
+              console.log('[CC] confirm clicked, deleting start')
+              setDeleting(true)
+              setDeleteError('')
+              try {
+                await deleteCustomer(deleteTarget.id)
+                if (String(localStorage.getItem('activeCustomerId') || '') === String(deleteTarget.id)) {
+                  setActiveCustomerId('')
+                }
+                setDeleteTarget(null)
+                setNotice(`客户「${deleteTarget.name}」已删除`)
+                load()
+              } catch (err) {
+                setDeleteError(err.message || '删除失败')
+              } finally {
+                setDeleting(false)
+              }
+            }}
+            sx={{ textTransform: 'none' }}
+          >
+            {deleting ? '删除中…' : '确认删除'}
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       <Dialog open={dialogOpen} onClose={() => !submitting && setDialogOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle sx={{ fontWeight: 600 }}>新建客户</DialogTitle>
@@ -134,6 +204,45 @@ export default function CustomerCenter() {
             onChange={e => setForm(prev => ({ ...prev, industry: e.target.value }))} />
           <TextField fullWidth multiline rows={2} label="描述" margin="dense" value={form.description}
             onChange={e => setForm(prev => ({ ...prev, description: e.target.value }))} />
+          <Typography variant="caption" sx={{ display: 'block', mt: 1, mb: 0.5, color: 'text.secondary', fontWeight: 600 }}>
+            网络安全检查单位信息
+          </Typography>
+          <Grid container spacing={2}>
+            <Grid item xs={12} sm={6}>
+              <TextField fullWidth size="small" label="统一社会信用代码" value={form.creditCode}
+                onChange={e => setForm(prev => ({ ...prev, creditCode: e.target.value }))} />
+            </Grid>
+            <Grid item xs={12} sm={6}>
+              <TextField fullWidth select size="small" label="单位性质" value={form.orgType}
+                onChange={e => setForm(prev => ({ ...prev, orgType: e.target.value }))}>
+                <MenuItem value="">（未设置）</MenuItem>
+                {['国有企事业单位', '民营', '中外合资', '外商独资', '上市公司', '其他'].map((i) => (
+                  <MenuItem key={i} value={i}>{i}</MenuItem>
+                ))}
+              </TextField>
+            </Grid>
+            <Grid item xs={12} sm={6}>
+              <TextField fullWidth size="small" label="联系人手机号" value={form.contactPhone}
+                onChange={e => setForm(prev => ({ ...prev, contactPhone: e.target.value }))} />
+            </Grid>
+            <Grid item xs={12} sm={6}>
+              <TextField fullWidth size="small" label="联系人邮箱" value={form.contactEmail}
+                onChange={e => setForm(prev => ({ ...prev, contactEmail: e.target.value }))} />
+            </Grid>
+            <Grid item xs={12}>
+              <TextField fullWidth size="small" label="单位地址" value={form.address}
+                onChange={e => setForm(prev => ({ ...prev, address: e.target.value }))} />
+            </Grid>
+            <Grid item xs={12} sm={6}>
+              <TextField fullWidth select size="small" label="数据安全级别" value={form.securityLevel}
+                onChange={e => setForm(prev => ({ ...prev, securityLevel: e.target.value }))}>
+                <MenuItem value="">（未设置）</MenuItem>
+                {['公开', '内部', '敏感', '涉密'].map((i) => (
+                  <MenuItem key={i} value={i}>{i}</MenuItem>
+                ))}
+              </TextField>
+            </Grid>
+          </Grid>
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2 }}>
           <Button onClick={() => setDialogOpen(false)} disabled={submitting} sx={{ textTransform: 'none' }}>取消</Button>

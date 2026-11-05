@@ -31,24 +31,24 @@ beforeEach(() => {
 describe('CustomerSwitcher', () => {
   it('渲染客户列表与默认「全部客户」', async () => {
     fetchCustomersMock.mockResolvedValue([
-      { id: 1, name: '某航空公司' },
+      { id: 1, name: '某科技有限公司' },
       { id: 2, name: '某医院' },
     ])
     render(<MemoryRouter><CustomerSwitcher /></MemoryRouter>)
     await waitFor(() => expect(fetchCustomersMock).toHaveBeenCalled())
     // MUI Select 收起时菜单选项不在 DOM：点开后断言选项
     fireEvent.mouseDown(screen.getByRole('combobox'))
-    await waitFor(() => expect(screen.getByText('某航空公司')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('某科技有限公司')).toBeTruthy())
     expect(screen.getByText('某医院')).toBeTruthy()
     expect(screen.getByTestId('customer-switcher')).toBeTruthy()
   })
 
   it('选择客户：写入激活上下文（localStorage + 事件）', async () => {
-    fetchCustomersMock.mockResolvedValue([{ id: 1, name: '某航空公司' }])
+    fetchCustomersMock.mockResolvedValue([{ id: 1, name: '某科技有限公司' }])
     render(<MemoryRouter><CustomerSwitcher /></MemoryRouter>)
     await waitFor(() => expect(fetchCustomersMock).toHaveBeenCalled())
     fireEvent.mouseDown(screen.getByRole('combobox'))
-    fireEvent.click(await screen.findByRole('option', { name: '某航空公司' }))
+    fireEvent.click(await screen.findByRole('option', { name: '某科技有限公司' }))
     await waitFor(() => expect(setActiveSpy).toHaveBeenCalledWith('1'))
   })
 
