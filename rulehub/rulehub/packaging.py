@@ -98,9 +98,11 @@ def build_incremental_package(base_dir: Path, target_dir: Path, out_path: Path,
     """生成增量更新包（相对 base_dir 版本的差异）。"""
     out_path.parent.mkdir(parents=True, exist_ok=True)
     diff = diff_manifests(compute_manifest(base_dir), compute_manifest(target_dir))
+    target_total = compute_manifest(target_dir)["total_size"]
     manifest = {"channel": channel, "version": version, "kind": "incremental",
                 "base_version": base_version, "file_count": len(diff["files"]),
                 "total_size": sum(f["size"] for f in diff["files"]),
+                "target_total_size": target_total,
                 "files": diff["files"], "deletes": diff["deletes"]}
     with tarfile.open(out_path, "w:gz") as tar:
         _write_manifest(tar, manifest)

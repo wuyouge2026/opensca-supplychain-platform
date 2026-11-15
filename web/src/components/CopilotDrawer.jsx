@@ -34,6 +34,7 @@ import {
   getCopilotStatus,
   listCopilotConversations,
 } from '../api/client'
+import { groupForPath, pickPrompts } from '../constants/copilotPrompts'
 
 // 浮层宽度：固定 400px 在中文长回答下换行过密，改为随断点放大；窄屏占满全宽。
 const DRAWER_WIDTH = { xs: '100%', sm: 560, md: 640 }
@@ -54,7 +55,8 @@ export function resolveContext(pathname) {
   if (projectId) return { resourceType: 'project', resourceId: projectId }
   const scanId = match(/^\/scans\/(\d+)/)
   if (scanId) return { resourceType: 'scan', resourceId: scanId }
-  return { resourceType: 'none', resourceId: '' }
+  // page：功能页面提示词组 key（copilotPrompts.groupForPath），后端协议不变
+  return { resourceType: 'none', resourceId: '', page: groupForPath(path) }
 }
 
 /** 把上下文类型翻成用户看得懂的副标题，让用户知道 AI 在看哪条数据。 */
@@ -214,11 +216,12 @@ export default function CopilotDrawer() {
     }
   }, [refreshConversations, startNewConversation])
 
-  const quickAsks = context.resourceType === 'finding'
-    ? ['这个风险的影响是什么？', '应该怎么修复？', '是否需要立即处理？']
-    : context.resourceType === 'scan'
-      ? ['这次扫描的结果怎么看？', '有哪些高风险项？']
-      : ['这个平台能做什么？', '怎么发起一次扫描？', '怎么处理复核与复测？']
+  // 场景化建议提问：按上下文分组从提示词库轮换取批（"换一批"按钮刷新）
+  const [promptOffset, setPromptOffset] = useState(0)
+  const quickAsks = pickPrompts(
+    context.resourceType === 'finding' ? 'finding'
+      : context.resourceType === 'scan' ? 'scan'
+      : context.page || 'default', promptOffset)
 
   const handleSend = useCallback(async (text) => {
     const question = (text || '').trim()
@@ -531,9 +534,20 @@ export default function CopilotDrawer() {
                 </Alert>
               ) : null}
 
-              {/* 建议提问：字号从 11 提到 13，仍保持整行可换行不挤压 */}
+              {/* 建议提问：场景化提示词库按上下文分组轮换（copilotPrompts.js） */}
               <Box sx={{ px: 2.5, pb: 1 }}>
-                <Typography sx={{ fontSize: 12.5, color: 'text.secondary', mb: 0.75 }}>建议提问</Typography>
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 0.75 }}>
+                  <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>建议提问</Typography>
+                  <Button
+                    size="small"
+                    aria-label="copilot-prompts-refresh"
+                    disabled={sending || unavailable}
+                    onClick={() => setPromptOffset((n) => n + 1)}
+                    sx={{ textTransform: 'none', fontSize: 12, minWidth: 0, px: 1 }}
+                  >
+                    换一批
+                  </Button>
+                </Box>
                 <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
                   {quickAsks.map((ask) => (
                     <Chip

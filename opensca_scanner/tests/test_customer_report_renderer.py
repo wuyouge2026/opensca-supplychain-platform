@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """客户整体报告端到端渲染测试：模板/清单绑定、strict 语义、降级、docx 产出。"""
 from __future__ import annotations
 
@@ -9,13 +8,11 @@ import pytest
 
 _sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from opensca_scanner.core.report.customer.renderer import (
-    CustomerReportDocxRenderer,
-    default_manifest_path,
-    default_template_path,
-)
 from test_checklist_renderer import make_blocks
 
+from opensca_scanner.core.report.customer.renderer import (
+    CustomerReportDocxRenderer,
+)
 
 
 def test_renderer_binds_customer_assets():
@@ -29,6 +26,8 @@ def test_renderer_binds_customer_assets():
 @pytest.fixture()
 def customer_context_factory():
     """构造合法客户上下文（软件 findings + 客户级管理评估 + blocks）。"""
+    from test_checklist_renderer import make_blocks
+
     from opensca_scanner.core.checklist import (
         ChecklistItem,
         Facts,
@@ -36,9 +35,7 @@ def customer_context_factory():
         Verdict,
         resolve_response,
     )
-    from opensca_scanner.core.models import Finding
     from opensca_scanner.core.report.customer.context import build_customer_context
-    from test_checklist_renderer import make_blocks
 
     tech_findings = [
         {"rule_id": "VULN_001", "rule_name": "已知漏洞", "category": "vulnerability",

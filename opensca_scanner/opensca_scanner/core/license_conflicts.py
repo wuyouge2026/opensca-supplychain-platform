@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """许可证冲突矩阵（G-10）。
 
 为什么需要：平台此前只有"单许可证分类 + 策略"，而许可证合规的核心难点是
@@ -39,12 +38,11 @@ def family(spdx_id: str) -> str:
     if key in _FAMILY_MAP:
         return _FAMILY_MAP[key]
     # 常见简写：GPLv2/GPL2 → GPL-2.0
-    simplified = (
+    return (
         key.replace("GPLV3", "GPL-3.0").replace("GPLV2", "GPL-2.0")
         .replace("GPL3", "GPL-3.0").replace("GPL2", "GPL-2.0")
         .replace("AGPLV3", "AGPL-3.0").replace("LGPLV3", "LGPL-3.0").replace("LGPLV2", "LGPL-2.1")
     )
-    return simplified
 
 
 # ── 冲突矩阵（有向：_INCOMPATIBLE[a] = b 能否并入 a 的衍生品）────────

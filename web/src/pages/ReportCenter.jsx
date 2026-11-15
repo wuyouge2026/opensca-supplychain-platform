@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect } from 'react';
 import Grid from '@mui/material/Grid'
 import Card from '@mui/material/Card'
 import CardContent from '@mui/material/CardContent'
@@ -34,9 +34,9 @@ import CircularProgress from '@mui/material/CircularProgress'
 import FileDownloadIcon from '@mui/icons-material/FileDownload'
 import AddIcon from '@mui/icons-material/Add'
 import VisibilityIcon from '@mui/icons-material/Visibility'
-import { useNavigate } from 'react-router-dom'
-import { fetchReports, fetchCustomers, getReportDownloadUrl, downloadWithAuth, generateCompositeReport, fetchChecklistAssessments } from '../api/client'
-import { formatDateTime } from '../utils'
+import { useNavigate } from 'react-router-dom';
+import { fetchReports, fetchCustomers, getReportDownloadUrl, downloadWithAuth, generateCompositeReport, fetchChecklistAssessments } from '../api/client';
+import { formatDateTime } from '../utils';
 
 const steps = ['选择项目', '选择格式', '配置选项']
 

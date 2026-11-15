@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """客户整体报告端点测试：docx 产出、降级、400 语义、fail-closed 鉴权依赖。"""
 from __future__ import annotations
 

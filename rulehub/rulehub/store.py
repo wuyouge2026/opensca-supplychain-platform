@@ -117,6 +117,11 @@ class Store:
         with self._connect() as conn:
             conn.execute("UPDATE channels SET upstream=? WHERE name=?", (upstream, name))
 
+    def update_channel_description(self, name: str, description: str) -> None:
+        with self._connect() as conn:
+            conn.execute("UPDATE channels SET description=? WHERE name=?",
+                         (description, name))
+
     def delete_channel(self, name: str) -> bool:
         with self._connect() as conn:
             cur = conn.execute("DELETE FROM versions WHERE channel=?", (name,))

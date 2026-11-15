@@ -1,0 +1,92 @@
+{
+  "src/components/Layout.jsx": {
+    "no-unused-vars": {
+      "count": 4
+    }
+  },
+  "src/pages/BatchScan.jsx": {
+    "no-unused-vars": {
+      "count": 3
+    }
+  },
+  "src/pages/ChecklistFillTab.jsx": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/pages/ChecklistReportTab.jsx": {
+    "no-unused-vars": {
+      "count": 2
+    }
+  },
+  "src/pages/ComplianceCenter.jsx": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/pages/ComplianceDetail.jsx": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/pages/CustomRuleEditor.jsx": {
+    "no-unused-vars": {
+      "count": 5
+    }
+  },
+  "src/pages/CustomerCenter.jsx": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/pages/ReportCenter.jsx": {
+    "no-unused-vars": {
+      "count": 2
+    }
+  },
+  "src/pages/ReviewCenter.jsx": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/pages/ReviewDetail.jsx": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/pages/RiskDetail.jsx": {
+    "no-unused-vars": {
+      "count": 25
+    }
+  },
+  "src/pages/SBOMCenter.jsx": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/pages/SBOMCompare.jsx": {
+    "no-unused-vars": {
+      "count": 9
+    }
+  },
+  "src/pages/ScanResult.jsx": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/pages/SupplierCenter.jsx": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/pages/SupplierDetail.jsx": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/test/navTelemetry.test.jsx": {
+    "no-unused-vars": {
+      "count": 5
+    }
+  }
+}

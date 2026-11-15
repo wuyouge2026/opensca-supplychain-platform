@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """仓库防火墙 / 组件准入评估（G-08）。
 
 为什么需要：Sonatype Nexus Firewall 的核心价值是「组件**进入构建前**拦截」。

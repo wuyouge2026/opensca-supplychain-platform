@@ -3,12 +3,17 @@
 提供异步任务执行环境，替代进程内队列。
 """
 
+import json
+import logging
 import os
+import time
 from datetime import timedelta
 from pathlib import Path
 
 from celery import Celery
 from celery.schedules import crontab
+
+logger = logging.getLogger(__name__)
 
 # Broker 和 Backend 配置
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
@@ -38,12 +43,20 @@ celery_app.conf.update(
     result_expires=timedelta(days=7),
     # 训练任务路由到独立队列（由 training-worker 消费），避免挤占扫描任务
     task_routes={"opensca_scanner.training.*": {"queue": "training"}},
-    imports=("opensca_scanner.service.training_tasks",),
+    imports=("opensca_scanner.service.training_tasks",
+             "opensca_scanner.service.rulehub_tasks"),
 )
 
 # ── 定时任务 ─────────────────────────────────
 
-celery_app.conf.beat_schedule = {
+# 规则库/特征库更新链路选择（对接 RuleHub 后由其统一分发）：
+# OPENSCA_RULEHUB_ENABLED=true → 各通道更新统一走 RuleHub（rulehub_update_task），
+#   停用旧的 libpack-refresh 定时（其"刷新 staging + 人工应用"两段式被取代）；
+# 未启用 → 维持既有 refresh_libpack 定时（兼容未部署 RuleHub 的环境）。
+_rulehub_enabled = (os.getenv("OPENSCA_RULEHUB_ENABLED") or "").strip().lower() in (
+    "1", "true", "yes", "on")
+
+beat_schedule = {
     "intel-collect-every-6-hours": {
         "task": "opensca_scanner.service.celery_app.intel_collect_task",
         "schedule": crontab(minute="0", hour="*/6"),
@@ -57,6 +70,7 @@ celery_app.conf.beat_schedule = {
     # R-05：知识库刷新自动化 —— 高频源（KEV/EPSS，情报时效性强）每 6 小时；
     # 大体量源（EOL/SPDX/恶意包）每日凌晨 2:30。结果写入 /app/data/libpack-refresh
     # （libpack current 为只读挂载，应用步骤见任务日志输出的说明）。
+    # 对接 RuleHub 后由 rulehub-update-every-2-hours 统一取代（见 _rulehub_enabled 分支）。
     "libpack-refresh-intel-every-6-hours": {
         "task": "opensca_scanner.service.celery_app.refresh_libpack_task",
         "schedule": crontab(minute="30", hour="*/6"),
@@ -77,6 +91,20 @@ celery_app.conf.beat_schedule = {
         "args": (),
     },
 }
+
+if _rulehub_enabled:
+    # 对接 RuleHub：各通道规则/特征更新统一从规则库中心拉取并原子应用；
+    # 高频情报（KEV/EPSS）与大源（EOL/SPDX/恶意包）的节奏差异由 RuleHub 服务端
+    # 各通道同步节奏管理，平台侧只需按固定间隔检查版本（命中 304/幂等时秒级完成）。
+    beat_schedule.pop("libpack-refresh-intel-every-6-hours", None)
+    beat_schedule.pop("libpack-refresh-daily", None)
+    beat_schedule["rulehub-update-every-2-hours"] = {
+        "task": "opensca_scanner.service.celery_app.rulehub_update_task",
+        "schedule": crontab(minute="0", hour="*/2"),
+        "args": (),
+    }
+
+celery_app.conf.beat_schedule = beat_schedule
 
 
 # ── 任务定义 ─────────────────────────────────

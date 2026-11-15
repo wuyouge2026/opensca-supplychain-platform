@@ -344,7 +344,12 @@ def list_jobs() -> list[dict[str, Any]]:
 
 
 def fingerprint_directory(path: Path) -> dict[str, Any]:
-    """对产物目录做指纹（文件名 → sha256），用于登记与追溯。"""
+    """对产物目录做指纹（文件名 → sha256），用于登记与追溯。
+
+    键一律用 **POSIX 分隔符**（``onnx/model.onnx`` 而非 ``onnx\\model.onnx``）：
+    指纹是要跨机器、跨平台比对与入库的（容器内是 Linux、开发机可能是 Windows），
+    用平台原生分隔符会让同一份产物在两个平台上算出"不同的文件清单"。
+    """
     files: dict[str, str] = {}
     total = 0
     for item in sorted(path.rglob("*")):
@@ -353,7 +358,7 @@ def fingerprint_directory(path: Path) -> dict[str, Any]:
             with item.open("rb") as handle:
                 for chunk in iter(lambda: handle.read(1024 * 1024), b""):
                     digest.update(chunk)
-            files[str(item.relative_to(path))] = digest.hexdigest()
+            files[item.relative_to(path).as_posix()] = digest.hexdigest()
             total += item.stat().st_size
     return {"files": files, "file_count": len(files), "total_bytes": total}
 
@@ -762,5 +767,6 @@ def onnx_zip(version: str, quantize: str = "") -> tuple[Path, str]:
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
         for item in sorted(onnx_dir.rglob("*")):
             if item.is_file():
-                bundle.write(item, item.relative_to(onnx_dir))
+                # 归档内路径同样用 POSIX 分隔符（zip 规范；Windows 反斜杠会让解包方建出怪名字）
+                bundle.write(item, item.relative_to(onnx_dir).as_posix())
     return archive, filename

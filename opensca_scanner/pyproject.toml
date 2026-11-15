@@ -41,6 +41,12 @@ ai = [
 pdf = [
     "playwright>=1.40",
 ]
+# SBOM 签名（CycloneDX signature 字段）：未安装时 sign_sbom 会如实降级为
+# "仅写 JWS 算法标记 + note"，所以不放进基础依赖；但它是生产可选能力，
+# 且 tests/test_batch5.py 在模块级 import，故 dev 也带上。
+signing = [
+    "cryptography>=42",
+]
 postgres = [
     "psycopg2-binary>=2.9",
 ]
@@ -58,6 +64,11 @@ dev = [
     "black>=24.0",
     "ruff>=0.5",
     "mypy>=1.0",
+    # 测试直接 import 的可选能力依赖：
+    #   cryptography → SBOM 签名（tests/test_batch5.py）
+    #   scikit-learn → 误报识别 ML 模型（tests/test_false_positive_detector.py）
+    "cryptography>=42",
+    "scikit-learn>=1.4",
 ]
 
 [project.scripts]
@@ -104,12 +115,15 @@ ignore = [
     "S110",  # try-except-pass (intentional in some contexts)
     "SIM102", # collapsible-if (prefer readability)
     "SIM115", # open-file-with-context-handler
+    "SIM105", # try/except-pass 与 contextlib.suppress 等价，显式 try 更易读
+    "SIM117", # 嵌套 with 拆开写时上下文更清楚
+    "E741",   # 单字符 l：本仓库多为 links/lines 的惯用名，重命名收益低且易误改
 ]
 
 [tool.ruff.lint.per-file-ignores]
 # N802：测试函数名用中文（test_某场景_某预期）是本仓库既有约定，比英文更直白
 # S603：测试会起子进程做端到端断言（如日志初始化守卫），命令参数是测试自己拼的常量
-"tests/*" = ["S101", "S105", "S106", "S108", "S311", "S603", "N802", "INP001"]
+"tests/*" = ["S101", "S105", "S106", "S108", "S311", "S603", "S607", "N802", "INP001", "E402"]
 "__init__.py" = ["F401"]
 "opensca_scanner/__init__.py" = ["F401"]
 "opensca_scanner/service/*" = ["B008"]
@@ -120,6 +134,20 @@ ignore = [
     # 对宿主机的暴露面已由 -p 127.0.0.1:8090:8090 收敛（见 dast_engine._zap_docker_scan）
     "opensca_scanner/core/engines/dast_engine.py" = ["S603", "S607", "S104"]
     "opensca_scanner/core/analysis/webhook_handler.py" = ["S603", "S607"]
+    # N815：BaseHTTPRequestHandler 要求 do_GET/do_POST 这种命名，不能改
+    # S602：沙箱里执行「被扫描样本」的构造命令，shell=True 是设计（命令来自样本而非用户输入）
+    "opensca_scanner/core/engines/behavior_sandbox.py" = ["N815", "S602"]
+    # /tmp 仅作容器内临时落点，调用方负责清理（见各调用点注释）
+    "opensca_scanner/core/engines/scancode_license.py" = ["S108"]
+    "opensca_scanner/core/evidence_paths.py" = ["S108"]
+    # URL 来自管理员配置的 libpack 源（非用户输入）；如改为用户可控需先过 assert_safe_outbound_url
+    "opensca_scanner/core/intel/libpack_refresh.py" = ["S310"]
+    # 固定 https 上游前缀 + 包名，scheme 不可被覆盖
+    "opensca_scanner/service/routers/firewall.py" = ["S310"]
+    # 子进程命令由内部常量拼装；URL 同样来自配置
+    "opensca_scanner/service/rulehub_tasks.py" = ["S603", "S310"]
+    # git 命令用固定 argv 调起（部分路径依赖 PATH 里的 git 是刻意的）
+    "opensca_scanner/core/upgrade_pr.py" = ["S603", "S607"]
     "opensca_scanner/core/report/sbom/cyclonedx_ext.py" = ["S603", "S607"]
     # S310：URL = 部署期配置的镜像/注册表基址（内网镜像被有意允许，因此**不**套 scan_guard
     #       的出站白名单，那会把内网镜像拦掉）+ 组件坐标；不经用户输入
@@ -127,7 +155,7 @@ ignore = [
     # S310：平台内部接口地址（由配置给出），与用户输入无关
     "opensca_scanner/core/checklist/facts_source.py" = ["S310"]
     # S108：该路径是**容器内**的输出路径（`docker run ... --json /tmp/...`），不是宿主机临时文件
-    "opensca_scanner/core/engines/scancode_engine.py" = ["S108"]
+    "opensca_scanner/core/engines/scancode_engine.py" = ["S108", "N806"]  # N806: 函数内位掩码常量 _MASK32
     # S108：/tmp 是允许的扫描输入根之一（_DEFAULT_INPUT_ROOTS），不是“用临时文件传数据”
     "opensca_scanner/core/scan_guard.py" = ["S108"]
     # S311：数据集切分用的是固定种子的 random.Random，与密码学无关

@@ -16,6 +16,8 @@ import uuid
 from datetime import datetime
 from typing import Any
 
+from opensca_scanner.service import db_migrations
+
 logger = logging.getLogger(__name__)
 
 _DATABASE_URL = os.environ.get("DATABASE_URL", "")
@@ -957,13 +959,9 @@ class PostgresStorage(ScanStorage):
                         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                     )
                 """)
-                self._ensure_scan_task_columns(cur)
-                self._ensure_asset_columns(cur)
-                self._ensure_sbom_columns(cur)
-                self._ensure_project_columns(cur)
-                self._ensure_supplier_columns(cur)
-                self._ensure_finding_columns(cur)
-                self._ensure_audit_columns(cur)
+                # 多租户/项目隔离列的幂等补列已登记为 schema 迁移 v2
+                # （见 _schema_migrations / _apply_scope_columns_migration），
+                # 不再内联执行——否则"加了列却没有版本记录"，回滚无从下手。
                 cur.execute(
                     "CREATE INDEX IF NOT EXISTS idx_tenants_status ON tenants(status)"
                 )
@@ -1004,6 +1002,82 @@ class PostgresStorage(ScanStorage):
                     "ON finding_retests(finding_id)"
                 )
             conn.commit()
+            # 版本化迁移（问题清单第 8 项）：基线已在上面幂等建好，这里登记版本并
+            # 应用尚未执行的结构变更；失败会回滚事务并抛出，不静默降级。
+            applied = db_migrations.run_migrations(conn, self._schema_migrations())
+            if applied:
+                logger.info("PostgreSQL schema 版本已推进: %s", applied)
+        finally:
+            conn.close()
+
+    def _schema_migrations(self) -> list[db_migrations.Migration]:
+        """本存储的 schema 迁移清单（按 version 升序执行）。
+
+        Returns:
+            迁移列表；新增结构变更必须登记在这里并写 rollback_sql。
+        """
+        return [
+            db_migrations.Migration(
+                version=1,
+                name="baseline_idempotent_schema",
+                description=(
+                    "基线：_init_db 中的 CREATE TABLE/INDEX IF NOT EXISTS 全量幂等建表。"
+                    "相当于空库的起点；不可自动回滚（回滚等于清库）。"
+                ),
+                apply=lambda cur: None,
+            ),
+            db_migrations.Migration(
+                version=2,
+                name="scope_columns_on_legacy_tables",
+                description=(
+                    "为 scan_tasks/assets/sbom_records/projects/suppliers/findings/"
+                    "audit_logs 幂等补 tenant_id/workspace_id/project_id 等隔离列。"
+                ),
+                apply=self._apply_scope_columns_migration,
+                rollback_sql=(
+                    "ALTER TABLE scan_tasks DROP COLUMN IF EXISTS tenant_id;\n"
+                    "ALTER TABLE scan_tasks DROP COLUMN IF EXISTS workspace_id;\n"
+                    "ALTER TABLE scan_tasks DROP COLUMN IF EXISTS project_id;\n"
+                    "ALTER TABLE assets DROP COLUMN IF EXISTS tenant_id;\n"
+                    "ALTER TABLE assets DROP COLUMN IF EXISTS workspace_id;\n"
+                    "ALTER TABLE assets DROP COLUMN IF EXISTS project_id;\n"
+                    "ALTER TABLE sbom_records DROP COLUMN IF EXISTS tenant_id;\n"
+                    "ALTER TABLE sbom_records DROP COLUMN IF EXISTS workspace_id;\n"
+                    "ALTER TABLE sbom_records DROP COLUMN IF EXISTS project_id;\n"
+                    "ALTER TABLE projects DROP COLUMN IF EXISTS tenant_id;\n"
+                    "ALTER TABLE projects DROP COLUMN IF EXISTS workspace_id;\n"
+                    "ALTER TABLE suppliers DROP COLUMN IF EXISTS tenant_id;\n"
+                    "ALTER TABLE suppliers DROP COLUMN IF EXISTS workspace_id;\n"
+                    "ALTER TABLE findings DROP COLUMN IF EXISTS tenant_id;\n"
+                    "ALTER TABLE findings DROP COLUMN IF EXISTS workspace_id;\n"
+                    "ALTER TABLE findings DROP COLUMN IF EXISTS project_id;\n"
+                    "ALTER TABLE audit_logs DROP COLUMN IF EXISTS tenant_id;\n"
+                    "ALTER TABLE audit_logs DROP COLUMN IF EXISTS workspace_id;\n"
+                    "ALTER TABLE audit_logs DROP COLUMN IF EXISTS project_id"
+                ),
+                destructive=True,
+            ),
+        ]
+
+    def _apply_scope_columns_migration(self, cur) -> None:
+        """迁移 v2 的执行体：幂等补列（原 _init_db 内联逻辑搬到这里）。"""
+        self._ensure_scan_task_columns(cur)
+        self._ensure_asset_columns(cur)
+        self._ensure_sbom_columns(cur)
+        self._ensure_project_columns(cur)
+        self._ensure_supplier_columns(cur)
+        self._ensure_finding_columns(cur)
+        self._ensure_audit_columns(cur)
+
+    def schema_version(self) -> int:
+        """当前 schema 版本（0=空库），供状态接口/排查使用。"""
+        conn = _get_pg_connection()
+        try:
+            cur = conn.cursor()
+            try:
+                return db_migrations.current_version(cur)
+            finally:
+                cur.close()
         finally:
             conn.close()
 

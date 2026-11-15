@@ -7,8 +7,8 @@
 3. 为每个版本生成带 sha256 校验清单（manifest）的全量 / 增量更新包，
    供各检测组件（rulehub_client）在线更新使用。
 
-版本: 1.0.0
+版本: 1.2.0
 """
 
-__version__ = "1.0.0"
+__version__ = "1.2.0"
 API_PREFIX = "/api/v1"

@@ -3,12 +3,24 @@
 import json
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from opensca_scanner.core.nlp.fix_suggestion import (
     FixSuggestionGenerator,
     _detect_language_from_component,
     _generate_upgrade_snippet,
     create_fix_generator,
 )
+
+
+@pytest.fixture(autouse=True)
+def _allow_llm_egress(monkeypatch):
+    """本文件测的是修复建议生成（requests 已打桩）。
+
+    出口门禁（问题清单第 9 项）默认拒绝全部外发，这里显式放行默认端点；
+    门禁自身的拒绝路径由 tests/test_llm_egress.py 覆盖。
+    """
+    monkeypatch.setenv("OPENSCA_ALLOWED_OUTBOUND_HOSTS", "api.deepseek.com")
 
 
 class TestFixSuggestionFallback:

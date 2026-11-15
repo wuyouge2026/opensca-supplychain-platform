@@ -1,9 +1,10 @@
 import React from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
 import ToolDetail from '../pages/ToolDetail'
 import { TOOL_INVENTORY } from '../constants/toolInventory'
+import { CAPABILITY_TOOLS } from '../constants/toolCapabilities'
 
 /**
  * 单工具页：身份 / 能力 / 运维三段，有哪段显示哪段。
@@ -75,5 +76,28 @@ describe('单工具页', () => {
     screen.getByRole('button', { name: /SBOM 上传命令/ }).click()
     expect(await screen.findByText(/bash scripts\/dtrack-sbom-demo\.sh/)).toBeTruthy()
     expect(screen.queryByText(/演示\/文档占位/)).toBeNull()
+  })
+
+  it('外链未配置地址时不跳转，并明确提示缺配置', () => {
+    const opened = vi.spyOn(window, 'open').mockImplementation(() => null)
+    try {
+      renderAt('/tools/dtrack')
+      fireEvent.click(screen.getByText('打开控制台'))
+      expect(opened).not.toHaveBeenCalled()
+      expect(screen.getByText(/未配置外部地址/)).toBeTruthy()
+    } finally {
+      opened.mockRestore()
+    }
+  })
+
+  it('能力页外链不再硬编码开发机地址', () => {
+    // 曾经 href 写死 http://localhost:8083，生产包点开必然失效。
+    const externals = CAPABILITY_TOOLS.flatMap((tool) =>
+      tool.actions.filter((action) => action.external),
+    )
+    expect(externals.length).toBeGreaterThan(0)
+    for (const action of externals) {
+      expect(action.href || '').not.toMatch(/localhost|127\.0\.0\.1/)
+    }
   })
 })

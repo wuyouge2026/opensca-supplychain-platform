@@ -2,7 +2,6 @@
 
 import json
 import subprocess
-from pathlib import Path
 
 from opensca_scanner.core.engines.scancode_license import ScancodeLicenseEngine
 

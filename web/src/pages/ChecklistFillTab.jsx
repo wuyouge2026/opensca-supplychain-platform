@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
@@ -27,7 +27,7 @@ import {
   fetchChecklistResponses,
   saveChecklistResponse,
   saveChecklistResponsesBatch,
-} from '../api/client'
+} from '../api/client';
 
 /** 人工判定可选值：与后端枚举同名（枚举名给机器，中文给界面）。 */
 export const VERDICT_OPTIONS = [

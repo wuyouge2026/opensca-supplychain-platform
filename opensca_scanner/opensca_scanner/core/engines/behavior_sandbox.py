@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """安装脚本行为沙箱（R-03）。
 
 为什么需要：typosquat/恶意包的静态信号之外，Socket/Endor 类工具的核心是

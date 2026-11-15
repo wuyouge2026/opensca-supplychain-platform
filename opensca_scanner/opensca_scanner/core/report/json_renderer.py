@@ -5,7 +5,7 @@
 
 import json
 import logging
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -89,7 +89,33 @@ class JSONRenderer(ReportRenderer):
             "sbom": report.sbom_entries,
             "executive_summary": report.executive_summary,
             "compliance_results": report.compliance_results,
+            # 检测器状态 / 数据文件就绪 / 降级记录（问题清单续修）：
+            # 模型里早就有 detector_status，但从未被序列化——于是"未启用、不可用、
+            # 启用但零命中"这三种情况在交付物里全是"没有这条"，现场只能读成"没问题"。
+            # 该字段由各检测器自行填充，可能带 Path/datetime/非原始类型，故先做 JSON 安全化，
+            # 避免一个诊断字段把整份报告序列化搞挂。
+            "detector_status": self._json_safe(report.detector_status or {}),
         }
+
+    @classmethod
+    def _json_safe(cls, value: Any) -> Any:
+        """把任意结构转成 JSON 可序列化形态。
+
+        处理：dict/list/tuple/set、Path、datetime/date、以及未知对象的兜底 ``str()``。
+        为什么兜底用 str 而不是丢弃：detector_status 是诊断信息，宁可给人看字符串，
+        也不该让整份 JSON 报告因为一个字段类型不认识就写不出来。
+        """
+        if value is None or isinstance(value, (bool, int, float, str)):
+            return value
+        if isinstance(value, dict):
+            return {str(key): cls._json_safe(val) for key, val in value.items()}
+        if isinstance(value, (list, tuple, set, frozenset)):
+            return [cls._json_safe(item) for item in value]
+        if isinstance(value, Path):
+            return str(value)
+        if isinstance(value, (datetime, date)):
+            return value.isoformat()
+        return str(value)
 
     def _dimension_scores_to_dict(self, ds: Any) -> dict[str, float]:
         """将维度评分转为字典。

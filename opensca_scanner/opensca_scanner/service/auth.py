@@ -273,6 +273,38 @@ SERVICE_ACTOR_HEADER = "X-OpenSCA-Actor"
 SERVICE_ROLE_HEADER = "X-OpenSCA-Actor-Role"
 SERVICE_TENANT_HEADER = "X-OpenSCA-Actor-Tenant"
 
+# 内部凭据可声明的角色白名单（问题清单第 5 项）。
+# 为什么需要：内部共享凭据 + 自报身份头意味着"持凭据即可任意冒充"。彻底消除需要
+# 由 Java 转发用户自己的签名令牌（跨语言契约变更），在此之前用三道收窄：
+#   1. 角色必须是已知角色，不接受任意新角色字符串；
+#   2. 是否允许声明 admin 由 OPENSCA_INTERNAL_ALLOW_ADMIN_ACTOR 显式控制
+#      （默认允许：Java 会以管理员身份代理 /system/config 这类端点；收紧为 0 时
+#      内部调用无法再提权到管理员，代价是该类代理端点返回 403）；
+#   3. 身份带 auth_source=internal-token 标记，便于审计区分"真人 JWT"与"服务代发"。
+DEFAULT_INTERNAL_ACTOR_ROLES = ("admin", "analyst", "viewer", "auditor", "user")
+_INTERNAL_ROLES_ENV = "OPENSCA_INTERNAL_ACTOR_ROLES"
+_ALLOW_ADMIN_ACTOR_ENV = "OPENSCA_INTERNAL_ALLOW_ADMIN_ACTOR"
+
+
+def _internal_actor_roles() -> set[str]:
+    """内部凭据允许声明的角色集合（每次调用读取，便于运行时调整）。
+
+    Returns:
+        角色集合（小写）；未配置时使用 :data:`DEFAULT_INTERNAL_ACTOR_ROLES`。
+    """
+    raw = (os.environ.get(_INTERNAL_ROLES_ENV) or "").strip()
+    if not raw:
+        return {r.lower() for r in DEFAULT_INTERNAL_ACTOR_ROLES}
+    return {item.strip().lower() for item in raw.split(",") if item.strip()}
+
+
+def _allow_admin_actor() -> bool:
+    """内部凭据是否允许声明 admin 角色（默认允许，置 0/false 关闭）。"""
+    raw = (os.environ.get(_ALLOW_ADMIN_ACTOR_ENV) or "").strip().lower()
+    if not raw:
+        return True
+    return raw in {"1", "true", "yes", "on"}
+
 
 def _service_actor_info(actor: str, role: str, tenant: str) -> dict[str, Any]:
     """构造服务间调用的操作者上下文。
@@ -281,6 +313,10 @@ def _service_actor_info(actor: str, role: str, tenant: str) -> dict[str, Any]:
     租户用于本服务的授权与范围判定。角色统一转小写，避免 "ADMIN"/"admin" 这类
     大小写差异导致授权判定失真（本地用户表不存在该用户时退化为最小权限）。
 
+    安全约束（问题清单第 5 项）：声明角色必须落在白名单内，且 admin 声明可通过
+    ``OPENSCA_INTERNAL_ALLOW_ADMIN_ACTOR=0`` 整体关闭。返回的身份带
+    ``auth_source="internal-token"``，让下游审计能区分服务代发与真人令牌。
+
     Args:
         actor: 操作者用户名（由调用方声明）
         role: 操作者角色（为空则沿用本地用户表）
@@ -288,13 +324,41 @@ def _service_actor_info(actor: str, role: str, tenant: str) -> dict[str, Any]:
 
     Returns:
         用户信息字典
+
+    Raises:
+        HTTPException: 403（声明角色不在白名单，或已禁用 admin 声明）
     """
     user_info = get_user_info(actor)
-    if role and role.strip():
-        user_info["role"] = role.strip().lower()
+    declared = (role or "").strip().lower()
+    if declared:
+        allowed = _internal_actor_roles()
+        if declared not in allowed:
+            logger.warning(
+                "拒绝内部调用的角色声明: actor=%s role=%s 允许=%s",
+                actor,
+                declared,
+                sorted(allowed),
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"内部调用声明的角色不被允许: {declared}",
+            )
+        if declared == "admin" and not _allow_admin_actor():
+            logger.warning(
+                "拒绝内部调用声明 admin（%s 已关闭）: actor=%s", _ALLOW_ADMIN_ACTOR_ENV, actor
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="内部调用不得声明管理员身份（已由 OPENSCA_INTERNAL_ALLOW_ADMIN_ACTOR 关闭）",
+            )
+        user_info["role"] = declared
     if tenant and tenant.strip():
         user_info["tenant_id"] = tenant.strip()
+    # 审计可区分：这是服务代发的身份，不是用户自己出示的令牌
+    user_info["auth_source"] = "internal-token"
+    user_info["service_impersonation"] = True
     return user_info
+
 
 
 def get_current_user(

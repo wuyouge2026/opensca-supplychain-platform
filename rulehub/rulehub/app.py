@@ -90,7 +90,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                  ch["description"])
         logger.info("已 seed %d 个默认通道", len(DEFAULT_CHANNELS))
 
+    def _reap_stale_jobs() -> None:
+        """启动时清理上次进程遗留的 running 任务（sync 在本进程内执行，
+        进程重启即中断；残留 running 会永久阻塞该通道的防重入判定）。"""
+        for job in store.list_jobs(stale_seconds=0):
+            if job["status"] == "running":
+                store.finish_job(job["id"], "failed",
+                                 "服务重启导致同步任务中断，请重新触发")
+                logger.warning("清理遗留 running 任务 #%d (%s)",
+                               job["id"], job["channel"])
+
     _seed_channels()
+    _reap_stale_jobs()
 
     # ── 健康检查（无认证，供探活） ────────────────────────────
 
@@ -127,6 +138,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 publisher.publish_from_dir(name, staging, notes="初始空版本")
             finally:
                 shutil.rmtree(staging, ignore_errors=True)
+        return {"channel": store.get_channel(name)}
+
+    @app.patch(f"{API_PREFIX}/channels/{{name}}", dependencies=[Depends(require_admin)])
+    def update_channel(name: str, body: dict) -> dict:
+        """更新通道配置（upstream 同步源 / 描述）。
+
+        典型用途：调整 osv 通道的 ecosystems（注意大生态体积）、
+        裁剪 platform 通道的情报源清单。变更即时生效于下一次同步。
+        """
+        _get_channel_or_404(name)
+        if "upstream" in body:
+            if store.get_channel(name).get("kind") != "sync" and body["upstream"]:
+                raise HTTPException(status_code=400, detail="upload 型通道不使用 upstream")
+            if not isinstance(body["upstream"], dict):
+                raise HTTPException(status_code=400, detail="upstream 必须是 JSON 对象")
+            store.update_channel_upstream(name, json.dumps(body["upstream"], ensure_ascii=False))
+        if "description" in body:
+            store.update_channel_description(name, str(body["description"]))
         return {"channel": store.get_channel(name)}
 
     @app.delete(f"{API_PREFIX}/channels/{{name}}", dependencies=[Depends(require_admin)])
@@ -246,6 +275,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         支持 RuleHub 自己发布的更新包回传，或任意“相对路径文件集合”压缩包。
         通道不存在时自动创建（kind=upload），便于首次上传自定义规则包。
+
+        大包（如 trivy-db 1.4GB）采用流式接收：分块写临时文件，不整体载入内存。
         """
         if not store.get_channel(name):
             try:
@@ -254,21 +285,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             store.create_channel(name, "upload", "{}", "由上传自动创建")
         limit = settings.max_upload_mb * 1024 * 1024
-        payload = await file.read()
-        if len(payload) > limit:
-            raise HTTPException(status_code=413,
-                                detail=f"上传超过大小上限 {settings.max_upload_mb}MB")
-        staging = settings.tmp_dir / f"upload-{name}-{int(time.time()*1000)}"
+        # 1. 流式接收：分块写临时文件（upload-file 体积可达 GB 级，禁整读内存）
+        stamp = int(time.time() * 1000)
+        tmp_upload = settings.tmp_dir / f"upload-file-{name}-{stamp}.bin"
+        total = 0
+        try:
+            with open(tmp_upload, "wb") as out:
+                while chunk := await file.read(8 * 1024 * 1024):
+                    total += len(chunk)
+                    if total > limit:
+                        raise HTTPException(
+                            status_code=413,
+                            detail=f"上传超过大小上限 {settings.max_upload_mb}MB")
+                    out.write(chunk)
+        finally:
+            await file.close()
+        if total == 0:
+            tmp_upload.unlink(missing_ok=True)
+            raise HTTPException(status_code=400, detail="上传包为空")
+
+        staging = settings.tmp_dir / f"upload-{name}-{stamp}"
         staging.mkdir(parents=True, exist_ok=True)
         try:
             lower = (file.filename or "").lower()
             try:
                 if lower.endswith((".tar.gz", ".tgz", ".tar")):
                     mode = "r:gz" if lower.endswith((".tar.gz", ".tgz")) else "r:"
-                    with tarfile.open(fileobj=io.BytesIO(payload), mode=mode) as tar:
+                    with tarfile.open(tmp_upload, mode=mode) as tar:
                         _safe_extract_tar(tar, staging)
                 elif lower.endswith(".zip"):
-                    with zipfile.ZipFile(io.BytesIO(payload)) as zf:
+                    with zipfile.ZipFile(tmp_upload) as zf:
                         for member in zf.namelist():
                             p = Path(member)
                             if member.startswith(("/", "\\")) or ".." in p.parts:
@@ -278,7 +324,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                 continue
                             target = staging / p
                             target.parent.mkdir(parents=True, exist_ok=True)
-                            target.write_bytes(zf.read(member))
+                            with zf.open(member) as src, open(target, "wb") as dst:
+                                shutil.copyfileobj(src, dst, 1024 * 1024)
                 else:
                     raise HTTPException(status_code=400,
                                         detail="仅支持 .tar.gz / .tgz / .tar / .zip 包")
@@ -296,6 +343,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return result
         finally:
             shutil.rmtree(staging, ignore_errors=True)
+            tmp_upload.unlink(missing_ok=True)
 
     @app.post(f"{API_PREFIX}/channels/{{name}}/sync", dependencies=[Depends(require_admin)])
     def trigger_sync(name: str) -> dict:

@@ -1,11 +1,12 @@
-# -*- coding: utf-8 -*-
 """综合报告渲染器单测：模板/清单绑定、strict 拒绝半成品（INV-5）、未开展降级可渲染。
 
 对应计划任务 5。渲染依赖随包分发的 composite 模板与映射清单，缺失时跳过。
 """
 from __future__ import annotations
 
+import sys as _sys
 from pathlib import Path
+from pathlib import Path as _Path
 
 import pytest
 
@@ -14,11 +15,9 @@ from opensca_scanner.core.report.composite.renderer import (
     default_manifest_path,
     default_template_path,
 )
-import sys as _sys
-from pathlib import Path as _Path
 
 _sys.path.insert(0, str(_Path(__file__).resolve().parent))
-from test_checklist_renderer import make_blocks   # 服务侧装配的章节数据（同目录测试模块）
+from test_checklist_renderer import make_blocks  # 服务侧装配的章节数据（同目录测试模块）
 
 ASSETS_READY = default_template_path().exists() and default_manifest_path().exists()
 requires_assets = pytest.mark.skipif(not ASSETS_READY, reason="composite 模板或清单未随包分发")

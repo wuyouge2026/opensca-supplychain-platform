@@ -3,9 +3,9 @@
 import json
 
 import pytest
+from fastapi import HTTPException
 
 from opensca_scanner.service.routers import firewall as fw
-from fastapi import HTTPException
 
 
 class TestEvaluateEndpoint:

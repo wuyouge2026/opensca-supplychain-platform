@@ -99,6 +99,7 @@ python -m rulehub_client status  --hub ... --token ... --root ...
 |------|------|------|
 | GET | `/channels` | 通道列表（含最新版本） |
 | POST | `/channels` | 创建通道 `{name, kind: upload\|sync, upstream, description}` |
+| PATCH | `/channels/{name}` | 更新通道配置（upstream 同步源 / 描述；如调整 osv  ecosystems） |
 | DELETE | `/channels/{name}` | 删除通道及全部版本 |
 | GET | `/channels/{name}/versions` | 版本列表 |
 | GET | `/channels/{name}/latest` | 最新版本及 manifest |
@@ -134,6 +135,42 @@ tar.gz，根内含 `manifest.json`（channel/version/files[path,size,sha256]/del
 "先删后放 → sha256 校验 → 原子替换" 应用，任一步失败不会破坏现有规则目录。
 
 ---
+
+## 3.5 供应链安全评估平台接入（opensca_scanner / spring-api）
+
+平台已完成与 RuleHub 的原生集成（各检测组件的规则库/特征库更新统一对接本服务）：
+
+**扫描服务（opensca_scanner，Celery 侧）**
+- 配置环境变量（compose 已接线）：
+  ```
+  OPENSCA_RULEHUB_ENABLED=true            # 开启后 beat 用 rulehub-update 调度替代旧 libpack-refresh
+  OPENSCA_RULEHUB_URL=http://rulehub:8300
+  OPENSCA_RULEHUB_TOKEN=<reader-token>    # 只读拉取凭据
+  OPENSCA_RULEHUB_CHANNELS=platform,trivy-db   # 可选；缺省更新全部有版本的通道
+  OPENSCA_RULEHUB_CLIENT_ROOT=/opt/rulehub     # rulehub_client 代码挂载点（./rulehub 只读卷）
+  ```
+- 定时任务 `rulehub_update_task`（每 2 小时）在 worker 容器内经挂载的
+  rulehub_client 拉取各通道最新包并**原子应用到 libpack current/**，
+  各引擎取数口子（runtime_mode）在下次扫描自动生效，无需重启；
+- 更新结果落 `DATA_DIR/rulehub/last-update.json`；
+- 平台管理接口：
+- `GET /api/rulehub/status` — 远端版本 vs 本地应用版本对比 + 更新任务状态（updateState）；
+- `POST /api/rulehub/update?channels=&force=` — 管理员**人工触发**（异步执行立即返回，
+    已有任务运行返回 409；进度经 status.updateState 轮询）；
+  - rulehub_client CLI 支持 `--json`（每通道结果结构化输出，供程序化调用解析）。
+- 未部署 RuleHub 的环境保持 `OPENSCA_RULEHUB_ENABLED=false`（默认关闭），
+  旧 refresh_libpack 定时任务继续生效（兼容）。
+
+**业务中台（spring-api，前端单一前门）**
+- 配置 `opensca.rulehub.base-url` / `token`（env：`OPENSCA_RULEHUB_URL/TOKEN`）；
+- `GET /api/system/rulehub/status`（仅管理员）：本地 libpack 生效信息 + 扫描服务侧
+  通道版本对比 + 更新任务状态合并视图；RuleHub 下线时自动降级为本地状态展示；
+- `POST /api/system/rulehub/update`（仅管理员）：**人工触发在线更新**（Web「系统设置 →
+  规则库与特征库 → 在线更新」页的「立即更新 / 全部通道更新」按钮即调用此接口），
+  经扫描服务异步执行，前端轮询 status 展示进度与每通道结果。
+
+**组件节点（无 Celery 的独立部署形态）**
+- 直接用 rulehub_client（§2.2），或 compose 中取消 rulehub-agent sidecar 注释。
 
 ## 4. 运维手册
 
@@ -184,20 +221,27 @@ tar.gz，根内含 `manifest.json`（channel/version/files[path,size,sha256]/del
   不触碰其他文件；本地已有 `cn_vuln_db.json` 私有导入数据时，
   通过 upload 接口上传合并后的全量包即可（以服务端版本为准）。
 
-### 4.3 trivy-db 离线制作与上传
+### 4.3 trivy-db 更新链路（已接入，每日可执行）
 
-内网环境在出网点机器执行：
+trivy-db 为单一大文件库（~1.7GB），版本间差异即整个文件，RuleHub 对其自动
+**停用增量**（变更量超过目标内容一半时拒绝生成增量并引导全量），上传/下载/
+应用全程流式。标准更新流程（任一可出网的执行点）：
 
 ```bash
-# 方式一：直接取官方 OCI 制品层的 db tarball（含 db/trivy.db）
-oras pull ghcr.io/aquasecurity/trivy-db:2
-# 方式二：本机 trivy 拉库后打包缓存目录
-trivy image --download-db-only
+# ① 在可出网的容器/机器上拉取最新官方库（约 132MB 压缩层）
+TRIVY_DB_REPOSITORY=ghcr.io/aquasecurity/trivy-db trivy image --download-db-only
+# ② 打包缓存目录（~126MB tar.gz）
 tar -czf trivy-db-$(date +%Y%m%d).tar.gz -C ~/.cache/trivy db
-# 上传
-curl -H "Authorization: Bearer $ADMIN" -F "file=@trivy-db-20261105.tar.gz" \
-  "http://127.0.0.1:8300/api/v1/channels/trivy-db/upload"
+# ③ 上传到 RuleHub（服务端流式接收，1.7GB 不占内存）
+python scripts/stream_upload.py http://<rulehub>:8300 $ADMIN trivy-db \
+    trivy-db-$(date +%Y%m%d).tar.gz "Trivy 官方源每日同步"
+# ④ 各组件节点自动获取：平台 worker 定时任务 / 管理页「立即更新」/
+#    rulehub_client update --channels trivy-db
 ```
+
+`scripts/stream_upload.py`（部署包内含）为标准库流式上传工具，适用于所有
+大体积通道（multipart 逐块读文件）。trivy-db 更新后各组件下次扫描自动使用
+新库（trivy 检查 metadata 的 NextUpdate，未到期不重复下载）。
 
 ### 4.4 版本保留与磁盘
 

@@ -117,7 +117,9 @@ public class ScannerClient {
       boolean enable_code_clone,
       boolean enable_container_check,
       boolean enable_lifecycle_check,
-      boolean enable_activity_check) {}
+      boolean enable_activity_check,
+      // IaC/镜像配置检查：默认关闭（历史上引擎已支持，但平台没这条通道，UI 无法开启）
+      boolean enable_misconfig_check) {}
 
   /**
    * 计算供应链依赖拓扑（扫描服务内部图接口）。

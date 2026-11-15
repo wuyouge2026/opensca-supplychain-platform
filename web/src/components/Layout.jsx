@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useCallback } from 'react'
-import { useNavigate, useLocation } from 'react-router-dom'
-import { TOOL_INVENTORY } from '../constants/toolInventory'
-import { recordNavClick } from '../utils/navTelemetry'
+import React, { useState, useEffect, useCallback } from 'react';
+import { useNavigate, useLocation } from 'react-router-dom';
+import { TOOL_INVENTORY } from '../constants/toolInventory';
+import { recordNavClick } from '../utils/navTelemetry';
 import AppBar from '@mui/material/AppBar'
 import Toolbar from '@mui/material/Toolbar'
 import Avatar from '@mui/material/Avatar'

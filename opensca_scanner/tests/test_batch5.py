@@ -6,6 +6,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from opensca_scanner.core.engines.behavior_sandbox import BehaviorSandbox
 from opensca_scanner.core.github_app import (
     build_check_run_payload,
     generate_app_jwt,
@@ -13,8 +14,6 @@ from opensca_scanner.core.github_app import (
     parse_pull_request_event,
     verify_webhook_signature,
 )
-from opensca_scanner.core.engines.behavior_sandbox import BehaviorSandbox
-
 
 # ── R-11：GitHub App ────────────────────────────────────────
 

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """合规框架 → 检查表条款合成器（R-16）。
 
 为什么需要：G-15 的框架映射（NIST SSDF / EU CRA / 等保 2.0）此前只出报告层

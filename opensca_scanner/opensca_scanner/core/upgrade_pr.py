@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """升级 PR 生成器（R-02）：把「精确升级建议」推到「可合并的 PR/MR」。
 
 为什么需要：R-02 的执行端。fix advisor 已产出最小安全版本建议，复测链路能验证
@@ -19,11 +18,13 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
 
 from opensca_scanner.core.fix_advisor import suggest_for_component
+from opensca_scanner.core.scan_guard import assert_safe_outbound_url
 
 # ── 补丁计划 ────────────────────────────────────────────────
 
@@ -228,7 +229,9 @@ def _default_http():
         import urllib.error
         import urllib.request
 
-        req = urllib.request.Request(url, method=method)
+        # 出站护栏：URL 由被扫描仓库/平台配置拼出，先过 SSRF 白名单再发请求
+        assert_safe_outbound_url(url, purpose="升级 PR 平台 API")
+        req = urllib.request.Request(url, method=method)  # noqa: S310 — URL 已过出站白名单
         # GitHub / GitLab 的 token 头不同
         req.add_header("Authorization", f"Bearer {token}" if not gitlab else f"Bearer {token}")
         req.add_header("Accept", "application/json")
@@ -237,7 +240,9 @@ def _default_http():
             data = json.dumps(body).encode()
             req.add_header("Content-Type", "application/json")
         try:
-            with urllib.request.urlopen(req, data=data, timeout=60) as resp:
+            with urllib.request.urlopen(  # noqa: S310 — 已由 assert_safe_outbound_url 校验
+                req, data=data, timeout=60
+            ) as resp:
                 return resp.status, json.loads(resp.read() or b"{}")
         except urllib.error.HTTPError as exc:
             return exc.code, json.loads(exc.read() or b"{}")

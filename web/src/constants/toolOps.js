@@ -136,6 +136,8 @@ export const RULE_UPDATE_INFO = [
   {
     key: 'trivy',
     name: 'Trivy 漏洞扫描',
+    // channel: RuleHub 规则库/特征库中心的对应通道（非空 ⇒ 在线更新页可人工触发）
+    channel: 'trivy-db',
     target: '漏洞数据库（trivy-db）',
     result: {
       status: 'updated',
@@ -161,6 +163,7 @@ export const RULE_UPDATE_INFO = [
   {
     key: 'osv',
     name: 'OSV 漏洞扫描',
+    channel: 'osv',
     target: 'Google OSV 漏洞数据库',
     result: {
       status: 'updated',
@@ -186,6 +189,7 @@ export const RULE_UPDATE_INFO = [
   {
     key: 'semgrep',
     name: 'Semgrep 代码规则',
+    channel: 'semgrep-rules',
     target: 'Semgrep Registry 规则集',
     result: {
       status: 'updated',
@@ -286,6 +290,7 @@ export const RULE_UPDATE_INFO = [
   {
     key: 'builtin',
     name: '内置规则引擎（敏感信息/加密合规/固件指纹）',
+    channel: 'platform',
     target: '内置正则与静态规则集',
     result: {
       status: 'na',

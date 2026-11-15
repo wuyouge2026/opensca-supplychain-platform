@@ -111,8 +111,14 @@ describe('AI Copilot 浮层', () => {
     expect(resolveContext('/findings/7')).toEqual({ resourceType: 'finding', resourceId: '7' })
     expect(resolveContext('/projects/3')).toEqual({ resourceType: 'project', resourceId: '3' })
     expect(resolveContext('/scans/9')).toEqual({ resourceType: 'scan', resourceId: '9' })
-    expect(resolveContext('/')).toEqual({ resourceType: 'none', resourceId: '' })
-    expect(resolveContext('/sbom/abc')).toEqual({ resourceType: 'none', resourceId: '' })
+    // 非资源页：协议字段是 resourceType/resourceId，另带 page（提示词组 key）。
+    // 只钉住协议字段，避免把提示词组名变化误判成回归。
+    expect(resolveContext('/')).toEqual(
+      expect.objectContaining({ resourceType: 'none', resourceId: '' }),
+    )
+    expect(resolveContext('/sbom/abc')).toEqual(
+      expect.objectContaining({ resourceType: 'none', resourceId: '' }),
+    )
   })
 
   // ── 对话历史 ──────────────────────────────────────────

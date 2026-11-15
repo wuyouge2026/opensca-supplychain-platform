@@ -1,6 +1,5 @@
 """G-08 仓库防火墙准入评估单元测试。"""
 
-import json
 
 from opensca_scanner.core.engines.registry_firewall import (
     evaluate_admission,

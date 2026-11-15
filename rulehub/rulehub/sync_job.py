@@ -11,7 +11,6 @@ import json
 import logging
 import shutil
 import time
-from pathlib import Path
 
 from .config import Settings
 from .store import Store
@@ -21,7 +20,11 @@ logger = logging.getLogger(__name__)
 
 
 def run_sync_job(channel: str, job_id: int, settings: Settings, store: Store) -> None:
-    """执行一次通道同步并更新任务状态（阻塞，适合线程/Celery task 调用）。"""
+    """执行一次通道同步并更新任务状态（阻塞，适合线程/Celery task 调用）。
+
+    发布采用 **merge 语义**（preserve_previous=True）：本次同步只更新受管文件，
+    上一版本中同步源未覆盖的平台自有规则（如手动上传的 cn_vuln_db.json）原样保留。
+    """
     staging = settings.tmp_dir / f"sync-{channel}-{job_id}"
     try:
         upstream: dict = json.loads(store.get_channel(channel).get("upstream") or "{}")
@@ -35,8 +38,10 @@ def run_sync_job(channel: str, job_id: int, settings: Settings, store: Store) ->
         if not written:
             store.finish_job(job_id, "failed", f"未拉取到任何文件; 失败明细: {failed}")
             return
-        pub = publisher.publish_from_dir(channel, staging,
-                                         notes=f"sync@{time.strftime('%Y-%m-%d %H:%M')}")
+        pub = publisher.publish_from_dir(
+            channel, staging,
+            notes=f"sync@{time.strftime('%Y-%m-%d %H:%M')}",
+            preserve_previous=True)
         detail = (f"拉取 {len(written)} 个文件, 版本={pub['version']}, "
                   f"新建={pub['created']}, 子源失败={failed}")
         store.finish_job(job_id, "done" if not failed else "done_with_errors", detail)

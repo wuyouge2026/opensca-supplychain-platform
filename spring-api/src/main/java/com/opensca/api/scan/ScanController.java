@@ -56,6 +56,7 @@ public class ScanController {
       @RequestParam(required = false, defaultValue = "false") boolean enableContainerCheck,
       @RequestParam(required = false, defaultValue = "false") boolean enableLifecycleCheck,
       @RequestParam(required = false, defaultValue = "false") boolean enableActivityCheck,
+      @RequestParam(required = false, defaultValue = "false") boolean enableMisconfigCheck,
       @RequestPart("file") MultipartFile file) {
     return scanService.createTask(new CreateScanRequest(
         projectId,
@@ -75,7 +76,8 @@ public class ScanController {
             enableContainerCheck,
             enableLifecycleCheck,
             enableActivityCheck,
-            enableCicdCheck),
+            enableCicdCheck,
+            enableMisconfigCheck),
         file));
   }
 
@@ -124,5 +126,6 @@ public class ScanController {
       boolean containerCheck,
       boolean lifecycleCheck,
       boolean activityCheck,
-      boolean cicdCheck) {}
+      boolean cicdCheck,
+      boolean misconfig) {}
 }

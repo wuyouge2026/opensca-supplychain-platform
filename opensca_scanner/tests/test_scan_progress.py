@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """扫描进度链路测试：引擎报点契约、异常吞噬、runtime 透传、回调载荷。
 
 对应"扫描进度条"实施（2026-11-01 用户确认的推荐方案）：
@@ -15,7 +14,6 @@ import pytest
 from opensca_scanner.cli.scan_engine import ScanEngine
 from opensca_scanner.service.scanner_models import ScannerTaskCreateRequest
 from opensca_scanner.service.scanner_runtime import ScannerRuntime
-
 
 # ── 引擎报点契约 ──────────────────────────────────────────────
 
@@ -61,7 +59,6 @@ def test_run_passes_progress_callback_to_engine_path(tmp_path):
 
 
 from opensca_scanner.cli.opensca_wrapper import OpenSCAWrapper as OpenSCAWrapperProxy  # noqa: E402
-
 
 # ── runtime 透传 ──────────────────────────────────────────────
 

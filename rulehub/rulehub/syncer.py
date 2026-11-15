@@ -113,7 +113,8 @@ def _open_url(url: str, headers: dict, timeout: int) -> Any:
     return urllib.request.urlopen(req, timeout=timeout)
 
 
-def _request_once(url: str, cache_dir: Path | None, timeout: int) -> tuple[Any, Path | None]:
+def _request_once(url: str, cache_dir: Path | None, timeout: int,
+                  attempts: int = RETRY_ATTEMPTS) -> tuple[Any, Path | None]:
     """执行一次带条件请求语义的 GET。
 
     Returns:
@@ -126,7 +127,7 @@ def _request_once(url: str, cache_dir: Path | None, timeout: int) -> tuple[Any, 
     validators = meta.get("validators") or {}
     cached_body = (cache_dir / f"{_cache_key(url)}.body") if cache_dir else None
     last_exc: Exception | None = None
-    for attempt in range(RETRY_ATTEMPTS):
+    for attempt in range(max(1, attempts)):
         try:
             resp = _open_url(url, _cond_headers(validators), timeout)
             if resp.status == 304 or getattr(resp, "code", 200) == 304:
@@ -155,11 +156,8 @@ def _request_once(url: str, cache_dir: Path | None, timeout: int) -> tuple[Any, 
 
 def http_get(url: str, attempts: int = RETRY_ATTEMPTS,
              timeout: int = HTTP_TIMEOUT, cache_dir: Path | None = None) -> bytes:
-    """GET 小文件（JSON/CSV 等），带条件请求缓存与缓存降级。
-
-    attempts 参数保留兼容旧签名；重试逻辑统一在 _request_once。
-    """
-    resp, cached = _request_once(url, cache_dir, timeout)
+    """GET 小文件（JSON/CSV 等），带条件请求缓存与缓存降级。"""
+    resp, cached = _request_once(url, cache_dir, timeout, attempts=attempts)
     if resp is None:
         assert cached is not None
         return cached.read_bytes()
@@ -219,9 +217,19 @@ def download_file(url: str, dest: Path, cache_dir: Path | None = None,
 # ── platform 内置情报源（与平台 libpack_refresh 同 schema） ──────────
 
 def _fetch_eol(cfg: dict, cache_dir: Path | None) -> dict[str, bytes]:
-    """endoflife.date → eol-db.json（仅保留已 EOL 或 90 天内将 EOL 的周期）。"""
+    """endoflife.date → eol-db.json（仅保留已 EOL 或 90 天内将 EOL 的周期）。
+
+    每产品请求单次尝试不重试：endoflife.date 限流时 17+ 产品串行重试会把同步
+    拖到 10 分钟以上；失败产品直接跳过（缓存降级/merge 保留上次数据兜底），
+    单源快速完成，其余子源不受影响。
+    """
     products = {}
-    raw = http_get("https://endoflife.date/api/all.json", cache_dir=cache_dir)
+    try:
+        raw = http_get("https://endoflife.date/api/all.json", cache_dir=cache_dir,
+                       attempts=1)
+    except SyncError as exc:
+        logger.warning("eol 列表获取失败（限流?），本子源跳过: %s", exc)
+        return {}
     for name in json.loads(raw):
         if isinstance(name, str) and (name in EOL_PRODUCTS or "/" not in name):
             products[name] = True
@@ -229,7 +237,8 @@ def _fetch_eol(cfg: dict, cache_dir: Path | None) -> dict[str, bytes]:
     for product in products:
         try:
             cycles = json.loads(http_get(
-                f"https://endoflife.date/api/{product}.json", cache_dir=cache_dir))
+                f"https://endoflife.date/api/{product}.json", cache_dir=cache_dir,
+                attempts=1))
         except Exception as exc:  # noqa: BLE001 - 单产品失败跳过
             logger.warning("eol 产品获取失败 %s: %s", product, exc)
             continue
@@ -250,7 +259,7 @@ def _fetch_eol(cfg: dict, cache_dir: Path | None) -> dict[str, bytes]:
                 "max_safe_version": str(cycle.get("latest") or ""),
                 "eol_date": eol[:7],
             })
-    return {"platform/eol-db.json": json.dumps(out, ensure_ascii=False).encode("utf-8")}
+    return {"eol-db.json": json.dumps(out, ensure_ascii=False).encode("utf-8")}
 
 
 def _fetch_license(cfg: dict, cache_dir: Path | None) -> dict[str, bytes]:
@@ -265,62 +274,85 @@ def _fetch_license(cfg: dict, cache_dir: Path | None) -> dict[str, bytes]:
     } for it in data.get("licenses", []) if it.get("licenseId")]
     payload = {"source": "spdx-license-list-data", "fetched_at": time.strftime("%Y-%m-%d"),
                "licenses": licenses}
-    return {"platform/license_db.json": json.dumps(payload, ensure_ascii=False).encode("utf-8")}
+    return {"license_db.json": json.dumps(payload, ensure_ascii=False).encode("utf-8")}
+
+
+MALICIOUS_TARBALL_URL = (
+    "https://codeload.github.com/ossf/malicious-packages/tar.gz/refs/heads/main")
 
 
 def _fetch_malicious(cfg: dict, cache_dir: Path | None,
                      staging: Path | None = None) -> dict[str, bytes | Path]:
-    """OSV MALICIOUS 批量 zip → malicious_packages.json（平台 schema）。
+    """ossf/malicious-packages（OSV 恶意包报告上游聚合仓库）→ malicious_packages.json。
 
-    zip 走流式下载落盘后按 member 流式解压，避免大包载入内存。
+    为什么不用 osv-vulnerabilities GCS 的 MALICIOUS/all.zip：该路径实际不存在
+    （MALICIOUS 不是可批量下载的生态，实测 404）；上游权威数据是
+    ossf/malicious-packages 仓库的 osv/malicious/ 报告集，tarball 流式落盘后
+    逐 member 解析，不整体载入内存。
     """
-    if staging is None:
-        zipped = http_get(
-            "https://osv-vulnerabilities.storage.googleapis.com/MALICIOUS/all.zip",
-            cache_dir=cache_dir)
-        names = _malicious_names_from_bytes(zipped)
-    else:
-        zip_path = download_file(
-            "https://osv-vulnerabilities.storage.googleapis.com/MALICIOUS/all.zip",
-            staging / ".osv-malicious.zip", cache_dir=cache_dir)
+    url = str(cfg.get("malicious_tarball_url") or MALICIOUS_TARBALL_URL)
+    if staging is not None:
+        tar_path = download_file(url, staging / ".osv-malicious.tar.gz",
+                                 cache_dir=cache_dir)
         try:
-            names = _malicious_names_from_file(zip_path)
+            names = _malicious_names_from_repo_tarball(tar_path)
         finally:
-            # 临时 zip 不能残留在 staging，否则会被误发布进版本内容
-            zip_path.unlink(missing_ok=True)
-    payload = {"source": "osv-malicious", "fetched_at": time.strftime("%Y-%m-%d"),
+            # 临时 tar 不能残留在 staging，否则会被误发布进版本内容
+            tar_path.unlink(missing_ok=True)
+    else:
+        raw = http_get(url, cache_dir=cache_dir)
+        names = _malicious_names_from_repo_bytes(raw)
+    payload = {"source": "ossf-malicious-packages", "fetched_at": time.strftime("%Y-%m-%d"),
                "packages": names}
-    return {"platform/malicious_packages.json":
+    return {"malicious_packages.json":
             json.dumps(payload, ensure_ascii=False).encode("utf-8")}
 
 
-def _malicious_names_from_bytes(zipped: bytes) -> list[dict]:
-    with zipfile.ZipFile(io.BytesIO(zipped)) as zf:
-        return _malicious_names(zf)
+def _malicious_names_from_repo_tarball(tar_path: Path) -> list[dict]:
+    import tarfile
+    with tarfile.open(tar_path, "r:gz") as tf:
+        return _malicious_names_from_repo(tf)
 
 
-def _malicious_names_from_file(zip_path: Path) -> list[dict]:
-    with zipfile.ZipFile(zip_path) as zf:
-        return _malicious_names(zf)
+def _malicious_names_from_repo_bytes(raw: bytes) -> list[dict]:
+    import tarfile
+    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tf:
+        return _malicious_names_from_repo(tf)
 
 
-def _malicious_names(zf: zipfile.ZipFile) -> list[dict]:
+def _malicious_names_from_repo(tf: tarfile.TarFile) -> list[dict]:
+    """遍历 osv/malicious/ 报告集，聚合受影响包（生态标准化 + 去重）。"""
     names: list[dict] = []
     seen: set[tuple[str, str]] = set()
-    for member in zf.namelist():
-        if not member.endswith(".json"):
+    for member in tf.getmembers():
+        if not member.isfile() or not member.name.endswith(".json"):
+            continue
+        if "/osv/malicious/" not in member.name:
+            continue
+        f = tf.extractfile(member)
+        if f is None:
             continue
         try:
-            vuln = json.loads(zf.read(member))
+            doc = json.loads(f.read().decode("utf-8", errors="replace"))
         except Exception:  # noqa: BLE001 - 单条坏数据跳过
             continue
-        for aff in (vuln.get("affected") or []):
-            pkg = (aff.get("package") or {})
-            eco = str(pkg.get("ecosystem") or "").split("-")[0].lower()
-            name = pkg.get("name") or ""
-            if eco and name and (eco, name) not in seen:
-                seen.add((eco, name))
-                names.append({"ecosystem": eco, "name": name})
+        names = _collect_from_osv_doc(doc, names, seen)
+    return names
+
+
+def _collect_from_osv_doc(doc: dict, names: list[dict],
+                          seen: set[tuple[str, str]]) -> list[dict]:
+    """从单条 OSV 报告提取受影响包（withdrawn 的撤回报告跳过）。"""
+    if doc.get("withdrawn"):
+        return names
+    for aff in (doc.get("affected") or []):
+        pkg = (aff.get("package") or {})
+        eco = str(pkg.get("ecosystem") or "").split("-")[0].lower()
+        name = str(pkg.get("name") or "")
+        if eco and name and (eco, name) not in seen:
+            seen.add((eco, name))
+            names.append({"ecosystem": eco, "name": name})
+    return names
     return names
 
 
@@ -332,7 +364,7 @@ def _fetch_kev(cfg: dict, cache_dir: Path | None) -> dict[str, bytes]:
     data = json.loads(raw)
     payload = {"source": "cisa-kev", "fetched_at": time.strftime("%Y-%m-%d"),
                "count": data.get("count", 0), "vulnerabilities": data.get("vulnerabilities", [])}
-    return {"platform/kev.json": json.dumps(payload, ensure_ascii=False).encode("utf-8")}
+    return {"kev.json": json.dumps(payload, ensure_ascii=False).encode("utf-8")}
 
 
 def _fetch_epss(cfg: dict, cache_dir: Path | None) -> dict[str, bytes]:
@@ -351,7 +383,7 @@ def _fetch_epss(cfg: dict, cache_dir: Path | None) -> dict[str, bytes]:
     scores.sort(key=lambda x: x["epss"], reverse=True)
     payload = {"source": "first-epss", "fetched_at": time.strftime("%Y-%m-%d"),
                "top": scores[:top_n]}
-    return {"platform/epss-top.json": json.dumps(payload, ensure_ascii=False).encode("utf-8")}
+    return {"epss-top.json": json.dumps(payload, ensure_ascii=False).encode("utf-8")}
 
 
 PLATFORM_SOURCES: dict[str, Callable[[dict, Path | None], dict[str, bytes]]] = {
@@ -420,19 +452,20 @@ def _read_tar_members(tf: tarfile.TarFile, cfg: dict) -> dict[str, bytes]:
 
 def _fetch_osv(cfg: dict, cache_dir: Path | None,
                staging: Path | None = None) -> dict[str, bytes | Path]:
-    """OSV 按生态批量 zip（osv-scanner 离线库格式，生态名.zip）。
+    """OSV 按生态批量 zip → {生态}/all.zip（osv-scanner 离线库目录约定）。
 
-    单生态 zip 可达数百 MB（如 PyPI），必须流式落盘。
+    结构必须与 libpack 现状及 osv-scanner 默认缓存布局一致：
+    ``osv/<Ecosystem>/all.zip``；单生态 zip 可达数百 MB（如 PyPI），流式落盘。
     """
     out: dict[str, bytes | Path] = {}
     for eco in cfg.get("ecosystems", []):
         eco = str(eco)
         url = f"https://osv-vulnerabilities.storage.googleapis.com/{eco}/all.zip"
+        rel = f"{eco}/all.zip"
         if staging is not None:
-            out[f"{eco}.zip"] = download_file(url, staging / f"{eco}.zip",
-                                              cache_dir=cache_dir)
+            out[rel] = download_file(url, staging / rel, cache_dir=cache_dir)
         else:
-            out[f"{eco}.zip"] = http_get(url, cache_dir=cache_dir)
+            out[rel] = http_get(url, cache_dir=cache_dir)
     return out
 
 

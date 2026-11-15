@@ -1,6 +1,5 @@
 """G-05 精确版本升级建议单元测试。"""
 
-import pytest
 
 from opensca_scanner.core.fix_advisor import (
     bump_patch,

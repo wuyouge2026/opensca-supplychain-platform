@@ -6,8 +6,8 @@
 
 from __future__ import annotations
 
-from opensca_scanner.core.engine_stages.base import EngineStage, StageContext
 from opensca_scanner.core.engine_stages import build_default_stages
+from opensca_scanner.core.engine_stages.base import EngineStage, StageContext
 
 
 class _FakeEngine:

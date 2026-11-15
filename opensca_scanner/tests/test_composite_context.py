@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """综合渲染上下文单测：双结论卡方向标注、降级呈现、元数据单一来源、整改合并、交叉印证行。
 
 对应计划任务 3。守护不变量：INV-3（未评估不得呈现为不符合/0 分）、INV-4（方向标注）。
@@ -14,7 +13,6 @@ from opensca_scanner.core.checklist import (
     ItemResponse,
     Verdict,
     resolve_response,
-    summarize,
 )
 from opensca_scanner.core.report.composite.context import build_composite_context
 

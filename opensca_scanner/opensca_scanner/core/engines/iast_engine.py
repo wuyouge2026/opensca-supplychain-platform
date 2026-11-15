@@ -17,11 +17,28 @@ class IASTEngine:
         self.report_path = report_path
 
     def is_available(self) -> bool:
-        return bool(self.report_path and os.path.isfile(self.report_path)) or True
+        """是否具备**真实** IAST 能力（运行期探针产出的报告）。
+
+        历史缺陷：这里原本是 ``... or True``，等于永远声称"IAST 可用"，
+        报告与看板就分不清"做过运行时污点分析"和"只扫了配置文件"。
+        返回 False **不代表不检查**：``scan()`` 会退化为内置配置启发式，
+        但那些发现必须标注为 heuristic（见 ``_builtin_scan`` 的 source）。
+        """
+        return bool(self.report_path and os.path.isfile(self.report_path))
 
     def scan(self, project_path: str) -> list[dict[str, Any]]:
         if self.report_path and os.path.isfile(self.report_path):
             return self._parse_report(self.report_path)
+        # 降级必须显式化：否则报告里"0 条运行时漏洞"会被读成"运行时很干净"
+        try:
+            from opensca_scanner.core import scan_degradations
+
+            scan_degradations.record(
+                "iast",
+                "未提供 IAST 运行期报告，仅执行内置配置启发式检查（非运行时污点分析）",
+            )
+        except Exception:  # noqa: BLE001 - 降级记录不可用不能拖垮扫描
+            pass
         return self._builtin_scan(project_path)
 
     def _parse_report(self, report_path: str) -> list[dict[str, Any]]:
@@ -30,7 +47,9 @@ class IASTEngine:
                 data = json.load(f)
         except (OSError, json.JSONDecodeError):
             return []
-        raw_findings = data.get("findings", data if isinstance(data, list) else [])
+        # 顶层既可能是 {"findings": [...]}，也可能直接是 [...]——先判断类型再取键，
+        # 否则顶层数组的报告会 AttributeError（历史 bug：2026-11-15 由单测抓到）
+        raw_findings = data if isinstance(data, list) else data.get("findings", [])
         findings = []
         for item in raw_findings if isinstance(raw_findings, list) else []:
             if not isinstance(item, dict):
@@ -69,7 +88,8 @@ class IASTEngine:
                         "category": "runtime_security",
                         "file_path": rel,
                         "evidence": {"pattern": "debug=true"},
-                        "source": "iast",
+                        "source": "iast-heuristic",
+                        "confidence": "low",
                     }
                 )
             if "flask_debug" in lower or "werkzeug_debug_pin" in lower:
@@ -82,7 +102,8 @@ class IASTEngine:
                         "category": "runtime_security",
                         "file_path": rel,
                         "evidence": {"pattern": "flask debug"},
-                        "source": "iast",
+                        "source": "iast-heuristic",
+                        "confidence": "low",
                     }
                 )
         return findings

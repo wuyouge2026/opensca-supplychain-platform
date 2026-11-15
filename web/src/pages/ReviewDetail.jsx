@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import React, { useEffect, useState } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
 import Card from '@mui/material/Card'
@@ -19,7 +19,7 @@ import List from '@mui/material/List'
 import ListItem from '@mui/material/ListItem'
 import ListItemText from '@mui/material/ListItemText'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
-import { RISK_COLORS, formatDateTime } from '../utils'
+import { RISK_COLORS, formatDateTime } from '../utils';
 import request from '../sdk/request'
 
 export default function ReviewDetail() {

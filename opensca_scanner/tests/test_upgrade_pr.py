@@ -3,12 +3,11 @@
 import pytest
 
 from opensca_scanner.core.upgrade_pr import (
-    GitLabProvider,
     GitHubProvider,
+    GitLabProvider,
     build_patch_plan,
     render_pr_text,
 )
-
 
 LOG4J_VULNS = [
     {"affected_version": "[2.0.0,2.15.0)", "cve_id": "CVE-2021-44228"},

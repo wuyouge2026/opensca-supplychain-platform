@@ -18,12 +18,11 @@ import json
 import logging
 import shutil
 import subprocess
-
-from opensca_scanner.core.childenv import build_engine_env
 from pathlib import Path
 from typing import Any
 
 from opensca_scanner.core.aggregator.sarif_reader import parse_sarif
+from opensca_scanner.core.childenv import build_engine_env
 
 logger = logging.getLogger(__name__)
 

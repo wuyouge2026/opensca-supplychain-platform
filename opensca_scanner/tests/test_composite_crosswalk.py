@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """交叉印证映射单测：按 finding.category → 检测表模块聚合。
 
 对应计划任务 2。映射键用 Finding.category（规范分类，不依赖 rule_id 命名格式、

@@ -383,12 +383,11 @@ class MisconfigStage(EngineStage):
 
     def scan(self) -> Any:
         try:
-            from opensca_scanner.core.engines.trivy_engine import TrivyEngine
-
             # P-02 实测（扫描 #90）：软件安装包目录里没有任何 IaC 文件，
             # trivy config 仍逐文件扫了 3m53s、产出为零。先做存在性预检，
             # 无 IaC 文件直接跳过（不再白耗时）。
             from opensca_scanner.cli.scan_engine import _has_iac_files
+            from opensca_scanner.core.engines.trivy_engine import TrivyEngine
 
             if not _has_iac_files(self.project_path):
                 logger.info(

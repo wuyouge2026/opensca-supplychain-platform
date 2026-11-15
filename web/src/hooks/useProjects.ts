@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { getProjects } from "../sdk/project";
+import { getProject, getProjects } from "../sdk/project";
 
 export function useProjects() {
   return useQuery({

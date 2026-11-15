@@ -249,20 +249,45 @@ class TestP1TenantScope(unittest.TestCase):
         self.assertIn("user.tenantId() == null", scope)
 
     def test_every_business_service_filters_by_tenant(self):
+        """业务查询必须带租户作用域——但**不绑定具体写法/别名**。
+
+        为什么改成"任一等价证据"：
+          - ReportService 是三路 OR（scan_task / assessment / customer 各自子查询），
+            租户谓词写在 p2/ca2/c2 上，不存在字面 `p.tenant_id = ?`；
+          - EnterpriseController / FindingService / SbomService / AssetService 走
+            CustomerScope.projectFilter(...)，谓词**运行时**拼入，静态只剩 `WHERE %s`。
+        写死别名会让"实现没变、断言先红"。真正的漏写由
+        tests/test_tenant_isolation_guard.py 的静态守卫兜底（它扫全部 Java SQL）。
+        """
         services = {
-            "project/ProjectService.java": "WHERE tenant_id = ?",
-            "asset/AssetService.java": "a.project_id IN (SELECT id FROM project WHERE tenant_id = ?)",
-            "supplier/SupplierService.java": "s.tenant_id = ?",
-            "finding/FindingService.java": "f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)",
+            "project/ProjectService.java": ["WHERE tenant_id = ?"],
+            "asset/AssetService.java": [
+                "a.project_id IN (SELECT id FROM project WHERE tenant_id = ?)",
+                "projectFilter(",
+            ],
+            "supplier/SupplierService.java": ["s.tenant_id = ?"],
+            "finding/FindingService.java": [
+                "f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)",
+                "projectFilter(",
+            ],
             # 扫描任务已按自身 tenant_id 判定归属（V4 迁移），不再依赖 project 间接推导
-            "scan/ScanService.java": "WHERE tenant_id = ?",
-            "report/ReportService.java": "p.tenant_id = ?",
-            "sbom/SbomService.java": "s.project_id IN (SELECT id FROM project WHERE tenant_id = ?)",
-            "enterprise/EnterpriseController.java": "WHERE p.tenant_id = ?",
+            "scan/ScanService.java": ["WHERE tenant_id = ?"],
+            "report/ReportService.java": [
+                "tenantScope.requireTenantId()",
+                "p2.tenant_id = ?",
+            ],
+            "sbom/SbomService.java": [
+                "s.project_id IN (SELECT id FROM project WHERE tenant_id = ?)",
+                "projectFilter(",
+            ],
+            "enterprise/EnterpriseController.java": ["projectFilter("],
         }
-        for relative, needle in services.items():
+        for relative, evidences in services.items():
             text = read_repo(f"spring-api/src/main/java/com/opensca/api/{relative}")
-            self.assertIn(needle, text, f"{relative} 缺少租户过滤")
+            self.assertTrue(
+                any(needle in text for needle in evidences),
+                f"{relative} 缺少租户过滤（可接受的写法: {evidences}）",
+            )
 
     def test_scan_callback_path_is_not_tenant_scoped(self):
         # 内部回调没有登录用户，必须保持可用（不得加 requireTenantId）
@@ -293,10 +318,107 @@ class TestP2P3Batch(unittest.TestCase):
         self.assertIn("shutil.copytree", renderer)
 
     def test_infra_ports_bound_to_loopback(self):
+        """基础设施端口一律绑回环；唯一对外暴露的是 web 的 80。
+
+        期望值跟随实际编排（2026-11：minio S3 让到 9002、spring-api 宿主 9000→容器 8080）。
+        改端口映射时**同步改这里**，别用"改断言让它变绿"的方式掩盖暴露面变化。
+        """
         compose = read_repo("docker-compose.yml")
-        for port in ("3307:3306", "6379:6379", "9000:9000", "9001:9001", "8000:8000", "8080:8080"):
+        for port in (
+            "3307:3306",   # mysql
+            "6379:6379",   # redis
+            "9002:9000",   # minio S3 API（9000 让给 spring-api）
+            "9001:9001",   # minio console
+            "8000:8000",   # scanner api
+            "9000:8080",   # spring-api（容器内 8080）
+            "8300:8300",   # rulehub 管理页/API
+        ):
             self.assertNotIn(f'"{port}"', compose, f"{port} 未绑定回环地址")
-            self.assertIn(f'"127.0.0.1:{port}"', compose)
+            self.assertIn(f'"127.0.0.1:{port}"', compose, f"{port} 未绑定回环地址")
+
+        # web 是唯一有意对外开放的入口
+        self.assertIn('- "80:80"', compose)
+        self.assertNotIn('"127.0.0.1:80:80"', compose)
+
+    def test_rulehub_tokens_are_fail_closed(self):
+        """rulehub 凭据必须 fail-closed：漏配环境变量时 compose 直接拒绝启动。
+
+        历史缺陷：`${RULEHUB_ADMIN_TOKEN:-admin-change-me}` —— 端口虽然已经收回
+        回环，但漏配环境变量就等于弱口令上线（管理页 + 规则发布权限）。
+        与 rulehub/docker-compose.rulehub.yml 的 `:?` 口径保持一致。
+
+        断言方式：解析 YAML 后只看环境变量的**值**，不做全文子串匹配
+        （注释里提到旧写法不应该导致误报）。
+        """
+        import yaml
+
+        doc = yaml.safe_load(read_repo("docker-compose.yml"))
+        tokens = doc["services"]["rulehub"]["environment"]["RULEHUB_TOKENS"]
+
+        assert "${RULEHUB_ADMIN_TOKEN:?" in tokens
+        assert "${RULEHUB_READER_TOKEN:?" in tokens
+        assert ":-" not in tokens, "不得使用 :- 弱默认"
+        assert "change-me" not in tokens
+        # 端口仍必须绑回环（否则弱口令会直接暴露到网络）
+        assert "127.0.0.1:8300:8300" in doc["services"]["rulehub"]["ports"]
+
+    def test_every_engine_switch_is_wired_end_to_end(self):
+        """前端引擎开关必须一路接到 Java 参数与内部任务请求。
+
+        防的是"UI 有开关、后端没字段"这类**功能存在但对用户不可达**的缺陷：
+        misconfig 检查在 Python 侧早已支持（`--misconfig-check`），但 Java 的
+        ScanController / ScannerTaskRequest 一直没这个字段，前端也就无处可开。
+
+        断言链：Scan.jsx 的 `field: 'enableXxx'`
+              → ScanController 的 `boolean enableXxx` 参数
+              → ScannerClient.ScannerTaskRequest 的 `enable_xxx` 字段
+        """
+        import re
+
+        web = read_repo("web/src/pages/Scan.jsx")
+        controller = read_repo("spring-api/src/main/java/com/opensca/api/scan/ScanController.java")
+        client = read_repo("spring-api/src/main/java/com/opensca/api/scanner/ScannerClient.java")
+
+        fields = re.findall(r"field:\s*'(enable[A-Za-z]+)'", web)
+        assert fields, "Scan.jsx 里没解析到引擎开关字段——守卫会空跑，先修解析"
+
+        for camel in fields:
+            snake = re.sub(r"(?<!^)(?=[A-Z])", "_", camel).lower()
+            self.assertIn(
+                f"boolean {camel}", controller,
+                f"ScanController 缺少参数 {camel}（前端开关传不进来）",
+            )
+            self.assertIn(
+                snake, client,
+                f"ScannerTaskRequest 缺少字段 {snake}（参数进了 Java 却到不了扫描服务）",
+            )
+
+    def test_xinchuang_install_script_covers_all_required_env(self):
+        """信创安装脚本必须生成 compose 要求的**全部** fail-closed 变量。
+
+        历史缺陷（2026-11-15）：脚本只写了 `POSTGRES_PASSWORD` + `OPENSCA_JWT_SECRET`，
+        而平台 compose 用的是 MySQL，且要求 MYSQL_*/MINIO_*/OPENSCA_INTERNAL_TOKEN/
+        RULEHUB_* 共 8 个必填变量——漏一个 `docker compose up` 就直接报
+        "xxx is required" 退出；脚本还会白拉一个 postgres 镜像。
+
+        因此这里同时守三件事：变量齐全、没有可预测的默认口令、凭据文件权限收紧。
+        """
+        import re
+
+        compose = read_repo("docker-compose.yml")
+        script = read_repo("scripts/install_xinchuang.sh")
+
+        required = set(re.findall(r"\$\{([A-Z_]+):\?", compose))
+        assert required, "compose 里没解析到 fail-closed 变量——守卫会空跑"
+        missing = sorted(name for name in required if name not in script)
+        assert not missing, f"install_xinchuang.sh 未生成这些必填变量: {missing}"
+
+        for weak in ("opensca_secret_2026", "admin-change-me", "scanner-change-me"):
+            assert weak not in script, f"脚本仍含弱默认凭据: {weak}"
+        assert "gen_secret" in script, "凭据应现场生成，而不是写死"
+        assert "chmod 600" in script, "凭据文件必须以 600 落盘"
+        # 平台用 MySQL：脚本不应再去拉 postgres
+        assert "postgres:" not in script, "脚本仍在拉 postgres 镜像（平台用的是 mysql）"
 
     def test_nginx_has_no_wildcard_cors_and_has_csp(self):
         nginx = read_repo("nginx.conf")

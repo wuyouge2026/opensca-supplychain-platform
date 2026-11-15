@@ -75,6 +75,10 @@ class ScanRequest(BaseModel):
     fingerprint_db_path: str = ""
     enable_cicd_check: bool = False
     zizmor_path: str = ""
+    # VEX 文档（G-09/R-08a）：JSON 字符串或文件路径；留空不做 VEX 消费
+    vex_document: str = ""
+    # IaC/镜像配置扫描（trivy config）；默认关闭，需 --trivy-path 配合
+    enable_misconfig_check: bool = False
 
 
 class ScanResponse(BaseModel):

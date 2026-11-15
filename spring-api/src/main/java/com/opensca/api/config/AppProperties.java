@@ -11,6 +11,7 @@ public class AppProperties {
   private final Binary binary = new Binary();
   private final Copilot copilot = new Copilot();
   private final Remediation remediation = new Remediation();
+  private final Rulehub rulehub = new Rulehub();
 
   public Auth getAuth() {
     return auth;
@@ -34,6 +35,44 @@ public class AppProperties {
 
   public Remediation getRemediation() {
     return remediation;
+  }
+
+  public Rulehub getRulehub() {
+    return rulehub;
+  }
+
+  /** 规则库/特征库中心（RuleHub）连接配置：平台规则更新统一对接该服务。 */
+  public static class Rulehub {
+    /** 规则库中心服务地址；为空表示未部署 RuleHub（状态接口返回未启用提示）。 */
+    private String baseUrl = "";
+    /** reader Token（只读拉取凭据，由运维经密钥管理下发）。 */
+    private String token = "";
+    /** 转发查询超时（毫秒）。 */
+    private int timeoutMs = 10_000;
+
+    public String getBaseUrl() {
+      return baseUrl;
+    }
+
+    public void setBaseUrl(String baseUrl) {
+      this.baseUrl = baseUrl;
+    }
+
+    public String getToken() {
+      return token;
+    }
+
+    public void setToken(String token) {
+      this.token = token;
+    }
+
+    public int getTimeoutMs() {
+      return timeoutMs;
+    }
+
+    public void setTimeoutMs(int timeoutMs) {
+      this.timeoutMs = timeoutMs;
+    }
   }
 
   /** AI Copilot 对话历史的留存与容量策略。 */

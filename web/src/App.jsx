@@ -15,13 +15,17 @@ function lazyPage(importFn) {
   const LazyComponent = React.lazy(importFn)
   // 分块加载失败（部署后旧 hash 分块已被删除）不能只靠 Suspense：未捕获的渲染错误会让
   // React 卸载整棵树，用户看到的是“点任何功能键都白屏”。这里由错误边界兜住并自恢复。
-  return (props) => (
-    <ChunkErrorBoundary>
-      <Suspense fallback={<PageLoading />}>
-        <LazyComponent {...props} />
-      </Suspense>
-    </ChunkErrorBoundary>
-  )
+  function LazyPage(props) {
+    return (
+      <ChunkErrorBoundary>
+        <Suspense fallback={<PageLoading />}>
+          <LazyComponent {...props} />
+        </Suspense>
+      </ChunkErrorBoundary>
+    )
+  }
+  // 具名组件（而不是返回匿名箭头函数）：DevTools/错误边界里能看出是哪个页面的包装
+  return LazyPage
 }
 
 function PageLoading() {

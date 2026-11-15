@@ -178,3 +178,20 @@ def test_onnx_zip_marks_int8_variant_in_filename(tmp_path):
         assert filename == "model-ft_int8-onnx-int8.zip"
     finally:
         shutil.rmtree(archive.parent, ignore_errors=True)
+
+
+def test_fingerprint_keys_use_posix_separators(tmp_path):
+    """指纹键必须跨平台稳定（容器内 Linux、开发机 Windows 要算出同一份清单）。
+
+    此前用 str(relative_to())，Windows 上会得到 ``onnx\\model.onnx``，
+    与容器里算出/落库的 ``onnx/model.onnx`` 对不上，指纹比对因此永远"不一致"。
+    """
+    root = tmp_path / "artifact"
+    (root / "onnx").mkdir(parents=True)
+    (root / "onnx" / "model.onnx").write_bytes(b"onnx-bytes")
+    (root / "config.json").write_text("{}", encoding="utf-8")
+
+    keys = sorted(model_admin.fingerprint_directory(root)["files"])
+
+    assert keys == ["config.json", "onnx/model.onnx"]
+    assert all("\\" not in key for key in keys)

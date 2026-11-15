@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -13,6 +14,7 @@ import static org.mockito.Mockito.when;
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.customer.CustomerScope;
 import com.opensca.api.security.TenantScope;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -115,5 +117,64 @@ class AssetServiceSyncTest {
 
     assertThat(synced).isEqualTo(3);
     verify(jdbcTemplate, times(3)).update(anyString(), any(Object[].class));
+  }
+
+  /**
+   * 资产列表的两个相关子查询必须各自带租户谓词，且**参数顺序与 ? 出现顺序一致**。
+   *
+   * <p>为什么单独钉这一条：参数错位在 MySQL 里不会报错——只会安静地拿
+   * tenantId 去比 id、拿 id 去比 tenant_id，结果是"查不到"或"查到别的租户"。
+   * 没有数据库的单元测试里，唯一能验证的方式就是数占位符 + 断言参数。
+   */
+  @Test
+  void listAssets_子查询带租户谓词且参数顺序正确() {
+    TenantScope tenantScope = mock(TenantScope.class);
+    when(tenantScope.requireTenantId()).thenReturn(9L);
+    CustomerScope customerScope = new CustomerScope(jdbcTemplate, tenantScope);
+    AssetService service = new AssetService(jdbcTemplate, mock(AuditService.class), tenantScope,
+        customerScope);
+
+    service.listAssets(null);
+
+    var invocation = mockingDetails(jdbcTemplate).getInvocations().stream()
+        .filter(i -> "query".equals(i.getMethod().getName()))
+        .findFirst()
+        .orElseThrow(() -> new AssertionError("listAssets 未执行查询"));
+
+    Object[] arguments = invocation.getArguments();
+    String sql = (String) arguments[0];
+    // Mockito 把 varargs 展开进 arguments：前两个是 sql/mapper，其余才是 SQL 参数
+    Object[] params = Arrays.copyOfRange(arguments, 2, arguments.length);
+
+    assertThat(sql).contains("f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)");
+    // 两个子查询各一次，加上 projectFilter 片段里的一次 = 3 个占位符
+    assertThat(sql.chars().filter(ch -> ch == '?').count()).isEqualTo(3);
+    assertThat(params).hasSize(3);
+    assertThat(params).containsExactly(9L, 9L, 9L);
+  }
+
+  @Test
+  void getAsset_子查询带租户谓词且参数顺序正确() {
+    TenantScope tenantScope = mock(TenantScope.class);
+    when(tenantScope.requireTenantId()).thenReturn(9L);
+    AssetService service = new AssetService(jdbcTemplate, mock(AuditService.class), tenantScope,
+        new CustomerScope(jdbcTemplate, tenantScope));
+
+    service.getAsset(7L);
+
+    var invocation = mockingDetails(jdbcTemplate).getInvocations().stream()
+        .filter(i -> "queryForObject".equals(i.getMethod().getName()))
+        .findFirst()
+        .orElseThrow(() -> new AssertionError("getAsset 未执行查询"));
+
+    Object[] arguments = invocation.getArguments();
+    String sql = (String) arguments[0];
+    Object[] params = Arrays.copyOfRange(arguments, 2, arguments.length);
+
+    assertThat(sql).contains("f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)");
+    // 两个子查询 + a.id = ? + a.project_id IN (...tenant_id = ?) = 4
+    assertThat(sql.chars().filter(ch -> ch == '?').count()).isEqualTo(4);
+    assertThat(params).hasSize(4);
+    assertThat(params).containsExactly(9L, 9L, 7L, 9L);
   }
 }

@@ -7,9 +7,10 @@ import hashlib
 import json
 import logging
 import os
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from opensca_scanner.cli.opensca_wrapper import OpenSCAWrapper
 from opensca_scanner.cli.parser import OpenSCAResultParser
@@ -35,7 +36,10 @@ from opensca_scanner.core.scoring.calculator import ScoreCalculator
 logger = logging.getLogger(__name__)
 
 # 可用于反推组件的引擎：它们的 finding 带包名 + 版本
-_COMPONENT_SOURCES = {"trivy", "osv-scanner", "depreach"}
+# ``dependency-document`` 是「依赖文档 → 组件清单」这条路（问题清单第 1 项补齐：
+# 该函数此前只在测试里被引用，实现却是缺失的）。
+_DEPENDENCY_DOCUMENT_SOURCE = "dependency-document"
+_COMPONENT_SOURCES = {"trivy", "osv-scanner", "depreach", _DEPENDENCY_DOCUMENT_SOURCE}
 
 
 def backfill_components_from_findings(
@@ -112,6 +116,242 @@ def backfill_components_from_findings(
     return enhanced_components
 
 
+def _iter_dependency_components(document: dict):
+    """从 CycloneDX 依赖文档产出「合法组件条目」（缺 name / 非 dict 一律丢弃）。
+
+    单独抽出来的原因：占位 Finding（供反推组件）与 Component（供规则前置注入）
+    必须走同一套字段解析与同一套边界判定，否则两条路会各丢一批组件。
+    """
+    if not isinstance(document, dict):
+        return
+    raw_components = document.get("components")
+    if not isinstance(raw_components, list):
+        return
+    for item in raw_components:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        if not name:
+            continue
+        yield {
+            "name": name,
+            "version": str(item.get("version") or "").strip(),
+            "purl": str(item.get("purl") or "").strip(),
+            "pkg_type": str(item.get("type") or "").strip(),
+            "bom_ref": str(item.get("bom-ref") or "").strip(),
+        }
+
+
+def component_findings_from_dependency_document(document: dict) -> list[Finding]:
+    """把依赖文档（CycloneDX）里的组件转成「占位发现」，供反推组件使用。
+
+    为什么需要：当 opensca-cli 不可用时，组件清单的唯一来源是各引擎产物。Trivy 的
+    ``--format cyclonedx`` 输出本身就是一份完整依赖文档；把它直接转成组件比"从漏洞
+    反推组件"更完整（没有漏洞的组件也能进清单）。
+
+    合同（与 tests/test_dependency_path_fixtures.py 一致）：
+    - 缺 name / name 为空 / 非 dict 项 → 丢弃，不造组件；
+    - 缺 version、缺 purl 但 name 合法 → 保留（version 由反推侧补 ``unknown``）；
+    - 幂等：同一份文档注入两次不会产生重复组件（去重在反推侧按 (name, version)）；
+    - **占位 finding 不并入 all_findings**：它们只用于反推组件清单，一旦进了发现流
+      就会污染去重、评分与风险统计（"组件存在"不等于"存在风险"）。
+
+    Args:
+        document: CycloneDX 依赖文档（``components[]``）
+
+    Returns:
+        占位 Finding 列表；输入非法时返回空列表（不抛异常）
+    """
+    findings: list[Finding] = []
+    for entry in _iter_dependency_components(document):
+        findings.append(
+            Finding(
+                rule_id="DEPENDENCY_COMPONENT",
+                rule_name="依赖清单组件",
+                category="dependency",
+                severity="info",
+                description=(
+                    f"依赖文档中的组件：{entry['name']}"
+                    f"{'@' + entry['version'] if entry['version'] else ''}"
+                ),
+                component_name=entry["name"],
+                component_version=entry["version"],
+                extra_data={
+                    "source": _DEPENDENCY_DOCUMENT_SOURCE,
+                    "purl": entry["purl"],
+                    "pkg_type": entry["pkg_type"],
+                    "bom_ref": entry["bom_ref"],
+                    "component_placeholder": True,
+                },
+            )
+        )
+    return findings
+
+
+def components_from_dependency_document(document: dict) -> list[Component]:
+    """把依赖文档里的组件转成 :class:`Component`（用于**规则之前**注入组件清单）。
+
+    与 :func:`component_findings_from_dependency_document` 的区别：那个产出占位
+    Finding 供"从漏洞反推组件"，这个直接产出组件本体，可以喂给 ``Pipeline.run``
+    之前的 ``OpenSCAResult.components``。
+
+    为什么必须在规则之前：规则是逐组件驱动的，组件为空时依赖类规则一次都不会被
+    调用——顺序错了不报错，只表现为"规则 0 产出"（见 tests/test_cli.py 的
+    TestDependencyComponentInjection）。
+
+    Args:
+        document: CycloneDX 依赖文档
+
+    Returns:
+        组件列表；缺版本的组件按 ``unknown`` 保留（不丢，也不猜版本）
+    """
+    return [
+        Component(
+            name=entry["name"],
+            version=entry["version"] or "unknown",
+            language=entry["pkg_type"],
+            purl=entry["purl"],
+            raw_metadata={
+                "component_source": _DEPENDENCY_DOCUMENT_SOURCE,
+                "bom_ref": entry["bom_ref"],
+            },
+        )
+        for entry in _iter_dependency_components(document)
+    ]
+
+
+def _direct_dependency_refs(document: dict) -> set[str]:
+    """从 CycloneDX 依赖图取「直接依赖」键集合（``name@version``）。
+
+    背景（G-17）：trivy 的 CycloneDX 是**两层图**——根节点 → 清单文件
+    （``pom.xml`` / ``package.json`` 等 ``type=file``）→ 真正的包。只取根节点
+    的 ``dependsOn`` 会拿到一堆清单文件名，拿不到任何包；需要多展开一跳。
+
+    为什么不做全量传递闭包：本函数只回答"直接引入的是哪些"，间接依赖由调用方
+    按自己的口径处理；把全部后代都算成直接依赖会把风险归因搞错。
+
+    Args:
+        document: CycloneDX 依赖文档
+
+    Returns:
+        ``{name@version}``；缺图 / 缺根节点 / 结构异常时返回空集合（不猜）
+    """
+    if not isinstance(document, dict):
+        return set()
+
+    metadata = document.get("metadata")
+    root_component = metadata.get("component") if isinstance(metadata, dict) else None
+    root_ref = ""
+    if isinstance(root_component, dict):
+        root_ref = str(root_component.get("bom-ref") or "").strip()
+
+    components = document.get("components")
+    dependencies = document.get("dependencies")
+    if not root_ref or not isinstance(components, list) or not isinstance(dependencies, list):
+        return set()
+
+    by_ref: dict[str, dict] = {}
+    for item in components:
+        if isinstance(item, dict):
+            ref = str(item.get("bom-ref") or "").strip()
+            if ref:
+                by_ref[ref] = item
+
+    edges: dict[str, list[str]] = {}
+    for dep in dependencies:
+        if not isinstance(dep, dict):
+            continue
+        ref = str(dep.get("ref") or "").strip()
+        if not ref:
+            continue
+        children = dep.get("dependsOn")
+        edges[ref] = [str(c) for c in children if isinstance(c, str)] if isinstance(children, list) else []
+
+    def _key(ref: str) -> str:
+        item = by_ref.get(ref) or {}
+        name = str(item.get("name") or "").strip()
+        version = str(item.get("version") or "").strip()
+        return f"{name}@{version}" if version else name
+
+    keys: set[str] = set()
+    for first_ref in edges.get(root_ref, []):
+        first = by_ref.get(first_ref) or {}
+        children = edges.get(first_ref, [])
+        # 清单文件（type=file）或多层清单：展开一跳取其子节点
+        if str(first.get("type") or "").strip().lower() == "file" or children:
+            for child_ref in children:
+                key = _key(child_ref)
+                if key:
+                    keys.add(key)
+            continue
+        key = _key(first_ref)
+        if key:
+            keys.add(key)
+    keys.discard("")
+    return keys
+
+
+# IaC / 镜像配置文件嗅探时跳过的目录（避免在依赖目录里空转）
+_IAC_SKIP_DIRS = {
+    "node_modules",
+    ".git",
+    ".venv",
+    "vendor",
+    "dist",
+    "build",
+    "__pycache__",
+    ".mypy_cache",
+    ".pytest_cache",
+}
+
+
+def _has_iac_files(project_path: str, *, max_files: int = 2000) -> bool:
+    """预检项目里是否存在 IaC / 镜像配置文件。
+
+    为什么需要：``trivy config`` 会逐文件扫，而普通软件安装包里往往一个 IaC 文件都
+    没有——实测空扫 3m53s、产出为零（扫描 #90）。先做存在性预检，没有就直接跳过。
+
+    识别范围：Dockerfile/Containerfile、``*.dockerfile``、Terraform（``.tf``/``.tfvars``）、
+    docker-compose / compose 文件、以及内容里含 ``apiVersion`` + ``kind`` 的 YAML（K8s 清单）。
+
+    Args:
+        project_path: 项目根目录
+        max_files: 最多检查多少个文件（防止超大目录把预检本身变成瓶颈）
+
+    Returns:
+        存在 IaC 文件返回 True；目录不存在、无法读取或超限均返回 False（不抛异常）
+    """
+    if not project_path or not os.path.isdir(project_path):
+        return False
+
+    scanned = 0
+    for root, dirs, files in os.walk(project_path):
+        dirs[:] = [d for d in dirs if d.lower() not in _IAC_SKIP_DIRS]
+        for filename in files:
+            scanned += 1
+            if scanned > max_files:
+                logger.debug("IaC 预检达到文件上限(%d)，按未发现处理", max_files)
+                return False
+            lower = filename.lower()
+            if lower in {"dockerfile", "containerfile"} or lower.endswith(".dockerfile"):
+                return True
+            if lower.endswith(".tf") or lower.endswith(".tfvars"):
+                return True
+            if lower.startswith("docker-compose") and lower.endswith((".yml", ".yaml")):
+                return True
+            if lower.endswith((".yml", ".yaml")):
+                try:
+                    with open(
+                        os.path.join(root, filename), encoding="utf-8", errors="ignore"
+                    ) as handle:
+                        head = handle.read(4096)
+                except OSError:
+                    continue
+                if "apiVersion:" in head and "kind:" in head:
+                    return True
+    return False
+
+
 class ScanEngine:
     """扫描引擎。
 
@@ -170,6 +410,8 @@ class ScanEngine:
         fingerprint_db_path: str = "",
         enable_cicd_check: bool = False,
         zizmor_path: str = "",
+        vex_document: str = "",
+        enable_misconfig_check: bool = False,
     ):
         """初始化扫描引擎。
 
@@ -241,6 +483,186 @@ class ScanEngine:
         self.fingerprint_db_path = fingerprint_db_path
         self.enable_cicd_check = enable_cicd_check
         self.zizmor_path = zizmor_path
+        # VEX 文档（G-09/R-08a）：CycloneDX/OpenVEX 的 JSON 字符串或文件路径；
+        # 为空表示不做 VEX 消费。命中"不受影响/已修复"的发现会被标记为误报，
+        # 从而不计入 verdict（否则已声明不受影响的漏洞会一直挂在整改清单上）。
+        self.vex_document = vex_document
+        # IaC/镜像配置扫描（trivy config）开关：默认关闭。
+        # 此前 MisconfigStage 读的是 getattr(engine, "enable_misconfig_check", False)，
+        # 而引擎根本没有这个属性——于是该阶段永久不运行，合规映射里的 misconfig.*
+        # 永远对不上。现在显式暴露成参数（CLI/服务端均可开）。
+        self.enable_misconfig_check = enable_misconfig_check
+
+    def _collect_dependency_document(self, project_path: str) -> dict:
+        """取项目的 CycloneDX 依赖文档（组件与依赖边的唯一取数口）。
+
+        为什么单独成方法：run() 里有两处需要它（规则前注入组件、SBOM 依赖边），
+        且测试需要能替换取数而不启动真实 trivy 二进制。
+
+        Args:
+            project_path: 项目根目录
+
+        Returns:
+            CycloneDX 文档；未配置 trivy、trivy 不可用或取数失败时返回空 dict
+        """
+        if not self.trivy_path:
+            return {}
+        try:
+            # 别名导入：函数内 `import runtime_mode` 会遮蔽本文件其它同名模块引用
+            from opensca_scanner.core import runtime_mode as runtime_mode_mod
+            from opensca_scanner.core.engines.trivy_engine import TrivyEngine
+
+            engine = TrivyEngine(
+                trivy_path=self.trivy_path,
+                offline=runtime_mode_mod.is_offline(),
+                cache_dir=runtime_mode_mod.trivy_cache_dir(),
+            )
+            if not engine.is_available():
+                return {}
+            return engine.dependency_document(project_path) or {}
+        except Exception as exc:  # noqa: BLE001 - 取不到就回落，绝不造边
+            logger.warning("依赖文档获取失败: %s", exc)
+            return {}
+
+    def _inject_dependency_components(self, opensca_result: Any, project_path: str) -> int:
+        """在规则执行前把依赖文档里的组件并入 ``opensca_result.components``。
+
+        为什么需要（scan 57 根因）：组件清单原本只在 pipeline 之后由引擎结果反推，
+        而规则是逐组件驱动的——组件为空时 EOL/许可证等规则一次都不会被调用，
+        表现为"规则表已加载却没产出"。同一份文档注入两次不会重复（按名+版本去重）。
+
+        Args:
+            opensca_result: 解析结果（原地追加 components）
+            project_path: 项目根目录
+
+        Returns:
+            实际注入的组件数
+        """
+        document = self._collect_dependency_document(project_path)
+        if not document:
+            return 0
+        existing = {
+            ((c.name or "").strip().lower(), str(c.version or "").strip())
+            for c in opensca_result.components
+        }
+        injected = 0
+        for component in components_from_dependency_document(document):
+            key = (component.name.lower(), str(component.version or "").strip())
+            if key in existing:
+                continue
+            opensca_result.components.append(component)
+            existing.add(key)
+            injected += 1
+        if injected:
+            logger.info(
+                "依赖文档注入组件：%d 个（规则阶段即可见）", injected
+            )
+        return injected
+
+    def _resolve_licenses_before_rules(
+        self, opensca_result: Any, project_path: str
+    ) -> dict[str, int]:
+        """在规则执行前补全组件许可证字段。
+
+        为什么必须在规则之前：许可证规则读的就是 license_name/license_spdx_id；
+        只在 pipeline 之后补全，规则永远看不到结果——"铺好离线快照也没多一条产出"。
+
+        降级不静默：离线跳过注册表查询时记一条 ``license`` 降级，随报告露出，
+        否则现场只会看到"许可证全是未声明"。
+
+        Args:
+            opensca_result: 解析结果（原地改写组件许可证字段）
+            project_path: 项目根目录（本地 LICENSE 证据）
+
+        Returns:
+            统计字典（resolved / skipped_due_to_cap / skipped_offline）
+        """
+        stats: dict[str, int] = {}
+        try:
+            from opensca_scanner.core import license_resolver
+
+            license_resolver.resolve_license_fields(
+                opensca_result.components, project_path, stats=stats
+            )
+        except Exception as exc:  # noqa: BLE001 - 许可证补全是增强，不阻断扫描
+            logger.warning("许可证前置补全失败: %s", exc)
+            return stats
+
+        offline_skipped = int(stats.get("skipped_offline") or 0)
+        if offline_skipped:
+            try:
+                from opensca_scanner.core import scan_degradations
+
+                scan_degradations.record(
+                    "license",
+                    f"离线模式跳过包注册表许可证查询：{offline_skipped} 个组件",
+                    "可提供 license-snapshot.json 或配置内网镜像",
+                    "warning",
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("许可证降级登记失败: %s", exc)
+        return stats
+
+    def _apply_vex(self, findings: list[Any]) -> int:
+        """按 VEX 文档标记"不受影响/已修复"的发现（G-09/R-08a）。
+
+        Args:
+            findings: 全部发现（原地改写 status）
+
+        Returns:
+            被标记的发现数
+        """
+        if not self.vex_document:
+            return 0
+        try:
+            from opensca_scanner.core.vex_consumer import apply_to_findings, load_vex
+
+            source = self.vex_document.strip()
+            # 文件路径 vs JSON 文本：load_vex 对"不存在的路径"会退化成当 JSON 解析，
+            # 报出来的错误会误导人（Expecting value: line 1 column 1）。这里先判定一次，
+            # 文件不存在就明确说"文件不存在"，不静默降级。
+            if source and not source.startswith(("{", "[")):
+                vex_path = Path(source)
+                if not vex_path.exists():
+                    logger.warning("VEX 文件不存在，跳过 VEX 消费: %s", source)
+                    return 0
+                vex_index = load_vex(vex_path)
+            else:
+                vex_index = load_vex(source)
+            if not vex_index:
+                logger.warning("VEX 文档为空或无法解析，跳过 VEX 消费")
+                return 0
+            counts = apply_to_findings(findings, vex_index)
+            total = sum(int(v or 0) for v in counts.values())
+            if total:
+                logger.info("VEX 消费完成：%s", counts)
+            return total
+        except Exception as exc:  # noqa: BLE001 - VEX 是增强，不阻断扫描
+            logger.warning("VEX 消费失败: %s", exc)
+            return 0
+
+    def _build_detector_status(self, pipeline: Pipeline, license_stats: dict[str, int]) -> dict:
+        """组装随报告上报的检测器状态（"没查"与"没问题"必须能区分）。
+
+        Returns:
+            ``{检测器: 状态, "dataReadiness": {...}, "degradations": [...]}``
+        """
+        status: dict[str, Any] = {}
+        try:
+            status.update(pipeline.detector_status())
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("读取检测器状态失败: %s", exc)
+        status["dataReadiness"] = getattr(pipeline, "data_readiness", {}) or {}
+        try:
+            from opensca_scanner.core import scan_degradations
+
+            status["degradations"] = scan_degradations.snapshot()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("读取降级记录失败: %s", exc)
+            status["degradations"] = []
+        if license_stats:
+            status["licenseStats"] = dict(license_stats)
+        return status
 
     @staticmethod
     def _report_progress(callback: Callable[[int, str], None] | None,
@@ -305,6 +727,14 @@ class ScanEngine:
         parser = OpenSCAResultParser()
         opensca_result = parser.parse(raw_data)
 
+        # 2a. 组件来源前置：依赖文档 → 组件清单（必须在规则之前）
+        #     规则是逐组件驱动的，组件为空时依赖类规则一次都不会被调用；
+        #     此前组件只在引擎结果之后反推，顺序错了不报错、只表现为"规则 0 产出"。
+        self._inject_dependency_components(opensca_result, project_path)
+
+        # 2b. 许可证前置补全（同样必须在规则之前，否则许可证规则永远看不到结果）
+        license_stats = self._resolve_licenses_before_rules(opensca_result, project_path)
+
         # 3. pipeline.run → enhanced_components, all_findings
         pipeline = self._create_pipeline()
         enhanced_components, all_findings = pipeline.run(opensca_result)
@@ -353,418 +783,38 @@ class ScanEngine:
         # 4. 使用新评分模型计算
         calculator = self._create_calculator()
 
-        # Trivy 扫描（可选）
-        if self.trivy_path:
-            try:
-                from opensca_scanner.core.aggregator.result_merger import ResultMerger
-                from opensca_scanner.core.engines.trivy_engine import TrivyEngine
+        # 外部引擎编排（问题清单第 1 项：接上 A-01 的 Stage 化与并行）
+        #
+        # 此前这里是 413 行内联块（10 个引擎各自 try/import/scan/merge），
+        # 而 core/engine_stages 那套 Stage 抽象只有测试在引用——等于维护两份
+        # 编排逻辑、并且"并行"只存在于注释里。现在统一由 run_stages 执行：
+        #   - scan 阶段线程并行（子进程/IO 等待互相重叠）
+        #   - merge 阶段按注册顺序串行（共享 ctx，发现次序与去重/评分口径不变）
+        from opensca_scanner.core.engine_stages import build_default_stages, run_stages
+        from opensca_scanner.core.engine_stages.base import StageContext
 
-                trivy = TrivyEngine(
-                    trivy_path=self.trivy_path,
-                    scan_type=self.trivy_scan_type,
-                    offline=runtime_mode.is_offline(),
-                    cache_dir=runtime_mode.trivy_cache_dir(),
-                )
-                if trivy.is_available():
-                    self._report_progress(progress_callback, 40, "依赖解析完成，正在执行 Trivy 扫描…")
-                    logger.info("正在执行 Trivy 扫描...")
-                    if self.trivy_scan_type == "image":
-                        trivy_results = trivy.scan_image(project_path)
-                    else:
-                        trivy_results = trivy.scan_fs(project_path)
-
-                    if trivy_results:
-                        merger = ResultMerger()
-                        # 将 Trivy 发现转为 Finding
-                        trivy_findings = merger.merge_to_findings(
-                            trivy_results, calculator
-                        )
-                        # 追加到全量发现
-                        all_findings.extend(trivy_findings)
-                        # 也追加到对应组件的 finding 中
-                        trivy_by_pkg: dict[str, list] = {}
-                        for f in trivy_findings:
-                            name = f.component_name
-                            if name not in trivy_by_pkg:
-                                trivy_by_pkg[name] = []
-                            trivy_by_pkg[name].append(f)
-
-                        for ec in enhanced_components:
-                            name = ec.component.name
-                            if name in trivy_by_pkg:
-                                ec.findings.extend(trivy_by_pkg[name])
-
-                        logger.info(
-                            f"Trivy 扫描完成: {len(trivy_results)} 个发现"
-                        )
-                else:
-                    logger.warning(
-                        f"Trivy CLI 不可用，已跳过: {self.trivy_path}"
-                    )
-            except Exception as e:
-                logger.warning(f"Trivy 扫描失败: {e}")
-
-        # Semgrep 扫描（可选）
-        if self.semgrep_path:
-            try:
-                from opensca_scanner.core.engines.semgrep_engine import SemgrepEngine
-
-                semgrep = SemgrepEngine(
-                    semgrep_path=self.semgrep_path,
-                    # 离线模式改用包内规则目录（runtime_mode 负责判定是否启用）
-                    config=runtime_mode.semgrep_config(self.semgrep_config),
-                )
-                if semgrep.is_available():
-                    self._report_progress(progress_callback, 50, "正在执行 Semgrep 扫描…")
-                    logger.info("正在执行 Semgrep 扫描...")
-                    semgrep_results = semgrep.scan(project_path)
-
-                    if semgrep_results:
-                        from opensca_scanner.core.aggregator.result_merger import ResultMerger
-                        merger = ResultMerger()
-                        # 使用新的 merge_to_findings_semgrep 方法
-                        semgrep_findings = merger.merge_to_findings_semgrep(
-                            semgrep_results, calculator
-                        )
-                        # 追加到全量发现
-                        all_findings.extend(semgrep_findings)
-                        # 也追加到对应组件的 finding 中（按 file_path 关联组件）
-                        semgrep_by_file: dict[str, list] = {}
-                        for f in semgrep_findings:
-                            file_path = f.extra_data.get("file_path", "")
-                            if file_path not in semgrep_by_file:
-                                semgrep_by_file[file_path] = []
-                            semgrep_by_file[file_path].append(f)
-
-                        for ec in enhanced_components:
-                            for comp_path in ec.component.paths:
-                                norm_path = os.path.normpath(comp_path)
-                                if norm_path in semgrep_by_file:
-                                    ec.findings.extend(semgrep_by_file[norm_path])
-                                    break
-
-                        logger.info(
-                            f"Semgrep 扫描完成: {len(semgrep_results)} 个发现"
-                        )
-                else:
-                    logger.warning(
-                        f"Semgrep CLI 不可用，已跳过: {self.semgrep_path}"
-                    )
-            except Exception as e:
-                logger.warning(f"Semgrep 扫描失败: {e}")
-
-        # DepReach 扫描（可选）
-        if self.depreach_path:
-            try:
-                from opensca_scanner.core.engines.depreach_engine import DepReachEngine
-
-                depreach = DepReachEngine(depreach_path=self.depreach_path)
-                if depreach.is_available():
-                    self._report_progress(progress_callback, 58, "正在执行可达性分析…")
-                    logger.info("正在执行 DepReach 扫描...")
-                    depreach_results = depreach.scan(project_path)
-
-                    if depreach_results:
-                        from opensca_scanner.core.aggregator.result_merger import ResultMerger
-                        merger = ResultMerger()
-                        depreach_findings = merger.merge_to_findings_depreach(
-                            depreach_results, calculator
-                        )
-                        # 追加到全量发现
-                        all_findings.extend(depreach_findings)
-                        # 按包名关联到组件
-                        depreach_by_pkg: dict[str, list] = {}
-                        for f in depreach_findings:
-                            name = f.component_name
-                            if name not in depreach_by_pkg:
-                                depreach_by_pkg[name] = []
-                            depreach_by_pkg[name].append(f)
-
-                        for ec in enhanced_components:
-                            name = ec.component.name
-                            if name in depreach_by_pkg:
-                                ec.findings.extend(depreach_by_pkg[name])
-
-                        logger.info(
-                            f"DepReach 扫描完成: {len(depreach_results)} 个发现"
-                        )
-                else:
-                    logger.warning(
-                        f"DepReach 模块不可用，已跳过: {self.depreach_path}"
-                    )
-            except Exception as e:
-                logger.warning(f"DepReach 扫描失败: {e}")
-
-        # OSV-Scanner 扫描（可选）
-        if self.osvscanner_path:
-            try:
-                from opensca_scanner.core.engines.osvscanner_engine import OSVScannerEngine
-
-                osvscanner = OSVScannerEngine(
-                    osvscanner_path=self.osvscanner_path,
-                    offline=runtime_mode.is_offline(),
-                )
-                if osvscanner.is_available():
-                    self._report_progress(progress_callback, 66, "正在执行 OSV-Scanner 扫描…")
-                    logger.info("正在执行 OSV-Scanner 扫描...")
-                    osvscanner_results = osvscanner.scan(project_path)
-
-                    if osvscanner_results:
-                        from opensca_scanner.core.aggregator.result_merger import ResultMerger
-                        merger = ResultMerger()
-                        osvscanner_findings = merger.merge_to_findings_osvscanner(
-                            osvscanner_results, calculator
-                        )
-                        # 追加到全量发现
-                        all_findings.extend(osvscanner_findings)
-                        # 按包名关联到组件
-                        osv_by_pkg: dict[str, list] = {}
-                        for f in osvscanner_findings:
-                            name = f.component_name
-                            if name not in osv_by_pkg:
-                                osv_by_pkg[name] = []
-                            osv_by_pkg[name].append(f)
-
-                        for ec in enhanced_components:
-                            name = ec.component.name
-                            if name in osv_by_pkg:
-                                ec.findings.extend(osv_by_pkg[name])
-
-                        logger.info(
-                            f"OSV-Scanner 扫描完成: {len(osvscanner_results)} 个发现"
-                        )
-                else:
-                    logger.warning(
-                        f"OSV-Scanner CLI 不可用，已跳过: {self.osvscanner_path}"
-                    )
-            except Exception as e:
-                logger.warning(f"OSV-Scanner 扫描失败: {e}")
-
-        # Jelly 扫描（可选）
-        if self.jelly_path and self.jelly_vulns_path:
-            try:
-                from opensca_scanner.core.engines.jelly_engine import JellyEngine
-
-                jelly = JellyEngine(
-                    jelly_path=self.jelly_path,
-                    vulnerabilities_path=self.jelly_vulns_path,
-                )
-                if jelly.is_available():
-                    logger.info("正在执行 Jelly 扫描...")
-                    jelly_results = jelly.scan(project_path)
-
-                    if jelly_results:
-                        from opensca_scanner.core.aggregator.result_merger import ResultMerger
-                        merger = ResultMerger()
-                        jelly_findings = merger.merge_to_findings_jelly(
-                            jelly_results, calculator
-                        )
-                        # 追加到全量发现
-                        all_findings.extend(jelly_findings)
-                        # 按文件名关联到组件
-                        jelly_by_file: dict[str, list] = {}
-                        for f in jelly_findings:
-                            file_path = f.extra_data.get("file_name", "")
-                            if file_path not in jelly_by_file:
-                                jelly_by_file[file_path] = []
-                            jelly_by_file[file_path].append(f)
-
-                        for ec in enhanced_components:
-                            for comp_path in ec.component.paths:
-                                norm_path = os.path.normpath(comp_path)
-                                if norm_path in jelly_by_file:
-                                    ec.findings.extend(jelly_by_file[norm_path])
-                                    break
-
-                        logger.info(
-                            f"Jelly 扫描完成: {len(jelly_results)} 个匹配发现"
-                        )
-                else:
-                    logger.warning(
-                        f"Jelly CLI 不可用，已跳过: {self.jelly_path}"
-                    )
-            except Exception as e:
-                logger.warning(f"Jelly 扫描失败: {e}")
-
-        # 3h. DAST 扫描（可选）
-        if self.dast_path and self.dast_url:
-            try:
-                from opensca_scanner.core.engines.dast_engine import DASTEngine
-
-                dast = DASTEngine(
-                    tool_path=self.dast_path,
-                    target_url=self.dast_url,
-                )
-                if dast.is_available():
-                    logger.info(f"正在执行 DAST 扫描: {self.dast_url}")
-                    dast_results = dast.scan()
-
-                    if dast_results:
-                        from opensca_scanner.core.aggregator.result_merger import ResultMerger
-                        merger = ResultMerger()
-                        dast_findings = merger.merge_to_findings_dast(
-                            dast_results, calculator
-                        )
-                        all_findings.extend(dast_findings)
-
-                        # DAST 发现按 URL 关联
-                        for _ in enhanced_components:
-                            # DAST 发现为全局性质，关联到所有组件
-                            pass
-
-                        logger.info(
-                            f"DAST 扫描完成: {len(dast_results)} 个发现"
-                        )
-                else:
-                    logger.warning(
-                        f"DAST 工具不可用，已跳过: {self.dast_path}"
-                    )
-            except Exception as e:
-                logger.warning(f"DAST 扫描失败: {e}")
-
-        # IAST 结果接入（可选）
-        if self.enable_iast or self.iast_report_path:
-            try:
-                from opensca_scanner.core.aggregator.result_merger import ResultMerger
-                from opensca_scanner.core.engines.iast_engine import IASTEngine
-
-                iast = IASTEngine(
-                    tool_path=self.iast_path,
-                    report_path=self.iast_report_path,
-                )
-                if iast.is_available():
-                    logger.info("正在执行 IAST 结果接入...")
-                    iast_results = iast.scan(project_path)
-                    if iast_results:
-                        merger = ResultMerger()
-                        iast_findings = merger.merge_to_findings_iast(
-                            iast_results,
-                            calculator,
-                        )
-                        all_findings.extend(iast_findings)
-                        logger.info(f"IAST 接入完成: {len(iast_results)} 个发现")
-            except Exception as e:
-                logger.warning(f"IAST 接入失败: {e}")
-
-        # Fuzzing 结果接入（可选）
-        if self.enable_fuzzing or self.fuzzing_path:
-            try:
-                from opensca_scanner.core.aggregator.result_merger import ResultMerger
-                from opensca_scanner.core.engines.fuzzing_engine import FuzzingEngine
-
-                fuzzing = FuzzingEngine(
-                    tool_path=self.fuzzing_path,
-                    corpus_path=self.fuzzing_corpus_path,
-                )
-                if fuzzing.is_available():
-                    logger.info("正在执行 Fuzzing 结果接入...")
-                    fuzzing_results = fuzzing.scan(project_path)
-                    if fuzzing_results:
-                        merger = ResultMerger()
-                        fuzzing_findings = merger.merge_to_findings_fuzzing(
-                            fuzzing_results,
-                            calculator,
-                        )
-                        all_findings.extend(fuzzing_findings)
-                        logger.info(f"Fuzzing 接入完成: {len(fuzzing_results)} 个发现")
-            except Exception as e:
-                logger.warning(f"Fuzzing 接入失败: {e}")
-
-        # 代码克隆检测（可选）
-        if self.enable_code_clone:
-            try:
-                from opensca_scanner.core.engines.scancode_engine import CodeCloneEngine
-
-                cc_engine = CodeCloneEngine(
-                    known_fingerprints_path=self.fingerprint_db_path,
-                )
-                if cc_engine.is_available():
-                    logger.info("正在执行代码克隆检测...")
-                    cc_result = cc_engine.analyze(project_path)
-
-                    if cc_result["clones"]:
-                        from opensca_scanner.core.aggregator.result_merger import ResultMerger
-                        merger = ResultMerger()
-                        cc_findings = merger.merge_to_findings_code_clone(
-                            cc_result["clones"], calculator
-                        )
-                        all_findings.extend(cc_findings)
-                        logger.info(
-                            f"代码克隆检测完成: {len(cc_result['clones'])} 个发现"
-                            f" (方法: {cc_result['method']})"
-                        )
-                else:
-                    logger.warning("代码克隆检测引擎不可用，已跳过")
-            except Exception as e:
-                logger.warning(f"代码克隆检测失败: {e}")
-
-        # Secret 扫描（限定 P2 更多检测引擎 1）
-        if self.enable_secret_scan:
-            try:
-                from opensca_scanner.core.aggregator.result_merger import ResultMerger
-                from opensca_scanner.core.engines.secret_engine import SecretEngine
-
-                secret_engine = SecretEngine()
-                if secret_engine.is_available():
-                    self._report_progress(progress_callback, 80, "正在执行敏感信息扫描…")
-                    logger.info("正在执行 Secret 扫描...")
-                    secret_results = secret_engine.scan(project_path)
-                    if secret_results:
-                        merger = ResultMerger()
-                        secret_findings = merger.merge_to_findings_secret(
-                            secret_results,
-                            calculator,
-                        )
-                        all_findings.extend(secret_findings)
-                        logger.info(f"Secret 扫描完成: {len(secret_results)} 个发现")
-            except Exception as e:
-                logger.warning(f"Secret 扫描失败: {e}")
-
-        # Provenance 检查（限定 P2 更多检测引擎 2）
-        if self.enable_provenance_check:
-            try:
-                from opensca_scanner.core.aggregator.result_merger import ResultMerger
-                from opensca_scanner.core.engines.provenance_engine import ProvenanceEngine
-
-                provenance_engine = ProvenanceEngine()
-                if provenance_engine.is_available():
-                    logger.info("正在执行来源证明检查...")
-                    provenance_results = provenance_engine.scan(project_path)
-                    if provenance_results:
-                        merger = ResultMerger()
-                        provenance_findings = merger.merge_to_findings_provenance(
-                            provenance_results,
-                            calculator,
-                        )
-                        all_findings.extend(provenance_findings)
-                        logger.info(
-                            f"来源证明检查完成: {len(provenance_results)} 个发现"
-                        )
-            except Exception as e:
-                logger.warning(f"来源证明检查失败: {e}")
-
-        # CI/CD 工作流安全（zizmor，外部二进制，输出 SARIF）
-        if self.enable_cicd_check:
-            try:
-                from opensca_scanner.core.aggregator.result_merger import ResultMerger
-                from opensca_scanner.core.engines.zizmor_engine import ZizmorEngine
-
-                zizmor_engine = ZizmorEngine(zizmor_path=self.zizmor_path)
-                if zizmor_engine.is_available():
-                    logger.info("正在执行 CI/CD 工作流安全检测...")
-                    cicd_results = zizmor_engine.scan(project_path)
-                    if cicd_results:
-                        merger = ResultMerger()
-                        cicd_findings = merger.merge_to_findings_cicd(
-                            cicd_results,
-                            calculator,
-                        )
-                        all_findings.extend(cicd_findings)
-                        logger.info(f"CI/CD 工作流安全检测完成: {len(cicd_results)} 个发现")
-                else:
-                    logger.warning("zizmor 不可用，已跳过 CI/CD 工作流安全检测")
-            except Exception as e:
-                logger.warning(f"CI/CD 工作流安全检测失败: {e}")
+        stage_ctx = StageContext(
+            engine=self,
+            project_path=project_path,
+            all_findings=all_findings,
+            enhanced_components=enhanced_components,
+            calculator=calculator,
+        )
+        engine_summary = run_stages(
+            build_default_stages(stage_ctx),
+            progress_callback=progress_callback,
+        )
+        # 阶段内可能整表替换列表（防御性回读，避免与 ctx 脱钩）
+        all_findings = stage_ctx.all_findings
+        enhanced_components = stage_ctx.enhanced_components
+        logger.info(
+            "外部引擎阶段执行完成：启用 %d 个，新增 %d 条发现",
+            sum(1 for item in engine_summary if item.get("ran")),
+            sum(int(item.get("findings") or 0) for item in engine_summary),
+        )
+        for item in engine_summary:
+            if item.get("error"):
+                logger.warning("引擎阶段 %s 异常: %s", item["stage"], item["error"])
 
         # 4a. Finding 级别去重（P1.1 / P1.3 — 受 dedup_strategy 控制）
         if self.dedup_strategy != "none":
@@ -831,6 +881,10 @@ class ScanEngine:
         except Exception as e:
             logger.warning(f"许可证补全失败（继续执行）: {e}")
 
+        # 4b-4. VEX 消费（可选）：把声明为"不受影响/已修复"的发现标记掉，
+        #       否则已确认不受影响的漏洞会一直挂在整改清单里，并拉高综合分
+        self._apply_vex(all_findings)
+
         # 4c. 重新计算每个组件的风险分
         for ec in enhanced_components:
             ec.risk_score = calculator.calculate_component_score(ec.findings)
@@ -851,7 +905,8 @@ class ScanEngine:
             version_policy=dim_dict.get("version_policy", 0.0),
             license_risk=dim_dict.get("license", 0.0),
             deprecated=dim_dict.get("deprecated", 0.0),
-            exploit_difficulty=0.0,
+            # 问题清单第 6 项：此前恒填 0，雷达图该维度是假的；现按 KEV/EPSS/严重程度计算
+            exploit_difficulty=dim_dict.get("exploit", 0.0),
         )
 
         self._report_progress(progress_callback, 88, "引擎执行完成，正在计算评分与生成报告…")
@@ -864,6 +919,10 @@ class ScanEngine:
             dimension_scores=dimension_scores,
             overall_level=overall_level,
         )
+        # 5c. 检测器状态随报告露出（问题清单续修）：
+        #     "未启用 / 不可用 / 启用但零命中"在界面上都是 0 条，必须能区分，
+        #     否则用户会把"没查"读成"没问题"。同时带上数据文件就绪情况与降级记录。
+        report.detector_status = self._build_detector_status(pipeline, license_stats)
 
         # 5a. 生成执行摘要（可选）— 附加到已构建的 Report 对象
         if self.enable_summary:
@@ -921,20 +980,11 @@ class ScanEngine:
                 if errors:
                     logger.warning(f"SBOM 国标校验发现 {len(errors)} 个问题")
 
-                # 依赖关系（供应链拓扑的边来源）：用 trivy 的 CycloneDX 输出。
+                # 依赖关系（供应链拓扑的边来源）：与"规则前注入组件"共用同一取数口。
                 # 失败只告警——SBOM 仍要出，只是不含依赖边（页面上会说明原因）。
                 trivy_dependencies = None
                 try:
-                    # 用别名导入：函数内 `import runtime_mode` 会把它变成局部名，
-                    # 遮蔽本文件其它地方对同名模块的引用（实测直接 UnboundLocalError）
-                    from opensca_scanner.core import runtime_mode as runtime_mode_mod
-                    from opensca_scanner.core.engines.trivy_engine import TrivyEngine
-
-                    trivy_dependencies = TrivyEngine(
-                        trivy_path=self.trivy_path,
-                        offline=runtime_mode_mod.is_offline(),
-                        cache_dir=runtime_mode_mod.trivy_cache_dir(),
-                    ).dependency_document(project_path)
+                    trivy_dependencies = self._collect_dependency_document(project_path)
                     if not trivy_dependencies:
                         logger.warning(
                             "未取到依赖关系：SBOM 将不含依赖边（供应链拓扑只能显示孤立节点）"

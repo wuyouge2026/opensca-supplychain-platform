@@ -1,12 +1,9 @@
 import React from 'react'
-import { render, screen, waitFor, fireEvent } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import RiskCenter, { BATCH_STATUS_OPTIONS, normalizeSeverity, findingCveId } from '../pages/RiskCenter'
-import {
-  fetchFindings, bulkUpdateFindingStatus, getVexSummary,
-  exportOpenVex, importOpenVex, getVexAppendixUrl, downloadWithAuth,
-} from '../api/client'
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import RiskCenter, { BATCH_STATUS_OPTIONS, normalizeSeverity, findingCveId } from '../pages/RiskCenter';
+import { fetchFindings, bulkUpdateFindingStatus, getVexSummary, exportOpenVex, downloadWithAuth } from '../api/client';
 
 vi.mock('../api/client', () => ({
   getActiveCustomerId: () => '',

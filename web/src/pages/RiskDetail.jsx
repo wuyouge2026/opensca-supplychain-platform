@@ -1,5 +1,5 @@
-import React, { useState, useMemo, useEffect } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import React, { useState, useMemo, useEffect } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
 import Card from '@mui/material/Card'
@@ -38,8 +38,8 @@ import RateReviewIcon from '@mui/icons-material/RateReview'
 import ReplayIcon from '@mui/icons-material/Replay'
 import AiSuggestionBadge from '../components/AiSuggestionBadge'
 // 误报判定是"是不是误报"，修复建议草稿是"该怎么修"：两个能力分开调用
-import { createRemediationDraft, getRemediationStatus, updateFindingVex } from '../api/client'
-import { RISK_COLORS, formatDateTime } from '../utils'
+import { createRemediationDraft, getRemediationStatus, updateFindingVex } from '../api/client';
+import { RISK_COLORS, formatDateTime } from '../utils';
 import request from '../sdk/request'
 
 const severityMap = { critical: '极危', high: '高危', medium: '中危', low: '低危', info: '信息' }

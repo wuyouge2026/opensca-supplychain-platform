@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import sys
 import time
@@ -45,11 +46,17 @@ def cmd_update(args) -> int:
     updater = _build(args)
     channels = [c.strip() for c in args.channels.split(",") if c.strip()] if args.channels else None
     results = updater.update(channels, force=args.force)
+    if args.json:
+        # 结构化输出（平台 rulehub_tasks 解析用； human 可读文本仍保留在 stderr/日志）
+        print(json.dumps(results, ensure_ascii=False))
+        return 1 if any(r.get("action") == "failed" for r in results) else 0
     failed = 0
     for r in results:
         if r.get("action") == "failed":
             failed += 1
             print(f"[FAIL] {r['channel']}: {r.get('error')}")
+        elif r.get("action") == "no-version":
+            print(f"[SKIP] {r['channel']}: 服务端尚无版本")
         else:
             print(f"[OK]   {r['channel']}: {r.get('action')} -> {r.get('version')}"
                   + (f" ({r['kind']})" if r.get("kind") else ""))
@@ -83,6 +90,8 @@ def main() -> None:
     _common_options(up)
     up.add_argument("--channels", default="", help="逗号分隔通道名，缺省全部")
     up.add_argument("--force", action="store_true", help="版本一致也重新应用")
+    up.add_argument("--json", action="store_true",
+                    help="以 JSON 输出每通道结果（供程序化调用解析）")
 
     da = sub.add_parser("daemon", help="常驻定时更新")
     _common_options(da)

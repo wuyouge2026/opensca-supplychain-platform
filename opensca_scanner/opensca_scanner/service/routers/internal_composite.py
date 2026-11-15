@@ -43,8 +43,8 @@ from opensca_scanner.core.checklist.facts_source import facts_from_dict
 from opensca_scanner.core.checklist.models import Facts
 from opensca_scanner.core.models import Finding
 from opensca_scanner.core.report.composite.context import build_composite_context
-from opensca_scanner.core.report.composite.technical_summary import build_technical_summary
 from opensca_scanner.core.report.composite.renderer import CompositeDocxRenderer
+from opensca_scanner.core.report.composite.technical_summary import build_technical_summary
 from opensca_scanner.service.auth import require_internal_token
 from opensca_scanner.service.routers.internal_checklist import _engine_inputs
 

@@ -218,6 +218,7 @@ export function buildScanRequest(formData) {
     enable_container_check: formData.enableContainerCheck || false,
     enable_lifecycle_check: formData.enableLifecycleCheck || false,
     enable_activity_check: formData.enableActivityCheck || false,
+    enable_misconfig_check: formData.enableMisconfigCheck || false,
     dast_url: formData.dastUrl || '',
     dast_path: formData.dastPath || '',
     enable_iast: formData.enableIast || false,
@@ -1279,6 +1280,31 @@ export async function updateSystemSettings(payload) {
  */
 export async function getLibpackInfo() {
   return request('/system/libpack')
+}
+
+/**
+ * GET /system/rulehub/status — 规则库/特征库中心状态（仅管理员）。
+ *
+ * 返回本地 libpack 生效信息（local）、RuleHub 各通道远端版本（channels）、
+ * 扫描服务侧更新任务状态（scanner.updateState）。规则中心未部署/不可达时降级。
+ */
+export async function getRulehubStatus() {
+  return request('/system/rulehub/status')
+}
+
+/**
+ * POST /system/rulehub/update — 人工触发一次在线更新（仅管理员，异步执行）。
+ *
+ * @param {string[]} channels RuleHub 通道名列表（如 ['platform','trivy-db']）；
+ *                            缺省由扫描服务更新全部有版本的通道
+ * @param {object} [options] { force: boolean } 本地版本一致也重新应用
+ * @returns {Promise<object>} { status: 'running', channels: [...] }
+ */
+export async function triggerRulehubUpdate(channels, options = {}) {
+  const body = {}
+  if (Array.isArray(channels) && channels.length > 0) body.channels = channels
+  if (options.force) body.force = true
+  return request('/system/rulehub/update', { method: 'POST', body })
 }
 
 /** GET /system/users — 用户列表（仅管理员；不下发口令哈希） */

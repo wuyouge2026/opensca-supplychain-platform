@@ -1,5 +1,5 @@
-import React, { useState } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import React, { useState } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
 import Grid from '@mui/material/Grid'
 import Card from '@mui/material/Card'
 import CardContent from '@mui/material/CardContent'
@@ -17,7 +17,7 @@ import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import SaveIcon from '@mui/icons-material/Save'
 import PreviewIcon from '@mui/icons-material/Preview'
 import ContentCopyIcon from '@mui/icons-material/ContentCopy'
-import { severityLabel, severityColor, matchTypeLabel, matchModeLabel } from '../utils'
+import { severityLabel, severityColor, matchTypeLabel, matchModeLabel } from '../utils';
 
 const severityOptions = ['critical', 'high', 'medium', 'low', 'info']
 const matchTypeOptions = ['component_name', 'vendor', 'language', 'license']

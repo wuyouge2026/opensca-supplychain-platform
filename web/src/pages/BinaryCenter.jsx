@@ -1,20 +1,8 @@
-import React, { useState, useRef } from 'react'
-import {
-  Box, Typography, Card, Button, Table, TableBody,
-  TableCell, TableContainer, TableHead, TableRow,
-  Chip, CircularProgress, Alert, LinearProgress,
-  IconButton, Tooltip, Paper,
-} from '@mui/material'
-import {
-  CloudUpload as UploadIcon,
-  Description as FileIcon,
-  Delete as DeleteIcon,
-  Search as SearchIcon,
-  BugReport as VulnIcon,
-  Inventory as JarIcon,
-} from '@mui/icons-material'
-import { api } from '../api/client'
-import { severityLabel, severityColor, formatBytes } from '../utils'
+import React, { useState, useRef } from 'react';
+import { Box, Typography, Card, Button, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Chip, CircularProgress, Alert, LinearProgress, IconButton, Paper } from '@mui/material';
+import { CloudUpload as UploadIcon, Description as FileIcon, Delete as DeleteIcon, BugReport as VulnIcon, Inventory as JarIcon } from '@mui/icons-material';
+import { api } from '../api/client';
+import { severityColor, formatBytes } from '../utils';
 
 export default function BinaryCenter() {
   const [files, setFiles] = useState([])

@@ -54,6 +54,43 @@ public class ProjectService {
     return jdbcTemplate.query(sql.toString(), mapper(), params.toArray());
   }
 
+  /**
+   * 按名称 / 编号模糊搜索项目（供 Copilot 等需要"从名称解析 id"的场景）。
+   *
+   * <p>始终带租户过滤；customerId 为空时在全部可见客户内搜索（调用方如需
+   * 限定客户由其自行保证）。关键词匹配 name 与 code 两列，大小写不敏感。
+   *
+   * @param keyword 名称或编号片段（非空；空串返回空列表）
+   * @param customerId 可选客户过滤；null 表示不限
+   * @return 命中的项目（按 id 倒序，最新在前），调用方自行限制条数
+   */
+  public List<ProjectDto> searchProjects(String keyword, Long customerId) {
+    String kw = keyword == null ? "" : keyword.trim();
+    if (kw.isEmpty()) {
+      return List.of();
+    }
+    Long tenantId = tenantScope.requireTenantId();
+    var sql = new StringBuilder("""
+        SELECT p.id, p.name, p.code, p.supplier_name, p.owner, p.status, p.description,
+               p.created_at, p.updated_at, p.customer_id, c.name AS customer_name
+        FROM project p
+        LEFT JOIN customer c ON c.id = p.customer_id
+        WHERE p.tenant_id = ?
+          AND (LOWER(p.name) LIKE ? OR LOWER(p.code) LIKE ?)
+        """);
+    var params = new ArrayList<Object>();
+    params.add(tenantId);
+    String like = "%" + kw.toLowerCase(Locale.ROOT) + "%";
+    params.add(like);
+    params.add(like);
+    if (customerId != null) {
+      sql.append(" AND p.customer_id = ?");
+      params.add(customerId);
+    }
+    sql.append(" ORDER BY p.id DESC");
+    return jdbcTemplate.query(sql.toString(), mapper(), params.toArray());
+  }
+
   public ProjectDto getProject(long id) {
     Long tenantId = tenantScope.requireTenantId();
     try {

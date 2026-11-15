@@ -11,6 +11,13 @@
 
 注意：本测试在 opensca_scanner 的 pytest 里运行（仓库唯一测试基础设施），
 但守护对象是 spring-api 的源码。
+
+已知历史（2026-11-15 已修，保留记录以免回退）：
+  AssetService.listAssets / getAsset 的两个相关子查询
+  ``(SELECT COUNT(*) FROM finding f WHERE f.component_name = a.name)``
+  曾只按组件名关联、没有租户谓词，会把**其它租户**同名组件的漏洞计入计数。
+  现已各加 ``AND f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)``，
+  并按 SQL 中 ``?`` 的出现顺序重排参数（见 AssetServiceSyncTest 的两条参数顺序用例）。
 """
 
 from __future__ import annotations
@@ -18,8 +25,11 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-SPRING_SRC = Path(
-    r"D:\AI编程项目\供应链\opensca\spring-api\src\main\java")
+# 仓库根解析必须相对本文件，不能写死机器路径：
+# 历史上这里写的是 D:\AI编程项目\供应链\...，仓库搬走后目录不存在 →
+# _java_files() 静默返回空列表 → 整个 A-08 守卫"空跑变绿"（假绿）。
+REPO = Path(__file__).resolve().parents[2]  # opensca/
+SPRING_SRC = REPO / "spring-api" / "src" / "main" / "java"
 
 # 租户绑定表：出现这些表的 SQL 必须携带租户谓词
 TENANT_BOUND_TABLES = (
@@ -33,10 +43,11 @@ TENANT_BOUND_TABLES = (
 # 系统级豁免：无租户上下文的后台任务/引导代码（人工评审过的例外）
 # —— 每条豁免必须附理由，新增时在评审里过一遍
 FILE_ALLOWLIST = {
-    # ScanTaskReaper：跨租户后台回收（actor=system），目标是"所有租户的僵尸任务"
-    "ScanTaskReaper.java",
     # 数据引导：首启建表/播种子数据，早于任何租户上下文
     "DataInitializer.java",
+    # 注：原 ScanTaskReaper.java（跨租户后台回收，actor=system）已随调度重构删除，
+    # 其"僵尸任务回收"职责改为一次性数据修复（V17）+ 运行期按 status/updated_at
+    # 的条件更新，不再有跨租户 SELECT；故豁免条目一并移除，避免豁免悄悄失效。
 }
 
 # 核心租户表：直接读取即泄露面（其余子表 *_review/*_retest/checklist_* 由
@@ -61,6 +72,29 @@ _SAFE_SCOPES = re.compile(
 )
 # 行级豁免标记：SQL 内显式声明有意全局（人工评审后写入，如平台级资源护栏）
 _INTENTIONAL_GLOBAL = re.compile(r"tenant-scope\s*:\s*intentional-global", re.IGNORECASE)
+
+# ── 动态拼入的租户作用域 ─────────────────────────────────────────
+# CustomerScope.projectFilter(column) 返回的是**真谓词**：
+#   "<column> IN (SELECT id FROM project WHERE tenant_id = ?[, customer_id = ?])"
+# 调用方再用 "%s".formatted(filter.sql()) 把它拼进 SQL 文本。静态扫描只能看到
+# `WHERE %s`，看不到 tenant_id —— 这是"谓词存在但不可见"，不是漏写。
+#
+# 识别方式刻意保守，三个条件同时成立才算已作用域：
+#   1) 语句里有 %s 占位符（说明片段是运行时注入的）；
+#   2) 同一文件里出现 projectFilter( 调用（片段的合法来源）；
+#   3) 同一文件里出现 filter.sql()（确实把片段取出并拼入）。
+# 已知局限（接受）：若同一文件里既有 projectFilter 又有别的 `WHERE %s` 语句，
+#   后者会被一并放行。要根治应把谓词显式写进 SQL 文本，而不是靠本启发式。
+_DYNAMIC_PLACEHOLDER = re.compile(r"%s")
+
+
+def _has_dynamic_project_scope(file_text: str, sql: str) -> bool:
+    """该语句是否把 projectFilter 生成的租户谓词动态拼进来了。"""
+    return (
+        bool(_DYNAMIC_PLACEHOLDER.search(sql))
+        and "projectFilter(" in file_text
+        and "filter.sql()" in file_text
+    )
 
 _SQL_STRING_RE = re.compile(r'"""(.*?)"""', re.DOTALL)
 _TABLE_RE = re.compile(
@@ -102,6 +136,8 @@ def _violations() -> list[str]:
                 continue
             if _INTENTIONAL_GLOBAL.search(sql):
                 continue
+            if _has_dynamic_project_scope(text, sql):
+                continue
             line_no = text[: m.start()].count("\n") + 1
             problems.append(
                 f"{rel}:{line_no} 表 {sorted(hit)} 的 SELECT 无租户谓词/安全作用域: "
@@ -118,6 +154,22 @@ def test_tenant_bound_sql_must_carry_tenant_predicate():
         "若确属系统级无租户上下文任务，把文件名加入 FILE_ALLOWLIST 并附理由：\n"
         + "\n".join(problems)
     )
+
+
+def test_guard_actually_scans_spring_sources():
+    """守卫必须真的扫到源码——扫不到就失败，不许"空跑变绿"。
+
+    为什么单独立一条：路径写错（或仓库搬家）时，_java_files() 返回空列表，
+    上面那条谓词检查会"零违规"通过，而实际一行 Java 都没检查——这比漏查更危险，
+    因为它给出的是"已加固"的假信号。
+    """
+    assert SPRING_SRC.is_dir(), f"spring-api 源码目录不存在，守卫会空跑: {SPRING_SRC}"
+    java_files = _java_files()
+    assert len(java_files) >= 20, f"扫描到的 Java 文件过少（{len(java_files)}），守卫可能失效"
+    # 白名单里的文件必须能在扫描集里对上，否则豁免无效
+    names = {p.name for p in java_files}
+    for allowed in FILE_ALLOWLIST:
+        assert allowed in names, f"豁免文件不在扫描集内: {allowed}"
 
 
 def test_allowlist_entries_still_exist():

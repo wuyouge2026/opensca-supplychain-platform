@@ -14,13 +14,28 @@ class FuzzingEngine:
         self.corpus_path = corpus_path
 
     def is_available(self) -> bool:
-        return True
+        """是否具备**真实** Fuzzing 能力（模糊测试器产出的崩溃报告）。
+
+        历史缺陷：这里原本恒返回 True，报告里就分不清"跑过 fuzzing"与
+        "只检查了有没有 fuzz 入口/语料"。返回 False 时 ``scan()`` 仍会执行
+        内置语料/入口检查，但发现会标注为 heuristic。
+        """
+        return bool(self.tool_path and os.path.isfile(self.tool_path))
 
     def scan(self, project_path: str) -> list[dict[str, Any]]:
         if self.tool_path and os.path.isfile(self.tool_path):
             parsed = self._parse_report(self.tool_path)
             if parsed:
                 return parsed
+        try:
+            from opensca_scanner.core import scan_degradations
+
+            scan_degradations.record(
+                "fuzzing",
+                "未导入 fuzzing 崩溃报告，仅执行内置 fuzz 入口/语料检查（未做实际变异执行）",
+            )
+        except Exception:  # noqa: BLE001
+            pass
         return self._builtin_scan(project_path)
 
     def _parse_report(self, report_path: str) -> list[dict[str, Any]]:
@@ -29,7 +44,9 @@ class FuzzingEngine:
                 data = json.load(f)
         except (OSError, json.JSONDecodeError):
             return []
-        raw_findings = data.get("findings", data if isinstance(data, list) else [])
+        # 顶层既可能是 {"findings": [...]}，也可能直接是 [...]——先判断类型再取键，
+        # 否则顶层数组的报告会 AttributeError（历史 bug：2026-11-15 由单测抓到）
+        raw_findings = data if isinstance(data, list) else data.get("findings", [])
         findings = []
         for item in raw_findings if isinstance(raw_findings, list) else []:
             if not isinstance(item, dict):
@@ -66,7 +83,8 @@ class FuzzingEngine:
                     "target": fuzz_targets[0],
                     "crash_path": "",
                     "reproducer": "",
-                    "source": "fuzzing",
+                    "source": "fuzzing-heuristic",
+                    "confidence": "low",
                 }
             )
         if not fuzz_targets:
@@ -86,7 +104,8 @@ class FuzzingEngine:
                         "target": "",
                         "crash_path": "",
                         "reproducer": "",
-                        "source": "fuzzing",
+                        "source": "fuzzing-heuristic",
+                    "confidence": "low",
                     }
                 )
         return findings

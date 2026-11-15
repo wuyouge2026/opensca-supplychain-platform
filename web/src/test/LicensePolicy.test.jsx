@@ -1,19 +1,9 @@
 import React from 'react'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import LicensePolicy, { ACTION_STYLE, buildSummaryCards } from '../pages/LicensePolicy'
-import {
-  applyLicensePolicyTemplate,
-  deleteLicensePolicy,
-  downloadWithAuth,
-  fetchLicenseEvaluation,
-  fetchLicensePolicies,
-  fetchProjects,
-  fetchSpdxLicenseIds,
-  getLicenseAppendixUrl,
-  upsertLicensePolicy,
-} from '../api/client'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import LicensePolicy, { ACTION_STYLE, buildSummaryCards } from '../pages/LicensePolicy';
+import { applyLicensePolicyTemplate, deleteLicensePolicy, downloadWithAuth, fetchLicenseEvaluation, fetchLicensePolicies, fetchProjects, fetchSpdxLicenseIds, getLicenseAppendixUrl } from '../api/client';
 
 vi.mock('../api/client', () => ({
   fetchProjects: vi.fn(),

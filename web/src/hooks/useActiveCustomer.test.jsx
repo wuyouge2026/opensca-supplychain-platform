@@ -1,7 +1,7 @@
 import React from 'react'
-import { render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { getActiveCustomerId, setActiveCustomerId, ACTIVE_CUSTOMER_EVENT } from '../api/client'
+import { render, screen, waitFor } from '@testing-library/react';
+import { describe, expect, it, beforeEach } from 'vitest';
+import { getActiveCustomerId, setActiveCustomerId, ACTIVE_CUSTOMER_EVENT } from '../api/client';
 
 /**
  * 客户上下文 hook：切换器写入 → 已挂载页面即时收到新值；

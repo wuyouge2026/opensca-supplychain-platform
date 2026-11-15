@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react';
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
@@ -25,7 +25,7 @@ import {
   generateChecklistReport,
   recomputeChecklistSummary,
   saveChecklistReportBlocks,
-} from '../api/client'
+} from '../api/client';
 
 /** 否决门结果 → 展示色。 */
 const GATE_COLORS = {

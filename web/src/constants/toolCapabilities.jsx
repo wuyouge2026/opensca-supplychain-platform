@@ -79,7 +79,9 @@ export const CAPABILITY_TOOLS = [
     ],
     actions: [
       { label: '启动 DT（命令）', command: 'docker compose -f docker-compose.dtrack.yml up -d', note: '首启会拉全量 NVD 镜像（数 GB），建议机器空闲时跑，并用 docker logs -f opensca-dtrack 观察；扛不住就先 docker stop opensca-dtrack（手停不会被自动拉起，数据不丢）' },
-      { label: '打开控制台', href: 'http://localhost:8083', external: true },
+      // 控制台地址由部署方注入（VITE_DTRACK_URL）：留空时按钮不打开新窗口，
+      // 避免生产包把用户带到开发机的 localhost。见 web/.env.example。
+      { label: '打开控制台', href: import.meta.env.VITE_DTRACK_URL || '', external: true },
       { label: 'SBOM 上传命令', command: 'bash scripts/dtrack-sbom-demo.sh', note: '按仓库 scripts/dtrack-sbom-demo.sh 走：把 CycloneDX SBOM POST 到 Dependency-Track 的 /api/v1/bom（需先配 DT_API_KEY）' },
     ],
   },

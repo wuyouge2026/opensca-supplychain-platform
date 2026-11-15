@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import React, { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
 import Card from '@mui/material/Card'
@@ -15,7 +15,7 @@ import Grid from '@mui/material/Grid'
 import CardContent from '@mui/material/CardContent'
 import CircularProgress from '@mui/material/CircularProgress'
 import Alert from '@mui/material/Alert'
-import { RISK_COLORS, STATUS_COLORS, formatDateTime } from '../utils'
+import { RISK_COLORS, STATUS_COLORS, formatDateTime } from '../utils';
 import request from '../sdk/request'
 
 const statusLabel = {

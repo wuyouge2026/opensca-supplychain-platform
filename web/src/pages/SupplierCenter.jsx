@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import React, { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
 import Card from '@mui/material/Card'
@@ -26,9 +26,9 @@ import DialogTitle from '@mui/material/DialogTitle'
 import DialogContent from '@mui/material/DialogContent'
 import DialogActions from '@mui/material/DialogActions'
 import MenuItem from '@mui/material/MenuItem'
-import { RISK_COLORS } from '../utils'
-import { fetchSuppliers, upsertSupplier } from '../api/client'
-import { useActiveCustomer } from '../hooks/useActiveCustomer'
+import { RISK_COLORS } from '../utils';
+import { fetchSuppliers, upsertSupplier } from '../api/client';
+import { useActiveCustomer } from '../hooks/useActiveCustomer';
 
 function normalizeSupplier(supplier) {
   const components = supplier.components || []

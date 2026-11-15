@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react'
-import { useNavigate } from 'react-router-dom'
+import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import Card from '@mui/material/Card'
 import CardContent from '@mui/material/CardContent'
 import Typography from '@mui/material/Typography'
@@ -21,8 +21,8 @@ import MenuItem from '@mui/material/MenuItem'
 import Grid from '@mui/material/Grid'
 import Alert from '@mui/material/Alert'
 import AddIcon from '@mui/icons-material/Add'
-import { fetchCustomers, createCustomer, deleteCustomer, setActiveCustomerId } from '../api/client'
-import { formatDateTime } from '../utils'
+import { fetchCustomers, createCustomer, deleteCustomer, setActiveCustomerId } from '../api/client';
+import { formatDateTime } from '../utils';
 
 /**
  * 客户中心（客户维度重构 P1）：客户 = 被评估单位。

@@ -56,6 +56,26 @@ SEVERITY_LEVELS: list[tuple[float, float, str, str]] = [
     (85, 100.001, "Critical", "极危"),
 ]
 
+# 综合分/组件分系数默认值（可由 weights.yaml 覆盖，见 project_score/component_score）
+DEFAULT_PROJECT_SCORE_WEIGHTS: dict[str, float] = {
+    "max_component_weight": 0.65,
+    "mean_share_divisor": 3.2,
+}
+DEFAULT_COMPONENT_SCORE_WEIGHTS: dict[str, float] = {
+    "other_findings_weight": 0.35,
+}
+
+# 维度权重默认值（仅用于报告解释各维度相对重要性，不参与求和）
+DEFAULT_DIMENSION_WEIGHTS: dict[str, float] = {
+    "vulnerability": 0.30,
+    "malicious": 0.25,
+    "license": 0.15,
+    "source_risk": 0.10,
+    "version_policy": 0.10,
+    "deprecated": 0.05,
+    "exploit": 0.05,
+}
+
 # rule_id 到 category 和中文名的映射
 RULE_CATEGORY: dict[str, tuple[str, str]] = {
     "malicious.confirmed": ("malicious", "恶意依赖"),
@@ -130,21 +150,38 @@ class ScoreCalculator:
                 加载，库缺失则退化为无标注、不加分）
         """
         self.risk_base_scores = dict(RISK_BASE_SCORES)
+        self.project_weights = dict(DEFAULT_PROJECT_SCORE_WEIGHTS)
+        self.component_weights = dict(DEFAULT_COMPONENT_SCORE_WEIGHTS)
+        self.dimension_weights = dict(DEFAULT_DIMENSION_WEIGHTS)
         if weights_path:
             self._load_config(weights_path)
         self.threat_intel = threat_intel if threat_intel is not None else ThreatIntel()
 
     def _load_config(self, weights_path: str) -> None:
-        """从 YAML 加载配置"""
+        """从 YAML 加载配置（基础分、综合分系数、维度权重）"""
         wpath = Path(weights_path)
         if not wpath.exists():
             return
         try:
             with open(wpath, encoding="utf-8") as f:
                 data = yaml.safe_load(f)
-            if data and "risk_base_scores" in data:
+            if not data:
+                return
+            if "risk_base_scores" in data:
                 self.risk_base_scores.update(data["risk_base_scores"])
-        except (yaml.YAMLError, OSError) as e:
+            if isinstance(data.get("project_score"), dict):
+                self.project_weights.update(
+                    {k: float(v) for k, v in data["project_score"].items()}
+                )
+            if isinstance(data.get("component_score"), dict):
+                self.component_weights.update(
+                    {k: float(v) for k, v in data["component_score"].items()}
+                )
+            if isinstance(data.get("dimension_weights"), dict):
+                self.dimension_weights.update(
+                    {k: float(v) for k, v in data["dimension_weights"].items()}
+                )
+        except (yaml.YAMLError, OSError, TypeError, ValueError) as e:
             logger.warning(f"加载权重配置失败: {e}")
 
     def _get_finding_score(self, finding: Finding) -> float:
@@ -229,7 +266,8 @@ class ScoreCalculator:
     def calculate_component_score(self, findings: list[Finding]) -> float:
         """计算单个组件的风险分。
 
-        公式: MIN(100, 最高发现分 + Σ(其他发现分) × 0.35)
+        公式: MIN(100, 最高发现分 + Σ(其他发现分) × other_findings_weight)
+        其中 other_findings_weight 取自 weights.yaml 的 component_score 段。
 
         Args:
             findings: 属于该组件的所有 Finding
@@ -248,8 +286,9 @@ class ScoreCalculator:
         scores.sort(reverse=True)
         highest = scores[0]
         others_sum = sum(scores[1:])
+        marginal = self.component_weights.get("other_findings_weight", 0.35)
 
-        score = highest + others_sum * 0.35
+        score = highest + others_sum * marginal
         return round(min(100.0, score), 2)
 
     def calculate_project_score(
@@ -257,7 +296,12 @@ class ScoreCalculator:
     ) -> tuple[float, str]:
         """计算项目综合风险分。
 
-        公式: MIN(100, 最大组件分 × 0.65 + Σ(所有组件分) / (组件数 × 3.2))
+        公式: MIN(100, 最大组件分 × max_component_weight
+                     + Σ(所有组件分) / (组件数 × mean_share_divisor))
+
+        "加权"落在两个系数上（最差组件主导 + 整体摊薄），系数来自 weights.yaml；
+        综合分**不是**维度分的加权和——维度分之间不可加，见
+        :meth:`calculate_dimension_scores`。
 
         Args:
             components: 所有增强组件
@@ -273,8 +317,15 @@ class ScoreCalculator:
         sum_scores = sum(scores)
         n = len(components)
 
-        term1 = max_score * 0.65
-        term2 = sum_scores / (n * 3.2)
+        max_weight = self.project_weights.get("max_component_weight", 0.65)
+        divisor = self.project_weights.get("mean_share_divisor", 3.2)
+        if divisor <= 0:
+            # 配置写错时不让分数炸掉：退回默认分母并告警
+            logger.warning("mean_share_divisor 必须为正，回退 3.2（当前=%s）", divisor)
+            divisor = 3.2
+
+        term1 = max_score * max_weight
+        term2 = sum_scores / (n * divisor)
         project_score = round(min(100.0, term1 + term2), 2)
         severity = get_severity_label(project_score)
 
@@ -283,16 +334,23 @@ class ScoreCalculator:
     def calculate_dimension_scores(
         self, all_findings: list[Finding]
     ) -> dict[str, float]:
-        """计算各维度的平均分（用于雷达图）。
+        """计算各维度分（用于雷达图）。
 
-        维度：恶意依赖/漏洞风险/来源风险/版本策略/许可证/废弃组件
-        每个维度计算该维度下所有发现的基础分之平均（0-100 归一化）。
+        维度：恶意依赖 / 漏洞风险 / 来源风险 / 版本策略 / 许可证 / 废弃组件 / 利用优先级。
+
+        口径（问题清单第 6 项修正）：
+        - 前六个维度 = 该维度下所有发现基础分的**算术平均**（0-100）；
+        - ``exploit`` 维度此前恒为 0（模型里叫 ``exploit_difficulty``），现按在野
+          利用信号计算（KEV > EPSS > 严重程度回退），不再是一个永远为 0 的假维度；
+        - **维度分之间不可相加**：它们是并列的观测维度，综合分由
+          :meth:`calculate_project_score` 按组件口径给出。weights.yaml 的
+          ``dimension_weights`` 只用于报告里解释相对重要性。
 
         Args:
             all_findings: 所有 Finding
 
         Returns:
-            维度名 -> 平均分
+            维度名 -> 分数（0-100，越高越危险）
         """
         dimensions = {
             "malicious": 0.0,
@@ -301,10 +359,11 @@ class ScoreCalculator:
             "version_policy": 0.0,
             "license": 0.0,
             "deprecated": 0.0,
+            "exploit": 0.0,
         }
 
         # 按 category 分组 Finding
-        cat_findings: dict[str, list[Finding]] = {k: [] for k in dimensions}
+        cat_findings: dict[str, list[Finding]] = {k: [] for k in dimensions if k != "exploit"}
         for f in all_findings:
             cat = self._get_finding_category(f)
             if cat in cat_findings:
@@ -319,7 +378,56 @@ class ScoreCalculator:
                     total += self._get_finding_score(f)
                 dimensions[cat] = round(total / len(findings), 2)
 
+        # 利用优先级维度：只看漏洞类发现（其余类型没有"利用"语义）
+        exploit_scores = [
+            self._get_exploit_priority_score(f)
+            for f in all_findings
+            if self._get_finding_category(f) == "vulnerability"
+        ]
+        if exploit_scores:
+            dimensions["exploit"] = round(sum(exploit_scores) / len(exploit_scores), 2)
+
         return dimensions
+
+    def _get_exploit_priority_score(self, finding: Finding) -> float:
+        """单个漏洞发现的"利用优先级"分（0-100，越高越危险）。
+
+        为什么需要：``exploit_difficulty`` 此前在模型里存在但恒填 0，雷达图上这条
+        维度是假的。既然 KEV/EPSS 已经随评分写进 extra_data（见
+        :meth:`_get_finding_score`），就应该把它反映出来，而不是留一个常数。
+
+        优先级：在野利用（KEV）> EPSS 概率 > 严重程度回退。
+
+        Args:
+            finding: 漏洞类发现
+
+        Returns:
+            利用优先级分 (0.0-100.0)
+        """
+        extra = finding.extra_data or {}
+
+        if extra.get("known_exploited"):
+            return 95.0
+
+        epss = extra.get("epss_score")
+        if isinstance(epss, (int, float)):
+            if epss >= 0.5:
+                return 85.0
+            if epss >= 0.1:
+                return 65.0
+            if epss > 0:
+                return 50.0
+            # EPSS 明确为 0：确实低，但不是"没数据"
+            return 30.0
+
+        # 无外部情报时按严重程度回退（不入库假数据，只是估算）
+        return {
+            "critical": 80.0,
+            "high": 65.0,
+            "medium": 45.0,
+            "low": 25.0,
+            "info": 10.0,
+        }.get(str(finding.severity or "").lower(), 40.0)
 
     def _get_finding_category(self, f: Finding) -> str:
         """获取 Finding 对应的维度类别。"""

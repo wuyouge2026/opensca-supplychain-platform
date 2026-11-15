@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import logging
-import os
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -85,10 +84,12 @@ class IastStage:
                 tool_path=self.engine.iast_path,
                 report_path=self.engine.iast_report_path,
             )
+            # 不因 is_available() 为假就跳过：没有运行期报告时引擎会退化为
+            # 内置配置启发式，并把降级原因记进 scan_degradations（见 IASTEngine.scan）。
             if not iast.is_available():
-                logger.warning("IAST 引擎不可用，已跳过")
-                return None
-            logger.info("正在执行 IAST 结果接入...")
+                logger.info("未提供 IAST 运行期报告，退化为内置启发式检查")
+            else:
+                logger.info("正在执行 IAST 结果接入...")
             return iast.scan(self.ctx.project_path)
         except Exception as e:  # noqa: BLE001
             logger.warning(f"IAST 接入失败: {e}")
@@ -130,9 +131,9 @@ class FuzzingStage:
                 tool_path=self.engine.fuzzing_path,
                 corpus_path=self.engine.fuzzing_corpus_path,
             )
+            # 同上：无崩溃报告时退化为内置入口/语料检查，并记录降级原因
             if not fuzzing.is_available():
-                logger.warning("Fuzzing 引擎不可用，已跳过")
-                return None
+                logger.info("未导入 fuzzing 崩溃报告，退化为内置入口/语料检查")
             logger.info("正在执行 Fuzzing 结果接入...")
             return fuzzing.scan(self.ctx.project_path)
         except Exception as e:  # noqa: BLE001

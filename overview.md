@@ -19,7 +19,11 @@
 
 ## Phase 2 — Ruff/MyPy CI
 - **Ruff**: 修复 266+ auto-fix 问题和 10+ 手动修复（含函数重定义 bug）
-- **关键 bug 发现**: `fastapi_app.py` 底部 6 个重复函数无声覆盖了带认证的版本
+- **关键 bug（历史，已修复）**: 当时 `fastapi_app.py` 底部有 6 个重复函数无声覆盖了带认证的版本。
+  > 现状（2026-11-15）：该缺陷**已不存在**。按函数名去重校验 `fastapi_app.py`
+  > 无重名定义，55 个 (method, path) 组合无冲突。请勿再把它当作当前事实引用；
+  > 如需防回归，见 `tests/test_router_mounting.py`（路由可达性）与
+  > `tests/test_cancel_semantics.py`（取消语义）。
 - **配置**: `pyproject.toml` 完整 Ruff + MyPy + Pytest 配置
 - **CI**: `.github/workflows/ci.yml` — lint → type-check → test → build → E2E
 

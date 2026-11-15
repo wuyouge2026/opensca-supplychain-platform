@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """综合判定策略单测：取严映射 / 未出等级降级 / 否决门压顶 / 未开展 / fail-closed。
 
 对应计划任务 1（.project/specs/composite-supply-chain-report/plan.md）。

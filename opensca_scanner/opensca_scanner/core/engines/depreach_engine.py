@@ -17,6 +17,8 @@ import sys
 import tempfile
 from typing import Any
 
+from opensca_scanner.core.llm_egress import LlmEgressError, assert_egress_allowed
+
 logger = logging.getLogger(__name__)
 
 # ── 语言支持矩阵 ─────────────────────────
@@ -376,18 +378,87 @@ class DepReachEngine:
         return result
 
     @staticmethod
-    def _try_maven_compile(project_path: str, pom_path: str) -> bool:
-        """尝试执行 Maven 编译（仅检查可行性，不阻塞）。"""
+    def _maven_compile_enabled() -> bool:
+        """是否允许在扫描期执行 ``mvn compile``（默认关闭）。
+
+        为什么默认关闭：本工具会指向客户/第三方的源码目录，执行构建等于**在被测方
+        代码上跑它自己的构建脚本**——pom 里的 exec/antrun 插件、私有仓库地址、外网
+        下载都会真实发生。这必须是显式 opt-in，不能是扫描的默认副作用。
+
+        关闭时只用已有 class 文件；拿不到就如实回传 ``callgraph_ready=False``，
+        而不是偷偷构建出一个结果。
+        """
+        return (os.environ.get("OPENSCA_ALLOW_MAVEN_COMPILE") or "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+
+    @staticmethod
+    def _maven_compile_timeout() -> int:
+        """mvn compile 超时秒数（默认 120，可用环境变量调整）。"""
+        raw = (os.environ.get("OPENSCA_MAVEN_COMPILE_TIMEOUT") or "").strip()
+        if not raw:
+            return 120
         try:
-            import subprocess
+            value = int(raw)
+        except ValueError:
+            logger.warning("OPENSCA_MAVEN_COMPILE_TIMEOUT 不是整数(%r)，回退 120s", raw)
+            return 120
+        return value if value > 0 else 120
+
+    @staticmethod
+    def _try_maven_compile(project_path: str, pom_path: str) -> bool:
+        """尝试执行 Maven 编译（需显式开启，见 :meth:`_maven_compile_enabled`）。
+
+        Args:
+            project_path: 项目根目录（保留参数，便于未来切换工作目录）
+            pom_path: pom.xml 路径
+
+        Returns:
+            True 仅当编译成功；未开启、缺 mvn、超时、非零退出均返回 False。
+        """
+        if not DepReachEngine._maven_compile_enabled():
+            logger.info(
+                "跳过 mvn compile：扫描期执行被测方构建需显式开启 "
+                "OPENSCA_ALLOW_MAVEN_COMPILE=1，本次仅使用已有 class 文件"
+            )
+            return False
+
+        import subprocess
+
+        timeout = DepReachEngine._maven_compile_timeout()
+        logger.warning(
+            "已开启扫描期 Maven 构建：将执行 mvn compile（pom=%s, timeout=%ss），"
+            "这会执行被测方构建脚本",
+            pom_path,
+            timeout,
+        )
+        try:
             result = subprocess.run(
                 ["mvn", "-q", "-f", pom_path, "compile", "-DskipTests"],
-                capture_output=True, text=True, timeout=120,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
             )
-            return result.returncode == 0
-        except (FileNotFoundError, subprocess.TimeoutExpired, Exception):
-            logger.debug("Maven 编译不可用或超时，继续使用已编译的 class 文件")
+        except FileNotFoundError:
+            # mvn 未安装：正常降级，不是错误
+            logger.info("未找到 mvn，跳过 Maven 编译，使用已有 class 文件")
             return False
+        except subprocess.TimeoutExpired:
+            logger.warning("mvn compile 超时(%ss)，使用已有 class 文件", timeout)
+            return False
+        except OSError as exc:
+            # 权限不足、可执行文件损坏等
+            logger.warning("mvn compile 无法启动: %s", exc)
+            return False
+
+        if result.returncode != 0:
+            logger.warning(
+                "mvn compile 返回非零退出码(%s)，使用已有 class 文件", result.returncode
+            )
+        return result.returncode == 0
 
     # ── 新增：LLM 辅助可达性分析 ───────────
 
@@ -410,6 +481,15 @@ class DepReachEngine:
             return {
                 "llm_analyzed": False,
                 "reason": "LLM 未启用或 API Key 未配置",
+            }
+        # 出口门禁（问题清单第 9 项）：会把 CVE 描述与调用路径发给第三方端点，
+        # 默认拒绝外发，必须由部署方显式放行。
+        try:
+            assert_egress_allowed(self.llm_endpoint)
+        except LlmEgressError as exc:
+            return {
+                "llm_analyzed": False,
+                "reason": f"LLM 出口未放行：{exc}",
             }
 
         severity = finding.get("severity", "").lower()

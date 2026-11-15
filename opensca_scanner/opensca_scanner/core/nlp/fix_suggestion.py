@@ -12,6 +12,8 @@ from typing import Any
 
 import requests
 
+from opensca_scanner.core.llm_egress import LlmEgressError, assert_egress_allowed
+
 logger = logging.getLogger(__name__)
 
 # ── Prompt 模板 ──────────────────────────────
@@ -98,29 +100,36 @@ class FixSuggestionGenerator:
                 "source": "llm" | "fallback",
             }
         """
-        # 尝试 LLM
+        # 尝试 LLM（先过出口门禁：CVE 描述/代码片段属外发数据，默认拒绝）
+        egress_blocked = ""
         if self.api_key:
             try:
-                result = self._call_llm(
-                    vulnerability_id=vulnerability_id,
-                    vulnerability_name=vulnerability_name,
-                    severity=severity,
-                    description=description,
-                    recommendation=recommendation,
-                    component_name=component_name,
-                    component_version=component_version,
-                    fixed_version=fixed_version,
-                    cwe_id=cwe_id,
-                    code_context=code_context,
-                )
-                if result:
-                    result["source"] = "llm"
-                    return result
-            except Exception as e:
-                logger.warning("LLM 修复建议生成失败: %s", e)
+                assert_egress_allowed(self.api_endpoint)
+            except LlmEgressError as exc:
+                egress_blocked = f"LLM 出口未放行：{exc}"
+                logger.warning("AI 修复建议不调用 LLM（出口未放行）: %s", exc)
+            if not egress_blocked:
+                try:
+                    result = self._call_llm(
+                        vulnerability_id=vulnerability_id,
+                        vulnerability_name=vulnerability_name,
+                        severity=severity,
+                        description=description,
+                        recommendation=recommendation,
+                        component_name=component_name,
+                        component_version=component_version,
+                        fixed_version=fixed_version,
+                        cwe_id=cwe_id,
+                        code_context=code_context,
+                    )
+                    if result:
+                        result["source"] = "llm"
+                        return result
+                except Exception as e:
+                    logger.warning("LLM 修复建议生成失败: %s", e)
 
         # 回退：基于规则模板
-        return self._fallback_suggestion(
+        fallback = self._fallback_suggestion(
             vulnerability_name=vulnerability_name,
             severity=severity,
             description=description,
@@ -129,6 +138,10 @@ class FixSuggestionGenerator:
             component_version=component_version,
             fixed_version=fixed_version,
         )
+        if egress_blocked:
+            # 如实标注降级原因：用户看到的是"出口未放行"，不是"没有建议"
+            fallback["egress_blocked"] = egress_blocked
+        return fallback
 
     def batch_generate(
         self, vulnerabilities: list[dict[str, Any]]

@@ -9,6 +9,11 @@
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Any
+
 from opensca_scanner.core.engine_stages.base import EngineStage, StageContext
 from opensca_scanner.core.engine_stages.external_engines import (
     DastPrecheckStage,
@@ -18,8 +23,8 @@ from opensca_scanner.core.engine_stages.external_engines import (
     MisconfigStage,
     OsvscannerStage,
     ProvenanceStage,
-    SemgrepStage,
     SecretStage,
+    SemgrepStage,
     TrivyStage,
     ZizmorStage,
 )
@@ -28,6 +33,14 @@ from opensca_scanner.core.engine_stages.inline_stages import (
     FuzzingStage,
     IastStage,
 )
+
+logger = logging.getLogger(__name__)
+
+#: 并行阶段的进度映射区间（与拆分前 run() 的 40%→80% 阶段对齐）
+_PROGRESS_START = 40
+_PROGRESS_SPAN = 40
+#: 并行上限：外部引擎以 subprocess/IO 等待为主，8 路足够且不会把机器打满
+_MAX_WORKERS = 8
 
 
 def build_default_stages(ctx: StageContext) -> list:
@@ -58,3 +71,119 @@ def build_default_stages(ctx: StageContext) -> list:
         ZizmorStage(ctx),
     ]
     return stages
+
+
+def _report(
+    progress_callback: Callable[[int, str], None] | None, percent: int, message: str
+) -> None:
+    """上报阶段进度（回调异常不得影响扫描主流程）。"""
+    if not progress_callback:
+        return
+    try:
+        progress_callback(max(0, min(100, percent)), message)
+    except Exception:  # noqa: BLE001 - 进度只是观测，不能让扫描失败
+        logger.debug("阶段进度回调异常（已忽略）")
+
+
+def _scan_one(stage: EngineStage) -> Any:
+    """执行单个阶段的 scan（失败返回 None，不抛）。"""
+    try:
+        return stage.scan()
+    except Exception as exc:  # noqa: BLE001 - 单引擎失败不阻断主扫描
+        logger.warning("阶段 %s 扫描失败: %s", stage.name, exc)
+        return None
+
+
+def run_stages(
+    stages: list[EngineStage],
+    progress_callback: Callable[[int, str], None] | None = None,
+    *,
+    max_workers: int = _MAX_WORKERS,
+) -> list[dict]:
+    """执行阶段编排：**并行 scan、串行 merge**。
+
+    这是 ``ScanEngine.run()`` 外部引擎段的唯一入口（原先是一段 400 行的内联块）。
+    设计理由见 :mod:`base`：子进程/IO 阶段并行可重叠等待；合并阶段直接在共享
+    StageContext 上追加，必须串行且按注册顺序，才能保证发现次序、去重与评分不变。
+
+    Args:
+        stages: ``build_default_stages`` 产出的阶段列表（顺序即合并顺序）
+        progress_callback: 可选 ``(percent, message)`` 进度回调
+        max_workers: 并行上限
+
+    Returns:
+        每阶段摘要：``[{stage, ran, findings?, reason?, error?}]``——让"某个引擎到底
+        跑没跑"可查，而不是只看到一个总数。
+    """
+    summary: list[dict] = []
+    active: list[EngineStage] = []
+
+    # 1) 启用判定（只读配置，不发子进程；异常视为禁用）
+    for stage in stages:
+        try:
+            enabled = stage.should_run()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("阶段 %s 的启用判定失败，按禁用处理: %s", stage.name, exc)
+            summary.append(
+                {"stage": stage.name, "ran": False, "reason": f"should_run 异常: {exc}"}
+            )
+            continue
+        if not enabled:
+            summary.append({"stage": stage.name, "ran": False, "reason": "未启用"})
+            continue
+        active.append(stage)
+
+    if not active:
+        return summary
+
+    results: dict[str, Any] = {}
+    total = len(active)
+    done = 0
+
+    # 2) 串行阶段先跑（parallel=False：CPU 密集或依赖前序产物）
+    for stage in [s for s in active if not s.parallel]:
+        results[stage.name] = _scan_one(stage)
+        done += 1
+        _report(
+            progress_callback,
+            _PROGRESS_START + int(_PROGRESS_SPAN * done / total),
+            f"{stage.name} 完成",
+        )
+
+    # 3) 并行阶段（子进程/IO 等待互相重叠）
+    parallel = [s for s in active if s.parallel]
+    if parallel:
+        workers = max(1, min(max_workers, len(parallel)))
+        with ThreadPoolExecutor(
+            max_workers=workers, thread_name_prefix="scan-stage"
+        ) as pool:
+            futures = {pool.submit(_scan_one, stage): stage for stage in parallel}
+            for future in as_completed(futures):
+                stage = futures[future]
+                results[stage.name] = future.result()
+                done += 1
+                _report(
+                    progress_callback,
+                    _PROGRESS_START + int(_PROGRESS_SPAN * done / total),
+                    f"{stage.name} 完成",
+                )
+
+    # 4) 合并：严格按注册顺序串行执行（共享 ctx，零竞争）
+    for stage in active:
+        before = len(stage.ctx.all_findings)
+        try:
+            stage.merge(results.get(stage.name), stage.ctx)
+        except Exception as exc:  # noqa: BLE001 - 合并失败不阻断其它引擎
+            logger.warning("阶段 %s 合并失败: %s", stage.name, exc)
+            summary.append(
+                {"stage": stage.name, "ran": True, "findings": 0, "error": str(exc)}
+            )
+            continue
+        added = len(stage.ctx.all_findings) - before
+        summary.append({"stage": stage.name, "ran": True, "findings": added})
+        logger.info("阶段 %s 合并完成：新增 %d 条发现", stage.name, added)
+
+    skipped = [item["stage"] for item in summary if not item["ran"]]
+    if skipped:
+        logger.info("未启用/跳过的引擎阶段: %s", ", ".join(skipped))
+    return summary

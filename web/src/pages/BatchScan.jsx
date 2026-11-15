@@ -1,5 +1,5 @@
-import React, { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import Grid from '@mui/material/Grid'
 import Card from '@mui/material/Card'
 import CardContent from '@mui/material/CardContent'
@@ -28,7 +28,7 @@ import FolderOpenIcon from '@mui/icons-material/FolderOpen'
 import CheckCircleIcon from '@mui/icons-material/CheckCircle'
 import ErrorIcon from '@mui/icons-material/Error'
 import PendingIcon from '@mui/icons-material/Pending'
-import { severityLabel, severityColor } from '../utils'
+import { severityColor } from '../utils';
 
 const initialProjects = [
   { id: 'p1', path: '/path/to/project/a', name: 'project-a', status: 'pending' },

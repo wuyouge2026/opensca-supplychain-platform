@@ -11,9 +11,13 @@ from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 
-from opensca_scanner.core.scan_guard import UnsafeInputError, assert_safe_outbound_url, validate_scan_request_paths
+from opensca_scanner.core.scan_guard import (
+    UnsafeInputError,
+    assert_safe_outbound_url,
+    validate_scan_request_paths,
+)
+from opensca_scanner.service import scan_status
 from opensca_scanner.service.auth import require_internal_token
-
 from opensca_scanner.service.scanner_models import (
     ScannerCapabilitiesResponse,
     ScannerTaskCreateRequest,
@@ -95,6 +99,10 @@ def _execute_task(scanner_task_id: str) -> None:
         _REGISTRY.update_task(
             scanner_task_id, status="running", progress=10,
             stage_message="任务已受理，正在准备扫描环境…")
+        # 开局 RUNNING 心跳（D5/D1）：任务一受理就先回调一次，让平台侧立刻看到
+        # "已开始"而不是停在 QUEUED 等终态回调——扫描可能很久，没有心跳时
+        # 平台/看板只能靠超时判活，用户看到的是"卡住"。
+        _notify_callback(req, scanner_task_id, dict(_REGISTRY.tasks[scanner_task_id]))
         result: ScannerTaskResult = _REGISTRY.runtime.run_task(req, progress_callback=progress_cb)
         _REGISTRY.update_task(
             scanner_task_id,
@@ -221,7 +229,10 @@ def cancel_task(scanner_task_id: str) -> dict[str, Any]:
     task = _REGISTRY.get_task(scanner_task_id)
     if not task:
         raise HTTPException(status_code=404, detail=f"任务不存在: {scanner_task_id}")
-    if task["status"] in {"completed", "failed", "cancelled"}:
-        return {"status": task["status"], "message": "任务已结束"}
-    _REGISTRY.update_task(scanner_task_id, status="cancelled", progress=100)
-    return {"status": "cancelled", "scanner_task_id": scanner_task_id}
+    # 终态判定统一走 scan_status（问题清单第 7 项）：两条链路此前各写一份状态集合。
+    # 注意：对 Java 的线上状态字（queued/running/...）保持不变——Java 侧按 "queued"
+    # 识别排队态，改成 pending 会落到它不认识的分支。
+    if scan_status.is_terminal(task.get("status")):
+        return {"status": task.get("status", ""), "message": "任务已结束"}
+    _REGISTRY.update_task(scanner_task_id, status=scan_status.CANCELLED, stage="cancelled")
+    return {"status": scan_status.CANCELLED, "scanner_task_id": scanner_task_id}

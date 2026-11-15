@@ -169,6 +169,10 @@ class HTMLRenderer(ReportRenderer):
         dim_scores["license"] = (
             dim_scores.get("license", 0.0) or ds.license_risk
         )
+        # 利用优先级（问题清单第 6 项）：此前模型里恒 0，现随 KEV/EPSS 变化
+        dim_scores["exploit"] = (
+            dim_scores.get("exploit", 0.0) or ds.exploit_difficulty
+        )
 
         # 构建 SBOM 数据
         sbom_entries = report.sbom_entries or []
@@ -246,6 +250,7 @@ class HTMLRenderer(ReportRenderer):
                     "version_policy",
                     "license",
                     "deprecated",
+                    "exploit",
                 ]
             ],
             "vulnerability_db_date": "",

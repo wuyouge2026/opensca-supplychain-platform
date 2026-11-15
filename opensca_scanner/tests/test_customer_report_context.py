@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """客户整体报告上下文单测（P2）：多软件技术汇总、客户级取严判定、管理评估复用、整改合并。
 
 业务口径（客户维度重构 P2，design.md §3）：
@@ -8,8 +7,6 @@
 - 整改清单合并各软件 P0-P3 与管理评估不符合项，带软件归属列。
 """
 from __future__ import annotations
-
-import pytest
 
 from opensca_scanner.core.checklist import (
     ChecklistItem,

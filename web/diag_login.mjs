@@ -1,0 +1,15 @@
+import { chromium } from 'playwright'
+const browser = await chromium.launch({ headless: true })
+const page = await browser.newPage()
+const errors = []
+page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text().slice(0, 200)) })
+page.on('pageerror', err => errors.push('PAGEERROR: ' + String(err).slice(0, 300)))
+page.on('requestfailed', r => errors.push('REQFAIL: ' + r.url().slice(0, 100)))
+await page.goto('http://127.0.0.1/login', { waitUntil: 'domcontentloaded', timeout: 30000 })
+await page.waitForTimeout(4000)
+console.log('url:', page.url())
+console.log('inputs:', await page.locator('input').count())
+console.log('body:', ((await page.evaluate(() => document.body.innerText)) || '').replace(/\n/g, ' | ').slice(0, 250))
+console.log('errors:', JSON.stringify(errors.slice(-5)))
+await page.screenshot({ path: 'eval-out/diag-login2.png' })
+await browser.close()

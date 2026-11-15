@@ -42,6 +42,8 @@ export default function Dashboard() {
   const [backendOnline, setBackendOnline] = useState(null)
   const [entData, setEntData] = useState(null)
   const [entError, setEntError] = useState('')
+  // 导出失败原因（此前 .catch(() => {}) 静默吞掉，见问题清单第 10 项）
+  const [exportError, setExportError] = useState('')
   const [entLoading, setEntLoading] = useState(true)
 
   useEffect(() => {
@@ -61,17 +63,24 @@ export default function Dashboard() {
 
   const handleExport = () => {
     const qs = customerId ? `?customerId=${encodeURIComponent(customerId)}` : ''
+    setExportError('')
     api.get(`/enterprise/dashboard/export${qs}`).then((d) => {
-      if (d.csv) {
-        const blob = new Blob([d.csv], { type: 'text/csv;charset=utf-8;' })
-        const url = URL.createObjectURL(blob)
-        const a = document.createElement('a')
-        a.href = url
-        a.download = d.filename || 'dashboard.csv'
-        a.click()
-        URL.revokeObjectURL(url)
+      if (!d?.csv) {
+        setExportError('导出失败：后端未返回 CSV 内容')
+        return
       }
-    }).catch(() => {})
+      const blob = new Blob([d.csv], { type: 'text/csv;charset=utf-8;' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = d.filename || 'dashboard.csv'
+      a.click()
+      URL.revokeObjectURL(url)
+    }).catch((e) => {
+      // 以前这里是 .catch(() => {})：导出失败用户完全无感，以为下载过了
+      console.error('导出 CSV 失败:', e)
+      setExportError(`导出失败：${e?.message || '未知错误'}，请稍后重试`)
+    })
   }
 
   const navStats = getNavStats(10)
@@ -241,6 +250,11 @@ export default function Dashboard() {
       </Box>
 
       {/* 数据大盘（后端聚合真实数据） */}
+      {exportError && (
+        <Alert severity="error" sx={{ mb: 2 }} onClose={() => setExportError('')} data-testid="export-error">
+          {exportError}
+        </Alert>
+      )}
       {entError ? (
         <Alert severity="warning" sx={{ mb: 3 }}>数据加载失败: {entError}</Alert>
       ) : entLoading ? (

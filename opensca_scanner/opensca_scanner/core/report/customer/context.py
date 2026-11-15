@@ -34,7 +34,6 @@ from opensca_scanner.core.report.composite.context import (
 )
 from opensca_scanner.core.report.composite.policy import (
     LABELS,
-    TECH_RANK,
     composite_verdict,
     load_policy,
 )

@@ -7,16 +7,15 @@ from __future__ import annotations
 
 import json
 import subprocess
-from pathlib import Path
 from unittest import mock
 
 import pytest
 
+from opensca_scanner.cli.scan_engine import _has_iac_files
 from opensca_scanner.core.compliance_frameworks import evaluate
 from opensca_scanner.core.engines.jelly_engine import JellyEngine
 from opensca_scanner.core.engines.scancode_engine import CodeCloneEngine
 from opensca_scanner.core.engines.scancode_license import ScancodeLicenseEngine
-from opensca_scanner.cli.scan_engine import _has_iac_files
 
 
 def _result(code=0, stdout="", stderr=""):
@@ -407,8 +406,8 @@ class TestChildEnv:
 
 class TestInternalTokenRotation:
     def test_previous_token_accepted(self, monkeypatch):
-        import pytest
         from fastapi import HTTPException
+
         from opensca_scanner.service import auth as auth_mod
 
         monkeypatch.setenv("OPENSCA_INTERNAL_TOKEN", "new-token-123")
@@ -423,8 +422,8 @@ class TestInternalTokenRotation:
         assert exc.value.status_code == 401
 
     def test_no_previous_configured_still_rejects_old(self, monkeypatch):
-        import pytest
         from fastapi import HTTPException
+
         from opensca_scanner.service import auth as auth_mod
 
         monkeypatch.setenv("OPENSCA_INTERNAL_TOKEN", "new-token-123")
@@ -443,7 +442,6 @@ class TestComponentFindingsSeparation:
 
     def test_dependency_placeholder_findings_not_merged(self, tmp_path=None):
         from opensca_scanner.cli.scan_engine import (
-            ScanEngine,
             component_findings_from_dependency_document,
         )
 
@@ -454,7 +452,6 @@ class TestComponentFindingsSeparation:
             ],
             "dependencies": [],
         }
-        engine = ScanEngine(cli_path="x")
         synthetic = component_findings_from_dependency_document(doc)
         # 占位发现仅用于组件反推，调用方不得把它们并入 all_findings
         assert all(getattr(f, "rule_id", "") == "DEPENDENCY_COMPONENT" for f in synthetic)
@@ -471,6 +468,7 @@ class TestComponentFindingsSeparation:
 
     def test_placeholder_creator_exists_in_docstring(self):
         import inspect
+
         from opensca_scanner.cli import scan_engine as se
 
         source = inspect.getsource(se)

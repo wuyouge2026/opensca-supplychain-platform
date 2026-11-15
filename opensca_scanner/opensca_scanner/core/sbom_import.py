@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """第三方 SBOM 导入（G-09）：消费外部 CycloneDX / SPDX 文档转为平台组件清单。
 
 为什么需要：SBOM 生命周期管理不只是"生成"，还要能**消费**——接收供应商交付物

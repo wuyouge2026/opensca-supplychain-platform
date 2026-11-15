@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """精确版本升级建议（G-05）。
 
 为什么需要：成熟 SCA（Snyk/Mend/Dependabot）的修复闭环从"可执行的升级目标"开始，

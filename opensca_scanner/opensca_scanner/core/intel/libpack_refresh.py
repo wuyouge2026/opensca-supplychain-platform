@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """libpack 知识库刷新（G-03/R-05）—— 包模块形态。
 
 由 scripts/ops/refresh_libpack.py（薄 CLI 壳）与 Celery beat 任务
@@ -35,7 +34,6 @@ import gzip
 import io
 import json
 import os
-import sys
 import time
 import urllib.request
 import zipfile

@@ -14,6 +14,7 @@ import FormGroup from '@mui/material/FormGroup'
 import FormControlLabel from '@mui/material/FormControlLabel'
 import Switch from '@mui/material/Switch'
 import Slider from '@mui/material/Slider'
+import Alert from '@mui/material/Alert'
 import Chip from '@mui/material/Chip'
 import MenuItem from '@mui/material/MenuItem'
 import Divider from '@mui/material/Divider'
@@ -45,6 +46,7 @@ const engineSwitches = [
   { key: 'containerCheck', label: '容器配置检查', field: 'enableContainerCheck' },
   { key: 'lifecycleCheck', label: '组件生命周期（EOL/弃用）', field: 'enableLifecycleCheck' },
   { key: 'activityCheck', label: '维护活跃度评分', field: 'enableActivityCheck' },
+  { key: 'misconfigCheck', label: 'IaC/镜像配置检查（misconfig）', field: 'enableMisconfigCheck' },
 ]
 
 export default function Scan() {
@@ -69,6 +71,8 @@ export default function Scan() {
   const [llmApiKey, setLlmApiKey] = useState('')
   const [selectedFile, setSelectedFile] = useState(null)
   const [scanning, setScanning] = useState(false)
+  // 提交失败原因：此前失败会被静默吞掉并跳页，用户误以为已提交（问题清单第 10 项）
+  const [submitError, setSubmitError] = useState('')
   const fileInputRef = useRef(null)
 
   const handleFormatToggle = (fmt) => {
@@ -81,6 +85,7 @@ export default function Scan() {
 
   const handleStartScan = async () => {
     setScanning(true)
+    setSubmitError('')
     const formData = {
       projectName,
       projectPath,
@@ -93,6 +98,7 @@ export default function Scan() {
       aiThreshold,
       reportTemplate,
       enableCicdCheck,
+      enableMisconfigCheck: Boolean(engineFlags.misconfigCheck),
       enableLlm,
       llmApiKey,
     }
@@ -121,34 +127,35 @@ export default function Scan() {
         navigate(`/scans/${task.id}`)
         return
       } catch (err) {
-        // SpringBoot 扫描提交失败，回退到旧接口
+        // SpringBoot 扫描提交失败：保留原因并回退旧接口（不再空 catch 静默吞掉）
+        console.warn('Spring 扫描提交失败，回退旧接口:', err)
       }
     }
 
-    // Try to submit to legacy backend
+    // 旧接口（直连 Python 扫描服务）
     const payload = buildScanRequest(formData)
 
-    const backendStatus = await checkBackendStatus()
-    if (backendStatus.online) {
-      try {
-        const result = await submitScan(payload)
-        if (result && result.scan_id) {
-          setTimeout(() => {
-            setScanning(false)
-            navigate(`/history/${result.scan_id}`)
-          }, 500)
-          return
-        }
-      } catch (err) {
-        // 旧接口失败，进入模拟模式
+    try {
+      const backendStatus = await checkBackendStatus()
+      if (!backendStatus.online) {
+        throw new Error('扫描服务未就绪（后端离线）')
       }
-    }
-
-    // Fallback: Simulate scan submission
-    setTimeout(() => {
+      const result = await submitScan(payload)
+      if (!result || !result.scan_id) {
+        throw new Error('后端未返回 scan_id')
+      }
       setScanning(false)
-      navigate('/history')
-    }, 2000)
+      navigate(`/scans/${result.scan_id}`)
+      return
+    } catch (err) {
+      // 提交失败必须让用户看见：此前这里 2 秒后静默跳 /history，
+      // 用户会以为扫描已提交，实际什么也没发生（见问题清单第 10 项）。
+      console.error('扫描提交失败:', err)
+      setSubmitError(
+        `扫描提交失败：${err?.message || '未知错误'}。请确认扫描服务可用、项目路径正确后重试。`,
+      )
+      setScanning(false)
+    }
   }
 
   return (
@@ -420,6 +427,16 @@ export default function Scan() {
           </Card>
 
           {/* Actions */}
+          {submitError && (
+            <Alert
+              severity="error"
+              onClose={() => setSubmitError('')}
+              sx={{ mt: 2 }}
+              data-testid="scan-submit-error"
+            >
+              {submitError}
+            </Alert>
+          )}
           <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 2, mt: 2 }}>
             <Button
               variant="outlined"

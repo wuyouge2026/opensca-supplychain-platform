@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """SBOM 导入 / VEX 解析内部端点（R-08）。
 
 为什么放内部面：这两个能力是给「平台自身与受信集成方」用的入口（前端页、CI、
@@ -18,7 +17,8 @@ from opensca_scanner.core.vex_consumer import load_vex
 from opensca_scanner.service.auth import require_internal_token
 
 router = APIRouter(
-    prefix="/api/internal",
+    # 前缀不含 /api（同 firewall.py 说明）：由 _api_router(prefix="/api") 挂载。
+    prefix="/internal",
     tags=["sbom-vex"],
     dependencies=[Depends(require_internal_token)],
 )

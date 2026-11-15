@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """typosquatting / 依赖混淆信号检测（G-11）。
 
 为什么需要：Socket/Endor 的核心信号之一。平台已有 malicious_packages 库（含

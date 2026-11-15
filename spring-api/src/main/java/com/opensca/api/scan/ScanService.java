@@ -541,7 +541,8 @@ public class ScanService {
               flags.codeClone(),
               flags.containerCheck(),
               flags.lifecycleCheck(),
-              flags.activityCheck()));
+              flags.activityCheck(),
+              flags.misconfig()));
       jdbcTemplate.update(
           "UPDATE scan_task SET scanner_task_id = ?, status = 'QUEUED', progress = 5 WHERE id = ?",
           scannerResponse == null ? "" : scannerResponse.scanner_task_id(),

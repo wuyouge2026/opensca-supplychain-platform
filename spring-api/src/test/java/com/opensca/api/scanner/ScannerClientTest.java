@@ -54,6 +54,7 @@ class ScannerClientTest {
          false,
          false,
          false,
+         false,
          false);  }
 
   @Test

@@ -1,8 +1,8 @@
 import React from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { render, screen, fireEvent } from '@testing-library/react'
-import { describe, expect, it, beforeEach } from 'vitest'
-import { recordNavClick, getNavStats, clearNavStats } from '../utils/navTelemetry'
+import { describe, expect, it, beforeEach } from 'vitest';
+import { recordNavClick, getNavStats, clearNavStats } from '../utils/navTelemetry';
 
 /**
  * R5 导航点击埋点（纯前端轻量方案）单测：

@@ -1,6 +1,5 @@
 """G-10 许可证冲突矩阵 + G-11 typosquatting 信号单元测试。"""
 
-import pytest
 
 from opensca_scanner.core.license_conflicts import (
     detect_conflicts,

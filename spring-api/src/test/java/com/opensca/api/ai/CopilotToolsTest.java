@@ -12,6 +12,8 @@ import com.opensca.api.common.NotFoundException;
 import com.opensca.api.config.JsonSupport;
 import com.opensca.api.finding.FindingDto;
 import com.opensca.api.finding.FindingService;
+import com.opensca.api.project.ProjectDto;
+import com.opensca.api.project.ProjectService;
 import com.opensca.api.scan.ScanService;
 import com.opensca.api.scan.ScanTaskDto;
 import java.time.Instant;
@@ -36,6 +38,7 @@ class CopilotToolsTest {
   private FindingService findingService;
   private ScanService scanService;
   private ChecklistAssessmentService assessmentService;
+  private ProjectService projectService;
   private CopilotTools tools;
 
   @BeforeEach
@@ -43,9 +46,10 @@ class CopilotToolsTest {
     findingService = mock(FindingService.class);
     scanService = mock(ScanService.class);
     assessmentService = mock(ChecklistAssessmentService.class);
+    projectService = mock(ProjectService.class);
     // 用真实序列化：长度上限是按真实结果长度算的
     tools = new CopilotTools(findingService, scanService, assessmentService,
-        new JsonSupport(new ObjectMapper()));
+        projectService, new JsonSupport(new ObjectMapper()));
   }
 
   private static FindingDto finding(String severity, String status, String source) {
@@ -82,6 +86,43 @@ class CopilotToolsTest {
     Map<String, Object> result = tools.execute("findings.stats", Map.of());
     assertEquals(Boolean.FALSE, result.get("ok"));
     assertTrue(String.valueOf(result.get("error")).contains("projectId"));
+  }
+
+  @Test
+  void projectsSearchReturnsNameAndCodeMatches() {
+    when(projectService.searchProjects("ft-01", null)).thenReturn(List.of(
+        new ProjectDto(7L, "ft-01-React前端供应链", "ft-01", "某供应商", "张三", "ACTIVE",
+            null, Instant.now(), Instant.now(), 1L, "客户A"),
+        new ProjectDto(9L, "ft-02-Java后端供应链", "ft-02", "某供应商", "李四", "ACTIVE",
+            null, Instant.now(), Instant.now(), 1L, "客户A")));
+
+    Map<String, Object> result = tools.execute("projects.search", Map.of("keyword", "ft-01"));
+
+    assertEquals(Boolean.TRUE, result.get("ok"));
+    Map<?, ?> data = (Map<?, ?>) result.get("data");
+    assertEquals(2, data.get("returned"));
+    List<?> rows = (List<?>) data.get("projects");
+    Map<?, ?> first = (Map<?, ?>) rows.get(0);
+    assertEquals(7L, first.get("id"));
+    assertEquals("ft-01-React前端供应链", first.get("name"));
+    assertEquals("ft-01", first.get("code"));
+  }
+
+  @Test
+  void projectsSearchRequiresKeyword() {
+    Map<String, Object> result = tools.execute("projects.search", Map.of());
+    assertEquals(Boolean.FALSE, result.get("ok"));
+    assertTrue(String.valueOf(result.get("error")).contains("keyword"));
+  }
+
+  @Test
+  void projectsSearchServiceFailureIsReadable() {
+    // 服务层异常（含越权导致的 404）转为 ok=false + 原因，不抛栈给模型
+    when(projectService.searchProjects("ft-01", null))
+        .thenThrow(new RuntimeException("tenant missing"));
+    Map<String, Object> result = tools.execute("projects.search", Map.of("keyword", "ft-01"));
+    assertEquals(Boolean.FALSE, result.get("ok"));
+    assertTrue(String.valueOf(result.get("error")).contains("tenant missing"));
   }
 
   @Test
@@ -133,7 +174,15 @@ class CopilotToolsTest {
 
   @Test
   void toolNamesMatchDefinitions() {
-    assertEquals(List.of("findings.stats", "checklist.summary", "scans.recent"),
+    assertEquals(List.of("findings.stats", "checklist.summary", "scans.recent", "projects.search"),
         CopilotTools.names());
+  }
+
+  @Test
+  void projectsSearchBlankKeywordFailsWithHint() {
+    // 空白关键词没有检索语义，直接拒绝并提示（与其他工具的必填参数口径一致）
+    Map<String, Object> result = tools.execute("projects.search", Map.of("keyword", "   "));
+    assertEquals(Boolean.FALSE, result.get("ok"));
+    assertTrue(String.valueOf(result.get("error")).contains("keyword"));
   }
 }

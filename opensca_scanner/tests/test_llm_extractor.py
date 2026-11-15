@@ -12,6 +12,16 @@ import requests
 from opensca_scanner.core.nlp.llm_extractor import LLMExtractor
 
 
+@pytest.fixture(autouse=True)
+def _allow_llm_egress(monkeypatch):
+    """本文件测的是 LLM 调用本身（requests 都打了桩）。
+
+    出口门禁（问题清单第 9 项）默认拒绝全部外发，这里显式放行默认端点；
+    门禁自身的拒绝行为由 tests/test_llm_egress.py 覆盖。
+    """
+    monkeypatch.setenv("OPENSCA_ALLOWED_OUTBOUND_HOSTS", "api.deepseek.com")
+
+
 @pytest.fixture
 def llm_extractor():
     """创建带临时缓存的 LLM 提取器（无 API key）。"""

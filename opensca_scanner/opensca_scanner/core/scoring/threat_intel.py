@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """威胁情报优先级（G-04）：KEV + EPSS → 漏洞修复优先级。
 
 为什么需要：平台风险分此前仅由 CVSS/severity 决定，而「已被在野利用（CISA KEV）」

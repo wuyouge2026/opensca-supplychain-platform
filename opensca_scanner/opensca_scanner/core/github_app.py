@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """GitHub App 集成引擎（R-11）。
 
 覆盖 App 侧四件事（全部可离线单测；App 注册与私钥属于部署方配置）：
@@ -24,7 +23,10 @@ import hashlib
 import hmac
 import json
 import time
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
+
+from opensca_scanner.core.scan_guard import assert_safe_outbound_url
 
 _APP_JWT_TTL = 600  # GitHub 要求 <10 分钟
 
@@ -150,7 +152,8 @@ def _default_http():
         import urllib.error
         import urllib.request
 
-        req = urllib.request.Request(url, method=method)
+        assert_safe_outbound_url(url, purpose="GitHub API（升级 PR 推送）")
+        req = urllib.request.Request(url, method=method)  # noqa: S310 — URL 已过出站白名单
         req.add_header("Authorization", f"Bearer {token}")
         req.add_header("Accept", "application/vnd.github+json")
         data = None
@@ -158,7 +161,9 @@ def _default_http():
             data = json.dumps(body).encode()
             req.add_header("Content-Type", "application/json")
         try:
-            with urllib.request.urlopen(req, data=data, timeout=60) as resp:
+            with urllib.request.urlopen(  # noqa: S310 — 已由 assert_safe_outbound_url 校验
+                req, data=data, timeout=60
+            ) as resp:
                 return resp.status, json.loads(resp.read() or b"{}")
         except urllib.error.HTTPError as exc:
             return exc.code, json.loads(exc.read() or b"{}")

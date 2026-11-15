@@ -101,8 +101,15 @@ export default function ToolDetail() {
       setCommand(action)
       return
     }
-    if (action.href && action.external) {
-      window.open(action.href, '_blank', 'noopener')
+    if (action.external) {
+      if (action.href) {
+        window.open(action.href, '_blank', 'noopener')
+        return
+      }
+      // 外链地址由部署方注入（如 VITE_DTRACK_URL）。未配置时说清"缺配置"，
+      // 不要退化成下面那句"还没有可执行入口"——那会让人以为功能没做。
+      setToast(`${action.label}：未配置外部地址（部署时设置对应的 VITE_* 环境变量，见 web/.env.example）`)
+      setTimeout(() => setToast(''), 4000)
       return
     }
     if (action.href && action.href.startsWith('/') && !action.href.startsWith('/api/')) {

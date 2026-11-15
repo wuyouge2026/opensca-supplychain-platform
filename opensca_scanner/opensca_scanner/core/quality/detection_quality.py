@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """检测质量自检（G-18/R-17）—— 包模块形态。
 
 由 scripts/qa/detection_quality.py（薄 CLI 壳）与 Celery beat 周任务共同复用；
@@ -25,14 +24,12 @@ from __future__ import annotations
 
 import argparse
 import json
-import sys
 import time
 from pathlib import Path
 from typing import Any
 
 # 路径引导：仓库内运行时把 opensca_scanner 包目录加入 sys.path；
 # 容器内（/app 已含包）或 /tmp 单文件分发时自动跳过（实测 /tmp 只有 1 层 parent）
-
 from opensca_scanner.core.typosquat import check_name  # noqa: E402
 
 

@@ -1,5 +1,53 @@
 # 供应链安全风险评估服务 — 待完成开发项总结
 
+> ## ⚠️ 2026-11-15 状态刷新（**本节为最新事实**）
+>
+> 下方 2026-06-14 正文保留作追溯：其中"待完成/完成率 96%"等数字与条目已过期。
+> 环境搭建与回归基线见 [development-environment.md](./development-environment.md)。
+>
+> ### 历史清单中**已经完成**的项
+>
+> | 历史条目 | 现状 |
+> |---|---|
+> | 持久任务队列（Redis/Celery/RQ） | 已落地：celery worker / beat / training-worker + Redis |
+> | 证据包 | 已落地：`/projects/{id}/evidence/export` 输出 ZIP（项目/扫描/资产/风险/SBOM/审计） |
+> | DOCX 正式报告 | 已落地：docxtpl 模板（通用/等保/金融）+ 检查表 / 综合 / 客户三类报告 |
+> | SBOM 对比 | 已落地：`/sbom/compare`（added/removed/changed/license_changed） |
+> | 客户独立表 + 管理评估 | 已落地：Flyway V20–V22（customer / 报告归属 / 检查字段） |
+> | 复测记录闭环 | 已落地：`finding_retest` + 复测执行化（复用原任务引擎开关） |
+> | 等保 2.0 映射 | 已落地：`compliance/` 基线 + 报告层对照表 |
+> | 前端登录页 / 项目权限过滤 | 已落地：登录态服务端校验、`ProtectedRoute`、导航角色过滤 |
+> | 规则/特征库分发（RuleHub） | 已落地：独立服务 + worker 定时更新 + 端口/凭据加固 |
+> | 评分可配置 | 已落地：`weights.yaml` 承载组合分/组件分系数与维度权重 |
+>
+> ### 仍然待完成（按建议优先级）
+>
+> | # | 事项 | 现状与缺口 | 前置条件 |
+> |---|---|---|---|
+> | 1 | **IAST / Fuzzing 真实接入** | 仍未接 Contrast/Pinpoint、AFL++/libFuzzer；2026-11-15 已把"可用性"改成说真话（无报告→退化启发式并标注 heuristic + 记降级），剩余工作是真接工具链 | 需目标运行环境 / 容器化 PoC |
+> | 2 | **细粒度 RBAC 矩阵** | 已有 `project_members` 与 tenant/workspace scope 底座；成员角色未覆盖全部动作，缺审批链路 | 需业务确认权限矩阵 |
+> | 3 | **Java 集成测试** | 已加 Testcontainers + MySQL 8 集成测试（3 例：跨租户计数、别家资产不可见、真实 Flyway 迁移），**无 Docker 时自动 skip**；CI 若具备 Docker 才会真正执行 | 需 CI 提供 Docker |
+> | 4 | **前端质量门禁** | ~~无~~ → 已完成：ESLint 9 + `tsc --noEmit` + 覆盖率阈值，`npm run verify` 串联；存量 65 处未使用变量用 suppressions 抑制（`npm run lint:prune` 清理），8 条 hooks 依赖告警保留 | 待接入 CI |
+> | 5 | **信创真机验证** | ARM64 镜像与部署文档已具备，缺麒麟/统信真机回归 | 需国产 OS 测试机 |
+> | 6 | **AI 模型微调** | 推理链路（ONNX）就绪，模型未微调时如实上报"不可用"；恶意包数据集需从 OSV/GitHub Advisory 采集清洗 | 需 GPU + 标注数据 |
+> | 7 | **misconfig 前端开关** | ✅ 已完成（2026-11-15）：表单复选框 → multipart → `ScanFlags.misconfig` → `ScannerTaskRequest.enable_misconfig_check` → Python 引擎，并有跨语言一致性守卫防漏接 | — |
+> | 8 | **文档持续同步机制** | 本文与 `current-project-status.md` 均为快照式更新，无自动校验 | 可考虑 CI 断言关键数字（测试数/表数） |
+>
+> ### 本轮已修掉的工程质量问题（历史清单里没有、但值得记住）
+>
+> - 引擎编排"设计一套、跑另一套"（Stage 抽象曾是死代码，无并发）→ 已接线。
+> - 租户隔离守卫因硬编码路径**空跑变绿** → 已修，并加"扫不到源码就失败"的防回归用例。
+> - `AssetService` 相关子查询跨租户计数 → 已补租户谓词（含参数顺序断言）。
+> - rulehub 弱默认凭据、其端口全网卡暴露 → 已改 fail-closed + 回环绑定。
+> - 前端 DT 控制台外链硬编码 `localhost:8083` → 改 `VITE_DTRACK_URL` 注入。
+> - 扫描期 `mvn compile`、LLM 无条件外发 → 均改为显式开关 / 默认拒绝。
+>
+> ---
+>
+> 以下为 2026-06-14 历史内容（**仅供追溯**）：
+
+---
+
 > 版本：v2.0 | 更新日期：2026-06-14  
 > 基准：《供应链安全风险评估服务 —— 差距落地实施计划》+ 技术开发方案补齐（Task #6-16）
 

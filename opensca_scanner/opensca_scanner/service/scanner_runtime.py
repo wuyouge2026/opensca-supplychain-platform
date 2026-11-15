@@ -6,9 +6,10 @@ import json
 import logging
 import os
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from opensca_scanner.cli.scan_engine import ScanEngine
 from opensca_scanner.core.report.json_renderer import JSONRenderer
@@ -104,11 +105,82 @@ class ScannerRuntime:
             fingerprint_db_path=req.fingerprint_db_path,
             enable_cicd_check=req.enable_cicd_check,
             zizmor_path=req.zizmor_path,
+            vex_document=req.vex_document,
+            enable_misconfig_check=req.enable_misconfig_check,
         )
 
     def _download_input(self, object_key: str, work_dir: Path) -> Path:
         destination = work_dir / Path(object_key).name
         return self.artifact_store.download_file(object_key, destination)
+
+    #: 需要先解包再扫的制品后缀
+    _ARCHIVE_SUFFIXES = frozenset({".zip", ".jar", ".war", ".tgz", ".gz", ".tar"})
+
+    def _clone_repo_input(self, req: ScannerTaskCreateRequest, work_dir: Path) -> Path:
+        """按仓库扫描：clone 到 ``<work_dir>/repo`` 并作为扫描目标。
+
+        为什么需要（docs/decisions 决定 6）：CI/PR 触发的扫描若只落在扫描器内部存储、
+        不回调平台，findings 就进不了平台库，"升级 PR → 自动复测"闭环断掉。让平台能
+        直接下发"按仓库扫描"，与手动扫描走同一条流程。
+
+        凭据：不在请求里传 token（避免凭据进任务表/日志），由 ``clone_repo`` 回落到
+        ``OPENSCA_SCM_TOKEN`` / ``OPENSCA_SCM_USERNAME`` 环境变量。
+
+        Args:
+            req: 任务请求（需含 ``repo_url``；``repo_branch`` 可空）
+            work_dir: 本任务工作目录
+
+        Returns:
+            clone 后的项目目录
+
+        Raises:
+            ValueError: clone 失败（地址不可达/凭据缺失/分支不存在）
+        """
+        from opensca_scanner.core.analysis import webhook_handler
+
+        target_dir = Path(work_dir) / "repo"
+        target_dir.parent.mkdir(parents=True, exist_ok=True)
+        branch = (req.repo_branch or "").strip()
+
+        ok = webhook_handler.clone_repo(req.repo_url, branch, str(target_dir))
+        if not ok:
+            raise ValueError(
+                f"仓库 clone 失败：{req.repo_url}（分支 {branch or '默认'}）。"
+                "请检查地址可达性、内网仓库是否在 OPENSCA_ALLOWED_OUTBOUND_HOSTS 放行、"
+                "凭据（OPENSCA_SCM_TOKEN）与分支是否存在。"
+            )
+        logger.info("按仓库扫描：已 clone %s（分支 %s）", req.repo_url, branch or "默认")
+        return target_dir
+
+    def _resolve_project_input(self, req: ScannerTaskCreateRequest, work_dir: Path) -> Path:
+        """决定本次扫描目标：仓库 clone 优先，其次上传制品。
+
+        两个来源都为空时**报错而不是扫空目录**——空目录会产出"0 条发现"，
+        在界面上和"很干净"完全一样，是最难从现象反推的一类误判。
+
+        Args:
+            req: 任务请求
+            work_dir: 本任务工作目录
+
+        Returns:
+            扫描目标路径（目录或制品文件）
+
+        Raises:
+            ValueError: 缺少输入
+        """
+        if (req.repo_url or "").strip():
+            return self._clone_repo_input(req, work_dir)
+
+        if (req.input_object_key or "").strip():
+            input_file = self._download_input(req.input_object_key, work_dir)
+            if input_file.suffix.lower() in self._ARCHIVE_SUFFIXES:
+                return self._extract_archive(input_file, work_dir / "project")
+            return input_file
+
+        raise ValueError(
+            "缺少输入：repo_url 与 input_object_key 都为空——拒绝扫描空目录"
+            '（空目录产出的"0 条"会被误读成"很干净"）'
+        )
 
     def run_task(
         self,
@@ -124,13 +196,10 @@ class ScannerRuntime:
         """
         with tempfile.TemporaryDirectory(prefix="opensca-scan-") as tmpdir:
             work_dir = Path(tmpdir)
-            input_file = self._download_input(req.input_object_key, work_dir)
-            project_path = input_file
             output_dir = work_dir / "output"
             output_dir.mkdir(parents=True, exist_ok=True)
-
-            if input_file.suffix.lower() in {".zip", ".jar", ".war", ".tgz", ".gz", ".tar"}:
-                project_path = self._extract_archive(input_file, work_dir / "project")
+            # 输入二选一：仓库 clone / 上传制品；都为空则明确报错（见 _resolve_project_input）
+            project_path = self._resolve_project_input(req, work_dir)
 
             engine = self._build_engine(req, str(output_dir))
             report = engine.run(

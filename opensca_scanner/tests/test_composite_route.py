@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """综合报告内部端点测试：docx 产出、400 语义、降级渲染、fail-closed 鉴权依赖。
 
 对应计划任务 6。模式与 test_internal_checklist_router.py 一致：直调路由函数 +

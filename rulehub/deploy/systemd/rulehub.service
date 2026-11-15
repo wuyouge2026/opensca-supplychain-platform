@@ -1,0 +1,35 @@
+# RuleHub 服务端 systemd 单元（Linux 生产部署）
+#
+# 安装：
+#   1. 把部署包解压到 /opt/rulehub（scripts/install.sh 已完成 venv 与 .env）
+#   2. 生成 systemd 用环境文件（.env 去掉注释逐行 KEY=VALUE）：
+#        sudo cp /opt/rulehub/.env /etc/rulehub/rulehub.env && sudo chmod 600 /etc/rulehub/rulehub.env
+#   3. sudo cp deploy/systemd/rulehub.service /etc/systemd/system/
+#   4. sudo systemctl daemon-reload && sudo systemctl enable --now rulehub
+#   5. systemctl status rulehub && journalctl -u rulehub -f
+[Unit]
+Description=RuleHub - 供应链安全评估平台规则库/特征库中心
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=rulehub
+Group=rulehub
+WorkingDirectory=/opt/rulehub
+EnvironmentFile=/etc/rulehub/rulehub.env
+ExecStart=/opt/rulehub/.venv/bin/python -m rulehub serve --port ${RULEHUB_PORT}
+Restart=on-failure
+RestartSec=5
+# 安全加固
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/rulehub /var/lib/rulehub
+PrivateTmp=true
+# 资源上限（按需调整）
+LimitNOFILE=8192
+MemoryMax=2G
+
+[Install]
+WantedBy=multi-user.target

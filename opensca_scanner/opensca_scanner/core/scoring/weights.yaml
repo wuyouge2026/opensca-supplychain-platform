@@ -37,3 +37,29 @@ severity_levels:
   medium: [40, 65)
   high: [65, 85)
   critical: [85, 101)
+
+# 项目综合分系数（问题清单第 6 项）
+# 为什么单列：这两个系数原本硬编码在 calculate_project_score 里，"加权"只存在于
+# 文档；抽到配置后口径可审计、可回归，也避免"改权重必须改代码"。
+project_score:
+  # 最差组件的权重（风险由最差组件主导）
+  max_component_weight: 0.65
+  # 全长风险的摊薄分母：Σ(所有组件分) / (组件数 × divisor)
+  mean_share_divisor: 3.2
+
+# 组件分系数：最高发现分 + Σ(其他发现分) × other_findings_weight
+component_score:
+  other_findings_weight: 0.35
+
+# 维度权重（仅用于报告里解释各维度相对重要性）
+# 注意：雷达图展示的是**各维度原始分**（0-100），不是加权和——维度分之间不可加，
+# 综合分由上面的 project_score 口径给出。权重供"维度贡献"说明与排序使用。
+dimension_weights:
+  vulnerability: 0.30
+  malicious: 0.25
+  license: 0.15
+  source_risk: 0.10
+  version_policy: 0.10
+  deprecated: 0.05
+  exploit: 0.05
+

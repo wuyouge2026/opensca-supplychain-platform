@@ -4,6 +4,8 @@ import com.opensca.api.checklist.ChecklistAssessmentService;
 import com.opensca.api.config.JsonSupport;
 import com.opensca.api.finding.FindingDto;
 import com.opensca.api.finding.FindingService;
+import com.opensca.api.project.ProjectDto;
+import com.opensca.api.project.ProjectService;
 import com.opensca.api.scan.ScanService;
 import com.opensca.api.scan.ScanTaskDto;
 import java.util.Comparator;
@@ -51,21 +53,29 @@ public class CopilotTools {
       Map.of(
           "name", "scans.recent",
           "args", "projectId（必填）、limit（可选，默认 5，上限 20）",
-          "desc", "某个项目最近的扫描任务及其状态"));
+          "desc", "某个项目最近的扫描任务及其状态"),
+      Map.of(
+          "name", "projects.search",
+          "args", "keyword（必填：项目名称或编号的任意片段，如 \"ft-01\" 或 \"React\"）",
+          "desc", "按名称 / 编号模糊搜索项目，返回 id、名称、编号、状态与所属客户；"
+              + "用户只给出项目名称或编号而未给出 projectId 时，必须先用本工具解析出 id"));
 
   private final FindingService findingService;
   private final ScanService scanService;
   private final ChecklistAssessmentService assessmentService;
+  private final ProjectService projectService;
   private final JsonSupport json;
 
   public CopilotTools(
       FindingService findingService,
       ScanService scanService,
       ChecklistAssessmentService assessmentService,
+      ProjectService projectService,
       JsonSupport json) {
     this.findingService = findingService;
     this.scanService = scanService;
     this.assessmentService = assessmentService;
+    this.projectService = projectService;
     this.json = json;
   }
 
@@ -88,6 +98,7 @@ public class CopilotTools {
         case "findings.stats" -> findingsStats(safeArgs);
         case "checklist.summary" -> checklistSummary(safeArgs);
         case "scans.recent" -> scansRecent(safeArgs);
+        case "projects.search" -> projectsSearch(safeArgs);
         default -> fail(tool, "未知工具；可用：" + String.join("、", names()));
       };
     } catch (RuntimeException e) {
@@ -136,6 +147,36 @@ public class CopilotTools {
     Map<String, Object> snapshot = assessmentService.summarySnapshot(assessmentId);
     return ok("checklist.summary",
         snapshot == null ? Map.of("assessmentId", assessmentId) : snapshot);
+  }
+
+  private Map<String, Object> projectsSearch(Map<String, Object> args) {
+    String keyword = text(args.get("keyword"));
+    if (keyword == null || keyword.isBlank()) {
+      return fail("projects.search", "缺少必填参数 keyword（项目名称或编号的片段）");
+    }
+    List<ProjectDto> matched = projectService.searchProjects(keyword, null);
+    List<Map<String, Object>> rows = matched.stream()
+        .limit(DEFAULT_ROWS * 2)
+        .map(p -> {
+          Map<String, Object> row = new LinkedHashMap<>();
+          row.put("id", p.id());
+          row.put("name", p.name());
+          row.put("code", p.code() == null ? "" : p.code());
+          row.put("status", p.status() == null ? "" : p.status());
+          row.put("supplier", p.supplierName() == null ? "" : p.supplierName());
+          row.put("customer", p.customerName() == null ? "" : p.customerName());
+          return row;
+        })
+        .toList();
+    Map<String, Object> data = new LinkedHashMap<>();
+    data.put("keyword", keyword);
+    data.put("returned", rows.size());
+    data.put("matched", matched.size());
+    data.put("projects", rows);
+    if (rows.isEmpty()) {
+      data.put("hint", "未找到匹配项目；可尝试更短的关键词（如编号前缀）或引导用户到项目中心核对名称");
+    }
+    return ok("projects.search", data);
   }
 
   private Map<String, Object> scansRecent(Map<String, Object> args) {

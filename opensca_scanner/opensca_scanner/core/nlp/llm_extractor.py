@@ -15,6 +15,8 @@ from typing import Any
 
 import requests
 
+from opensca_scanner.core.llm_egress import LlmEgressError, assert_egress_allowed
+
 logger = logging.getLogger(__name__)
 
 # LLM 提取版本信息的 prompt 模板
@@ -91,6 +93,17 @@ class LLMExtractor:
                 return json.loads(cached[0])
             except json.JSONDecodeError:
                 pass
+
+        # 出口门禁（问题清单第 9 项）：命中缓存不涉及外发，放行；真正要联网前必须过闸。
+        try:
+            assert_egress_allowed(self.api_endpoint)
+        except LlmEgressError as exc:
+            return {
+                "affected_ranges": [],
+                "fixed_versions": [],
+                "source": "llm",
+                "error": f"LLM 出口未放行：{exc}",
+            }
 
         # 调用 LLM
         for attempt in range(self.max_retries):

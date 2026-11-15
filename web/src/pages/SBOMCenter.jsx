@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import React, { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import Card from '@mui/material/Card'
 import CardContent from '@mui/material/CardContent'
 import Typography from '@mui/material/Typography'
@@ -23,9 +23,9 @@ import MenuItem from '@mui/material/MenuItem'
 import VisibilityIcon from '@mui/icons-material/Visibility'
 import FileDownloadIcon from '@mui/icons-material/FileDownload'
 import AddIcon from '@mui/icons-material/Add'
-import { fetchSbomProjects, downloadWithAuth, uploadSbom, fetchProjects } from '../api/client'
-import { useActiveCustomer } from '../hooks/useActiveCustomer'
-import { severityLabel, severityColor } from '../utils'
+import { fetchSbomProjects, downloadWithAuth, uploadSbom, fetchProjects } from '../api/client';
+import { useActiveCustomer } from '../hooks/useActiveCustomer';
+import { severityLabel, severityColor } from '../utils';
 
 /**
  * 读取本地 SBOM 文件并做最小校验。

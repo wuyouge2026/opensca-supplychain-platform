@@ -80,6 +80,12 @@ opensca:
     osvscanner-path: ${SCANNER_OSVSCANNER_PATH:}
     # 供应链拓扑计算端点（扫描服务内部图接口）：算法在扫描服务侧实现，本服务只取数并转发
     graph-url: ${SCANNER_GRAPH_URL:http://localhost:8000/api/internal/graph/supply-chain}
+  # 规则库/特征库中心（RuleHub）：平台规则更新统一对接的独立服务
+  # 未配置时 /api/system/rulehub/status 返回未启用提示，规则更新走本地流程（兼容）
+  rulehub:
+    base-url: ${OPENSCA_RULEHUB_URL:}
+    token: ${OPENSCA_RULEHUB_TOKEN:}
+    timeout-ms: ${OPENSCA_RULEHUB_TIMEOUT_MS:10000}
   minio:
     endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
     access-key: ${MINIO_ACCESS_KEY:opensca}

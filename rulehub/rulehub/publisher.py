@@ -65,16 +65,39 @@ class Publisher:
     # ── 发布 ──────────────────────────────────────────────────
 
     def publish_from_dir(self, channel: str, source_dir: Path, notes: str = "",
-                         version: str = "") -> dict:
+                         version: str = "", preserve_previous: bool = False) -> dict:
         """把目录内容发布为通道新版本。
 
         幂等：内容哈希与最新版本一致时直接返回已存在版本，不重复发布。
+
+        Args:
+            preserve_previous: **同步发布专用**——把上一版本中本次同步未覆盖的文件
+                保留进新版本（sync 语义 = 只更新受管文件，不冲掉手动上传的
+                平台自有规则，如 cn_vuln_db.json）；上传发布用 False（全量替换）。
 
         Returns:
             {"channel","version","created":bool,"file_count","total_size"}
         """
         validate_name(channel, "通道名")
         with self._channel_lock(channel):
+            if preserve_previous:
+                latest = self.store.latest_version(channel)
+                if latest:
+                    prev_dir = self.version_dir(channel, latest)
+                    if prev_dir.is_dir():
+                        merged = 0
+                        for p in prev_dir.rglob("*"):
+                            if not p.is_file():
+                                continue
+                            rel = p.relative_to(prev_dir)
+                            if not (Path(source_dir) / rel).exists():
+                                (Path(source_dir) / rel).parent.mkdir(parents=True,
+                                                                      exist_ok=True)
+                                shutil.copy2(p, Path(source_dir) / rel)
+                                merged += 1
+                        if merged:
+                            logger.info("通道 %s 同步合并保留 %d 个非受管文件",
+                                        channel, merged)
             manifest = compute_manifest(source_dir)
             content_hash = hashlib.sha256(
                 json.dumps([f["sha256"] for f in manifest["files"]],
@@ -91,6 +114,11 @@ class Publisher:
             else:
                 version = f"{time.strftime('%Y%m%d-%H%M%S')}-{content_hash}"
 
+            # 同秒同内容的历史版本冲突兜底：version 号相同即视为同一版本（幂等）
+            if self.store.get_version(channel, version):
+                return {"channel": channel, "version": version, "created": False,
+                        "file_count": manifest["file_count"],
+                        "total_size": manifest["total_size"]}
             version_target = self.version_dir(channel, version)
             version_target.parent.mkdir(parents=True, exist_ok=True)
             pkg_path = self.packages_dir(channel) / f"full-{version}.tar.gz"
@@ -107,6 +135,10 @@ class Publisher:
                     "total_size": manifest["total_size"]}
 
     # ── 增量包 ────────────────────────────────────────────────
+
+    # 增量包占比超过全量包该阈值时视为"增量无益"（如 trivy-db 这类单一大文件库，
+    # 版本间差异即整个文件），拒绝生成并引导客户端回退全量，避免双倍传输与存储。
+    INCREMENTAL_WORTH_RATIO = 0.8
 
     def get_incremental(self, channel: str, version: str, since: str) -> dict:
         """获取增量包（相对 since 版本），按需生成并缓存。"""
@@ -128,6 +160,16 @@ class Publisher:
         pkg = build_incremental_package(base_dir, target_dir,
                                         self.packages_dir(channel) / incr_name,
                                         channel, version, since)
+        # 增量无益护栏（按压缩前内容体积比，避免 gzip 压缩率失真）：
+        # 变更内容超过目标内容总量一半时（单一大文件库的版本差异即整个文件），
+        # 删除生成的包并引导客户端回退全量，避免双倍传输与存储。
+        diff_total = sum(f["size"] for f in pkg["manifest"].get("files", []))
+        target_total = pkg["manifest"].get("target_total_size", 0)
+        if target_total and diff_total > target_total * self.INCREMENTAL_WORTH_RATIO:
+            (self.packages_dir(channel) / incr_name).unlink(missing_ok=True)
+            raise ValueError(
+                f"变更内容({diff_total // 1024 // 1024}MB)超过目标内容"
+                f"({target_total // 1024 // 1024}MB)的一半，增量无益，请使用全量包")
         self.store.register_package(channel, version, "incremental", since,
                                     pkg["filename"], pkg["sha256"], pkg["size"])
         return {"filename": pkg["filename"], "sha256": pkg["sha256"], "size": pkg["size"]}

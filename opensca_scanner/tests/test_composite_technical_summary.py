@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """技术摘要重构单测：从 findings 重构 technical 摘要（口径经 core/scoring，不新增评分）。
 
 对应计划任务 7 的 Python 侧支撑：spring 只传 findings 原始行，评分/等级/雷达全部由
@@ -26,7 +25,7 @@ def test_empty_findings_yield_zero_risk():
     assert s["severity_counts"] == {}
     assert s["findings"] == []
     assert set(s["radar"]) == {"malicious", "vulnerability", "source_risk",
-                               "version_policy", "license", "deprecated"}
+                               "version_policy", "license", "deprecated", "exploit"}
 
 
 def test_component_findings_produce_score_and_components():

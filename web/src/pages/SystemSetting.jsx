@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
 import Card from '@mui/material/Card'
@@ -25,8 +25,8 @@ import MenuItem from '@mui/material/MenuItem'
 import Tabs from '@mui/material/Tabs'
 import Tab from '@mui/material/Tab'
 import SaveIcon from '@mui/icons-material/Save'
-import { getSystemSettings, updateSystemSettings, listUsers, createUser, updateUser, getLibpackInfo } from '../api/client'
-import { formatBytes, formatDateTime } from '../utils'
+import { getSystemSettings, updateSystemSettings, listUsers, createUser, updateUser, getLibpackInfo, getRulehubStatus, triggerRulehubUpdate } from '../api/client'
+import { formatBytes, formatDateTime } from '../utils'
 import { RULE_UPDATE_INFO } from '../constants/toolOps'
 
 const ROLE_LABEL = { ADMIN: '管理员', USER: '业务用户' }
@@ -66,6 +66,13 @@ export default function SystemSetting() {
   const [libpackLoading, setLibpackLoading] = useState(true)
   const [libpackError, setLibpackError] = useState('')
   const [updateTab, setUpdateTab] = useState(0)
+
+  // 规则库/特征库中心（RuleHub）状态与人工在线更新
+  const [rulehub, setRulehub] = useState(null)
+  const [rulehubError, setRulehubError] = useState('')
+  const [rulehubUpdating, setRulehubUpdating] = useState(false)
+  const [rulehubNotice, setRulehubNotice] = useState(null)
+  const pollRef = useRef(null)
 
   const loadSettings = useCallback(async () => {
     setSettingsLoading(true)
@@ -110,11 +117,82 @@ export default function SystemSetting() {
     }
   }, [])
 
+  const loadRulehubStatus = useCallback(async () => {
+    try {
+      const data = await getRulehubStatus()
+      setRulehub(data || null)
+      setRulehubError('')
+    } catch (err) {
+      setRulehubError(err.message || '规则库中心状态加载失败')
+    }
+  }, [])
+
   useEffect(() => {
     loadSettings()
     loadUsers()
     loadLibpack()
-  }, [loadSettings, loadUsers, loadLibpack])
+    loadRulehubStatus()
+  }, [loadSettings, loadUsers, loadLibpack, loadRulehubStatus])
+
+  // ── 人工触发在线更新：异步执行 + 轮询结果 ──────────────
+  const stopPolling = useCallback(() => {
+    if (pollRef.current) {
+      clearInterval(pollRef.current)
+      pollRef.current = null
+    }
+  }, [])
+
+  useEffect(() => () => stopPolling(), [stopPolling])
+
+  const startPolling = useCallback(() => {
+    stopPolling()
+    pollRef.current = setInterval(async () => {
+      try {
+        const data = await getRulehubStatus()
+        setRulehub(data || null)
+        const st = data?.scanner?.updateState?.status
+        if (st && st !== 'running') {
+          stopPolling()
+          setRulehubUpdating(false)
+          if (st === 'done') {
+            const ch = data?.scanner?.updateState?.channelResults || []
+            const updated = ch.filter((c) => c.action === 'updated').length
+            setRulehubNotice({
+              severity: 'success',
+              text: `在线更新完成：${updated} 个通道有更新，共检查 ${ch.length} 个通道`,
+            })
+          } else if (st === 'failed') {
+            setRulehubNotice({
+              severity: 'error',
+              text: `在线更新失败：${data?.scanner?.updateState?.reason || '未知原因'}`,
+            })
+          } else {
+            setRulehubNotice({ severity: 'warning', text: '更新任务中断，可重新触发' })
+          }
+        }
+      } catch {
+        /* 单次轮询失败静默重试 */
+      }
+    }, 3000)
+  }, [stopPolling])
+
+  const handleRulehubUpdate = async (channel) => {
+    setRulehubUpdating(true)
+    setRulehubNotice({
+      severity: 'info',
+      text: `正在触发在线更新（${channel || '全部通道'}）…`,
+    })
+    try {
+      await triggerRulehubUpdate(channel ? [channel] : [])
+      startPolling()
+    } catch (err) {
+      setRulehubUpdating(false)
+      setRulehubNotice({
+        severity: err.status === 409 ? 'warning' : 'error',
+        text: err.message || '触发失败',
+      })
+    }
+  }
 
   const handleSave = async () => {
     setSaving(true)
@@ -195,6 +273,12 @@ export default function SystemSetting() {
       <Typography variant="h4" sx={{ fontWeight: 600, mb: 2.5 }}>系统设置</Typography>
 
       {notice && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNotice('')}>{notice}</Alert>}
+
+      {rulehubNotice && (
+        <Alert severity={rulehubNotice.severity} sx={{ mb: 2 }} onClose={() => setRulehubNotice(null)}>
+          {rulehubNotice.text}
+        </Alert>
+      )}
 
       <Grid container spacing={2.5}>
         <Grid item xs={12} md={6}>
@@ -301,7 +385,7 @@ export default function SystemSetting() {
             <CardContent>
               <Typography variant="h6" sx={{ fontWeight: 600, mb: 0.5, fontSize: 16 }}>规则库 / 特征库更新</Typography>
               <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-                平台全部扫描能力的规则库 / 特征库更新方式，按「在线更新」与「离线更新」两种模式归类；「更新结果」展示最近一次在线更新的执行结果。
+                平台全部扫描能力的规则库 / 特征库更新方式，按「在线更新」与「离线更新」两种模式归类；「更新结果」中已接入规则库中心（RuleHub）的能力实时展示同步状态与应用时间，未接入的能力展示最近一次人工更新记录。
               </Typography>
 
               <Tabs
@@ -314,6 +398,80 @@ export default function SystemSetting() {
                 <Tab label="更新结果" sx={TAB_STYLE} />
               </Tabs>
 
+              {updateTab === 2 && (
+                <Box sx={{ mb: 2, p: 1.5, bgcolor: '#fafafa', borderRadius: 1 }}>
+                  {rulehubError ? (
+                    <Alert severity="warning">{rulehubError}</Alert>
+                  ) : !rulehub ? (
+                    <Box sx={{ display: 'flex', justifyContent: 'center', py: 1 }}>
+                      <CircularProgress size={18} />
+                    </Box>
+                  ) : (
+                    <>
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                        <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+                          RuleHub 在线更新状态
+                        </Typography>
+                        {rulehub.scanner?.updateState?.status === 'running' && (
+                          <>
+                            <CircularProgress size={14} />
+                            <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                              更新进行中…
+                            </Typography>
+                          </>
+                        )}
+                        {rulehub.scanner?.updateState?.status === 'done' && (
+                          <Chip size="small" label="最近更新完成"
+                            sx={{ bgcolor: '#f6ffed', color: '#52C41A', fontSize: 10 }} />
+                        )}
+                        {rulehub.scanner?.updateState?.status === 'failed' && (
+                          <Chip size="small" color="error" label="最近更新失败" />
+                        )}
+                        {rulehub.scanner?.updateState?.status === 'interrupted' && (
+                          <Chip size="small" color="warning" label="上次任务中断" />
+                        )}
+                        <Box sx={{ flex: 1 }} />
+                        <Button
+                          size="small"
+                          variant="contained"
+                          disabled={rulehubUpdating || rulehub.scanner?.updateState?.status === 'running'}
+                          onClick={() => handleRulehubUpdate('')}
+                        >
+                          全部通道更新
+                        </Button>
+                      </Box>
+                      <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap', mt: 1 }}>
+                        {(rulehub.scanner?.channels || []).map((c) => (
+                          <Chip
+                            key={c.name}
+                            size="small"
+                            label={`${c.name}：${c.upToDate ? '已同步' : (c.hubVersion ? '待更新' : '无版本')}`}
+                            sx={c.hubVersion && c.upToDate
+                              ? { bgcolor: '#f6ffed', color: '#52C41A', fontSize: 11 }
+                              : c.hubVersion
+                                ? { bgcolor: '#fff7e6', color: '#d48806', fontSize: 11 }
+                                : { bgcolor: '#f5f5f5', color: '#8c8c8c', fontSize: 11 }}
+                          />
+                        ))}
+                      </Box>
+                      {rulehub.scanner?.updateState?.channelResults?.length > 0 && (
+                        <Typography variant="caption" sx={{ display: 'block', mt: 0.75, color: 'text.secondary' }}>
+                          最近结果：{rulehub.scanner.updateState.channelResults
+                            .map((c) => `${c.channel}=${c.action}`).join('，')}
+                          {rulehub.scanner.updateState.finished_at
+                            && `（${rulehub.scanner.updateState.finished_at}）`}
+                        </Typography>
+                      )}
+                      {rulehub.hubReachable === false && rulehub.error && (
+                        <Typography variant="caption" sx={{ display: 'block', mt: 0.5, color: 'warning.main' }}>
+                          规则库中心不可达：{rulehub.error}（本地状态与更新任务仍可用）
+                        </Typography>
+                      )}
+                    </>
+                  )}
+                </Box>
+              )}
+
               <TableContainer>
                 <Table size="small" aria-label="rule-update-matrix">
                   <TableHead>
@@ -325,6 +483,7 @@ export default function SystemSetting() {
                           <TableCell sx={{ minWidth: 240 }}>在线更新机制</TableCell>
                           <TableCell>更新频率</TableCell>
                           <TableCell>操作指引</TableCell>
+                          <TableCell sx={{ minWidth: 120 }}>操作</TableCell>
                         </>
                       ) : updateTab === 1 ? (
                         <>
@@ -346,6 +505,25 @@ export default function SystemSetting() {
                   <TableBody>
                     {RULE_UPDATE_INFO.map((r) => {
                       const row = updateTab === 0 ? r.online : (updateTab === 1 ? r.offline : r.result)
+                      // 已接入 RuleHub 通道的能力：更新结果用实时数据（本地应用版本/时间）覆盖静态记录
+                      const live = (updateTab === 2 && r.channel)
+                        ? (rulehub?.scanner?.channels || []).find((c) => c.name === r.channel)
+                        : null
+                      const liveVersion = live?.localVersion || ''
+                      const liveTime = live?.localAppliedAt || ''
+                      const liveUpToDate = live ? Boolean(live.upToDate) : null
+                      const chipLabel = live
+                        ? (liveUpToDate ? '已同步' : (live.hubVersion ? '待更新' : '无版本'))
+                        : (row.status === 'updated' ? '已更新' : '无需更新')
+                      const chipSx = live
+                        ? (liveUpToDate
+                          ? { bgcolor: '#f6ffed', color: '#52C41A', fontSize: 10 }
+                          : (live.hubVersion
+                            ? { bgcolor: '#fff7e6', color: '#d48806', fontSize: 10 }
+                            : { bgcolor: '#f5f5f5', color: '#595959', fontSize: 10 }))
+                        : (row.status === 'updated'
+                          ? { bgcolor: '#f6ffed', color: '#52C41A', fontSize: 10 }
+                          : { bgcolor: '#f5f5f5', color: '#595959', fontSize: 10 })
                       return (
                         <TableRow key={r.key}>
                           <TableCell sx={{ fontWeight: 500 }}>{r.name}</TableCell>
@@ -359,6 +537,22 @@ export default function SystemSetting() {
                                 {row.note && (
                                   <Typography variant="caption" sx={{ display: 'block', mt: 0.5, color: 'warning.main' }}>
                                     {row.note}
+                                  </Typography>
+                                )}
+                              </TableCell>
+                              <TableCell>
+                                {r.channel ? (
+                                  <Button
+                                    size="small"
+                                    variant="outlined"
+                                    disabled={rulehubUpdating}
+                                    onClick={() => handleRulehubUpdate(r.channel)}
+                                  >
+                                    {rulehubUpdating ? '更新中…' : '立即更新'}
+                                  </Button>
+                                ) : (
+                                  <Typography variant="caption" sx={{ color: 'text.disabled' }}>
+                                    按上方指引
                                   </Typography>
                                 )}
                               </TableCell>
@@ -381,18 +575,25 @@ export default function SystemSetting() {
                             <>
                               <TableCell>
                                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-                                  <Chip
-                                    size="small"
-                                    label={row.status === 'updated' ? '已更新' : '无需更新'}
-                                    sx={row.status === 'updated'
-                                      ? { bgcolor: '#f6ffed', color: '#52C41A', fontSize: 10 }
-                                      : { bgcolor: '#f5f5f5', color: '#595959', fontSize: 10 }}
-                                  />
-                                  <Typography variant="body2">{row.version}</Typography>
+                                  <Chip size="small" label={chipLabel} sx={chipSx} />
+                                  <Typography variant="body2">
+                                    {live ? (liveVersion || '—') : row.version}
+                                  </Typography>
                                 </Box>
                               </TableCell>
                               <TableCell>{row.scale}</TableCell>
-                              <TableCell>{row.updatedAt}</TableCell>
+                              <TableCell>
+                                {live
+                                  ? (liveTime || '—')
+                                  : (
+                                    <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+                                      {row.updatedAt}
+                                      <Typography variant="caption" sx={{ display: 'block', color: 'text.disabled' }}>
+                                        （人工更新记录）
+                                      </Typography>
+                                    </Typography>
+                                  )}
+                              </TableCell>
                               <TableCell>
                                 <Typography variant="caption" sx={{ display: 'block' }}>{row.note}</Typography>
                               </TableCell>

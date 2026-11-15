@@ -121,25 +121,34 @@ def test_github_tarball_streaming_cleans_up_temp(tmp_path: Path, monkeypatch):
     assert not (staging / ".source.tar.gz").exists()
 
 
-def test_malicious_zip_streaming_cleans_up_temp(tmp_path: Path, monkeypatch):
-    """MALICIOUS zip 流式落盘解包后，临时 zip 不残留 staging。"""
+def test_malicious_tarball_streaming_cleans_up_temp(tmp_path: Path, monkeypatch):
+    """malicious-packages tarball 流式落盘解析后，临时 tar 不残留 staging。"""
     staging = tmp_path / "staging"
     staging.mkdir()
     buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr("GHSA-xxxx.json", json.dumps(
-            {"affected": [{"package": {"ecosystem": "PyPI", "name": "evil-pkg"}}]}))
-        zf.writestr("GHSA-yyyy.json", json.dumps(
-            {"affected": [{"package": {"ecosystem": "npm", "name": "evil-npm"}}]}))
+    import tarfile
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for name, doc in {
+            "main/osv/malicious/GHSA-xxxx.json": {
+                "affected": [{"package": {"ecosystem": "PyPI", "name": "evil-pkg"}}]},
+            "main/osv/malicious/GHSA-yyyy.json": {
+                "affected": [{"package": {"ecosystem": "npm", "name": "evil-npm"}}]},
+            "main/README.md": {"readme": True},
+        }.items():
+            data = json.dumps(doc).encode()
+            info = tarfile.TarInfo(name=name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
     payload = buf.getvalue()
     monkeypatch.setattr(syncer, "_open_url",
                         lambda u, h, t: FakeResponse(200, payload, {"ETag": "m1"}))
     out = _fetch_malicious({}, None, staging)
-    raw = out["platform/malicious_packages.json"]
+    raw = out["malicious_packages.json"]
     content = json.loads(raw.read() if isinstance(raw, Path) else raw)
     assert {"pypi": "evil-pkg", "npm": "evil-npm"} == {
         p["ecosystem"]: p["name"] for p in content["packages"]}
-    assert not (staging / ".osv-malicious.zip").exists()
+    assert content["source"] == "ossf-malicious-packages"
+    assert not (staging / ".osv-malicious.tar.gz").exists()
 
 
 def test_epss_top_configurable(tmp_path: Path, monkeypatch):
@@ -156,7 +165,7 @@ def test_epss_top_configurable(tmp_path: Path, monkeypatch):
 
     monkeypatch.setattr(syncer, "_open_url", fake_open)
     out = syncer._fetch_epss({"epss_top": 10}, None)
-    payload = json.loads(out["platform/epss-top.json"])
+    payload = json.loads(out["epss-top.json"])
     assert len(payload["top"]) == 10
     assert payload["top"][0]["cve"] == "CVE-2026-0000"
 

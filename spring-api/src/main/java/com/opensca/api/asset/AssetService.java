@@ -8,6 +8,7 @@ import com.opensca.api.security.TenantScope;
 import java.sql.ResultSet;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,16 +38,31 @@ public class AssetService {
   public List<AssetDto> listAssets(Long customerId) {
     customerScope.requireOwnedCustomer(customerId);
     var filter = customerScope.projectFilter(customerId, "a.project_id");
+    // 资产行本身已按 project 归属过滤；但两个**相关子查询**按 component_name 关联，
+    // 必须各自再带一次租户谓词，否则会把其它租户同名组件的漏洞计入计数
+    // （A-08 残留项：只泄露数量、不泄露明细，但仍是跨租户信息）。
+    Long tenantId = tenantScope.requireTenantId();
     var sql = """
         SELECT a.id, a.project_id, a.name, a.version, a.ecosystem, a.purl, a.license,
-               (SELECT COUNT(*) FROM finding f WHERE f.component_name = a.name) AS vulns,
-               (SELECT COUNT(*) FROM finding f WHERE f.component_name = a.name AND f.severity IN ('critical','CRITICAL')) AS critical,
+               (SELECT COUNT(*) FROM finding f
+                 WHERE f.component_name = a.name
+                   AND f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)) AS vulns,
+               (SELECT COUNT(*) FROM finding f
+                 WHERE f.component_name = a.name
+                   AND f.severity IN ('critical','CRITICAL')
+                   AND f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)) AS critical,
                a.created_at, a.updated_at
         FROM asset a
         WHERE %s
         ORDER BY a.name ASC
         """.formatted(filter.sql());
-    return jdbcTemplate.query(sql, assetMapper(), filter.params().toArray());
+    // 参数顺序必须与 SQL 里 ? 的出现顺序一致：SELECT 列表里的两个子查询在前，
+    // WHERE（projectFilter 片段）在后 —— 顺序错了 MySQL 不会报错，只会安静地比错。
+    var params = new ArrayList<>();
+    params.add(tenantId);
+    params.add(tenantId);
+    params.addAll(filter.params());
+    return jdbcTemplate.query(sql, assetMapper(), params.toArray());
   }
 
   public AssetDto getAsset(long id) {
@@ -54,12 +70,17 @@ public class AssetService {
     try {
       return jdbcTemplate.queryForObject("""
           SELECT a.id, a.project_id, a.name, a.version, a.ecosystem, a.purl, a.license,
-                 (SELECT COUNT(*) FROM finding f WHERE f.component_name = a.name) AS vulns,
-                 (SELECT COUNT(*) FROM finding f WHERE f.component_name = a.name AND f.severity IN ('critical','CRITICAL')) AS critical,
+                 (SELECT COUNT(*) FROM finding f
+                   WHERE f.component_name = a.name
+                     AND f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)) AS vulns,
+                 (SELECT COUNT(*) FROM finding f
+                   WHERE f.component_name = a.name
+                     AND f.severity IN ('critical','CRITICAL')
+                     AND f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)) AS critical,
                  a.created_at, a.updated_at
           FROM asset a
           WHERE a.id = ? AND a.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
-          """, assetMapper(), id, tenantId);
+          """, assetMapper(), tenantId, tenantId, id, tenantId);
     } catch (EmptyResultDataAccessException ex) {
       throw new NotFoundException("资产不存在: " + id);
     }

@@ -1,6 +1,5 @@
 """第四批次（R-05/R-08）单元测试：beat 调度、libpack 模块、SBOM/VEX 端点、VEX 接线。"""
 
-import json
 
 import pytest
 
@@ -84,7 +83,7 @@ class TestVexInScanEngine:
     def test_verdict_excludes_vex_closed_findings(self):
         from opensca_scanner.core.models import Finding
         from opensca_scanner.core.verdict import compute_verdict
-        from opensca_scanner.core.vex_consumer import apply_to_findings, load_vex
+        from opensca_scanner.core.vex_consumer import apply_to_findings
 
         vex = load_vex({"bomFormat": "CycloneDX", "vulnerabilities": [
             {"id": "CVE-2021-44228", "analysis": {"state": "not_affected"}}]})

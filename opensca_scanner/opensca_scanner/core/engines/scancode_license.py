@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """ScanCode 许可证深度扫描（R-07）：版权声明 / 非标许可证识别。
 
 为什么需要：平台既有许可证链路只认 SPDX 标准 ID（GB/T 43848 §6.3 的
@@ -121,7 +120,7 @@ class ScancodeLicenseEngine:
                 cmd, capture_output=True, text=True, timeout=self.timeout, check=False,
                 env=minimal_env,
             )
-        except subprocess.TimeoutExpired as exc:
+        except subprocess.TimeoutExpired:
             logger.warning("ScanCode 许可证扫描超时（%ss）", self.timeout)
             _record_degradation(
                 f"ScanCode 许可证深度扫描超时（{self.timeout}s），本次版权/非标许可证回填未完成"

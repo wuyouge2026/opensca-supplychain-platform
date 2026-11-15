@@ -1,5 +1,5 @@
 import React from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useParams, useNavigate } from 'react-router-dom';
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
 import Card from '@mui/material/Card'
@@ -10,7 +10,7 @@ import Grid from '@mui/material/Grid'
 import Avatar from '@mui/material/Avatar'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import BlockIcon from '@mui/icons-material/Block'
-import { RISK_COLORS } from '../utils'
+import { RISK_COLORS } from '../utils';
 
 const mockSupplier = {
   id: 'SP-001', name: 'Apache Software Foundation', rating: 'A', score: 82, level: 'low',

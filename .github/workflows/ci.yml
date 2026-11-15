@@ -25,6 +25,7 @@ jobs:
   python:
     name: Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -50,8 +51,12 @@ jobs:
       - name: Lint with Ruff
         run: ruff check .
 
+      # 覆盖率阈值：本机实测 71%（19355 条语句），留 3 个点缓冲给 3.10–3.13 矩阵
+      # 与平台差异。要抬高阈值请先补测试，不要为过门而调低。
       - name: Run tests with pytest
-        run: pytest --cov=opensca_scanner --cov-report=xml --cov-report=term
+        run: |
+          pytest --cov=opensca_scanner --cov-report=xml --cov-report=term \
+                 --cov-fail-under=68
 
       - name: Upload coverage report
         uses: codecov/codecov-action@v5
@@ -65,6 +70,7 @@ jobs:
   # -----------------------------------------------------------
   frontend:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: web
@@ -82,8 +88,17 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Unit tests
-        run: npm run test -- --coverage
+      # 静态门禁：ESLint（存量违规已用 suppressions 基线抑制，新增即失败）
+      - name: Lint（ESLint）
+        run: npm run lint
+
+      # 类型门禁：tsc --noEmit（抓未定义引用、import.meta.env 类型缺失等）
+      - name: Typecheck（tsc --noEmit）
+        run: npm run typecheck
+
+      # 覆盖率阈值在 vitest.config.js 的 coverage.thresholds 里（50/42/40/52）
+      - name: Unit tests + coverage
+        run: npm run test:coverage
 
       - name: Build
         run: npm run build
@@ -97,6 +112,7 @@ jobs:
   java:
     name: Java 单测（spring-api）
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: spring-api
@@ -113,6 +129,22 @@ jobs:
 
       - name: 单测（含 Copilot 黄金用例：事实是否进了提示词）
         run: mvn -B -ntp test
+
+      # Testcontainers 用例在无 Docker 时会「自动 skip」——那等于门禁没上岗。
+      # CI 的 ubuntu runner 自带 Docker，这里显式断言它真的执行了。
+      - name: 断言租户隔离集成测试确实执行（未被 skip）
+        run: |
+          report=target/surefire-reports/com.opensca.api.asset.AssetServiceTenantIsolationTest.txt
+          if [ ! -f "$report" ]; then
+            echo "::error::未找到集成测试报告，测试可能根本没跑"
+            exit 1
+          fi
+          if ! grep -q "Skipped: 0" "$report"; then
+            echo "::error::集成测试被跳过——CI 的 Docker 不可用？"
+            cat "$report"
+            exit 1
+          fi
+          echo "集成测试已执行：$(grep 'Tests run' "$report" | head -1)"
 
   # -----------------------------------------------------------
   # E2E — Playwright

@@ -1,6 +1,5 @@
 """G-15/G-16/G-17 单元测试（合规映射 / 结论阈值 / 扫描范围）。"""
 
-import pytest
 
 from opensca_scanner.core.compliance_frameworks import evaluate
 from opensca_scanner.core.verdict import compute_verdict

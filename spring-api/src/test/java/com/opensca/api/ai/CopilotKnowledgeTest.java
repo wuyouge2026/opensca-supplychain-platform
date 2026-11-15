@@ -10,11 +10,12 @@ import org.junit.jupiter.api.Test;
  * Copilot 知识库的加载与口径校验。
  *
  * <p>为什么值得单独测：知识库是**喂给模型的"平台口径"**，它写错了模型就会照着错答，
- * 而模型不会报错。这里锁住三类东西：
+ * 而模型不会报错。这里锁住几类东西：
  * <ol>
  *   <li>加载与版本：能读到、version 不是 unknown（改了内容必须改 version，否则无法归因）；</li>
  *   <li>关键口径：可达性 UNREACHABLE 不得判为无需修复、VEX 是权威、多引擎命中含义；</li>
- *   <li>硬规则与地图：禁止编造、不得声称已完成、界面入口（工具与引擎 / 检查表评估）要在。</li>
+ *   <li>硬规则与地图：禁止编造、不得声称已完成、界面入口（工具与引擎 / 检查表评估）要在；</li>
+ *   <li>评估实战口径与页面级能力口径（2026-11-05a/b 新增）。</li>
  * </ol>
  */
 class CopilotKnowledgeTest {
@@ -68,5 +69,29 @@ class CopilotKnowledgeTest {
     assertTrue(knowledge.text().contains("平台口径"), "要有『平台口径』专节");
     assertTrue(knowledge.text().contains("硬规则"), "要有『硬规则』专节");
     assertTrue(knowledge.text().contains("界面地图"), "要有『界面地图』专节");
+  }
+
+  @Test
+  void containsAssessmentPlaybook() {
+    // 评估实战口径（2026-11-05a 新增）：评估师高频问题的标准答案要点
+    String text = knowledge.text();
+    for (String point : new String[] {
+        "拿到一堆发现从哪开始", "误报怎么处理", "SBOM 交付", "给客户的报告",
+        "许可证风险", "扫描覆盖了什么", "评分口径", "规则库更新" }) {
+      assertTrue(text.contains(point), "评估实战口径缺失：" + point);
+    }
+    assertTrue(text.contains("RuleHub"), "要写明规则库中心（RuleHub）的分发机制");
+  }
+
+  @Test
+  void containsPageCapabilitySections() {
+    // 页面级能力口径（2026-11-05b 新增）：支撑页面组提示词的回答
+    String text = knowledge.text();
+    for (String point : new String[] {
+        "各页面能力口径", "KEV 在册", "EPSS 高分", "人工判定与机器判定",
+        "覆盖率 = 已应答条款占比", "证据包 = 扫描原始结果", "fail-closed",
+        "model 与 prompt_version", "每 2 小时自动检查" }) {
+      assertTrue(text.contains(point), "页面口径缺失：" + point);
+    }
   }
 }

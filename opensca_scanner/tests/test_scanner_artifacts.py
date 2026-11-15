@@ -42,7 +42,7 @@ def test_internal_scanner_capabilities_endpoint_requires_token():
 def test_internal_scanner_task_lifecycle(monkeypatch):
     from opensca_scanner.service.routers import scanner as scanner_router
 
-    def fake_run_task(req):
+    def fake_run_task(req, progress_callback=None):  # noqa: ARG001 - 契约含进度回调
         return ScannerTaskResult(
             status="completed",
             summary={"overall_score": 91, "total_findings": 3},
@@ -98,7 +98,7 @@ def test_internal_scanner_task_posts_callback(monkeypatch):
             callbacks.append((url, json, kwargs.get("headers", {})))
             return FakeResponse()
 
-    def fake_run_task(req):
+    def fake_run_task(req, progress_callback=None):  # noqa: ARG001 - 契约含进度回调
         return ScannerTaskResult(
             status="completed",
             summary={"overall_score": 88},

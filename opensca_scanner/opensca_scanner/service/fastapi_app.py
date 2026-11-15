@@ -21,7 +21,7 @@ from datetime import datetime
 from io import BytesIO
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Response, APIRouter
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Response
 
 from opensca_scanner import setup_logging
 from opensca_scanner.cli.scan_engine import ScanEngine
@@ -32,6 +32,7 @@ from opensca_scanner.core.scan_guard import (
     safe_audit_log_path,
     validate_scan_request_paths,
 )
+from opensca_scanner.service import scan_status
 from opensca_scanner.service.auth import (
     _USERS,
     get_current_user,
@@ -41,29 +42,36 @@ from opensca_scanner.service.auth import (
     is_auth_required,
     require_auth,
 )
+from opensca_scanner.service.binary import router as binary_router
 from opensca_scanner.service.crypto import router as crypto_router
 from opensca_scanner.service.db import ScanStorage, create_storage
 from opensca_scanner.service.firmware import router as firmware_router
-from opensca_scanner.service.binary import router as binary_router
 from opensca_scanner.service.license import router as license_router
 from opensca_scanner.service.registry import router as registry_router
 from opensca_scanner.service.routers.ai import router as ai_router
 from opensca_scanner.service.routers.auth import create_auth_router
+from opensca_scanner.service.routers.enterprise import router as enterprise_router
+
+# 仓库防火墙（组件准入评估）与 SBOM/VEX 导入：此前只定义未挂载，对外完全不可达。
+from opensca_scanner.service.routers.firewall import router as firewall_router
 from opensca_scanner.service.routers.fix import router as fix_router
 from opensca_scanner.service.routers.impact import router as impact_router
 from opensca_scanner.service.routers.intel import router as intel_router
 from opensca_scanner.service.routers.internal_ai import router as internal_ai_router
-from opensca_scanner.service.routers.internal_models import router as internal_models_router
-from opensca_scanner.service.routers.internal_copilot import router as internal_copilot_router
-from opensca_scanner.service.routers.internal_graph import router as internal_graph_router
 from opensca_scanner.service.routers.internal_checklist import router as internal_checklist_router
 from opensca_scanner.service.routers.internal_composite import router as internal_composite_router
+from opensca_scanner.service.routers.internal_copilot import router as internal_copilot_router
 from opensca_scanner.service.routers.internal_customer import router as internal_customer_router
-from opensca_scanner.service.routers.internal_remediation import router as internal_remediation_router
-from opensca_scanner.service.routers.webhooks import router as webhook_router
-from opensca_scanner.service.routers.enterprise import router as enterprise_router
+from opensca_scanner.service.routers.internal_graph import router as internal_graph_router
+from opensca_scanner.service.routers.internal_models import router as internal_models_router
+from opensca_scanner.service.routers.internal_remediation import (
+    router as internal_remediation_router,
+)
+from opensca_scanner.service.routers.rulehub import router as rulehub_router
 from opensca_scanner.service.routers.runtime_deps import router as runtime_deps_router
+from opensca_scanner.service.routers.sbom_vex import router as sbom_vex_router
 from opensca_scanner.service.routers.scanner import router as scanner_router
+from opensca_scanner.service.routers.webhooks import router as webhook_router
 from opensca_scanner.service.schemas import (
     AssetUpsertRequest,
     BulkFindingStatusUpdate,
@@ -139,6 +147,8 @@ _api_router.include_router(license_router)
 _api_router.include_router(enterprise_router)
 _api_router.include_router(runtime_deps_router)
 _api_router.include_router(scanner_router)
+# 规则库/特征库中心（RuleHub）对接：状态查询与手动触发更新
+_api_router.include_router(rulehub_router)
 # 服务间内部端点（仅持内部凭据的 Java 后端调用）
 _api_router.include_router(internal_ai_router)
 # 模型管理（数据集/微调作业/模型产物）：同样仅服务间凭据可达
@@ -154,6 +164,9 @@ _api_router.include_router(internal_remediation_router)
 _api_router.include_router(internal_checklist_router)
 _api_router.include_router(internal_composite_router)
 _api_router.include_router(internal_customer_router)
+# 组件准入（仓库防火墙）与第三方 SBOM/VEX 导入：同样仅服务间凭据可达
+_api_router.include_router(firewall_router)
+_api_router.include_router(sbom_vex_router)
 
 
 def _now() -> str:
@@ -671,6 +684,41 @@ def _first_project_name(record: dict[str, Any]) -> str:
     return record.get("project_name") or record.get("project") or ""
 
 
+def _make_progress_reporter(scan_id: str):
+    """构造写入存储的进度回调（问题清单第 7 项）。
+
+    为什么需要：两条扫描链路里只有 ``/internal/scanner`` 有 progress 0-100，
+    主链路 ``/api/scan`` 完全没有进度字段，同一个引擎在两处表现不一致。这里把
+    引擎的阶段回调落进任务记录，让 ``GET /api/scan/{id}`` 与内部链路口径一致。
+
+    节流：只在百分比变化时写库（阶段回调可能被高频调用）；任何失败都只记 debug，
+    进度上报不得影响扫描本身。
+
+    Args:
+        scan_id: 扫描任务 ID
+
+    Returns:
+        ``(percent, message) -> None`` 回调
+    """
+    last = {"percent": -1}
+
+    def report(percent: int, message: str) -> None:
+        try:
+            value = max(0, min(100, int(percent)))
+        except (TypeError, ValueError):
+            return
+        if value == last["percent"]:
+            return
+        last["percent"] = value
+        try:
+            with _scan_lock:
+                _storage.update(scan_id, {"progress": value, "stage": str(message)})
+        except Exception as exc:  # noqa: BLE001 - 进度失败不影响扫描
+            logger.debug("进度上报失败 scan_id=%s: %s", scan_id, exc)
+
+    return report
+
+
 def _run_scan_task(
     scan_id: str,
     req: ScanRequest,
@@ -688,7 +736,12 @@ def _run_scan_task(
         # 防御纵深：入队时已校验过，执行前再校一次（存量任务/直接调用路径）
         validate_scan_request_paths(req)
         with _scan_lock:
-            _storage.update(scan_id, {"status": "running", "started_at": _now()})
+            _storage.update(scan_id, {
+                "status": scan_status.RUNNING,
+                "started_at": _now(),
+                "progress": scan_status.PROGRESS_START,
+                "stage": "starting",
+            })
 
         engine = ScanEngine(
             cli_path=req.cli_path,
@@ -740,9 +793,16 @@ def _run_scan_task(
             fingerprint_db_path=req.fingerprint_db_path,
             enable_cicd_check=req.enable_cicd_check,
             zizmor_path=req.zizmor_path,
+            vex_document=req.vex_document,
+            enable_misconfig_check=req.enable_misconfig_check,
         )
 
-        report = engine.run(req.project_path, req.formats, req.output_dir)
+        report = engine.run(
+            req.project_path,
+            req.formats,
+            req.output_dir,
+            progress_callback=_make_progress_reporter(scan_id),
+        )
         if req.project_name:
             report.project_name = req.project_name
         _persist_report_evidence(scan_id, req, report)
@@ -757,8 +817,15 @@ def _run_scan_task(
             ]
 
         with _scan_lock:
-            _storage.update(scan_id, {
-                "status": "completed",
+            # 取消竞态（问题清单第 3 项）：cancel 端点只置状态、不强杀运行中的
+            # 线程，若此处无条件写 completed 就会把用户的取消覆盖掉。故在锁内以
+            # 存储为唯一事实源复核：已被取消则保留 cancelled，并把本次已产出的
+            # 结果附加留存（产物是真的，不该丢；但状态不能骗人）。
+            cancelled_during_run = (
+                scan_status.normalize((_storage.get(scan_id) or {}).get("status"))
+                == scan_status.CANCELLED
+            )
+            payload = {
                 "project_id": req.project_id,
                 "project_name": report.project_name,
                 "customer_name": req.customer_name,
@@ -769,8 +836,34 @@ def _run_scan_task(
                 "total_components": report.total_components,
                 "total_findings": len(report.all_findings),
                 "report_paths": report_paths,
-                "completed_at": _now(),
-            })
+            }
+            if cancelled_during_run:
+                payload["status"] = scan_status.CANCELLED
+                payload["cancelled_at"] = _now()
+                payload["cancelled_during_run"] = True
+            else:
+                payload["status"] = scan_status.COMPLETED
+                payload["completed_at"] = _now()
+                # 两条链路同一进度契约：终态补到 100
+                payload["progress"] = scan_status.PROGRESS_DONE
+                payload["stage"] = "completed"
+            _storage.update(scan_id, payload)
+        if cancelled_during_run:
+            logger.info(
+                f"扫描已取消 [{scan_id}]: 运行中收到取消，保留已产出结果，状态维持 cancelled"
+            )
+            _storage.add_audit_event(
+                {
+                    "scan_id": scan_id,
+                    "tenant_id": req.tenant_id,
+                    "workspace_id": req.workspace_id,
+                    "project_id": req.project_id,
+                    "action": "scan_cancelled_during_run",
+                    "project_name": _normalize_project_name(req),
+                    "created_at": _now(),
+                }
+            )
+            return
         logger.info(
             f"扫描完成 [{scan_id}]: {report.project_name}, "
             f"评分={report.overall_score:.1f}, "
@@ -780,10 +873,20 @@ def _run_scan_task(
     except Exception as e:
         logger.error(f"扫描失败 [{scan_id}]: {e}", exc_info=True)
         with _scan_lock:
-            _storage.update(scan_id, {
-                "status": "failed",
-                "error": str(e),
-            })
+            # 取消优先：已取消的任务即便随后报错也不改回 failed，
+            # 否则取消会被第二次覆盖（与 completed 同一类竞态）。
+            cancelled = (
+                scan_status.normalize((_storage.get(scan_id) or {}).get("status"))
+                == scan_status.CANCELLED
+            )
+            failure = {"error": str(e)}
+            if cancelled:
+                failure["status"] = scan_status.CANCELLED
+                failure["cancelled_at"] = _now()
+            else:
+                failure["status"] = scan_status.FAILED
+                failure["stage"] = "failed"
+            _storage.update(scan_id, failure)
         _storage.add_audit_event(
             {
                 "scan_id": scan_id,
@@ -1032,9 +1135,23 @@ def cancel_scan(
     if not result:
         raise HTTPException(status_code=404, detail=f"扫描任务不存在: {scan_id}")
     _ensure_scope_access(result, user, write=True, detail="无权取消该扫描任务")
-    if result.get("status") in {"completed", "failed", "cancelled"}:
-        return {"status": result.get("status"), "message": "任务已结束，无法取消"}
-    _storage.update(scan_id, {"status": "cancelled", "completed_at": _now()})
+    if scan_status.is_terminal(result.get("status")):
+        return {
+            "status": scan_status.normalize(result.get("status")),
+            "message": "任务已结束，无法取消",
+        }
+    # 运行中的任务无法强杀（扫描在 worker 线程内同步执行），只能标记取消意图；
+    # worker 结束时会以这里的状态为准，保留 cancelled 而不覆盖为 completed。
+    was_running = scan_status.is_running(result.get("status"))
+    _storage.update(
+        scan_id,
+        {
+            "status": "cancelled",
+            "cancelled_at": _now(),
+            "cancel_requested_by": (user or {}).get("username", ""),
+            "cancel_scope": "running" if was_running else "queued",
+        },
+    )
     _storage.add_audit_event(
         {
             "scan_id": scan_id,
@@ -1046,7 +1163,16 @@ def cancel_scan(
             "created_at": _now(),
         }
     )
-    return {"status": "cancelled", "scan_id": scan_id}
+    return {
+        "status": "cancelled",
+        "scan_id": scan_id,
+        "scope": "running" if was_running else "queued",
+        "message": (
+            "已标记取消；任务正在运行，将于本次扫描结束时停止并保留已产出结果"
+            if was_running
+            else "已从队列中取消"
+        ),
+    }
 
 
 @_api_router.post("/scan/{scan_id}/retry", response_model=ScanResponse)
@@ -2300,7 +2426,8 @@ def sign_finding_review(
     # 验证签名密码
     username = req.signer_name
     password_ok = False
-    if req.signer_password == "SIGN_CONFIRM":
+    # S105：这是"确认签署"的固定确认词（用户必须原样输入），不是凭据
+    if req.signer_password == "SIGN_CONFIRM":  # noqa: S105
         password_ok = True
     else:
         # 尝试与用户密码匹配（从 auth 模块验证）

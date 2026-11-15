@@ -243,6 +243,16 @@ def scan(
         "--zizmor-path",
         help="zizmor 可执行文件路径；留空则从 PATH 查找",
     ),
+    vex_document: str = typer.Option(
+        "",
+        "--vex-document",
+        help="VEX 文档（CycloneDX/OpenVEX 的 JSON 字符串或文件路径）；留空不做 VEX 消费",
+    ),
+    enable_misconfig_check: bool = typer.Option(
+        False,
+        "--misconfig-check/--no-misconfig-check",
+        help="启用 IaC/镜像配置合规扫描（trivy config，需 --trivy-path；默认关闭）",
+    ),
 ) -> None:
     """扫描项目依赖并生成供应链安全评估报告。"""
     # 解析输出格式
@@ -322,6 +332,8 @@ def scan(
         fingerprint_db_path=fingerprint_db_path,
         enable_cicd_check=enable_cicd_check,
         zizmor_path=zizmor_path,
+        vex_document=vex_document,
+        enable_misconfig_check=enable_misconfig_check,
     )
 
     # 运行扫描

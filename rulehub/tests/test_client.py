@@ -125,10 +125,13 @@ def test_custom_channel_goes_to_channels_dir(tmp_path: Path, hub: HubClient):
 def test_corrupted_package_detected(tmp_path: Path, hub: HubClient, monkeypatch):
     updater = Updater(hub, tmp_path / "libpack")
     _publish(hub, {"a.json": b"{}"})
-    # 篡改下载内容，模拟传输损坏 → sha256 校验必须失败
-    def _corrupted_download(*_a, **_kw):
-        return b"corrupted-bytes"
-    monkeypatch.setattr(hub, "download", _corrupted_download)
+    # 篡改下载内容，模拟传输损坏 → sha256/manifest 校验必须失败（流式下载路径）
+    def _corrupted_download_to_file(channel, version, kind, dest, since=""):
+        dest = Path(dest)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"corrupted-bytes")
+        return dest
+    monkeypatch.setattr(hub, "download_to_file", _corrupted_download_to_file)
     results = updater.update(["platform"])
     assert results[0]["action"] == "failed"
     # 失败后 libpack 不应留下半成品

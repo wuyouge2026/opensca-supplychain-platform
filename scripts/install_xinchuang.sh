@@ -21,8 +21,16 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 ENV_FILE="$PROJECT_DIR/.env"
 COMPOSE_FILE="$PROJECT_DIR/docker-compose.yml"
-DEFAULT_PG_PASSWORD="opensca_secret_2026"
-DEFAULT_JWT_SECRET="opensca-jwt-secret-$(date +%s)"
+# 凭据生成：优先 openssl，其次 python3，最后 /dev/urandom（都是 32+ 字节随机）
+gen_secret() {
+    if command -v openssl >/dev/null 2>&1; then
+        openssl rand -hex 24
+    elif command -v python3 >/dev/null 2>&1; then
+        python3 -c 'import secrets;print(secrets.token_urlsafe(32))'
+    else
+        head -c 48 /dev/urandom | od -An -tx1 | tr -d ' \n'
+    fi
+}
 
 # ── 辅助函数 ──
 log_info()  { echo -e "${BLUE}[INFO]${NC} $1"; }
@@ -145,65 +153,86 @@ install_docker() {
 generate_config() {
     log_step "生成部署配置"
 
-    # 确定平台
+    # 平台：Compose 读的是 DOCKER_DEFAULT_PLATFORM。
+    # 历史 bug：这里只写了 PLATFORM=，compose 里没有任何消费者，等于没设。
     if [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; then
         PLATFORM="linux/arm64"
     else
         PLATFORM="linux/amd64"
     fi
 
-    # 生成 JWT 密钥
-    JWT_SECRET="${DEFAULT_JWT_SECRET}"
+    # 凭据：允许外部注入（同名环境变量优先），否则现场生成强随机值。
+    # 为什么不再写死：这些值会长期留在 .env 里，弱口令等于把数据库和内部令牌一起送人。
+    MYSQL_ROOT_PASSWORD="${MYSQL_ROOT_PASSWORD:-$(gen_secret)}"
+    MYSQL_PASSWORD="${MYSQL_PASSWORD:-$(gen_secret)}"
+    MINIO_ROOT_PASSWORD="${MINIO_ROOT_PASSWORD:-$(gen_secret)}"
+    OPENSCA_ADMIN_PASSWORD="${OPENSCA_ADMIN_PASSWORD:-$(gen_secret)}"
+    OPENSCA_JWT_SECRET="${OPENSCA_JWT_SECRET:-$(gen_secret)}"
+    OPENSCA_INTERNAL_TOKEN="${OPENSCA_INTERNAL_TOKEN:-$(gen_secret)}"
+    RULEHUB_ADMIN_TOKEN="${RULEHUB_ADMIN_TOKEN:-$(gen_secret)}"
+    RULEHUB_READER_TOKEN="${RULEHUB_READER_TOKEN:-$(gen_secret)}"
 
-    # 写入 .env 文件
-    log_info "创建 .env 配置文件..."
-    cat > "$ENV_FILE" << EOF
-# OpenSCA 信创部署配置
-# 自动生成于 $(date '+%Y-%m-%d %H:%M:%S')
+    log_info "创建 .env 配置文件（权限 600）..."
+    # umask 让文件一创建就是 600：凭据文件不该被同机其它用户读到
+    ( umask 177; cat > "$ENV_FILE" << EOF
+# OpenSCA 信创部署配置（自动生成于 $(date '+%Y-%m-%d %H:%M:%S')）
+# 以下凭据全部随机生成；如需更换请改本文件后 docker compose up -d 重启。
 
-# 平台架构（信创 ARM64 请设为 linux/arm64）
-PLATFORM=${PLATFORM}
+DOCKER_DEFAULT_PLATFORM=${PLATFORM}
 
-# PostgreSQL 密码
-POSTGRES_PASSWORD=${DEFAULT_PG_PASSWORD}
+# 数据库：平台用 MySQL 8.4（历史脚本误写成 PostgreSQL 变量，导致 compose 直接拒绝启动）
+MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD}
+MYSQL_PASSWORD=${MYSQL_PASSWORD}
+MYSQL_DATABASE=opensca
+MYSQL_USER=opensca
 
-# JWT 签名密钥（生产环境请修改为强密码）
-OPENSCA_JWT_SECRET=${JWT_SECRET}
+# 对象存储
+MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD}
 
-# 日志级别
+# 平台凭据（服务间回调与 JWT 签发，compose 侧均为 fail-closed 必填）
+OPENSCA_JWT_SECRET=${OPENSCA_JWT_SECRET}
+OPENSCA_INTERNAL_TOKEN=${OPENSCA_INTERNAL_TOKEN}
+OPENSCA_ADMIN_PASSWORD=${OPENSCA_ADMIN_PASSWORD}
+
+# RuleHub 规则库（admin 管发布 / scanner 只读，均必填）
+RULEHUB_ADMIN_TOKEN=${RULEHUB_ADMIN_TOKEN}
+RULEHUB_READER_TOKEN=${RULEHUB_READER_TOKEN}
+
 LOG_LEVEL=INFO
 EOF
+    )
+    chmod 600 "$ENV_FILE" 2>/dev/null || true
 
-    log_ok ".env 文件已生成: $ENV_FILE"
-    log_info "请务必修改 OPENSCA_JWT_SECRET 为强密码！"
+    log_ok ".env 已生成: $ENV_FILE"
+    log_warn "管理员初始口令（登录后请立即修改）: ${OPENSCA_ADMIN_PASSWORD}"
 }
 
 # ── 4. 镜像拉取 ──
 pull_images() {
-    log_step "拉取 Docker 镜像"
+    log_step "拉取基础镜像"
 
-    log_info "此步骤将拉取以下镜像："
-    echo "  - postgres:16-alpine"
-    echo "  - redis:7-alpine"
-    echo "  - minio/minio:latest"
-    echo "  - nginx:1.27-alpine"
+    # 与 docker-compose.yml 实际使用的镜像保持一致（此前拉的是 postgres，白拉还漏了 mysql）
+    MYSQL_IMAGE="${MYSQL_IMAGE:-public.ecr.aws/docker/library/mysql:8.4}"
+    REDIS_IMAGE="${REDIS_IMAGE:-public.ecr.aws/docker/library/redis:7-alpine}"
+    MINIO_IMAGE="${MINIO_IMAGE:-quay.io/minio/minio:RELEASE.2024-12-18T13-15-44Z}"
+    NGINX_IMAGE="${NGINX_IMAGE:-public.ecr.aws/docker/library/nginx:1.27-alpine}"
+
+    log_info "将拉取："
+    echo "  - $MYSQL_IMAGE"
+    echo "  - $REDIS_IMAGE"
+    echo "  - $MINIO_IMAGE"
+    echo "  - $NGINX_IMAGE"
     echo ""
 
-    # 并行拉取镜像
-    docker pull postgres:16-alpine &
-    POSTGRES_PID=$!
-    docker pull redis:7-alpine &
-    REDIS_PID=$!
-    docker pull minio/minio:latest &
-    MINIO_PID=$!
-    docker pull nginx:1.27-alpine &
-    NGINX_PID=$!
+    docker pull "$MYSQL_IMAGE" & MYSQL_PID=$!
+    docker pull "$REDIS_IMAGE" & REDIS_PID=$!
+    docker pull "$MINIO_IMAGE" & MINIO_PID=$!
+    docker pull "$NGINX_IMAGE" & NGINX_PID=$!
 
-    # 等待所有拉取完成
-    wait $POSTGRES_PID && log_ok "postgres:16-alpine ✓" || log_warn "postgres 拉取失败"
-    wait $REDIS_PID && log_ok "redis:7-alpine ✓" || log_warn "redis 拉取失败"
-    wait $MINIO_PID && log_ok "minio/minio ✓" || log_warn "minio 拉取失败"
-    wait $NGINX_PID && log_ok "nginx:1.27-alpine ✓" || log_warn "nginx 拉取失败"
+    wait $MYSQL_PID && log_ok "mysql ✓" || log_warn "mysql 拉取失败"
+    wait $REDIS_PID && log_ok "redis ✓" || log_warn "redis 拉取失败"
+    wait $MINIO_PID && log_ok "minio ✓" || log_warn "minio 拉取失败"
+    wait $NGINX_PID && log_ok "nginx ✓" || log_warn "nginx 拉取失败"
 }
 
 # ── 5. 构建与启动 ──
@@ -288,8 +317,8 @@ main() {
     echo -e "${GREEN}  安装完成！${NC}"
     echo -e "${GREEN}========================================${NC}"
     echo ""
-    echo "  请修改 .env 中的 JWT 密钥:"
-    echo "    vi $ENV_FILE"
+    echo "  凭据已随机生成并写入（权限 600），请妥善保管:"
+    echo "    $ENV_FILE"
     echo ""
     echo "  查看服务日志:"
     echo "    docker compose logs -f"

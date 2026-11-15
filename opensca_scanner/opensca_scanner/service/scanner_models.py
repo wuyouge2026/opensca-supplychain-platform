@@ -29,7 +29,13 @@ class ScannerTaskCreateRequest(BaseModel):
     business_task_id: str
     project_id: str = ""
     project_name: str = ""
-    input_object_key: str
+    # 扫描输入二选一：
+    #   input_object_key → 上传制品（zip/jar/单个文件）
+    #   repo_url         → 按仓库扫描（clone 到工作目录后作为扫描目标，CI/PR 触发用）
+    # 留空由 runtime 明确报错（"缺少输入"），不静默扫空目录。
+    input_object_key: str = ""
+    repo_url: str = ""
+    repo_branch: str = ""
     output_prefix: str
     report_template: str = "default"
     formats: list[str] = Field(default_factory=lambda: ["json"])
@@ -79,6 +85,10 @@ class ScannerTaskCreateRequest(BaseModel):
     fingerprint_db_path: str = ""
     enable_cicd_check: bool = False
     zizmor_path: str = ""
+    # VEX 文档（G-09/R-08a）：JSON 字符串或文件路径；留空不做 VEX 消费
+    vex_document: str = ""
+    # IaC/镜像配置扫描（trivy config）；默认关闭
+    enable_misconfig_check: bool = False
 
 
 class ScannerTaskResponse(BaseModel):

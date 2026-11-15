@@ -1,0 +1,30 @@
+# RuleHub 更新代理 systemd 单元（部署在各检测组件节点）
+#
+# 安装（组件节点）：
+#   1. 仅复制 rulehub_client/ 目录到 /opt/rulehub-agent/（客户端零第三方依赖）
+#   2. sudo cp deploy/systemd/rulehub-agent.service /etc/systemd/system/
+#   3. 编辑单元文件里的 HUB 地址与 reader Token
+#   4. sudo systemctl daemon-reload && sudo systemctl enable --now rulehub-agent
+[Unit]
+Description=RuleHub Agent - 检测组件规则库/特征库定时更新代理
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/rulehub-agent
+# 按节点实际值修改以下两项
+Environment=RULEHUB_HUB_URL=http://rulehub.example.corp:8300
+Environment=RULEHUB_READER_TOKEN=change-me
+# libpack 根目录（与组件 OPENSCA_LIBPACK_ROOT 一致）
+Environment=RULEHUB_LIBPACK_ROOT=/opt/opensca/libpack/current
+# 检查间隔（秒），默认每小时
+Environment=RULEHUB_INTERVAL=3600
+ExecStart=/usr/bin/python3 -m rulehub_client daemon \
+    --hub ${RULEHUB_HUB_URL} --token ${RULEHUB_READER_TOKEN} \
+    --root ${RULEHUB_LIBPACK_ROOT} --interval ${RULEHUB_INTERVAL}
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

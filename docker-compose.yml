@@ -147,6 +147,8 @@ services:
       - libpack:/opt/opensca/libpack
       - opensca-output:/app/output
       - ./opensca_scanner/opensca_scanner:/app/opensca_scanner:ro
+      # RuleHub 规则库中心客户端代码（rulehub_update_task 子进程调用；只读挂载）
+      - ./rulehub:/opt/rulehub:ro
       - ./config.json:/app/config.json:ro
       - ./VERSION:/app/VERSION:ro
       - ${OPENSCA_LINUX_CLI_PATH:-./docker/cli/opensca-cli}:/opt/opensca/bin/opensca-cli:ro
@@ -160,6 +162,10 @@ services:
       # online=按原行为联网自更新；offline=只用 libpack 内的库（断网）
       OPENSCA_NETWORK_MODE: ${OPENSCA_NETWORK_MODE:-online}
       OPENSCA_LIBPACK_ROOT: ${OPENSCA_LIBPACK_ROOT:-/opt/opensca/libpack/current}
+      # 规则库/特征库中心（RuleHub）：开启后各通道规则更新统一从规则中心拉取应用
+      OPENSCA_RULEHUB_ENABLED: ${OPENSCA_RULEHUB_ENABLED:-true}
+      OPENSCA_RULEHUB_URL: ${OPENSCA_RULEHUB_URL:-http://rulehub:8300}
+      OPENSCA_RULEHUB_TOKEN: ${OPENSCA_RULEHUB_TOKEN:-}
       # 私有仓库 clone 凭据（可选）；内网仓库需同时在 OPENSCA_ALLOWED_OUTBOUND_HOSTS 里放行
       OPENSCA_SCM_TOKEN: ${OPENSCA_SCM_TOKEN:-}
       OPENSCA_SCM_USERNAME: ${OPENSCA_SCM_USERNAME:-}
@@ -253,6 +259,9 @@ services:
       # 离线库包信息（只读挂载 + 运行模式），供「规则库与特征库」页面展示
       OPENSCA_NETWORK_MODE: ${OPENSCA_NETWORK_MODE:-online}
       OPENSCA_LIBPACK_ROOT: ${OPENSCA_LIBPACK_ROOT:-/opt/opensca/libpack/current}
+      # 规则库/特征库中心（RuleHub）只读转发：/api/system/rulehub/status 展示远端版本对比
+      OPENSCA_RULEHUB_URL: ${OPENSCA_RULEHUB_URL:-http://rulehub:8300}
+      OPENSCA_RULEHUB_TOKEN: ${OPENSCA_RULEHUB_TOKEN:-}
       # 私有仓库 clone 凭据（可选）；内网仓库需同时在 OPENSCA_ALLOWED_OUTBOUND_HOSTS 里放行
       OPENSCA_SCM_TOKEN: ${OPENSCA_SCM_TOKEN:-}
       OPENSCA_SCM_USERNAME: ${OPENSCA_SCM_USERNAME:-}
@@ -294,6 +303,9 @@ services:
         condition: service_healthy
       minio:
         condition: service_healthy
+      # RuleHub 规则库中心：当前以宿主机进程运行（OPENSCA_RULEHUB_URL 指向
+      # host.docker.internal:8300），不做容器强依赖；容器化部署时可恢复
+      # depends_on rulehub 并把 URL 改回 http://rulehub:8300
     volumes:
       - opensca-data:/app/data
       # 引擎离线库缓存 + 离线升级包根目录（断网时可整目录替换）
@@ -301,9 +313,12 @@ services:
       - osv-cache:/app/.cache/osv-scanner
       # DepReach/AppThreat vdb 漏洞数据（user_data_dir=/app/.local/share，重建不丢）
       - appthreat-data:/app/.local/share
+      # 规则应用目标：worker 可写（rulehub_update_task 在此执行原子替换）
       - libpack:/opt/opensca/libpack
       - opensca-output:/app/output
       - ./opensca_scanner/opensca_scanner:/app/opensca_scanner:ro
+      # RuleHub 规则库中心客户端代码（rulehub_update_task 子进程调用；只读挂载）
+      - ./rulehub:/opt/rulehub:ro
       - ./config.json:/app/config.json:ro
       - ./VERSION:/app/VERSION:ro
       - ${OPENSCA_LINUX_CLI_PATH:-./docker/cli/opensca-cli}:/opt/opensca/bin/opensca-cli:ro
@@ -316,6 +331,10 @@ services:
       # online=按原行为联网自更新；offline=只用 libpack 内的库（断网）
       OPENSCA_NETWORK_MODE: ${OPENSCA_NETWORK_MODE:-online}
       OPENSCA_LIBPACK_ROOT: ${OPENSCA_LIBPACK_ROOT:-/opt/opensca/libpack/current}
+      # 规则库/特征库中心（RuleHub）：开启后各通道规则更新统一从规则中心拉取应用
+      OPENSCA_RULEHUB_ENABLED: ${OPENSCA_RULEHUB_ENABLED:-true}
+      OPENSCA_RULEHUB_URL: ${OPENSCA_RULEHUB_URL:-http://rulehub:8300}
+      OPENSCA_RULEHUB_TOKEN: ${OPENSCA_RULEHUB_TOKEN:-}
       # 私有仓库 clone 凭据（可选）；内网仓库需同时在 OPENSCA_ALLOWED_OUTBOUND_HOSTS 里放行
       OPENSCA_SCM_TOKEN: ${OPENSCA_SCM_TOKEN:-}
       OPENSCA_SCM_USERNAME: ${OPENSCA_SCM_USERNAME:-}
@@ -402,6 +421,10 @@ services:
       REDIS_URL: "redis://redis:6379/0"
       DATABASE_URL: ""
       LOG_LEVEL: INFO
+      # 规则库/特征库中心（RuleHub）：开启后 beat 用 rulehub-update 调度替代旧 libpack-refresh
+      # （beat 只决定调度，实际拉取在 worker 执行；TOKEN 仅 worker 需要）
+      OPENSCA_RULEHUB_ENABLED: ${OPENSCA_RULEHUB_ENABLED:-true}
+      OPENSCA_RULEHUB_URL: ${OPENSCA_RULEHUB_URL:-http://rulehub:8300}
     command: python -m celery -A opensca_scanner.service.celery_app beat --loglevel=info
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import pathlib, sys; cmd = pathlib.Path('/proc/1/cmdline').read_bytes().replace(b'\\0', b' '); sys.exit(0 if b'celery' in cmd and b'beat' in cmd else 1)\""]
@@ -431,8 +454,9 @@ services:
   # 平台各检测组件的规则/特征更新统一连接本服务：
   #   - 管理页: http://localhost:8300/admin
   #   - API:    http://rulehub:8300/api/v1/...
-  # 各组件节点运行更新代理（见 rulehub/README.md §2.2）定时拉取并
-  # 原子应用到 libpack 卷；亦可在下方注释取消来启动平台内置代理。
+  # 平台侧改造：OPENSCA_RULEHUB_ENABLED=true 时 Celery beat 调度 rulehub_update_task
+  # （在 worker 容器内经挂载的 rulehub_client 拉取并原子应用到 libpack 卷），
+  # 替代旧 refresh_libpack 两段式流程；也可在下方注释取消来用独立 sidecar 代理。
   rulehub:
     build:
       context: ./rulehub
@@ -443,13 +467,20 @@ services:
     networks:
       - opensca-net
     ports:
-      - "8300:8300"
+      # 只绑回环：管理页/API 给本机运维与容器网内（rulehub:8300）使用即可。
+      # 原先是无前缀的 8300:8300，等于把规则库+管理页暴露到全网卡（其它 infra 端口都已绑 127.0.0.1）。
+      - "127.0.0.1:8300:8300"
     environment:
-      RULEHUB_TOKENS: "admin:${RULEHUB_ADMIN_TOKEN:-admin-change-me},scanner:${RULEHUB_READER_TOKEN:-scanner-change-me}"
+      # fail-closed：未配置即拒绝启动（与 rulehub/docker-compose.rulehub.yml 口径一致）。
+      # 原先是 ${VAR:-admin-change-me} —— 虽然端口已收回回环，但漏配 = 弱口令上线。
+      # 生成方式：python -c "import secrets;print(secrets.token_urlsafe(24))"
+      RULEHUB_TOKENS: "admin:${RULEHUB_ADMIN_TOKEN:?set RULEHUB_ADMIN_TOKEN in .env},scanner:${RULEHUB_READER_TOKEN:?set RULEHUB_READER_TOKEN in .env}"
       RULEHUB_DATA_DIR: /data
       RULEHUB_KEEP_VERSIONS: "5"
     volumes:
-      - rulehub-data:/data
+      # 数据随项目走（与本地调试共用同一 SQLite + 更新包存储）；
+      # 如需独立卷可改回 rulehub-data:/data
+      - ./rulehub/data:/data
     healthcheck:
       test: ["CMD", "python", "-c",
              "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8300/api/v1/health')"]
@@ -457,14 +488,16 @@ services:
       timeout: 5s
       retries: 3
 
-  # 可选：平台内置更新代理（共享 libpack 卷，每小时拉取一次规则）
+  # 可选（替代方案）：独立更新代理 sidecar——当平台 Celery 未启用
+  # （OPENSCA_RULEHUB_ENABLED=false）但仍需自动更新时启用；
+  # 正常情况下平台 worker 内置的 rulehub_update_task 已覆盖该职责。
   # rulehub-agent:
-  #   image: opensca/rulehub:1.0.0
+  #   image: opensca/rulehub:1.1.0
   #   container_name: opensca-rulehub-agent
   #   restart: unless-stopped
   #   depends_on:
   #     - rulehub
   #   entrypoint: ["python", "-m", "rulehub_client"]
-  #   command: daemon --hub http://rulehub:8300 --token ${RULEHUB_READER_TOKEN:-scanner-change-me} --root /opt/opensca/libpack/current --interval 3600
+  #   command: daemon --hub http://rulehub:8300 --token ${OPENSCA_RULEHUB_TOKEN:-} --root /opt/opensca/libpack/current --interval 3600
   #   volumes:
   #     - libpack:/opt/opensca/libpack

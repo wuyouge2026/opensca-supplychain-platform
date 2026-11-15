@@ -98,7 +98,15 @@ class EnhancedComponent(BaseModel):
 
 
 class DimensionScores(BaseModel):
-    """六维度风险评分。"""
+    """七维风险分（雷达图各维度**独立**评分，0-100，越高越危险）。
+
+    口径说明（问题清单第 6 项）：
+    - 这些维度分是**并列的观测维度，不可相加**，雷达图直接展示原始分；
+    - 项目综合分不由维度分加权求和得出，而是按组件口径计算
+      （见 ``core/scoring/calculator.py::calculate_project_score``）；
+    - ``exploit_difficulty`` 表示"利用优先级"（KEV > EPSS > 严重程度回退），
+      此前恒为 0，现在会随情报数据变化；无情报时按 severity 估算，不伪造数据。
+    """
 
     vulnerability_density: float = 0.0
     exploit_difficulty: float = 0.0

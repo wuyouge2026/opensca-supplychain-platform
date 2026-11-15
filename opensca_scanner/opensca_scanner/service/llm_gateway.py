@@ -18,6 +18,8 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from opensca_scanner.core.llm_egress import LlmEgressError, assert_egress_allowed
+
 logger = logging.getLogger(__name__)
 
 
@@ -127,6 +129,16 @@ def call_chat_completion(
             status_code=503,
             detail="AI 大模型未启用或未配置：请在「AI 大模型配置」中启用 LLM 并填写 Endpoint 与 API Key",
         )
+
+    # 出口门禁（问题清单第 9 项）：Copilot/修复建议会把业务文本发到第三方端点，
+    # 默认只允许白名单主机；未放行时明确 503 并说明原因，不静默降级成"空回答"。
+    try:
+        assert_egress_allowed(settings["endpoint"])
+    except LlmEgressError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"AI 大模型出口未放行：{exc}",
+        ) from exc
 
     import httpx
 

@@ -24,12 +24,6 @@ from opensca_scanner.core.checklist.models import (
     Verdict,
 )
 from opensca_scanner.core.checklist.renderer import DEFAULT_PARAMS, apply_params, build_context
-
-#: 英文短键 → apply_params 期望的中文参数名（调用方两者皆可，AC-007 单一来源不变）
-_PARAM_KEY_ALIASES: dict[str, str] = {
-    "no": "报告编号", "target": "评估对象", "owner": "评估主体", "assessor": "评估方",
-    "class": "报告密级", "version": "版本", "date": "评估日期",
-}
 from opensca_scanner.core.checklist.scoring import MODULE_NAME, summarize
 from opensca_scanner.core.models import Finding
 from opensca_scanner.core.report.composite.crosswalk import build_evidence_links, load_crosswalk
@@ -39,6 +33,12 @@ from opensca_scanner.core.report.composite.policy import (
     composite_verdict,
     load_policy,
 )
+
+#: 英文短键 → apply_params 期望的中文参数名（调用方两者皆可，AC-007 单一来源不变）
+_PARAM_KEY_ALIASES: dict[str, str] = {
+    "no": "报告编号", "target": "评估对象", "owner": "评估主体", "assessor": "评估方",
+    "class": "报告密级", "version": "版本", "date": "评估日期",
+}
 
 #: 技术等级中文标签 → composite_verdict 的 technical_level 键（fail-closed 反查）
 _LABEL_TO_LEVEL: dict[str, str] = {

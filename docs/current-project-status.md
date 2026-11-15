@@ -1,5 +1,73 @@
 # 供应链安全风险评估软件项目当前状态
 
+> ## ⚠️ 2026-11-15 现状快照（**本节为最新事实**）
+>
+> 下方「2026-06-14」的正文保留作追溯用途：其中的数字（如"708 后端测试"）、能力清单和已知限制
+> **均已过期**，请以本节与代码为准。环境搭建见 [development-environment.md](./development-environment.md)。
+>
+> ### 回归基线（2026-11-15）
+>
+> | 子系统 | 规模 | 回归结果 |
+> |---|---|---|
+> | Python 扫描服务 | 304 文件 / 约 6.9 万行 | **1799 passed / 0 failed / 4 skipped** |
+> | Java 业务中台（spring-api） | 31 Controller / Flyway V1–V22 | **224 passed / 0 failed / 1 skipped**（纯单测） |
+> | React 前端（web） | 约 50 页面 | **251 passed / 0 failed** |
+>
+> 4 个 Python skip 均为环境性：3 个缺 torch（`fine-tune` extra 未装）、1 个 Windows `os.access` 平台特性。
+>
+> ### 相对 2026-06-14 的关键变化
+>
+> **扫描引擎与检测链路**
+> - 引擎编排统一到 `core/engine_stages.run_stages`（**并行 scan + 按注册顺序串行 merge**）；`scan_engine.run()` 里 400+ 行内联引擎块已移除，"并行"不再是注释里的说法。
+> - 组件来源前置：依赖文档（CycloneDX）→ 组件清单注入 **发生在规则之前**；许可证字段补全同样前置。修掉了"规则 0 产出"那类顺序缺陷。
+> - VEX 消费（CycloneDX/OpenVEX）：`--vex-document` / `vex_document` 参数，声明"不受影响/已修复"的发现标记为误报。
+> - `misconfig`（IaC/镜像配置）阶段可显式开启 `--misconfig-check`（默认关）。
+> - 扫描期执行 `mvn compile` 默认**关闭**（需 `OPENSCA_ALLOW_MAVEN_COMPILE=1`）。
+> - LLM 外发改为 **fail-closed**：默认只允许 `OPENSCA_ALLOWED_OUTBOUND_HOSTS` 内主机，或显式 `OPENSCA_LLM_EGRESS=allow`。
+> - 按仓库扫描打通：`ScannerTaskCreateRequest.repo_url/repo_branch` + `ScannerRuntime._clone_repo_input`（缺输入明确报错，不扫空目录）。
+>
+> **评分与报告**
+> - 维度分从"六维（其中一维恒 0）"改为**七维**：`exploit`（利用优先级）按 KEV > EPSS > 严重程度计算；雷达图同步 7 轴。
+> - 组合分/组件分系数从硬编码移入 `core/scoring/weights.yaml`（`project_score` / `component_score` / `dimension_weights`）。
+> - JSON 报告新增 `detector_status`（含 `dataReadiness` / `degradations` / `licenseStats`），并做 JSON 安全化——"没查"与"没问题"在交付物里可区分。
+>
+> **服务与数据**
+> - 扫描状态/进度统一：新增 `service/scan_status.py`，主管线补齐 `progress`/`stage`，取消不再被 worker 的 `completed` 覆盖。
+> - PostgreSQL 侧引入版本化迁移（`service/db_migrations.py` + `schema_migrations` 表，基线 v1 / 补列 v2 含回滚）。
+> - Flyway V1–V22 **全部**有对应 `db/rollback/*.rollback.sql`（此前 V1/V2/V16–V22 缺失）。
+> - 内部凭据声明的角色受白名单约束，可用 `OPENSCA_INTERNAL_ALLOW_ADMIN_ACTOR=0` 关闭提权；身份带 `auth_source=internal-token`。
+> - 客户维度（V20–V22）、检查表评估、综合/客户报告均已落地。
+>
+> **部署与前端**
+> - rulehub 端口收回回环（`127.0.0.1:8300`），凭据改为 **fail-closed**（漏配 `RULEHUB_ADMIN_TOKEN` / `RULEHUB_READER_TOKEN` 即拒绝启动）。
+> - 前端：删除 3 个无路由死页；扫描提交失败不再"假装成功跳转"而是显式报错；CSV 导出失败可见；DT 控制台外链改由 `VITE_DTRACK_URL` 注入（不再硬编码 localhost）。
+>
+> **质量门禁（CI）**
+> - `ci.yml` 的 python / frontend / java 三个作业已接上：ruff + pytest（覆盖率 ≥68%）、ESLint + `tsc --noEmit` + vitest 覆盖率阈值、mvn 单测 + **断言 Testcontainers 集成测试未被 skip**。
+> - 本地等价命令见 [development-environment.md](./development-environment.md#4-ci-门禁githubworkflowsciyml)。
+>
+> **安全守卫**
+> - `test_tenant_isolation_guard.py` 曾因硬编码旧机器路径而**空跑变绿**（一行 Java 都没检查）。已改为仓库相对路径，并新增"扫不到源码就失败"的用例；随后据此修掉 `AssetService` 两个相关子查询的跨租户计数问题（含参数顺序）。
+>
+> ### 仍存在的已知限制（2026-11-15）
+>
+> | 限制 | 说明 |
+> |---|---|
+> | IAST / Fuzzing | 仍未接真实工具链（Contrast/Pinpoint/AFL++）：有报告则解析，无报告时退化为内置启发式并**标注 heuristic + 记录降级原因**（不再谎称"已做运行时分析"） |
+> | Java 测试层级 | 已有 Testcontainers 集成测试（真 MySQL + 真 Flyway，覆盖跨租户计数），但**无 Docker 的机器上自动 skip**；日常仍以 224 个纯单测为主 |
+> | 前端质量门禁 | 已接入 ESLint 9（flat config）+ `tsc --noEmit` + 覆盖率阈值（50/42/40/52），`npm run verify` 一键跑；存量违规用 suppressions 基线抑制、新增即失败 |
+> | 信创适配 | ARM64 构建配置已核对（多架构镜像 + TARGETARCH 分支 + CI 双平台），**缺国产 OS 真机验证**；安装脚本 2026-11-15 修掉 4 个致命缺陷，详见 [xinchuang-arm64-readiness.md](./xinchuang-arm64-readiness.md) |
+> | AI 模型 | 需 GPU + 数据集微调后才实际生效；未微调时如实上报"不可用" |
+> | misconfig 前端开关 | ~~界面未暴露~~ → 已完成：表单 → Java `ScanFlags` → `ScannerTaskRequest` → Python 全链路打通（跨语言一致性守卫会拦新开关漏接） |
+>
+> ---
+>
+> 以下为 2026-06-14 历史内容（**仅供追溯**）：
+
+---
+
+# 供应链安全风险评估软件项目当前状态（历史版本，2026-06-14）
+
 > 更新日期：2026-06-14  
 > 当前定位：从 OpenSCA 扫描器升级为"供应链安全风险评估项目交付系统"  
 > 本文用于后续开发跟踪，覆盖当前架构、已完成功能、接口边界、测试状态与下一阶段重点。

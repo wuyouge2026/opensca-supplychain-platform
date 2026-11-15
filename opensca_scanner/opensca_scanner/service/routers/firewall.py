@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """仓库防火墙执行侧（R-09）。
 
 R-08 交付了准入决策引擎（evaluate_admission），但缺两个"执行侧"产品入口：
@@ -26,7 +25,9 @@ from opensca_scanner.core.engines.registry_firewall import evaluate_admission, l
 from opensca_scanner.service.auth import require_internal_token
 
 router = APIRouter(
-    prefix="/api/internal/firewall",
+    # 前缀不含 /api：本 router 由 fastapi_app 的 _api_router(prefix="/api") 挂载，
+    # 自带 /api 会拼成 /api/api/internal/firewall（该缺陷曾使本路由不可达）。
+    prefix="/internal/firewall",
     tags=["firewall"],
     dependencies=[Depends(require_internal_token)],
 )
