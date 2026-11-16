@@ -196,12 +196,10 @@ jobs:
       attestations: write
 
     steps:
-      # lfs: true 是必需的：构建上下文里的 osv-scanner_linux_amd64 由 Git LFS 托管（57.5MB）。
-      # 不拉 LFS 时拿到的是 130 字节的指针文件，Dockerfile 会把它当预置件装进镜像，
-      # 随后 RUN 里的 `osv-scanner --version` 会 exit 127 让构建直接失败。
+      # 仓库内已无 Git LFS 实体文件：osv-scanner 预置件不再入库，改为 prebuilt/ 本地预置
+      # （--stage-prebuilt 生成，已 gitignore）或构建期从 GitHub release 下载。
+      # 因此这里不再需要 lfs: true；将来若重新把大文件入库，记得恢复该项。
       - uses: actions/checkout@v4
-        with:
-          lfs: true
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3

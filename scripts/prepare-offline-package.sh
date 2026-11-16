@@ -302,12 +302,19 @@ download_tools() {
             log_warn "Trivy 下载失败"
     fi
 
-    # OSV-Scanner（仓库根目录已有 LFS 实体件时直接复用，不重复下载 55MB）
+    # OSV-Scanner（优先复用 prebuilt/ 本地预置件，其次历史根目录文件，最后联网下载）
     log_info "准备 OSV-Scanner ${osv_version} (Linux amd64)..."
-    if [ -f "${PROJECT_DIR}/osv-scanner_linux_amd64" ] \
-        && [ "$(head -c 20 "${PROJECT_DIR}/osv-scanner_linux_amd64" 2>/dev/null)" != "version https://git-l" ]; then
-        cp "${PROJECT_DIR}/osv-scanner_linux_amd64" "${TOOLS_DIR}/osv-scanner_linux_amd64"
-        log_ok "OSV-Scanner 已复用仓库内预置件"
+    osv_local=""
+    for cand in "${PROJECT_DIR}/prebuilt/osv-scanner_linux_amd64" "${PROJECT_DIR}/osv-scanner_linux_amd64"; do
+        if [ -f "$cand" ] \
+            && [ "$(head -c 20 "$cand" 2>/dev/null)" != "version https://git-l" ]; then
+            osv_local="$cand"
+            break
+        fi
+    done
+    if [ -n "$osv_local" ]; then
+        cp "$osv_local" "${TOOLS_DIR}/osv-scanner_linux_amd64"
+        log_ok "OSV-Scanner 已复用本地预置件（${osv_local}）"
     else
         curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 10 \
             "https://github.com/google/osv-scanner/releases/download/v${osv_version}/osv-scanner_linux_amd64" \

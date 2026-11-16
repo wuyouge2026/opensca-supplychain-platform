@@ -199,7 +199,7 @@ RUN set -eux; \
 ARG TARGETARCH
 # 引擎版本固定值：**这里是唯一来源**（scripts/verify-engine-versions.py 会与本地源码仓库 tag 校核）
 ARG TRIVY_VERSION=0.76.0
-ARG OSV_SCANNER_VERSION=2.6.0
+ARG OSV_SCANNER_VERSION=2.7.1
 ARG SEMGREP_VERSION=1.177.0
 ARG DEPREACH_VERSION=0.2.0
 ARG GUARDDOG_VERSION=3.2.0
@@ -225,10 +225,9 @@ ARG INSTALL_SCANNER_TOOLS=false
 #   trivy_linux_<arch>          trivy 二进制（官方镜像 /usr/local/bin/trivy 的拷贝）
 #   osv-scanner_linux_<arch>    osv-scanner 二进制（按架构的预置位置）
 #   wheels/*.whl                semgrep/depreach/guarddog/zizmor 及其依赖的离线 wheel
-# 另外保留一条历史约定：仓库根目录的 osv-scanner_linux_amd64（Git LFS 托管）是 amd64 首选。
-# 预置件缺失时全部回退到联网获取，行为与改动前一致。
+# osv-scanner 预置件改为放在 prebuilt/osv-scanner_linux_<arch>（由 --stage-prebuilt 在有网环境生成，不入库）；
+# 不再依赖仓库根目录的 Git LFS 二进制。预置件缺失时全部回退到联网获取，行为与改动前一致。
 RUN --mount=type=bind,source=prebuilt,target=/opt/opensca/prebuilt \
-    --mount=type=bind,source=osv-scanner_linux_amd64,target=/opt/opensca/osv-scanner-prebuilt \
     --mount=type=bind,from=jelly-builder,source=/opt/jelly,target=/opt/jelly-src \
     set -eux; \
     if [ "${INSTALL_SCANNER_TOOLS}" != "true" ]; then \
@@ -244,10 +243,11 @@ RUN --mount=type=bind,source=prebuilt,target=/opt/opensca/prebuilt \
       *) echo "Unsupported TARGETARCH=${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
     prebuilt_trivy="/opt/opensca/prebuilt/trivy_linux_${osv_arch}"; \
+    prebuilt_osv="/opt/opensca/prebuilt/osv-scanner_linux_${osv_arch}"; \
     prebuilt_wheels="/opt/opensca/prebuilt/wheels"; \
     # BUILD_MODE=offline：缺任何预置件就在开头直接失败，而不是构建到一半才报错
     if [ "${BUILD_MODE}" = "offline" ]; then \
-      for f in "${prebuilt_trivy}" /opt/jelly-src/lib/main.js /opt/opensca/osv-scanner-prebuilt; do \
+      for f in "${prebuilt_trivy}" /opt/jelly-src/lib/main.js "${prebuilt_osv}"; do \
         [ -e "$f" ] || { echo "BUILD_MODE=offline 但缺少预置件: $f" >&2; exit 1; }; \
       done; \
       ls "${prebuilt_wheels}"/*.whl >/dev/null 2>&1 || { echo "BUILD_MODE=offline 但缺少预置 wheels: ${prebuilt_wheels}" >&2; exit 1; }; \
@@ -287,13 +287,10 @@ RUN --mount=type=bind,source=prebuilt,target=/opt/opensca/prebuilt \
       /opt/scancode-venv/bin/scancode --version; \
       echo "R-19: 提醒 —— python:3.13-slim 缺 libgomp1 已在上方 apt 段补齐"; \
     fi; \
-    # osv-scanner：根目录预置件（仅 amd64）→ prebuilt/ 按架构预置件 → 联网下载
-    if [ "${BUILD_MODE}" != "online" ] && [ "${osv_arch}" = "amd64" ] && [ -f "/opt/opensca/osv-scanner-prebuilt" ]; then \
-      echo "Using prebuilt osv-scanner from build context root"; \
-      install -m 0755 /opt/opensca/osv-scanner-prebuilt /usr/local/bin/osv-scanner; \
-    elif [ "${BUILD_MODE}" != "online" ] && [ -f "/opt/opensca/prebuilt/osv-scanner_linux_${osv_arch}" ]; then \
+    # osv-scanner：prebuilt/ 按架构预置件 → 联网下载（不再依赖仓库根目录的 LFS 二进制）
+    if [ "${BUILD_MODE}" != "online" ] && [ -f "${prebuilt_osv}" ]; then \
       echo "Using prebuilt osv-scanner for ${osv_arch}"; \
-      install -m 0755 "/opt/opensca/prebuilt/osv-scanner_linux_${osv_arch}" /usr/local/bin/osv-scanner; \
+      install -m 0755 "${prebuilt_osv}" /usr/local/bin/osv-scanner; \
     else \
       echo "Downloading osv-scanner v${OSV_SCANNER_VERSION} (BUILD_MODE=${BUILD_MODE})"; \
       curl -fsSL --retry 3 --retry-delay 2 -o /usr/local/bin/osv-scanner \
