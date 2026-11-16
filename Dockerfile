@@ -1,4 +1,4 @@
-# ═══════════════════════════════════════════════════════════
+﻿# ═══════════════════════════════════════════════════════════
 # OpenSCA Scanner — 生产级多阶段 Dockerfile
 # ═══════════════════════════════════════════════════════════
 #
@@ -198,10 +198,10 @@ RUN set -eux; \
 # ── 安装常用外部扫描 CLI（可通过 Compose 环境变量覆盖路径） ──
 ARG TARGETARCH
 # 引擎版本固定值：**这里是唯一来源**（scripts/verify-engine-versions.py 会与本地源码仓库 tag 校核）
-ARG TRIVY_VERSION=0.74.0
+ARG TRIVY_VERSION=0.76.0
 ARG OSV_SCANNER_VERSION=2.6.0
 ARG SEMGREP_VERSION=1.177.0
-ARG DEPREACH_VERSION=0.1.7
+ARG DEPREACH_VERSION=0.2.0
 ARG GUARDDOG_VERSION=3.2.0
 ARG ZIZMOR_VERSION=1.30.1
 ARG JELLY_VERSION=0.13.0
