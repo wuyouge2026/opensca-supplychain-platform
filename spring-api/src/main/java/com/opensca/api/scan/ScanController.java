@@ -86,6 +86,17 @@ public class ScanController {
     return scanService.createObjectTask(request);
   }
 
+  /**
+   * A-04：大文件直传第一步——签发 MinIO 预签名 PUT URL。
+   * 浏览器拿到 URL 后 PUT 直传对象存储（不经过 nginx/Spring），
+   * 完成后调 {@code POST /api/scans}（JSON 体，inputObjectKey）登记任务。
+   */
+  @PostMapping("/upload-url")
+  public java.util.Map<String, String> presignUploadUrl(
+      @org.springframework.web.bind.annotation.RequestParam String fileName) {
+    return scanService.presignUploadUrl(fileName);
+  }
+
   public record CreateScanRequest(
       Long projectId,
       String projectName,

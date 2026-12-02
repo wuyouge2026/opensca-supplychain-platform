@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { submitScan, buildScanRequest, checkBackendStatus } from '../api/client'
+import { submitScan, buildScanRequest, checkBackendStatus, uploadFileDirect, createObjectScan } from '../api/client'
 import Grid from '@mui/material/Grid'
 import Card from '@mui/material/Card'
 import CardContent from '@mui/material/CardContent'
@@ -104,6 +104,42 @@ export default function Scan() {
     }
 
     if (selectedFile) {
+      // A-04：大文件直传通道。600MB 级安装包不再经 nginx→Spring 的 multipart 链
+      // （该链实测会产生 499/400），改为：签发预签名 URL → 浏览器 PUT 直传 MinIO
+      // → JSON 登记建任务。失败时回退 multipart（保留旧通道兜底）。
+      try {
+        const objectKey = await uploadFileDirect(selectedFile)
+        const flags = {
+          cnVuln: Boolean(rules.cnVulnDb),
+          malicious: Boolean(rules.malwareCheck),
+          sourceRisk: Boolean(rules.sourceRisk),
+          versionPolicy: Boolean(rules.versionPolicy),
+          licenseCheck: Boolean(rules.licenseCheck),
+          secretScan: Boolean(engineFlags.secretScan),
+          provenanceCheck: Boolean(engineFlags.provenanceCheck),
+          codeClone: Boolean(engineFlags.codeClone),
+          containerCheck: Boolean(engineFlags.containerCheck),
+          lifecycleCheck: Boolean(engineFlags.lifecycleCheck),
+          activityCheck: Boolean(engineFlags.activityCheck),
+          cicdCheck: Boolean(enableCicdCheck),
+          misconfig: Boolean(engineFlags.misconfigCheck),
+        }
+        const task = await createObjectScan({
+          projectName: projectName || selectedFile.name,
+          inputObjectKey: objectKey,
+          sourceObjectName: selectedFile.name,
+          formats: Object.keys(formats).filter(f => formats[f]).map(f => f.toLowerCase()).join(','),
+          reportTemplate,
+          enableAi: Boolean(rules.aiMalwareCheck),
+          flags,
+        })
+        setScanning(false)
+        navigate(`/scans/${task.id}`)
+        return
+      } catch (err) {
+        console.warn('直传通道失败，回退 multipart:', err)
+        setSubmitError(`直传失败已回退传统上传（原因：${err.message || err}）`)
+      }
       try {
         const upload = new FormData()
         upload.append('file', selectedFile)

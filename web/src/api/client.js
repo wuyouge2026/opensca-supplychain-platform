@@ -145,8 +145,11 @@ export async function presignUploadUrl(fileName) {
 
 export async function uploadFileDirect(file, onProgress) {
   const { uploadUrl, objectKey } = await presignUploadUrl(file.name)
-  // 直传走预签名 URL 的原始主机（MinIO），不经 nginx /api 代理，用原生 fetch。
-  const resp = await fetch(uploadUrl, {
+  // 直传走同源 /s3 反代：预签名 URL 由 Spring 用内网 endpoint（minio:9000）签发，
+  // 签名绑定 Host，不能改主机重签；nginx 的 /s3/ 反代会把 Host 头改回 minio:9000，
+  // MinIO 验签通过。这里把预签名 URL 的主机部分替换为同源相对路径，浏览器可达。
+  const browserUrl = uploadUrl.replace(/^https?:\/\/[^/]+/i, '/s3')
+  const resp = await fetch(browserUrl, {
     method: 'PUT',
     body: file,
     headers: { 'Content-Type': file.type || 'application/octet-stream' },

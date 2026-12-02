@@ -606,6 +606,44 @@ public class ScanService {
     }
   }
 
+  /**
+   * A-04：生成大文件直传的预签名 PUT URL。
+   *
+   * <p>为什么要预签名：600MB 级安装包经 nginx → Spring multipart 链上传时，
+   * 浏览器/网关多层缓冲耦合（实测 499/400），改为浏览器 PUT 直传 MinIO 绕开整条链。
+   * Spring 只负责签发 URL 与登记任务，不搬运字节。
+   *
+   * <p>为什么 objectKey 由服务端生成：文件名来自用户输入，拼进对象键前必须
+   * sanitize（与 multipart 分支的 sanitizeFileName 同口径），且固定在
+   * uploads/ 前缀下，避免浏览器借预签名 URL 写任意键。
+   *
+   * @param fileName 用户上传的原始文件名（只用于生成 objectKey，不做存储路径）
+   * @return uploadUrl（浏览器 PUT 直达 MinIO）与 objectKey（创建任务时回传）
+   */
+  public java.util.Map<String, String> presignUploadUrl(String fileName) {
+    String sourceName = sanitizeFileName(fileName);
+    String businessTaskId = "scan_" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+    String objectKey = "uploads/" + businessTaskId + "/" + sourceName;
+    try {
+      ensureBucket();
+      // 用内网 client 签发（endpoint=minio:9000，SDK 需要连上做 region 探测）。
+      // 签出的 URL Host=minio:9000 浏览器不可达——由前端把主机部分重写为同源 /s3，
+      // nginx 反代 /s3/ → minio:9000 并改写 Host 头为 minio:9000，与签名一致，验签通过。
+      String uploadUrl = minioClient.getPresignedObjectUrl(
+          io.minio.GetPresignedObjectUrlArgs.builder()
+              .method(io.minio.http.Method.PUT)
+              .bucket(properties.getMinio().getBucket())
+              .object(objectKey)
+              .expiry(3600)
+              .build());
+      log.info("A-04 直传预签发: objectKey={}, url 主机={}", objectKey,
+          java.net.URI.create(uploadUrl).getHost());
+      return java.util.Map.of("uploadUrl", uploadUrl, "objectKey", objectKey);
+    } catch (Exception e) {
+      throw new IllegalStateException("生成直传预签名失败: " + e.getMessage(), e);
+    }
+  }
+
   private void ensureBucket() throws Exception {
     String bucket = properties.getMinio().getBucket();
     boolean exists = minioClient.bucketExists(BucketExistsArgs.builder().bucket(bucket).build());
