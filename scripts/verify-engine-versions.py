@@ -476,9 +476,19 @@ def stage_wheels(arch: str, out_dir: Path, pins: dict[str, str]) -> list[Path]:
     print(f"  [wheels] 在 {base_image} 内 pip download（与构建期解析一致）")
 
     try:
+        # 挂载仓库根 constraints.txt 并作为 pip 约束传入：现场解析与主应用
+        # （构建期按 constraints 安装）使用同一套版本锚。否则 wheels 会解析出
+        # 最新组合（如 pydantic 2.14+core 2.50），离线安装与主应用的
+        # pydantic==2.13.5+core==2.46.5 混装，触发 pydantic 版本一致性
+        # SystemError（CI Build modes 实测）。
+        constraints_host = PROJECT_DIR / "constraints.txt"
         cmd = ["docker", "run", "--rm", "--platform", f"linux/{arch}",
-               "-v", f"{tmp_dir}:/w", "-w", "/w", base_image,
-               "pip", "download", "--no-cache-dir", "--only-binary=:all:", "-d", "/w", *specs]
+               "-v", f"{tmp_dir}:/w",
+               "-v", f"{constraints_host}:/ctx/constraints.txt:ro",
+               "-w", "/w", base_image,
+               "pip", "download", "--no-cache-dir", "--only-binary=:all:",
+               "-c", "/ctx/constraints.txt",
+               "-d", "/w", *specs]
         proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if proc.returncode != 0:
             tail = "\n".join((proc.stderr or proc.stdout).strip().splitlines()[-8:])
