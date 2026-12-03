@@ -150,7 +150,8 @@ public class ScanService {
   public ScanTaskDto cancelTask(long id) {
     ScanTaskDto task = getTask(id);
     if (!"CREATED".equals(task.status()) && !"QUEUED".equals(task.status()) && !"RUNNING".equals(task.status())) {
-      throw new IllegalStateException("任务状态不允许取消: " + task.status());
+      // 状态冲突是客户端可理解可操作的业务结果（刷新列表即可见终态），409 而非 500
+      throw new com.opensca.api.common.StateConflictException("任务状态不允许取消: " + task.status());
     }
     String scannerTaskId = task.scannerTaskId();
     if (scannerTaskId != null && !scannerTaskId.isBlank()) {
@@ -164,6 +165,42 @@ public class ScanService {
         "UPDATE scan_task SET status = 'CANCELLED', progress = 100 WHERE id = ?", id);
     auditService.record("system", "CANCEL_SCAN", "scan_task", String.valueOf(id), Map.of());
     return getTask(id);
+  }
+
+  /**
+   * 删除扫描任务（仅终态：COMPLETED/FAILED/CANCELLED）。
+   *
+   * <p>为什么只删终态：RUNNING/QUEUED 任务背后还有 scanner 侧执行流，直接删行会留下
+   * 回调无主的僵尸任务（callback 按 business_task_id 回写会 404）。先取消再删。
+   *
+   * <p>为什么按顺序显式删子记录而不靠外键级联：建表用的是 RESTRICT 语义的普通外键，
+   * 无 ON DELETE CASCADE；漏删任何一个子表都会让删除失败。
+   *
+   * <p>MinIO 产物（上传包/报告）不删：对象存储留存是审计证据，删除属运维操作而非
+   * 平台功能；行删掉后这些对象成为孤儿，由存储生命周期策略统一回收。
+   */
+  @Transactional
+  public void deleteTask(long id) {
+    ScanTaskDto task = getTask(id);
+    String status = task.status();
+    if (!"COMPLETED".equals(status) && !"FAILED".equals(status) && !"CANCELLED".equals(status)) {
+      throw new com.opensca.api.common.StateConflictException(
+          "仅终态任务可删除（当前 " + status + "），请先取消运行中的任务");
+    }
+    // finding_retest/finding_review 通过 finding_id 关联（无 scan_task_id 列），经 finding 中转
+    jdbcTemplate.update(
+        "DELETE FROM finding_retest WHERE finding_id IN (SELECT id FROM finding WHERE scan_task_id = ?)", id);
+    jdbcTemplate.update(
+        "DELETE FROM finding_review WHERE finding_id IN (SELECT id FROM finding WHERE scan_task_id = ?)", id);
+    jdbcTemplate.update("DELETE FROM finding WHERE scan_task_id = ?", id);
+    jdbcTemplate.update("DELETE FROM report WHERE scan_task_id = ?", id);
+    jdbcTemplate.update("DELETE FROM sbom_record WHERE scan_task_id = ?", id);
+    jdbcTemplate.update("DELETE FROM scan_result WHERE scan_task_id = ?", id);
+    jdbcTemplate.update(
+        "DELETE FROM checklist_assessment_scan WHERE scan_task_id = ?", id);
+    jdbcTemplate.update("DELETE FROM scan_task WHERE id = ?", id);
+    auditService.record("system", "DELETE_SCAN", "scan_task", String.valueOf(id),
+        Map.of("status", status, "projectName", task.projectName()));
   }
 
   @Transactional

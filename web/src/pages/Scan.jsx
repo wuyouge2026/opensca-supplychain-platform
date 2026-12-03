@@ -71,6 +71,7 @@ export default function Scan() {
   const [llmApiKey, setLlmApiKey] = useState('')
   const [selectedFile, setSelectedFile] = useState(null)
   const [scanning, setScanning] = useState(false)
+  const [uploadProgress, setUploadProgress] = useState(0)
   // 提交失败原因：此前失败会被静默吞掉并跳页，用户误以为已提交（问题清单第 10 项）
   const [submitError, setSubmitError] = useState('')
   const fileInputRef = useRef(null)
@@ -108,7 +109,7 @@ export default function Scan() {
       // （该链实测会产生 499/400），改为：签发预签名 URL → 浏览器 PUT 直传 MinIO
       // → JSON 登记建任务。失败时回退 multipart（保留旧通道兜底）。
       try {
-        const objectKey = await uploadFileDirect(selectedFile)
+        const objectKey = await uploadFileDirect(selectedFile, (pct) => setUploadProgress(pct))
         const flags = {
           cnVuln: Boolean(rules.cnVulnDb),
           malicious: Boolean(rules.malwareCheck),
@@ -495,6 +496,16 @@ export default function Scan() {
               {scanning ? '扫描中...' : '开始扫描'}
             </Button>
           </Box>
+          {scanning && uploadProgress > 0 && uploadProgress < 100 && (
+            <Box sx={{ mt: 2 }}>
+              <Typography variant="body2" color="text.secondary">
+                正在上传制品… {uploadProgress}%（大文件直传，请勿关闭页面）
+              </Typography>
+              <Box sx={{ mt: 1, height: 8, borderRadius: 4, bgcolor: '#e5e7eb', overflow: 'hidden' }}>
+                <Box sx={{ width: `${uploadProgress}%`, height: '100%', bgcolor: '#2563eb', transition: 'width .3s' }} />
+              </Box>
+            </Box>
+          )}
         </Grid>
       </Grid>
     </Box>

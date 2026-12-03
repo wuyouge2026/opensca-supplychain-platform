@@ -50,6 +50,12 @@ public class ApiExceptionHandler {
     return error(HttpStatus.FORBIDDEN, ex.getMessage());
   }
 
+  /** 资源状态与操作冲突（如取消已终态的任务）→ 409，客户端可理解可操作。 */
+  @ExceptionHandler(StateConflictException.class)
+  public ResponseEntity<Map<String, Object>> stateConflict(StateConflictException ex) {
+    return error(HttpStatus.CONFLICT, ex.getMessage());
+  }
+
   @ExceptionHandler(MethodArgumentNotValidException.class)
   public ResponseEntity<Map<String, Object>> validation(MethodArgumentNotValidException ex) {
     String message = ex.getBindingResult().getFieldErrors().stream()

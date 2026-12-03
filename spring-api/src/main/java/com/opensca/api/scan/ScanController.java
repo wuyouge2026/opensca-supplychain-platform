@@ -37,6 +37,16 @@ public class ScanController {
     return scanService.cancelTask(id);
   }
 
+  /**
+   * 删除扫描任务（仅终态：COMPLETED/FAILED/CANCELLED）。
+   * 运行中/排队中任务会收到 409，请先取消；子记录（findings/reports/sbom 等）随主记录一起删除。
+   */
+  @org.springframework.web.bind.annotation.DeleteMapping("/{id}")
+  public java.util.Map<String, Object> delete(@PathVariable long id) {
+    scanService.deleteTask(id);
+    return java.util.Map.of("deleted", true, "id", id);
+  }
+
   @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
   public ScanTaskDto create(
       @RequestParam(required = false) Long projectId,

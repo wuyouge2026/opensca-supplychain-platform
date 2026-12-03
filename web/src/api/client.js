@@ -149,10 +149,21 @@ export async function uploadFileDirect(file, onProgress) {
   // 签名绑定 Host，不能改主机重签；nginx 的 /s3/ 反代会把 Host 头改回 minio:9000，
   // MinIO 验签通过。这里把预签名 URL 的主机部分替换为同源相对路径，浏览器可达。
   const browserUrl = uploadUrl.replace(/^https?:\/\/[^/]+/i, '/s3')
-  const resp = await fetch(browserUrl, {
-    method: 'PUT',
-    body: file,
-    headers: { 'Content-Type': file.type || 'application/octet-stream' },
+  // XMLHttpRequest 而非 fetch：fetch 的 body 流没有上传进度事件，大文件（600MB+）
+  // 需要进度条反馈——xhr.upload.onprogress 是唯一手段。
+  const resp = await new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('PUT', browserUrl)
+    xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream')
+    xhr.upload.onprogress = (event) => {
+      if (onProgress && event.lengthComputable) {
+        onProgress(Math.round((event.loaded / event.total) * 100), event.loaded, event.total)
+      }
+    }
+    xhr.onload = () => resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status })
+    xhr.onerror = () => reject(new Error('网络错误，直传中断'))
+    xhr.ontimeout = () => reject(new Error('直传超时'))
+    xhr.send(file)
   })
   if (!resp.ok) {
     throw new Error(`直传对象存储失败（HTTP ${resp.status}）`)
