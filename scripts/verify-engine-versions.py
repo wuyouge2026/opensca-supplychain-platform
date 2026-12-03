@@ -616,6 +616,10 @@ def stage_prebuilt(arch: str, out_dir: Path, source_root: Path) -> int:
     pins = read_dockerfile_pins()
     out_dir.mkdir(parents=True, exist_ok=True)
     print(f"\n产出构建预置件 → {out_dir}（架构 {arch}）")
+    # 诊断：jelly 预置件的源码查找路径曾与 clone 落点差一层（CI 实测踩坑），
+    # 打印实际查找路径便于比对 clone 步骤的落点。
+    jelly_src = (source_root / "jelly" / "jelly" / "package.json").resolve()
+    print(f"  [jelly] 源码查找路径: {jelly_src}  存在={jelly_src.is_file()}")
 
     failures: list[str] = []
     try:
