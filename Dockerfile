@@ -1,4 +1,4 @@
-﻿# ═══════════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════════
 # OpenSCA Scanner — 生产级多阶段 Dockerfile
 # ═══════════════════════════════════════════════════════════
 #
@@ -195,6 +195,14 @@ RUN set -eux; \
 # 及其依赖装入 /app/deps，并在下方 COPY 进 site-packages。
 # 此处不再单独 pip install，避免出现"未锁版本的第二份依赖清单"（审计 P2-9）。
 
+# 扫描工具安装也要锁同一份 constraints：本阶段下面（联网分支）会从 PyPI 装
+# semgrep/guarddog 等，它们的依赖传递闭包与主应用重叠（pydantic、protobuf、
+# opentelemetry…）。不锁就会装出"新 pydantic-core + 旧 pydantic"的组合，等
+# /app/deps COPY 进来覆盖 pydantic 后，在 HARDEN_PYTHON 的 import 自检里炸掉
+# （pydantic 版本一致性 SystemError，多架构构建实测）。
+ARG PIP_CONSTRAINTS="/app/constraints.txt"
+COPY constraints.txt /app/constraints.txt
+
 # ── 安装常用外部扫描 CLI（可通过 Compose 环境变量覆盖路径） ──
 ARG TARGETARCH
 # 引擎版本固定值：**这里是唯一来源**（scripts/verify-engine-versions.py 会与本地源码仓库 tag 校核）
@@ -275,6 +283,7 @@ RUN --mount=type=bind,source=prebuilt,target=/opt/opensca/prebuilt \
     else \
       echo "Installing scanner tools from PyPI (BUILD_MODE=${BUILD_MODE})"; \
       pip install --no-cache-dir ${PIP_INDEX_URL:+-i "${PIP_INDEX_URL}"} \
+        ${PIP_CONSTRAINTS:+--constraint "${PIP_CONSTRAINTS}"} \
         "semgrep==${SEMGREP_VERSION}" "zizmor==${ZIZMOR_VERSION}" \
         "depreach==${DEPREACH_VERSION}" "guarddog==${GUARDDOG_VERSION}" \
         "appthreat-vulnerability-db>=6.0,<7.0"; \
