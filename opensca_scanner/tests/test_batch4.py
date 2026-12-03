@@ -1,4 +1,4 @@
-"""第四批次（R-05/R-08）单元测试：beat 调度、libpack 模块、SBOM/VEX 端点、VEX 接线。"""
+﻿"""第四批次（R-05/R-08）单元测试：beat 调度、libpack 模块、SBOM/VEX 端点、VEX 接线。"""
 
 
 import pytest
@@ -20,10 +20,11 @@ class TestBeatSchedule:
         # 任务体已注册到 celery
         assert ca.celery_app.tasks["opensca_scanner.service.celery_app.refresh_libpack_task"] is not None
 
-    def test_refresh_task_smoke_missing_sources_partial(self, tmp_path):
+    def test_refresh_task_smoke_missing_sources_partial(self, tmp_path, monkeypatch):
         """网络不可达/源缺失时任务应返回 partial 而非抛异常（beat 不应反复重试炸队列）。"""
         from opensca_scanner.service.celery_app import refresh_libpack_task
 
+        monkeypatch.setenv("OPENSCA_REFRESH_OUT_DIR", str(tmp_path / "libpack-refresh"))
         result = refresh_libpack_task(["kev"])  # 无网/被代理拦截 → FAIL → partial
         assert result["status"] in ("completed", "partial")
         assert "kev" in result["results"]

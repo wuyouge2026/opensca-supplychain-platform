@@ -210,7 +210,8 @@ def refresh_libpack_task(sources: list[str] | None = None):
     from opensca_scanner.core.intel.libpack_refresh import run
     from opensca_scanner.core.runtime_mode import libpack_root
 
-    out_dir = "/app/data/libpack-refresh"
+    # 容器内固定 /app/data/libpack-refresh；宿主机跑测试/开发用 OPENSCA_REFRESH_OUT_DIR 覆盖
+    out_dir = os.environ.get("OPENSCA_REFRESH_OUT_DIR", "/app/data/libpack-refresh")
     root = str(libpack_root() or "")
     results = run(
         Path(out_dir),
@@ -245,7 +246,8 @@ def detection_quality_task():
     libpack = os.environ.get("OPENSCA_LIBPACK_ROOT", "")
     report = dq.evaluate(dataset, libpack, 2)
 
-    out_dir = Path("/app/data/quality")
+    # 容器内固定 /app/data/quality；宿主机跑测试用 OPENSCA_QUALITY_OUT_DIR 覆盖
+    out_dir = Path(os.environ.get("OPENSCA_QUALITY_OUT_DIR", "/app/data/quality"))
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M")
     (out_dir / f"detection-quality-{stamp}.json").write_text(
