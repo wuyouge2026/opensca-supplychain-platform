@@ -310,7 +310,12 @@ jobs:
 
       # 第一步：在有网环境产出预置件（拉 trivy 镜像抽二进制 / 下 osv-scanner / 预下 wheel / 编 jelly）
       - name: 产出构建预置件（有网）
-        run: python scripts/verify-engine-versions.py --stage-prebuilt
+        run: |
+          # 诊断：确认 jelly 源码 clone 落点与脚本查找路径一致（曾因路径差一层被跳过）
+          echo "GITHUB_WORKSPACE=$GITHUB_WORKSPACE"
+          ls -la ../ 2>/dev/null | head -6
+          ls ../jelly/package.json 2>/dev/null && echo "../jelly/package.json 存在" || echo "../jelly/package.json 不存在"
+          python scripts/verify-engine-versions.py --stage-prebuilt
 
       # 第二步：BUILD_MODE=offline —— 引擎只能来自预置件；再用日志断言确认没走联网分支
       # 为何不用 `--network=none`：网络模式也是 BuildKit 的缓存键，加上它会让平台自身的
