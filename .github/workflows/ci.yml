@@ -306,11 +306,7 @@ jobs:
       # 离线构建随后因“缺 jelly 预置件”直接 exit 1（已实测踩到）。锁到 v0.13.0 标签，
       # 避免默认分支后续漂移导致版本门禁 MISMATCH。
       - name: 取 jelly 源码（供 --stage-prebuilt 编预置件）
-        # 路径必须是 jelly/jelly（repo 根下嵌套一层）：--stage-prebuilt 按
-        # <repo>/jelly/jelly 找本地源码仓库（与本地布局一致）。曾 clone 到 ../jelly
-        # （runner 工作目录旁），路径差一层导致 stage_jelly 跳过 → 离线构建缺
-        # jelly 预置件直接 exit 1（实测踩坑）。锁 v0.13.0 标签避免分支漂移。
-        run: git clone --depth 1 --branch v0.13.0 https://github.com/cs-au-dk/jelly.git jelly/jelly
+        run: git clone --depth 1 --branch v0.13.0 https://github.com/cs-au-dk/jelly.git ../jelly
 
       # 第一步：在有网环境产出预置件（拉 trivy 镜像抽二进制 / 下 osv-scanner / 预下 wheel / 编 jelly）
       - name: 产出构建预置件（有网）
