@@ -252,7 +252,9 @@ jobs:
         uses: actions/attest-build-provenance@v2
         with:
           subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          subject-digest: sha256:${{ steps.push.outputs.digest }}
+          # build-push-action 的 outputs.digest 已含 "sha256:" 前缀，
+          # 再拼一次会变成 sha256:sha256:… 被 attest 拒绝（实测踩坑）。
+          subject-digest: ${{ steps.push.outputs.digest }}
 
   # -----------------------------------------------------------
   # 版本门禁 — Dockerfile 固定值 ↔ 预置件（Windows / Linux 都跑）
@@ -334,8 +336,8 @@ jobs:
             -t opensca-scanner:offline . 2>&1 | tee /tmp/offline-build.log
           for marker in \
             'Using prebuilt trivy from build context' \
-            'Installing scanner tools from prebuilt wheels (offline)' \
-            'Using prebuilt osv-scanner from build context root' \
+            'Installing scanner tools from prebuilt wheels \(offline\)' \
+            'Using prebuilt osv-scanner for' \
             'Using prebuilt jelly from build context'; do
             if ! grep -Eq "^#[0-9]+ [0-9.]+ .*${marker}" /tmp/offline-build.log; then
               echo "::error::离线构建未走预置件分支: ${marker}"; exit 1
