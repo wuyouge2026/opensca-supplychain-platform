@@ -4,8 +4,8 @@
 """
 
 from __future__ import annotations
-import datetime
 
+import datetime
 import json
 import subprocess
 from unittest import mock
