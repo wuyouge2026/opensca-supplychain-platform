@@ -1,4 +1,4 @@
-﻿"""A-04 后续加固测试：上传制品的「假成功」防线与 7z 支持。
+"""A-04 后续加固测试：上传制品的「假成功」防线与 7z 支持。
 
 背景（实测任务 98）：dcg-release-20261110.7z 上传后，.7z 不在解压白名单，
 被当普通文件直接扫 → opensca-cli/trivy/osv 扫的是 7z 二进制本身 →
@@ -89,7 +89,7 @@ def test_small_unknown_binary_still_scanned_as_file(tmp_path, monkeypatch) -> No
 def test_empty_archive_rejected(tmp_path, monkeypatch) -> None:
     """zip 里没有任何文件 → ValueError，不产出 0 条假象。"""
     buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as zf:
+    with zipfile.ZipFile(buf, "w"):
         pass  # 空包
     runtime = _runtime(monkeypatch, buf.getvalue())
     with pytest.raises(ValueError, match="解压后为空"):
