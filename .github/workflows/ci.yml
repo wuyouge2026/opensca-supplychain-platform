@@ -249,6 +249,10 @@ jobs:
 
       # GitHub 原生 Artifact Attestation（SLSA v1.0 Build L2 溯源，Sigstore 签名）
       - name: Attest build provenance
+        # GitHub 的 artifact attestation 只对公开仓开放：用户私有仓调用会直接报
+        # "Feature not available for user-owned private repositories"，与构建质量无关。
+        # 因此私有仓跳过（公开仓/上游 fork 仍会生成 SLSA 溯源）。
+        if: ${{ !github.event.repository.private }}
         uses: actions/attest-build-provenance@v2
         with:
           subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}

@@ -344,7 +344,11 @@ def assert_image(image: str, pins: dict[str, str]) -> int:
 
     probe = (
         'for t in trivy semgrep osv-scanner jelly zizmor guarddog; do '
-        'printf "%s|" "$t"; $t --version 2>&1 | head -1; done; '
+        # 为什么不用 `$t --version | head -1`：semgrep 的 --version 首行是空行
+        # （版本号在第二行，另有 stderr 的新版本提示），head -1 只会拿到空串，
+        # 导致断言把可用镜像误判成 None（CI 与本地均实测踩到）。
+        # 改为只保留含 x.y 版本号的行再取第一条。
+        'printf "%s|" "$t"; $t --version 2>/dev/null | grep -E "[0-9]+\\.[0-9]+" | head -1; done; '
         'printf "depreach|"; python3 -c "import importlib.metadata as m; print(m.version(\'depreach\'))"'
     )
     # 用 **非登录** shell（-c 而不是 -lc）：Debian 的 /etc/profile 会把 PATH 重置掉，
