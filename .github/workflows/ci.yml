@@ -306,11 +306,11 @@ jobs:
       # 离线构建随后因“缺 jelly 预置件”直接 exit 1（已实测踩到）。锁到 v0.13.0 标签，
       # 避免默认分支后续漂移导致版本门禁 MISMATCH。
       - name: 取 jelly 源码（供 --stage-prebuilt 编预置件）
-        # 路径必须是 jelly/jelly（repo 根下嵌套一层）：--stage-prebuilt 按
-        # <repo>/jelly/jelly 找本地源码仓库（与本地布局一致）。曾 clone 到 ../jelly
-        # （runner 工作目录旁），路径差一层导致 stage_jelly 跳过 → 离线构建缺
-        # jelly 预置件直接 exit 1（实测踩坑）。锁 v0.13.0 标签避免分支漂移。
-        run: git clone --depth 1 --branch v0.13.0 https://github.com/cs-au-dk/jelly.git jelly/jelly
+        # 脚本 --source-root 默认 = PROJECT_DIR.parent = GITHUB_WORKSPACE 的上一级
+        # （/home/runner/work/<repo>/），stage_jelly 找 <上级>/jelly/jelly。
+        # 所以 clone 目标必须是 ../jelly/jelly（曾先后试过 ../jelly 与 jelly/jelly
+        # 都差一层被跳过——实测踩坑）。锁 v0.13.0 标签避免分支漂移导致门禁 MISMATCH。
+        run: git clone --depth 1 --branch v0.13.0 https://github.com/cs-au-dk/jelly.git ../jelly/jelly
 
       # 第一步：在有网环境产出预置件（拉 trivy 镜像抽二进制 / 下 osv-scanner / 预下 wheel / 编 jelly）
       - name: 产出构建预置件（有网）
@@ -318,7 +318,7 @@ jobs:
           # 诊断：确认 jelly 源码 clone 落点与脚本查找路径一致（曾因路径差一层被跳过）
           echo "GITHUB_WORKSPACE=$GITHUB_WORKSPACE"
           ls -la ../ 2>/dev/null | head -6
-          ls ../jelly/package.json 2>/dev/null && echo "../jelly/package.json 存在" || echo "../jelly/package.json 不存在"
+          ls ../jelly/jelly/package.json 2>/dev/null && echo "../jelly/jelly/package.json 存在" || echo "../jelly/jelly/package.json 不存在"
           python scripts/verify-engine-versions.py --stage-prebuilt
 
       # 第二步：BUILD_MODE=offline —— 引擎只能来自预置件；再用日志断言确认没走联网分支
