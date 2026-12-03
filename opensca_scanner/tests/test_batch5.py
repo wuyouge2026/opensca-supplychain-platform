@@ -1,6 +1,7 @@
-"""R-11 GitHub App 引擎 + R-03 行为沙箱 + R-09 端点单元测试（全部离线）。"""
+﻿"""R-11 GitHub App 引擎 + R-03 行为沙箱 + R-09 端点单元测试（全部离线）。"""
 
 import json
+import sys
 
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -152,7 +153,8 @@ class TestBehaviorSandbox:
 
     def test_timeout_flagged(self, tmp_path):
         sb = BehaviorSandbox(timeout=3)
-        report = sb.run("ping -n 30 127.0.0.1 > nul 2>&1", workdir=str(tmp_path))
+        # 平台无关地睡 30 秒（原 ping -n 30 是 Windows 命令，Linux 下立即退出导致 timed_out=False）
+        report = sb.run(sys.executable + " -c \"import time; time.sleep(30)\"", workdir=str(tmp_path))
         assert report["timed_out"] is True
         assert BehaviorSandbox.verdict(report)["level"] == "suspicious"
 

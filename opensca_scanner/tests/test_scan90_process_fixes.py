@@ -1,9 +1,10 @@
-"""扫描 #90 过程问题修复（P-01/E-01/D-02/P-02/E-02/E-03/D-01）单元测试。
+﻿"""扫描 #90 过程问题修复（P-01/E-01/D-02/P-02/E-02/E-03/D-01）单元测试。
 
 对应修复清单：.project/reviews/扫描90过程问题修复清单.md
 """
 
 from __future__ import annotations
+import datetime
 
 import json
 import subprocess
@@ -330,7 +331,8 @@ class TestActivitySnapshot:
         from opensca_scanner.core.intel import libpack_refresh as lr
 
         repo_meta = {
-            "stargazers_count": 1000, "pushed_at": "2026-10-30T00:00:00Z",
+            # pushed_at 动态生成（当前时间-5天）：固定日期会随时间推移漂移，last_commit_days<=30 断言必然翻车
+            "stargazers_count": 1000, "pushed_at": (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=5)).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "open_issues_count": 10, "archived": False,
         }
         releases = [
