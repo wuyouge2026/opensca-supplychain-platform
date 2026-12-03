@@ -114,7 +114,13 @@ class ScannerRuntime:
         return self.artifact_store.download_file(object_key, destination)
 
     #: 需要先解包再扫的制品后缀
-    _ARCHIVE_SUFFIXES = frozenset({".zip", ".jar", ".war", ".tgz", ".gz", ".tar"})
+    _ARCHIVE_SUFFIXES = frozenset({".zip", ".jar", ".war", ".tgz", ".gz", ".tar", ".7z"})
+
+    #: 超过该体积且不在白名单里的文件，视为「疑似压缩包但格式不支持」而非普通制品。
+    #: 为什么按体积分界：小体积未知文件可能就是用户想直接扫的安装包/PDF 本体（维持原行为）；
+    #: 大体积未知文件几乎一定是压缩包（实测 691MB 的 .7z 被当普通文件扫出 0 条假成功），
+    #: 必须拒绝而不是静默产出"0 条发现"——那在界面上和"很干净"一模一样，最难反推。
+    _UNKNOWN_BINARY_REJECT_BYTES = 64 * 1024 * 1024
 
     def _clone_repo_input(self, req: ScannerTaskCreateRequest, work_dir: Path) -> Path:
         """按仓库扫描：clone 到 ``<work_dir>/repo`` 并作为扫描目标。
@@ -175,6 +181,14 @@ class ScannerRuntime:
             input_file = self._download_input(req.input_object_key, work_dir)
             if input_file.suffix.lower() in self._ARCHIVE_SUFFIXES:
                 return self._extract_archive(input_file, work_dir / "project")
+            # 大体积未知二进制防线：拒绝静默扫空（见 _UNKNOWN_BINARY_REJECT_BYTES 注释）
+            if input_file.stat().st_size >= self._UNKNOWN_BINARY_REJECT_BYTES:
+                raise ValueError(
+                    f"不支持的制品格式: {input_file.name}（{input_file.stat().st_size // (1024 * 1024)}MB）。"
+                    "大体积文件疑似压缩包，但格式不在支持列表"
+                    f"（{', '.join(sorted(self._ARCHIVE_SUFFIXES))}）；"
+                    "请转换为受支持的格式后重传，避免静默产出 0 条发现"
+                )
             return input_file
 
         raise ValueError(
@@ -257,7 +271,8 @@ class ScannerRuntime:
 
     def _extract_archive(self, archive_path: Path, destination_dir: Path) -> Path:
         destination_dir.mkdir(parents=True, exist_ok=True)
-        if archive_path.suffix.lower() == ".zip":
+        suffix = archive_path.suffix.lower()
+        if suffix == ".zip":
             import zipfile
 
             with zipfile.ZipFile(archive_path) as zf:
@@ -266,6 +281,21 @@ class ScannerRuntime:
                     if not str(target).startswith(str(destination_dir.resolve())):
                         raise ValueError(f"Unsafe zip member path: {member.filename}")
                 zf.extractall(destination_dir)
+        elif suffix == ".7z":
+            # 7z 支持：py7zr 依赖（Dockerfile 随镜像安装）。zip-slip 校验与 zip 同口径：
+            # 7z 成员名允许绝对路径/..，不拦会把文件写出到 destination_dir 之外。
+            import py7zr
+
+            try:
+                with py7zr.SevenZipFile(archive_path) as zf:
+                    for name in zf.getnames():
+                        target = (destination_dir / name).resolve()
+                        if not str(target).startswith(str(destination_dir.resolve())):
+                            raise ValueError(f"Unsafe 7z member path: {name}")
+                    zf.extractall(destination_dir)
+            except py7zr.exceptions.Bad7zFile as exc:
+                # 伪装成 .7z 的坏文件：转成可读的业务错误（500 → 400 语义）
+                raise ValueError(f"制品不是有效的 7z 包: {archive_path.name}（{exc}）") from exc
         else:
             try:
                 import tarfile
@@ -279,6 +309,15 @@ class ScannerRuntime:
             except tarfile.TarError as exc:
                 logger.warning("Archive extraction failed, using raw file: %s", exc)
                 return archive_path
+
+        # 假成功防线：解压后目录为空（或只有空目录树）→ 明确报错。
+        # 实测 0 条发现的任务在界面上和"很干净"一模一样（任务 98 的教训）。
+        has_files = any(path.is_file() for path in destination_dir.rglob("*"))
+        if not has_files:
+            raise ValueError(
+                f"制品解压后为空: {archive_path.name} —— "
+                "拒绝扫描空目录（0 条发现会被误读成很干净）"
+            )
 
         entries = [path for path in destination_dir.iterdir()]
         if len(entries) == 1 and entries[0].is_dir():
