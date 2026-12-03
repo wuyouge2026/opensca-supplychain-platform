@@ -11,7 +11,7 @@
 2. **产出预置件（--stage-prebuilt）**：在**有网环境**把离线构建所需的东西抓到 `prebuilt/`，
    之后的 `docker build` 不再需要 registry / GitHub Releases / PyPI：
      - `prebuilt/trivy_linux_<arch>`    从官方 trivy 镜像里拷 `/usr/local/bin/trivy`
-     - `prebuilt/osv-scanner_linux_<arch>` 从官方 release 下载（amd64 已有仓库根目录 LFS 件时只做校验）
+     - `prebuilt/osv-scanner_linux_<arch>` 从官方 release 下载（不再使用仓库根目录 LFS 件）
      - `prebuilt/wheels/*.whl`          `pip download` 出 semgrep/zizmor/depreach/guarddog 及依赖
 
 用法：
@@ -311,8 +311,9 @@ def check_prebuilt(out_dir: Path, arch: str, pins: dict[str, str]) -> tuple[list
         ("trivy", out_dir / f"trivy_linux_{arch}", "TRIVY_VERSION"),
         ("osv-scanner", out_dir / f"osv-scanner_linux_{arch}", "OSV_SCANNER_VERSION"),
     ]
-    if arch == "amd64":
-        binaries.append(("osv-scanner(LFS)", PROJECT_DIR / "osv-scanner_linux_amd64", "OSV_SCANNER_VERSION"))
+    # 注：曾有一行 "osv-scanner(LFS)" 校核仓库根目录的 LFS 实体件；该预置件已改为
+    # 构建期从官方 release 获取（prebuilt/osv-scanner_linux_*），根目录文件不复存在，
+    # 该行永远 SKIP、只剩噪声，故删除。
 
     for name, path, arg in binaries:
         pin = pins.get(arg, "—")
