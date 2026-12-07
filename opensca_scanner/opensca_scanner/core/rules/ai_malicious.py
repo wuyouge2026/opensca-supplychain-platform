@@ -185,13 +185,23 @@ class AIMaliciousRule(BaseRule):
                     "probability": round(float(malicious_prob), 4),
                 })
 
-            # 根据概率确定严重级别
+            # 严重度按置信度分档（R-14：阈值 0.5 是评估推荐值，不能靠提阈值消噪，
+            # 但"过线即 medium"会让 0.52 的擦边线索与 0.89 的高度可疑在界面上等价，
+            # 用户无法据此排优先级。分档只改呈现，不改检出，也不丢命中）。
             if malicious_prob > 0.95:
                 severity = "critical"
+                guidance = "高度确信为恶意包，请立即隔离并替换该组件。"
             elif malicious_prob > 0.9:
                 severity = "high"
-            else:
+                guidance = "很可能是恶意包，请立即核查来源并准备替换。"
+            elif malicious_prob >= 0.75:
                 severity = "medium"
+                guidance = "疑似恶意包，建议核对发布者与安装脚本后再决定处置。"
+            else:
+                # 0.5(阈值)~0.75：模型只给出"略高于随机"的信号，属辅助线索。
+                # 任务 90 的 tr46/is-url/idb-keyval 都落在这一段。
+                severity = "low"
+                guidance = "低置信度线索，建议人工复核（核对官方源与完整性哈希），不应直接据此阻断。"
 
             return [
                 Finding(
@@ -204,8 +214,8 @@ class AIMaliciousRule(BaseRule):
                         f"(置信度: {malicious_prob:.1%})"
                     ),
                     recommendation=(
-                        f"AI 模型判定此组件为恶意包（置信度 {malicious_prob:.1%}），"
-                        "请立即检查并替换。"
+                        f"AI 模型判定此组件为恶意包嫌疑（置信度 {malicious_prob:.1%}）。"
+                        f"{guidance}"
                     ),
                     extra_data={
                         # 显式写 source：不写的话结果侧会按 rule_id 前缀兜底成 "ai"（AI_MALICIOUS

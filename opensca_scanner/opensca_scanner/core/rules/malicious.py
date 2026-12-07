@@ -69,7 +69,18 @@ class MaliciousRule(BaseRule):
                 findings.append(finding)
                 continue
 
-            # 模糊匹配（Levenshtein 距离 <= 2，大小写不敏感）
+            # 模糊匹配（Levenshtein 距离 <= 2，大小写不敏感）。
+            # 两道闸，都是为了不让"正品"背锅：
+            #   1) 组件名等于条目的 target（被仿冒的正品）→ 跳过。黑名单收的是冒充者，
+            #      拿正品名去和冒充者做模糊匹配必然命中（任务 90 实测：
+            #      regenerator-runtime 与仿冒包 regeneraor-runteime 距离恰好 2）。
+            #   2) 只对声明了 target 的策划型条目生效。OSV 来源的 MAL-* 条目 target
+            #      为空，且条目数以万计，互相模糊碰撞只会制造噪声，故只做精确匹配。
+            target = str(entry.get("target") or "").strip()
+            if not target:
+                continue
+            if comp_name.lower() == target.lower():
+                continue
             if self._fuzzy_match(comp_name, blacklist_name):
                 finding = self._build_finding(
                     component, entry, blacklist_name, "fuzzy"
