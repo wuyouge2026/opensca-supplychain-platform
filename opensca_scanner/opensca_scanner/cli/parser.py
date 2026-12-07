@@ -12,7 +12,7 @@ from opensca_scanner.core.models import (
     OpenSCAResult,
     Vulnerability,
 )
-from opensca_scanner.core.purl_normalizer import generate_purl, normalize_purl
+from opensca_scanner.core.purl_normalizer import full_name_from_purl, generate_purl, normalize_purl
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +108,19 @@ class OpenSCAResultParser:
             version = entry.get("version", "")
             language = entry.get("language", "")
 
+            # PURL：规范化或生成。必须先去重之前算好——上游 opensca-cli 会在 name 里
+            # 丢掉 npm 作用域（@napi-rs/canvas → canvas），而 purl 是完整的，用它回填
+            # 之后再去重，才能把同一包的两种写法合成一条（否则会重复计数，规则也会
+            # 按裸名误判成抢注包/误命中黑名单，见 tests/test_scoped_npm_names.py）。
+            raw_purl = entry.get("purl", "")
+            if raw_purl:
+                purl = normalize_purl(raw_purl)
+            else:
+                purl = generate_purl(
+                    Component(name=name, version=version, vendor=vendor, language=language)
+                )
+            name = full_name_from_purl(purl) or name
+
             # 去重
             key = (name, version, vendor)
             if key in seen:
@@ -136,15 +149,6 @@ class OpenSCAResultParser:
                 paths = [paths]
             if not isinstance(paths, list):
                 paths = []
-
-            # PURL：规范化或生成
-            raw_purl = entry.get("purl", "")
-            if raw_purl:
-                purl = normalize_purl(raw_purl)
-            else:
-                purl = generate_purl(
-                    Component(name=name, version=version, vendor=vendor, language=language)
-                )
 
             component = Component(
                 name=name,

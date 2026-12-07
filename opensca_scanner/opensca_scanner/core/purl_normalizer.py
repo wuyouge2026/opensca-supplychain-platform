@@ -221,3 +221,38 @@ def validate_purl(purl: str) -> bool:
         return True
 
     return False
+
+
+def full_name_from_purl(purl: str) -> str | None:
+    """从 npm 的 PURL 还原带作用域的完整包名，无法还原时返回 None。
+
+    为什么需要：上游解析器（opensca-cli）输出的 ``name`` 字段会丢掉 npm 的
+    作用域前缀，``@napi-rs/canvas`` 变成 ``canvas``。这不只是显示问题——规则
+    按名字匹配时，裸名会被当成对同名合法包的抢注：
+      * AI 恶意包检测给出"疑似抢注"的低置信度命中（任务 90 的 5 条 medium）；
+      * 恶意包黑名单按裸名 ``canvas`` 命中真实 canvas 的 DoS 公告
+        （GHSA-vpq5-4rc8-c222），产生落在无关包上的 critical 误报。
+    PURL 里作用域是完整且规范的（``pkg:npm/%40scope/name@version``），故以它为准。
+
+    Args:
+        purl: 已规范化的 PURL 字符串
+
+    Returns:
+        带作用域的包名（如 ``@napi-rs/canvas``）；无作用域、非 npm、或解析失败时为 None
+        （返回 None 表示"不要覆盖调用方已有的 name"）
+    """
+    if not purl or not purl.startswith("pkg:npm/"):
+        return None
+
+    # 去掉 pkg:npm/ 前缀与 @version 后缀；版本可能含其他 @，故按最后一个 @ 切
+    path = purl[len("pkg:npm/"):]
+    if "@" in path:
+        path = path.rsplit("@", 1)[0]
+    # 版本段去掉后，path 形如 "%40scope/name" 或 "@scope/name"（上游偶有未编码形式）
+    path = path.replace("%40", "@")
+    if not path.startswith("@"):
+        return None
+    scope, _, name = path.partition("/")
+    if not scope or scope == "@" or not name:
+        return None
+    return f"{scope}/{name}"

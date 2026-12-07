@@ -190,7 +190,15 @@ def fetch_osv_malicious_entries(max_entries: int = 0) -> list[dict]:
 
 
 def map_osv_malicious(zip_bytes: bytes, max_entries: int = 0) -> list[dict]:
-    """OSV 批量导出（各 ecosystem 的 MALICIOUS/all.zip 内为 OSV JSON）→ 平台 schema。"""
+    """OSV 批量导出 → 平台 schema。**只收恶意包公告（ID 以 MAL- 开头）**。
+
+    为什么必须过滤：``osv-vulnerabilities/<eco>/all.zip`` 是该生态的**全部**公告，
+    CVE/GHSA 也在内。不过滤就会把"有漏洞的合法包"当成恶意包——任务 90 实测：
+    canvas 命中真实 DoS 公告 GHSA-vpq5-4rc8-c222、is-url 命中 ReDoS、
+    node-fetch/pdfjs-dist/tesseract.js 各命中一条普通漏洞公告，5 条 critical 全是
+    误报，而且会淹没真正的恶意包告警。OSV 的恶意包公告 ID 统一是
+    ``MAL-YYYY-NNNN``，按前缀即可分开两类。
+    """
     out: list[dict] = []
     with zipfile.ZipFile(io.BytesIO(zip_bytes)) as z:
         for name in z.namelist():
@@ -199,6 +207,9 @@ def map_osv_malicious(zip_bytes: bytes, max_entries: int = 0) -> list[dict]:
             try:
                 adv = json.loads(z.read(name).decode("utf-8", "replace"))
             except (ValueError, zipfile.BadZipFile):
+                continue
+            # 只保留恶意包公告（MAL-*）；普通漏洞公告由 CVE 维度负责，不在此重复
+            if not str(adv.get("id", "")).upper().startswith("MAL-"):
                 continue
             affected = adv.get("affected") or []
             for a in affected:

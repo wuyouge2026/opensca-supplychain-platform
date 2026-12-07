@@ -27,6 +27,7 @@ from opensca_scanner.core.pipeline import (
     Pipeline,
     create_default_pipeline,
 )
+from opensca_scanner.core.purl_normalizer import full_name_from_purl
 from opensca_scanner.core.report.html_renderer import HTMLRenderer
 from opensca_scanner.core.report.json_renderer import JSONRenderer
 from opensca_scanner.core.report.pdf_renderer import PDFRenderer
@@ -133,10 +134,15 @@ def _iter_dependency_components(document: dict):
         name = str(item.get("name") or "").strip()
         if not name:
             continue
+        purl = str(item.get("purl") or "").strip()
+        # 与 opensca-cli 结果解析同一口径：上游 CycloneDX 的 name 会丢 npm 作用域
+        # （@napi-rs/canvas → canvas），purl 是完整的，用它回填后再产出组件，
+        # 避免规则按裸名把合法包误判成抢注包/误命中黑名单。
+        name = full_name_from_purl(purl) or name
         yield {
             "name": name,
             "version": str(item.get("version") or "").strip(),
-            "purl": str(item.get("purl") or "").strip(),
+            "purl": purl,
             "pkg_type": str(item.get("type") or "").strip(),
             "bom_ref": str(item.get("bom-ref") or "").strip(),
         }

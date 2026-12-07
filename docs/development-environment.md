@@ -94,7 +94,7 @@ export PATH="$JAVA_HOME/bin:$JAVA_HOME/../maven/bin:$PATH"
 
 ```bash
 cd opensca/spring-api
-../../tools/maven/bin/mvn -o test                    # 预期 224 passed / 1 skipped
+../../tools/maven/bin/mvn -o test                    # 预期 227 run / 0 failure / 4 skipped
 ../../tools/maven/bin/mvn -o -DskipTests package     # 产出 target/spring-api-0.1.0.jar
 ```
 
@@ -102,6 +102,32 @@ cd opensca/spring-api
 
 1. `test` 与 `package` 用的插件集不同——只跑过 `test` 时 `-o package` 会 `PluginResolutionException`，**联网跑一次 `package`** 即可缓存；
 2. 之后 `-o` 全程可用（离线构建，约 30s 跑完测试）。
+
+#### JDK 版本与临时目录（Windows 实测踩坑，2026-12-07）
+
+本地默认 JDK 是 25，Mockito 5.11 + ByteBuddy 1.14.19 在 JDK 25 上**初始化失败**
+（`Could not initialize plugin: MockMaker`），一次跑出 150 个 error。必须用 JDK 21
+（与容器内一致：Temurin 21.0.13.1）：
+
+```powershell
+$env:JAVA_HOME = "D:\AI编程项目\供应链\_tools\jdk-21.0.13.1+2"   # 免安装 zip 解压即可
+$env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
+```
+
+换成 JDK 21 后仍可能报 `Mockito could not self-attach a Java agent` /
+`Failed to create default temp directory`。原因不在 JDK，而在**临时目录不可写**：
+本机沙箱下 Java 子进程只能写工作区内的路径。把临时目录指到仓库内即可：
+
+```powershell
+$tmp = "$PWD\target\tmp"                 # 当前在 spring-api/ 下
+New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+$env:TMP = $tmp; $env:TEMP = $tmp        # surefire fork 继承这两个变量
+mvn -B -ntp test                         # Tests run: 227, Failures: 0, Errors: 0, Skipped: 4
+```
+
+跳过项说明：3 项为 Testcontainers 租户隔离集成测试（需要 Docker，本机有 Docker 时会执行），
+1 项为 libpack 的路径依赖用例。
+
 
 ### 2.4 现状说明
 
