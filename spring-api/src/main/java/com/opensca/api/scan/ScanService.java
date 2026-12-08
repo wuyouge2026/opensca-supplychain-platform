@@ -41,6 +41,18 @@ import org.springframework.web.multipart.MultipartFile;
 @Service
 public class ScanService {
   private static final Logger log = LoggerFactory.getLogger(ScanService.class);
+
+  /**
+   * 请求未带 flags 时的默认开关：全部开启。
+   *
+   * <p>为什么默认全开而不是报错：multipart 端点与「全部规则一起跑」的历史行为都是全开，
+   * 而 JSON 端点此前直接解引用 null 抛 NPE（返回 200 + FAILED 任务，还把内部类名写进
+   * error_message）。让缺省值与历史行为一致，既修掉 500 级缺陷，也不改变既有语义。
+   */
+  private static final ScanController.ScanFlags DEFAULT_FLAGS =
+      new ScanController.ScanFlags(
+          true, true, true, true, true, true, true, true, true, true, true, true, true);
+
   private final JdbcTemplate jdbcTemplate;
   private final JsonSupport json;
   private final ScannerClient scannerClient;
@@ -521,6 +533,9 @@ public class ScanService {
       String reportTemplate,
       boolean enableAi,
       ScanController.ScanFlags flags) {
+    // 空值兜底：调用方（尤其是直接打 JSON 接口的集成方）可能不带 flags。
+    // 不兜底的话下面 flags.cnVuln() 会抛 NPE，并被外层 catch 转成一条 FAILED 任务。
+    ScanController.ScanFlags effectiveFlags = flags == null ? DEFAULT_FLAGS : flags;
     List<String> formats = parseFormats(formatsText);
     String resolvedProjectName = resolveProjectName(projectId, projectName);
     String outputPrefix = "results/" + businessTaskId;
@@ -562,33 +577,35 @@ public class ScanService {
               llmKey,
               llmEndpoint,
               // 规则/引擎开关从请求透传：以前这里写死 true，前端开关静默失效（详见 ScanController.ScanFlags）
-              flags.cnVuln(),
-              flags.malicious(),
-              flags.sourceRisk(),
-              flags.versionPolicy(),
-              flags.licenseCheck(),
+              effectiveFlags.cnVuln(),
+              effectiveFlags.malicious(),
+              effectiveFlags.sourceRisk(),
+              effectiveFlags.versionPolicy(),
+              effectiveFlags.licenseCheck(),
               blankToEmpty(properties.getScanner().getTrivyPath()),
               "fs",
               blankToEmpty(properties.getScanner().getSemgrepPath()),
               "auto",
               blankToEmpty(properties.getScanner().getOsvscannerPath()),
-              flags.cicdCheck(),
-              flags.secretScan(),
-              flags.provenanceCheck(),
-              flags.codeClone(),
-              flags.containerCheck(),
-              flags.lifecycleCheck(),
-              flags.activityCheck(),
-              flags.misconfig()));
+              effectiveFlags.cicdCheck(),
+              effectiveFlags.secretScan(),
+              effectiveFlags.provenanceCheck(),
+              effectiveFlags.codeClone(),
+              effectiveFlags.containerCheck(),
+              effectiveFlags.lifecycleCheck(),
+              effectiveFlags.activityCheck(),
+              effectiveFlags.misconfig()));
       jdbcTemplate.update(
           "UPDATE scan_task SET scanner_task_id = ?, status = 'QUEUED', progress = 5 WHERE id = ?",
           scannerResponse == null ? "" : scannerResponse.scanner_task_id(),
           id);
     } catch (Exception ex) {
       log.error("scanner-api 任务创建失败: {}", ex.getMessage(), ex);
+      // 错误信息脱敏：ex.getMessage() 可能是 NPE 之类的实现细节（含内部类名/字段名），
+      // 直接落库会通过任务详情暴露给用户。这里只保留人类可读原因，堆栈进日志。
       jdbcTemplate.update(
           "UPDATE scan_task SET status = 'FAILED', progress = 100, error_message = ? WHERE id = ?",
-          ex.getMessage(),
+          dispatchFailureMessage(ex),
           id);
     }
     return getTask(id);
@@ -865,6 +882,21 @@ public class ScanService {
 
   private String blankToEmpty(String value) {
     return value == null ? "" : value;
+  }
+
+  /**
+   * 把派发失败转成用户可读、且不泄露内部实现的信息。
+   *
+   * <p>ScannerClient 抛出的 "Scanner API 拒绝请求（4xx ...）" 是给用户看的原因，
+   * 原样保留；其余异常（NPE、SQL 异常等）只给异常类型，堆栈已在 log.error 里。
+   */
+  static String dispatchFailureMessage(Throwable ex) {
+    String message = ex == null || ex.getMessage() == null ? "" : ex.getMessage().trim();
+    if (message.startsWith("Scanner API")) {
+      return message;
+    }
+    String kind = ex == null ? "Unknown" : ex.getClass().getSimpleName();
+    return "扫描任务派发失败（" + kind + "），请稍后重试；若持续失败请联系管理员查看服务端日志";
   }
 
   private RowMapper<ScanTaskDto> mapper() {

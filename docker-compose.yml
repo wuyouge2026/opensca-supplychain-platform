@@ -449,6 +449,15 @@ services:
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
     ports:
       - "80:80"
+    # 前端容器原无健康检查：nginx 进程崩了或挂载的 dist 为空时，容器仍显示 Up，
+    # 编排层与监控都发现不了（其余 9 个服务都有 healthcheck，唯独对外入口没有）。
+    # 用 127.0.0.1 探测，避免依赖 Docker 的 DNS 解析行为。
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
 
   # ── RuleHub：规则库/特征库中心服务 ──────────────────────────
   # 平台各检测组件的规则/特征更新统一连接本服务：

@@ -24,17 +24,20 @@ public class AuthService {
   private final PasswordEncoder passwordEncoder;
   private final AppProperties properties;
   private final SystemSettingsService settingsService;
+  private final LoginThrottle loginThrottle;
   private final SecretKey signingKey;
 
   public AuthService(
       JdbcTemplate jdbcTemplate,
       PasswordEncoder passwordEncoder,
       AppProperties properties,
-      SystemSettingsService settingsService) {
+      SystemSettingsService settingsService,
+      LoginThrottle loginThrottle) {
     this.jdbcTemplate = jdbcTemplate;
     this.passwordEncoder = passwordEncoder;
     this.properties = properties;
     this.settingsService = settingsService;
+    this.loginThrottle = loginThrottle;
     String secret = properties.getAuth().getJwtSecret();
     if (secret == null || secret.isBlank() || secret.getBytes().length < 32) {
       // 安全要求：JWT 签名密钥必须由部署方注入（OPENSCA_JWT_SECRET）且不小于 32 字节；
@@ -46,12 +49,17 @@ public class AuthService {
   }
 
   public AuthController.LoginResponse login(String username, String password) {
+    // 先做节流校验：已锁定或时间窗内失败过多直接 429，避免继续对密码哈希做计算
+    String throttleKey = username == null ? "" : username.trim().toLowerCase();
+    loginThrottle.assertAllowed(throttleKey);
+
     Map<String, Object> user;
     try {
       user = jdbcTemplate.queryForMap(
           "SELECT id, username, password_hash, display_name, role, enabled, tenant_id FROM sys_user WHERE username = ?",
           username);
     } catch (EmptyResultDataAccessException ex) {
+      loginThrottle.recordFailure(throttleKey);
       throw new InvalidCredentialsException("用户名或密码错误");
     }
     if (!isEnabled(user.get("enabled"))) {
@@ -59,8 +67,10 @@ public class AuthService {
     }
     String hash = String.valueOf(user.get("password_hash"));
     if (!passwordEncoder.matches(password, hash)) {
+      loginThrottle.recordFailure(throttleKey);
       throw new InvalidCredentialsException("用户名或密码错误");
     }
+    loginThrottle.recordSuccess(throttleKey);
 
     long userId = ((Number) user.get("id")).longValue();
     String displayName = String.valueOf(user.get("display_name"));

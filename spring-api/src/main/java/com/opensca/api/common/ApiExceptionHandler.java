@@ -56,6 +56,12 @@ public class ApiExceptionHandler {
     return error(HttpStatus.CONFLICT, ex.getMessage());
   }
 
+  /** 频次超限（登录防爆破）→ 429，与 401 分开便于客户端提示"稍后再试"。 */
+  @ExceptionHandler(TooManyRequestsException.class)
+  public ResponseEntity<Map<String, Object>> tooManyRequests(TooManyRequestsException ex) {
+    return error(HttpStatus.TOO_MANY_REQUESTS, ex.getMessage());
+  }
+
   @ExceptionHandler(MethodArgumentNotValidException.class)
   public ResponseEntity<Map<String, Object>> validation(MethodArgumentNotValidException ex) {
     String message = ex.getBindingResult().getFieldErrors().stream()

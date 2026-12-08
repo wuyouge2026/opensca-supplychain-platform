@@ -37,7 +37,8 @@ class AuthServiceTest {
     // Token 有效期现在取自系统配置（SystemSettingsService），单测里用真实实现 + mock 的 JdbcTemplate：
     // 读不到配置会回落 properties，符合“配置读不到不影响登录”的预期
     SystemSettingsService settingsService = new SystemSettingsService(jdbcTemplate, properties);
-    AuthService service = new AuthService(jdbcTemplate, passwordEncoder, properties, settingsService);
+    AuthService service = new AuthService(jdbcTemplate, passwordEncoder, properties, settingsService,
+        new LoginThrottle());
 
     AuthController.LoginResponse response = assertDoesNotThrow(() -> service.login("admin", "admin123"));
     assertThat(response.token()).isNotBlank();

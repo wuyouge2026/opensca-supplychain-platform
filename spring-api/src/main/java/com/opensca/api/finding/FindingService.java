@@ -63,7 +63,22 @@ public class FindingService {
   public List<FindingDto> listFindings(Long projectId, String severity, String status,
                                        Long scanTaskId, Long customerId) {
     customerScope.requireOwnedCustomer(customerId);
-    var filter = customerScope.projectFilter(customerId, "f.project_id");
+    // 鉴权锚点二选一：
+    //   按任务查（扫描详情页）→ 以 scan_task.tenant_id 鉴权。此时不能再叠加
+    //   "project_id IN (SELECT id FROM project ...)"：临时扫描没有项目归属，
+    //   该子句对 NULL 恒为假，会把本次任务刚入库的发现全部过滤掉（实测任务 107：
+    //   日志"新增 14 条"但接口返回 0 条）。
+    //   其余情况 → 沿用项目归属过滤（多租户隔离不放松）。
+    List<Object> params = new ArrayList<>();
+    String whereClause;
+    if (scanTaskId != null) {
+      assertTaskInTenant(scanTaskId);
+      whereClause = "1 = 1";
+    } else {
+      var filter = customerScope.projectFilter(customerId, "f.project_id");
+      whereClause = filter.sql();
+      params.addAll(filter.params());
+    }
     var sql = new StringBuilder(("""
         SELECT f.id, f.scan_task_id, f.project_id, f.title, f.severity, f.component_name,
                f.component_version, f.status,
@@ -71,8 +86,7 @@ public class FindingService {
                f.raw_json, f.created_at, f.updated_at
          FROM finding f
          WHERE %s
-        """).formatted(filter.sql()));
-    var params = new ArrayList<>(filter.params());
+        """).formatted(whereClause));
     if (projectId != null) {
       sql.append(" AND f.project_id = ?");
       params.add(projectId);
@@ -287,6 +301,8 @@ public class FindingService {
   private static final int SEVERITY_MAX = 32;
   private static final int COMPONENT_NAME_MAX = 200;
   private static final int COMPONENT_VERSION_MAX = 120;
+  /** finding.rule_id 列宽；此前入库完全没写这一列（87/1433 行为空），列表无法按规则筛。 */
+  private static final int RULE_ID_MAX = 191;
 
   @Transactional
   public void ingestFindings(long scanTaskId, Long projectId, Map<String, Object> resultJson) {
@@ -296,6 +312,7 @@ public class FindingService {
       return;
     }
     int inserted = 0;
+    int relinked = 0;
     int skipped = 0;
     int clamped = 0;
     for (Map<String, Object> f : findings) {
@@ -303,42 +320,65 @@ public class FindingService {
       String severity = stringOr(f.get("severity"), f.get("severity"), "medium");
       String compName = stringOr(f.get("component_name"), f.get("componentName"), "");
       String compVersion = stringOr(f.get("component_version"), f.get("componentVersion"), "");
+      String ruleId = stringOr(f.get("rule_id"), f.get("ruleId"), "");
       String titleCol = clamp(title, TITLE_MAX);
       String severityCol = clamp(severity, SEVERITY_MAX);
       String compNameCol = clamp(compName, COMPONENT_NAME_MAX);
       String compVersionCol = clamp(compVersion, COMPONENT_VERSION_MAX);
+      String ruleIdCol = clamp(ruleId, RULE_ID_MAX);
       if (!titleCol.equals(title)
           || !severityCol.equals(severity)
           || !compNameCol.equals(compName)
           || !compVersionCol.equals(compVersion)) {
         clamped++;
       }
-      // 去重：同一项目下 (组件, 版本, 标题) 视为同一条风险，重复扇描只算「重新确认」。
-      // 为什么不用 raw_json.rule_id：它存在 JSON 列里，做条件要逐行 JSON_EXTRACT；
-      // trivy/osv 的标题本身已含漏洞编号（如 CVE-2021-44228），三列组合与 rule_id 等价。
-      Integer exists = jdbcTemplate.queryForObject("""
-          SELECT COUNT(*) FROM finding
-          WHERE project_id <=> ? AND component_name = ? AND component_version = ? AND title = ?
-          """, Integer.class, projectId, compNameCol, compVersionCol, titleCol);
-      if (exists != null && exists > 0) {
-        skipped++;
-        continue;
+      // 去重语义（2026-12-08 修正）：
+      //   有项目 → 同一项目内 (组件, 版本, 标题) 视为同一条风险，不重复计数；
+      //   无项目（临时扫描）→ 只在**本任务内**去重。原实现无脑用 `project_id <=> ?`，
+      //   而临时扫描的 project_id 全是 NULL，`<=> NULL` 会命中其它任务的历史风险，
+      //   导致新任务的全部发现被判"重复"跳过（实测任务 103 报告 59 条、库内 0 条）。
+      Long existingId = null;
+      if (projectId != null) {
+        List<Long> ids = jdbcTemplate.queryForList("""
+            SELECT id FROM finding
+            WHERE project_id = ? AND component_name = ? AND component_version = ? AND title = ?
+            ORDER BY id LIMIT 1
+            """, Long.class, projectId, compNameCol, compVersionCol, titleCol);
+        existingId = ids.isEmpty() ? null : ids.get(0);
+      } else {
+        List<Long> ids = jdbcTemplate.queryForList("""
+            SELECT id FROM finding
+            WHERE scan_task_id = ? AND component_name = ? AND component_version = ? AND title = ?
+            ORDER BY id LIMIT 1
+            """, Long.class, scanTaskId, compNameCol, compVersionCol, titleCol);
+        existingId = ids.isEmpty() ? null : ids.get(0);
       }
       String raw = json.write(f);
+      if (existingId != null) {
+        // 复扫确认到同一条风险：把该行改挂到本次任务，任务页才有数据可看，
+        // 风险中心仍然只有一条（不重复计数）。改挂而不是跳过，是这两者唯一的兼顾方式。
+        jdbcTemplate.update(
+            "UPDATE finding SET scan_task_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            scanTaskId,
+            existingId);
+        relinked++;
+        continue;
+      }
 
       jdbcTemplate.update(
           """
-          INSERT INTO finding (scan_task_id, project_id, title, severity, component_name, component_version, status, raw_json)
-          VALUES (?, ?, ?, ?, ?, ?, 'OPEN', CAST(? AS JSON))
+          INSERT INTO finding (scan_task_id, project_id, rule_id, title, severity, component_name, component_version, status, raw_json)
+          VALUES (?, ?, ?, ?, ?, ?, ?, 'OPEN', CAST(? AS JSON))
           """,
-          scanTaskId, projectId, titleCol, severityCol, compNameCol, compVersionCol, raw);
+          scanTaskId, projectId, ruleIdCol.isBlank() ? null : ruleIdCol,
+          titleCol, severityCol, compNameCol, compVersionCol, raw);
       inserted++;
     }
     // 不做静默丢弃：跳过多少条、夹取了多少条都要能看到，便于核对口径
-    if (skipped > 0 || inserted > 0 || clamped > 0) {
+    if (skipped > 0 || inserted > 0 || relinked > 0 || clamped > 0) {
       log.info(
-          "风险入库：新增 {} 条，去重跳过 {} 条，字段超长按列宽截断 {} 条（projectId={}，原文保留在 raw_json）",
-          inserted, skipped, clamped, projectId);
+          "风险入库：新增 {} 条，复扫改挂 {} 条，去重跳过 {} 条，字段超长按列宽截断 {} 条（projectId={}，原文保留在 raw_json）",
+          inserted, relinked, skipped, clamped, projectId);
     }
   }
 
@@ -356,6 +396,20 @@ public class FindingService {
     if (first != null && !String.valueOf(first).isBlank()) return String.valueOf(first);
     if (second != null && !String.valueOf(second).isBlank()) return String.valueOf(second);
     return fallback;
+  }
+
+  /**
+   * 校验扫描任务属于当前租户（按任务查风险时的鉴权锚点）。
+   *
+   * <p>不校验就会让任意租户凭任务 ID 读到别人的风险清单。
+   */
+  private void assertTaskInTenant(long scanTaskId) {
+    Long tenantId = tenantScope.requireTenantId();
+    List<Long> ids = jdbcTemplate.queryForList(
+        "SELECT id FROM scan_task WHERE id = ? AND tenant_id = ?", Long.class, scanTaskId, tenantId);
+    if (ids.isEmpty()) {
+      throw new NotFoundException("扫描任务不存在: " + scanTaskId);
+    }
   }
 
   private RowMapper<FindingDto> findingMapper() {

@@ -288,37 +288,6 @@ export async function fetchAssetDetail(id) {
 // 项目与供应商
 // ============================================================
 
-/** GET /tenants — 获取租户列表 */
-export async function fetchTenants() {
-  const data = await request('/tenants')
-  return data || []
-}
-
-/** POST /tenants — 创建或更新租户 */
-export async function upsertTenant(tenant) {
-  return request('/tenants', {
-    method: 'POST',
-    body: tenant,
-  })
-}
-
-/** GET /workspaces — 获取工作区列表 */
-export async function fetchWorkspaces(filters = {}) {
-  const params = new URLSearchParams()
-  if (filters.tenantId) params.set('tenant_id', filters.tenantId)
-  const qs = params.toString()
-  const data = await request(`/workspaces${qs ? '?' + qs : ''}`)
-  return data || []
-}
-
-/** POST /workspaces — 创建或更新工作区 */
-export async function upsertWorkspace(workspace) {
-  return request('/workspaces', {
-    method: 'POST',
-    body: workspace,
-  })
-}
-
 /** GET /projects — 获取评估项目列表 */
 export async function fetchProjects(filters = {}) {
   const params = new URLSearchParams()
@@ -834,46 +803,6 @@ export function getLicenseAppendixUrl(projectId) {
  */
 export async function fetchSpdxLicenseIds() {
   return request('/license-policy/spdx-ids')
-}
-
-// ============================================================
-// 策略配置 (Task 2)
-// ============================================================
-
-/** GET /policy — 获取当前策略 */
-export async function fetchPolicy() {
-  const data = await request('/policy')
-  if (data) return data
-  return shouldUseMockData() ? {
-    weights: { vulnerability_density: 30, exploit_difficulty: 20, license_risk: 10, source_risk: 15, version_policy: 10, malicious_risk: 15 },
-    thresholds: { block_score: 40, warn_score: 60, critical_vulns_block: 1, high_vulns_warn: 3 },
-    gates: { block_malicious: true, block_critical_license: true, block_cvss_9plus: true },
-    policies: MOCK_DATA.policies,
-  } : { weights: {}, thresholds: {}, gates: {}, policies: [] }
-}
-
-/** PUT /policy/weights — 更新评分权重 */
-export async function updatePolicyWeights(weights) {
-  return request('/policy/weights', {
-    method: 'PUT',
-    body: weights,
-  })
-}
-
-/** PUT /policy/thresholds — 更新阈值 */
-export async function updatePolicyThresholds(thresholds) {
-  return request('/policy/thresholds', {
-    method: 'PUT',
-    body: thresholds,
-  })
-}
-
-/** PUT /policy/gates — 更新闸门 */
-export async function updatePolicyGates(gates) {
-  return request('/policy/gates', {
-    method: 'PUT',
-    body: gates,
-  })
 }
 
 // ============================================================
