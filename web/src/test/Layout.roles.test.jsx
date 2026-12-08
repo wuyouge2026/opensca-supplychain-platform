@@ -37,17 +37,17 @@ describe('导航角色过滤（R4）', () => {
     expect(screen.getByText('管理员')).toBeTruthy()
   })
 
-  it('USER：系统组不可见，客户中心组仍在', () => {
+  it('USER：系统组不可见，资源与配置组仍在', () => {
     setUser('USER', 'viewer')
     renderAt('/')
     expect(screen.queryByTestId('nav-group-系统')).toBeNull()
-    expect(screen.getByTestId('nav-group-客户中心')).toBeTruthy()
+    expect(screen.getByTestId('nav-group-资源与配置')).toBeTruthy()
     expect(screen.getAllByText('viewer').length).toBeGreaterThan(0)
   })
 
   it('未知/空角色：按最小权限（系统组不可见）', () => {
     renderAt('/')
     expect(screen.queryByTestId('nav-group-系统')).toBeNull()
-    expect(screen.getByTestId('nav-group-客户中心')).toBeTruthy()
+    expect(screen.getByTestId('nav-group-资源与配置')).toBeTruthy()
   })
 })

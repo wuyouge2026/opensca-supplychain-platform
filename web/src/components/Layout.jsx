@@ -1,9 +1,9 @@
 ﻿import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { TOOL_INVENTORY } from '../constants/toolInventory';
 import { recordNavClick } from '../utils/navTelemetry';
 import LanguageIcon from '@mui/icons-material/Language'
 import { useI18n } from '../lib/i18n';
+import { navGroups } from './navGroups';
 import AppBar from '@mui/material/AppBar'
 import Toolbar from '@mui/material/Toolbar'
 import Avatar from '@mui/material/Avatar'
@@ -31,20 +31,6 @@ import MenuIcon from '@mui/icons-material/Menu'
 import ExpandLessIcon from '@mui/icons-material/ExpandLess'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward'
-import DashboardIcon from '@mui/icons-material/Dashboard'
-import FolderOpenIcon from '@mui/icons-material/FolderOpen'
-import CloudUploadIcon from '@mui/icons-material/CloudUpload'
-import Inventory2Icon from '@mui/icons-material/Inventory2'
-import PeopleIcon from '@mui/icons-material/People'
-import DescriptionIcon from '@mui/icons-material/Description'
-import WarningAmberIcon from '@mui/icons-material/WarningAmber'
-import AccountTreeIcon from '@mui/icons-material/AccountTree'
-import RateReviewIcon from '@mui/icons-material/RateReview'
-import AssessmentIcon from '@mui/icons-material/Assessment'
-import FolderZipIcon from '@mui/icons-material/FolderZip'
-import VerifiedIcon from '@mui/icons-material/Verified'
-import GavelIcon from '@mui/icons-material/Gavel'
-import HistoryIcon from '@mui/icons-material/History'
 import SettingsIcon from '@mui/icons-material/Settings'
 
 // AI Copilot：全局右侧浮层对话窗（任意页面可用，上下文由服务端按资源 id 取数）
@@ -59,9 +45,7 @@ import NotificationsIcon from '@mui/icons-material/Notifications'
 import SearchIcon from '@mui/icons-material/Search'
 import ScienceIcon from '@mui/icons-material/Science'
 import RuleIcon from '@mui/icons-material/Rule'
-import SmartToyIcon from '@mui/icons-material/SmartToy'
 import PrecisionManufacturingIcon from '@mui/icons-material/PrecisionManufacturing'
-import BuildCircleIcon from '@mui/icons-material/BuildCircle'
 
 const drawerWidth = 256
 
@@ -73,72 +57,9 @@ const ACCENT_DARK = '#81a7ff'
 // ===== 导航分组（2026-11-03 流程化调整：登录 → 客户中心 → 项目中心 → 评估交付闭环 → 系统） =====
   // 结构：3 个一级组；项目中心组内以 section 二级子组呈现流程层级（评估与交付 / 技术检测 / 风险与处置）。
   // 2026-11-04 调序：技术检测提到评估与交付首位（先扫描后评估的流程顺序），检查表评估次之。
-// 路由零改动；子组为纯分组标题（不可导航），页面入口全部为叶子项。
-export const navGroups = [
-  {
-    label: '客户中心',
-    icon: <PeopleIcon />,
-    items: [
-      { label: '仪表板', path: '/', icon: <DashboardIcon /> },
-      // 企业仪表盘已并入仪表板（2026-11-04）：/enterprise 重定向到 /
-      {
-        label: '项目中心', section: true, path: '/projects',
-        children: [
-      {
-        label: '评估与交付', section: true,
-        children: [
-      {
-        label: '技术检测', section: true,
-        children: [
-          { label: '扫描中心', path: '/scans', icon: <CloudUploadIcon />,
-            children: [
-              { label: '批量扫描', path: '/scans/batch' },
-              { label: '扫描历史', path: '/scans/history' },
-            ] },
-          { label: '工具与引擎', path: '/tools', icon: <BuildCircleIcon />,
-            // 有正文的工具（能力卡 / 运维说明）各自一个入口；其余只在总览里列出
-            children: TOOL_INVENTORY.filter((item) => (item.nav || '').startsWith('/tools/')).map((item) => ({
-              label: item.navLabel || item.name,
-              path: item.nav,
-            })) },
-        ],
-      },
-          { label: '检查表评估', path: '/checklist', icon: <AssessmentIcon />,
-            children: [{ label: '评估作业', path: '/checklist/assessments' }] },
-          { label: '合规中心', path: '/compliance', icon: <VerifiedIcon /> },
-          { label: '许可证策略', path: '/license-policy', icon: <GavelIcon /> },
-      {
-        label: '风险与处置', section: true,
-        children: [
-          { label: '风险中心', path: '/risks', icon: <WarningAmberIcon /> },
-          { label: '供应链拓扑', path: '/topology', icon: <AccountTreeIcon /> },
-          { label: '复核与复测', path: '/reviews', icon: <RateReviewIcon />,
-            children: [{ label: '复测中心', path: '/retests' }] },
-          { label: '修复建议草稿', path: '/remediation-drafts', icon: <RateReviewIcon /> },
-        ],
-      },
-          { label: '报告中心', path: '/reports', icon: <AssessmentIcon /> },
-          { label: '证据中心', path: '/evidence', icon: <FolderZipIcon /> },
-        ],
-      },
-        ],
-      },
-      { label: '供应商中心', path: '/suppliers', icon: <PeopleIcon /> },
-      { label: 'SBOM 中心', path: '/sbom', icon: <DescriptionIcon /> },
-      { label: '二进制制品', path: '/binary', icon: <Inventory2Icon /> },
-      { label: '资产中心', path: '/assets', icon: <Inventory2Icon /> },
-    ],
-  },
-  {
-    label: '系统', adminOnly: true, icon: <SettingsIcon />,
-    items: [
-      { label: 'AI 大模型配置', path: '/ai-config', icon: <SmartToyIcon /> },
-      { label: '审计中心', path: '/audit', icon: <HistoryIcon /> },
-      { label: '系统设置', path: '/settings', icon: <SettingsIcon /> },
-    ],
-  },
-]
-
+// 导航分组已抽到 components/navGroups.jsx（2026-12-08 扁平化重构）：
+// 一级 6 组（概览/供应链检测/风险与处置/交付与证据/资源与配置/系统），任何页面 ≤2 次点击；
+// 层级一律 2 层（组→项/子级），与 CyberStrikeAI 参考设计对齐。契约由 routes.registry.test 校验。
 // 系统设置已并入「系统」分组（2026-11 导航重组），底部不再单独挂管理区块。
 
 function getSystemTheme() {

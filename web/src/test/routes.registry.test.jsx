@@ -1,11 +1,11 @@
-import { describe, expect, it } from 'vitest'
+﻿import { describe, expect, it } from 'vitest'
 import {
   PAGE_ROUTES,
   LEGACY_PAGE_ROUTES,
   REDIRECT_ROUTES,
   ALL_ROUTE_PATHS,
 } from '../routes/registry'
-import { navGroups } from '../components/Layout'
+import { navGroups } from '../components/navGroups'
 
 /**
  * 路由注册表一致性测试。
