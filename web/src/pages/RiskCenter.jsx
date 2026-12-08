@@ -101,7 +101,7 @@ const VEX_STATUS_COLOR = {
   NOT_STARTED: { bg: '#f5f5f5', text: '#8c8c8c' },
   NOT_AFFECTED: { bg: '#f6ffed', text: '#52C41A' },
   AFFECTED: { bg: '#fff1f0', text: '#CF1322' },
-  FIXED: { bg: '#e6f7ff', text: '#1677FF' },
+  FIXED: { bg: '#e6f7ff', text: 'var(--os-accent)' },
   UNDER_INVESTIGATION: { bg: '#fff7e6', text: '#FA8C16' },
 }
 
@@ -424,7 +424,7 @@ export default function RiskCenter() {
                         onChange={() => toggleOne(f.id)}
                       />
                     </TableCell>
-                    <TableCell><Typography variant="body2" sx={{ fontWeight: 500, color: '#1677FF', fontSize: 12 }}>{f.cveId}</Typography></TableCell>
+                    <TableCell><Typography variant="body2" sx={{ fontWeight: 500, color: 'var(--os-accent)', fontSize: 12 }}>{f.cveId}</Typography></TableCell>
                     <TableCell><Chip label={f.severity} size="small" sx={{ bgcolor: rc.bg, color: rc.text, fontSize: 11, fontWeight: 600 }} /></TableCell>
                     <TableCell>{f.component}</TableCell>
                     <TableCell>{f.project}</TableCell>

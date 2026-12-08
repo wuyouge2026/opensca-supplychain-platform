@@ -72,7 +72,7 @@ export default function AuditCenter() {
 
   const actionColor = (action) => {
     const map = {
-      '登录': '#1677FF', 'LOGIN': '#1677FF',
+      '登录': 'var(--os-accent)', 'LOGIN': 'var(--os-accent)',
       '扫描': '#52C41A', 'SCAN': '#52C41A', 'SCAN_CALLBACK': '#52C41A', 'CANCEL_SCAN': '#FA8C16',
       '复核': '#FA8C16', 'REVIEW': '#FA8C16',
       '配置': '#722ED1',
@@ -176,7 +176,7 @@ export default function AuditCenter() {
               ) : (logs.map((log) => (
                 <TableRow key={log.id} hover>
                   <TableCell>
-                    <Typography variant="body2" sx={{ fontWeight: 500, color: '#1677FF', fontSize: 12 }}>
+                    <Typography variant="body2" sx={{ fontWeight: 500, color: 'var(--os-accent)', fontSize: 12 }}>
                       #{log.id}
                     </Typography>
                   </TableCell>

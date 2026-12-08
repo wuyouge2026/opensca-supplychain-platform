@@ -42,7 +42,7 @@ export default function RetestCenter() {
 
   const stats = [
     { label: '复测中', value: findings.filter(f => f.status === 'RETESTING').length, color: '#FA8C16' },
-    { label: '总计', value: findings.length, color: '#1677FF' },
+    { label: '总计', value: findings.length, color: 'var(--os-accent)' },
   ]
 
   return (

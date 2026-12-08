@@ -218,7 +218,7 @@ export default function SupplyChainGraph() {
       ) : (
         <>
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: 2 }}>
-            <Chip size="small" label={`节点 ${stats.nodes ?? 0}`} sx={{ bgcolor: '#e6f7ff', color: '#1677FF' }} />
+            <Chip size="small" label={`节点 ${stats.nodes ?? 0}`} sx={{ bgcolor: 'var(--os-accent-light)', color: 'var(--os-accent)' }} />
             <Chip size="small" label={`依赖边 ${stats.edges ?? 0}`} sx={{ bgcolor: '#f6ffed', color: '#52C41A' }} />
             <Chip size="small" label={`最大深度 ${stats.maxDepth ?? 0}`} />
             <Chip

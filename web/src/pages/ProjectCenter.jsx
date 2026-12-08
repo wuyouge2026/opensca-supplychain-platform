@@ -138,7 +138,7 @@ export default function ProjectCenter() {
   const filtered = projects.filter(p => !search || p.name.toLowerCase().includes(search.toLowerCase()))
 
   const stats = [
-    { label: '项目总数', value: projects.length, color: '#1677FF' },
+    { label: '项目总数', value: projects.length, color: 'var(--os-accent)' },
     { label: '总扫描数', value: projects.reduce((s, p) => s + p.scans, 0), color: '#52C41A' },
     { label: '高危项目', value: projects.filter(p => p.level === 'high' || p.level === 'critical').length, color: '#F5222D' },
     { label: '总组件数', value: projects.reduce((s, p) => s + p.components, 0), color: '#13C2C2' },

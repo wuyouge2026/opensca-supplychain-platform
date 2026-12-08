@@ -44,7 +44,7 @@ export default function ReviewCenter() {
   const reviewed = findings.filter(f => f.status !== 'OPEN' && f.status !== null)
   const stats = [
     { label: '待处理', value: findings.filter(f => f.status === 'OPEN').length, color: '#8C8C8C' },
-    { label: '已确认', value: findings.filter(f => f.status === 'CONFIRMED').length, color: '#1677FF' },
+    { label: '已确认', value: findings.filter(f => f.status === 'CONFIRMED').length, color: 'var(--os-accent)' },
     { label: '复测中', value: findings.filter(f => f.status === 'RETESTING').length, color: '#FA8C16' },
     { label: '已关闭', value: findings.filter(f => ['FIXED', 'FALSE_POSITIVE', 'WONT_FIX'].includes(f.status)).length, color: '#52C41A' },
   ]

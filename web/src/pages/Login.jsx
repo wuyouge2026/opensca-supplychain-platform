@@ -51,10 +51,10 @@ export default function Login({ onLoginSuccess }) {
       <Card sx={{ width: 400, borderRadius: 3, boxShadow: '0 8px 32px rgba(0,0,0,0.08)' }}>
         <CardContent sx={{ p: 4 }}>
           <Box sx={{ textAlign: 'center', mb: 3 }}>
-            <Avatar sx={{ mx: 'auto', mb: 1.5, width: 56, height: 56, bgcolor: '#1677FF' }}>
+            <Avatar sx={{ mx: 'auto', mb: 1.5, width: 56, height: 56, bgcolor: 'var(--os-accent)' }}>
               <SecurityIcon sx={{ fontSize: 28 }} />
             </Avatar>
-            <Typography variant="h4" sx={{ fontWeight: 700, color: '#1677FF', letterSpacing: '-0.02em' }}>
+            <Typography variant="h4" sx={{ fontWeight: 700, color: 'var(--os-accent)', letterSpacing: '-0.02em' }}>
               OpenSCA
             </Typography>
             <Typography variant="body2" sx={{ color: 'text.secondary', mt: 0.3 }}>

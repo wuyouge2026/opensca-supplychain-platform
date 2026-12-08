@@ -163,7 +163,7 @@ export default function AssetDetail() {
                             onClick={() => navigate(`/risks/${item.id}`)}
                           >
                             <TableCell>
-                              <Typography variant="body2" sx={{ color: '#1677FF', fontWeight: 500, fontSize: 13 }}>
+                              <Typography variant="body2" sx={{ color: 'var(--os-accent)', fontWeight: 500, fontSize: 13 }}>
                                 {findingCveId(item)}
                               </Typography>
                             </TableCell>

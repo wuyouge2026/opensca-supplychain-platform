@@ -37,7 +37,7 @@ import { formatDateTime } from '../utils'
 
 /** 草稿状态展示口径。 */
 export const STATUS_META = {
-  DRAFT: { label: '待审核', color: '#1677FF', bg: '#E6F7FF' },
+  DRAFT: { label: '待审核', color: 'var(--os-accent)', bg: '#E6F7FF' },
   APPROVED: { label: '已认可', color: '#389E0D', bg: '#F6FFED' },
   REJECTED: { label: '已驳回', color: '#CF1322', bg: '#FFF1F0' },
   SUPERSEDED: { label: '已被新稿取代', color: '#8C8C8C', bg: '#FAFAFA' },

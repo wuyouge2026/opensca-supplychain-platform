@@ -24,7 +24,7 @@ import { formatDateTime } from '../utils'
 
 const statusMeta = {
   CREATED: { label: '已创建', bg: '#f5f5f5', color: '#8c8c8c' },
-  QUEUED: { label: '排队中', bg: '#e6f7ff', color: '#1677FF' },
+  QUEUED: { label: '排队中', bg: '#e6f7ff', color: 'var(--os-accent)' },
   RUNNING: { label: '扫描中', bg: '#fff7e6', color: '#FA8C16' },
   COMPLETED: { label: '已完成', bg: '#f6ffed', color: '#52C41A' },
   FAILED: { label: '失败', bg: '#fff1f0', color: '#F5222D' },

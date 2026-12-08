@@ -178,7 +178,7 @@ export default function SupplierCenter() {
                   <TableRow key={s.id} hover sx={{ cursor: 'pointer' }} onClick={() => navigate(`/suppliers/${s.id}`)}>
                     <TableCell>
                       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-                        <Avatar sx={{ width: 28, height: 28, fontSize: 11, bgcolor: s.status === 'blacklisted' ? '#8c8c8c' : '#1677FF' }}>
+                        <Avatar sx={{ width: 28, height: 28, fontSize: 11, bgcolor: s.status === 'blacklisted' ? '#8c8c8c' : 'var(--os-accent)' }}>
                           {s.name.charAt(0)}
                         </Avatar>
                         <Typography variant="body2" sx={{ fontWeight: 500 }}>{s.name}</Typography>

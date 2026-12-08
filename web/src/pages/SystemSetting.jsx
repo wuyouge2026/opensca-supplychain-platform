@@ -641,7 +641,7 @@ export default function SystemSetting() {
                       label={libpack.networkMode === 'offline' ? '断网离线模式' : '联网模式'}
                       sx={libpack.networkMode === 'offline'
                         ? { bgcolor: '#fff7e6', color: '#FA8C16' }
-                        : { bgcolor: '#e6f7ff', color: '#1677FF' }}
+                        : { bgcolor: 'var(--os-accent-light)', color: 'var(--os-accent)' }}
                     />
                     <Chip size="small" label={`库包版本 ${libpack.packageVersion || '--'}`} sx={{ bgcolor: '#f6ffed', color: '#52C41A' }} />
                     <Chip size="small" label={`生成时间 ${formatDateTime(libpack.generatedAt)}`} sx={{ bgcolor: '#f5f5f5', color: '#595959' }} />

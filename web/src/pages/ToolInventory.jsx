@@ -179,7 +179,7 @@ export default function ToolInventory() {
       <Card sx={{ borderRadius: 2 }}>
         <CardContent>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5 }}>
-            <BuildCircleIcon sx={{ color: '#1677FF' }} />
+            <BuildCircleIcon sx={{ color: 'var(--os-accent)' }} />
             <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
               四处对不上的地方（{issues.length} 条待办）
             </Typography>
@@ -253,7 +253,7 @@ export default function ToolInventory() {
                 />
               </React.Fragment>
             ))}
-            <Chip label="SLSA 溯源留证" variant="filled" sx={{ bgcolor: '#1677FF', color: '#fff', fontWeight: 600 }} />
+            <Chip label="SLSA 溯源留证" variant="filled" sx={{ bgcolor: 'var(--os-accent)', color: '#fff', fontWeight: 600 }} />
           </Box>
         </CardContent>
       </Card>

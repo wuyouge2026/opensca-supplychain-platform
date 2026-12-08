@@ -47,10 +47,10 @@ export default function ComplianceCenter() {
         <Grid item xs={12} md={3}>
           <Card sx={{ borderRadius: 2, bgcolor: '#f0f5ff', border: '1px solid #d6e4ff' }}>
             <CardContent sx={{ textAlign: 'center', py: 3 }}>
-              <Typography variant="h3" sx={{ fontWeight: 700, color: '#1677FF' }}>{passRate}%</Typography>
+              <Typography variant="h3" sx={{ fontWeight: 700, color: 'var(--os-accent)' }}>{passRate}%</Typography>
               <Typography variant="body2" sx={{ color: 'text.secondary', mt: 0.5 }}>合规通过率</Typography>
               <LinearProgress variant="determinate" value={passRate}
-                sx={{ mt: 1.5, height: 6, borderRadius: 3, bgcolor: '#e6f7ff', '& .MuiLinearProgress-bar': { bgcolor: '#1677FF' } }} />
+                sx={{ mt: 1.5, height: 6, borderRadius: 3, bgcolor: 'var(--os-accent-light)', '& .MuiLinearProgress-bar': { bgcolor: 'var(--os-accent)' } }} />
             </CardContent>
           </Card>
         </Grid>
@@ -86,7 +86,7 @@ export default function ComplianceCenter() {
             <TableBody>
               {mockControls.map((c) => (
                 <TableRow key={c.id} hover sx={{ cursor: 'pointer' }} onClick={() => navigate(`/compliance/${c.id}`)}>
-                  <TableCell><Typography variant="body2" sx={{ fontWeight: 500, color: '#1677FF' }}>{c.id}</Typography></TableCell>
+                  <TableCell><Typography variant="body2" sx={{ fontWeight: 500, color: 'var(--os-accent)' }}>{c.id}</Typography></TableCell>
                   <TableCell>{c.name}</TableCell>
                   <TableCell><Chip label={c.severity} size="small" sx={{ bgcolor: '#fff1f0', color: '#CF1322', fontSize: 11 }} /></TableCell>
                   <TableCell>

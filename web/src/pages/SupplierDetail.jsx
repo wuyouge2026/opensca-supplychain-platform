@@ -32,7 +32,7 @@ export default function SupplierDetail() {
           <Card sx={{ borderRadius: 2 }}>
             <CardContent>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 2 }}>
-                <Avatar sx={{ width: 48, height: 48, bgcolor: '#1677FF', fontSize: 20 }}>{s.name.charAt(0)}</Avatar>
+                <Avatar sx={{ width: 48, height: 48, bgcolor: 'var(--os-accent)', fontSize: 20 }}>{s.name.charAt(0)}</Avatar>
                 <Box sx={{ flexGrow: 1 }}>
                   <Typography variant="h5" sx={{ fontWeight: 600 }}>{s.name}</Typography>
                   <Box sx={{ display: 'flex', gap: 1, mt: 0.5 }}>
@@ -51,7 +51,7 @@ export default function SupplierDetail() {
                 <Grid item xs={6}><Typography variant="caption" sx={{ color: 'text.secondary' }}>组件数量</Typography><Typography variant="body2" sx={{ fontWeight: 500 }}>{s.packages}</Typography></Grid>
                 <Grid item xs={6}><Typography variant="caption" sx={{ color: 'text.secondary' }}>风险数</Typography><Typography variant="body2" sx={{ fontWeight: 500, color: s.risks > 5 ? '#F5222D' : 'inherit' }}>{s.risks}</Typography></Grid>
                 <Grid item xs={6}><Typography variant="caption" sx={{ color: 'text.secondary' }}>联系方式</Typography><Typography variant="body2" sx={{ fontWeight: 500 }}>{s.contact}</Typography></Grid>
-                <Grid item xs={6}><Typography variant="caption" sx={{ color: 'text.secondary' }}>网站</Typography><Typography variant="body2" sx={{ fontWeight: 500, color: '#1677FF' }}>{s.website}</Typography></Grid>
+                <Grid item xs={6}><Typography variant="caption" sx={{ color: 'text.secondary' }}>网站</Typography><Typography variant="body2" sx={{ fontWeight: 500, color: 'var(--os-accent)' }}>{s.website}</Typography></Grid>
               </Grid>
             </CardContent>
           </Card>
@@ -63,7 +63,7 @@ export default function SupplierDetail() {
               <Box sx={{ display: 'flex', alignItems: 'flex-end', gap: 0.5, height: 80, justifyContent: 'center' }}>
                 {s.scoreHistory.map((score, i) => (
                   <Box key={i} sx={{
-                    width: 28, height: `${score * 0.8}px`, bgcolor: '#1677FF', borderRadius: '4px 4px 0 0',
+                    width: 28, height: `${score * 0.8}px`, bgcolor: 'var(--os-accent)', borderRadius: '4px 4px 0 0',
                     display: 'flex', alignItems: 'flex-start', justifyContent: 'center', pt: 0.5,
                     transition: 'height 0.3s', minHeight: 20,
                   }}>

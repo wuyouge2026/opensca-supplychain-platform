@@ -108,7 +108,7 @@ export default function ScanResult() {
         { value: sevMedium, name: '中危', itemStyle: { color: '#FA8C16' } },
         { value: sevLow, name: '低危', itemStyle: { color: '#52C41A' } },
       ].filter(d => d.value > 0) : [
-        { value: r.findings || 1, name: '总发现', itemStyle: { color: '#1677FF' } },
+        { value: r.findings || 1, name: '总发现', itemStyle: { color: 'var(--os-accent)' } },
       ]
     }],
   }
@@ -118,7 +118,7 @@ export default function ScanResult() {
     xAxis: { type: 'category', data: ['Pipeline', 'External'], axisLabel: { fontSize: 11 } },
     yAxis: { type: 'value', axisLabel: { fontSize: 11 } },
     series: [{ type: 'bar', barWidth: 30, data: [
-      { value: r.findings || 0, itemStyle: { color: '#1677FF' } },
+      { value: r.findings || 0, itemStyle: { color: 'var(--os-accent)' } },
       { value: 0, itemStyle: { color: '#52C41A' } },
     ]}],
   }
@@ -138,7 +138,7 @@ export default function ScanResult() {
           </Box>
           <Grid container spacing={2}>
             <Grid item xs={3}><Typography variant="caption" sx={{ color: 'text.secondary' }}>综合评分</Typography><Typography variant="h4" sx={{ fontWeight: 700, color: r.score < 60 ? '#F5222D' : r.score < 80 ? '#FA8C16' : '#52C41A' }}>{r.score}</Typography></Grid>
-            <Grid item xs={3}><Typography variant="caption" sx={{ color: 'text.secondary' }}>组件数</Typography><Typography variant="h4" sx={{ fontWeight: 700, color: '#1677FF' }}>{r.components}</Typography></Grid>
+            <Grid item xs={3}><Typography variant="caption" sx={{ color: 'text.secondary' }}>组件数</Typography><Typography variant="h4" sx={{ fontWeight: 700, color: 'var(--os-accent)' }}>{r.components}</Typography></Grid>
             <Grid item xs={3}><Typography variant="caption" sx={{ color: 'text.secondary' }}>发现总数</Typography><Typography variant="h4" sx={{ fontWeight: 700, color: r.findings > 10 ? '#F5222D' : '#52C41A' }}>{r.findings}</Typography></Grid>
             <Grid item xs={3}><Typography variant="caption" sx={{ color: 'text.secondary' }}>风险等级</Typography><Chip label={r.level} size="small" sx={{ bgcolor: r.level === 'critical' ? '#fff1f0' : '#fff7e6', color: r.level === 'critical' ? '#CF1322' : '#FA8C16', fontWeight: 600, mt: 0.5 }} /></Grid>
           </Grid>

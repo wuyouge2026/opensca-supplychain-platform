@@ -46,7 +46,7 @@ export default function ComplianceDetail() {
                 <Box>
                   <Typography variant="h5" sx={{ fontWeight: 600 }}>{c.name}</Typography>
                   <Box sx={{ display: 'flex', gap: 1, mt: 0.5 }}>
-                    <Chip label={c.id} size="small" sx={{ bgcolor: '#E6F7FF', color: '#1677FF', fontSize: 11 }} />
+                    <Chip label={c.id} size="small" sx={{ bgcolor: 'var(--os-accent-light)', color: 'var(--os-accent)', fontSize: 11 }} />
                     <Chip label={c.severity} size="small" sx={{ bgcolor: '#fff1f0', color: '#CF1322', fontSize: 11 }} />
                     <Chip label={c.status} size="small" sx={{ bgcolor: '#fff1f0', color: '#F5222D', fontSize: 11 }} />
                   </Box>

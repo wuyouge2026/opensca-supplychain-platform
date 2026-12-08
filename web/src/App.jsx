@@ -75,25 +75,41 @@ export default function App() {
     return <Login onLoginSuccess={() => setAuthState('authenticated')} />
   }
 
-  // ===== Figma Design System Colors =====
+  // ===== Design Tokens（视觉体系移植自 CyberStrikeAI 设计，2026-12-08）=====
+  // 主色/圆角/间距/深浅色全套变量见 styles/theme.css：CSS 变量驱动 body[theme-mode]，
+  // 这里 createTheme 只做 MUI 侧的映射（两边共用同一组色值，改一处两边同时生效）。
+  const OS = mode === 'dark'
+    ? {
+        accent: '#81a7ff', page: '#111620', card: '#1a212e', subtle: '#202837',
+        navBg: '#161c27', text0: '#e8edf6', text1: '#bdc7d8', text2: '#929fb5',
+        border: 'rgba(167,184,215,0.12)', fill0: 'rgba(167,184,215,0.045)',
+        headBg: '#202837', containedText: '#111620', hoverShadow: 'rgba(129,167,255,0.2)',
+      }
+    : {
+        accent: '#3266e3', page: '#f5f7fb', card: '#ffffff', subtle: '#f9fafe',
+        navBg: '#ffffff', text0: '#192438', text1: '#465269', text2: '#737f93',
+        border: 'rgba(36,55,88,0.1)', fill0: 'rgba(36,55,88,0.035)',
+        headBg: '#f9fafe', containedText: '#ffffff', hoverShadow: 'rgba(50,102,227,0.2)',
+      };
+
   const theme = useMemo(() => createTheme({
     palette: {
       mode,
-      primary: { main: '#1677FF' },
+      primary: {
+        main: OS.accent,
+        light: mode === 'dark' ? '#a0bdff' : '#edf2ff',
+        dark: mode === 'dark' ? '#b9ceff' : '#2049ae',
+      },
       success: { main: '#52C41A' },
       warning: { main: '#FA8C16' },
       error: { main: '#F5222D' },
       info: { main: '#13C2C2' },
-      ...(mode === 'dark' ? {
-        background: { default: '#0f172a', paper: '#1e293b' },
-        text: { primary: '#e2e8f0', secondary: '#94a3b8' },
-      } : {
-        background: { default: '#f5f7fa', paper: '#ffffff' },
-        text: { primary: '#1f2937', secondary: '#6b7280' },
-      }),
+      background: { default: OS.page, paper: OS.card },
+      text: { primary: OS.text0, secondary: OS.text1 },
+      divider: OS.border,
     },
     typography: {
-      fontFamily: '"Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
       h1: { fontSize: 32, fontWeight: 700, lineHeight: 1.4 },
       h2: { fontSize: 28, fontWeight: 600, lineHeight: 1.4 },
       h3: { fontSize: 24, fontWeight: 600, lineHeight: 1.4 },
@@ -103,24 +119,34 @@ export default function App() {
       caption: { fontSize: 12, fontWeight: 400, lineHeight: 1.4 },
     },
     shape: {
-      borderRadius: 8,
+      // 参考设计用 12px 大圆角卡片；MUI 的 shape.roundedRadius 驱动 Card/Paper/Chip 等
+      borderRadius: 12,
     },
     components: {
       MuiCssBaseline: {
         styleOverrides: {
           body: {
-            fontFamily: '"Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-            backgroundColor: mode === 'dark' ? '#0f172a' : '#f5f7fa',
+            fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
+            backgroundColor: OS.page,
+            // 与 CSS 变量层同步：非 MUI 的原生元素也消费同一套 token
+            '--os-accent': OS.accent,
+            '--os-border': OS.border,
           },
         },
       },
       MuiCard: {
         styleOverrides: {
           root: {
-            boxShadow: '0 1px 2px rgba(0,0,0,0.06), 0 1px 3px rgba(0,0,0,0.04)',
-            borderRadius: 8,
-            border: mode === 'dark' ? '1px solid rgba(255,255,255,0.06)' : '1px solid rgba(0,0,0,0.04)',
+            boxShadow: 'var(--os-shadow-card)',
+            borderRadius: 12,
+            border: `1px solid ${OS.border}`,
+            backgroundImage: 'none',
           },
+        },
+      },
+      MuiPaper: {
+        styleOverrides: {
+          root: { backgroundImage: 'none' },
         },
       },
       MuiButton: {
@@ -128,11 +154,11 @@ export default function App() {
           root: {
             textTransform: 'none',
             fontWeight: 500,
-            borderRadius: 6,
+            borderRadius: 8,
           },
           contained: {
             boxShadow: 'none',
-            '&:hover': { boxShadow: '0 2px 4px rgba(22,119,255,0.2)' },
+            '&:hover': { boxShadow: `0 2px 6px ${OS.hoverShadow}` },
           },
         },
       },
@@ -142,8 +168,8 @@ export default function App() {
             '& .MuiTableCell-head': {
               fontWeight: 600,
               fontSize: 13,
-              color: mode === 'dark' ? '#94a3b8' : '#6b7280',
-              backgroundColor: mode === 'dark' ? '#1e293b' : '#f9fafb',
+              color: OS.text2,
+              backgroundColor: OS.headBg,
             },
           },
         },
@@ -157,6 +183,40 @@ export default function App() {
       MuiTableCell: {
         styleOverrides: {
           root: { fontSize: 13, padding: '10px 16px' },
+        },
+      },
+      MuiListItemButton: {
+        styleOverrides: {
+          root: {
+            borderRadius: 8,
+            '&.Mui-selected': {
+              backgroundColor: OS.fill0,
+              color: OS.accent,
+              '& .MuiListItemIcon-root': { color: OS.accent },
+            },
+          },
+        },
+      },
+      MuiDrawer: {
+        styleOverrides: {
+          paper: {
+            backgroundColor: OS.navBg,
+            borderRight: `1px solid ${OS.border}`,
+          },
+        },
+      },
+      MuiAppBar: {
+        styleOverrides: {
+          root: {
+            backgroundColor: OS.navBg,
+            borderBottom: `1px solid ${OS.border}`,
+            boxShadow: 'none',
+          },
+        },
+      },
+      MuiLinearProgress: {
+        styleOverrides: {
+          root: { borderRadius: 3, backgroundColor: OS.fill0 },
         },
       },
     },

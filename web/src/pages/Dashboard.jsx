@@ -118,7 +118,7 @@ export default function Dashboard() {
   }))
 
   const kpiCards = [
-    { label: '项目总数', value: kpi.total_projects, color: '#1677FF', icon: <FolderOpenIcon />, path: '/projects' },
+    { label: '项目总数', value: kpi.total_projects, color: 'var(--os-accent)', icon: <FolderOpenIcon />, path: '/projects' },
     { label: '扫描总数', value: kpi.total_scans, color: '#52C41A', icon: <CloudUploadIcon /> },
     { label: '资产总数', value: kpi.total_assets, color: '#722ED1', icon: <BugReportIcon /> },
     { label: '发现总数', value: kpi.total_findings, color: '#F5222D', icon: <WarningAmberIcon />, path: '/risks' },
@@ -141,7 +141,7 @@ export default function Dashboard() {
         { value: severityDist.high || 0, name: '高危', itemStyle: { color: '#FA8C16' } },
         { value: severityDist.medium || 0, name: '中危', itemStyle: { color: '#FAAD14' } },
         { value: severityDist.low || 0, name: '低危', itemStyle: { color: '#52C41A' } },
-        { value: severityDist.info || 0, name: '信息', itemStyle: { color: '#1677FF' } },
+        { value: severityDist.info || 0, name: '信息', itemStyle: { color: 'var(--os-accent)' } },
       ].filter(d => d.value > 0),
     }],
   }
@@ -153,7 +153,7 @@ export default function Dashboard() {
     xAxis: { type: 'category', data: trend.map(t => String(t.date || '').slice(5)) },
     yAxis: { type: 'value', minInterval: 1 },
     series: [
-      { name: '扫描数', type: 'line', data: trend.map(t => t.scans), smooth: true, lineStyle: { width: 2, color: '#1677FF' }, areaStyle: { color: 'rgba(22,119,255,0.1)' } },
+      { name: '扫描数', type: 'line', data: trend.map(t => t.scans), smooth: true, lineStyle: { width: 2, color: 'var(--os-accent)' }, areaStyle: { color: 'rgba(22,119,255,0.1)' } },
       { name: '发现数', type: 'line', data: trend.map(t => t.findings), smooth: true, lineStyle: { width: 2, color: '#F5222D' }, areaStyle: { color: 'rgba(245,34,45,0.1)' } },
     ],
     grid: { left: 60, right: 20, bottom: 50, top: 20 },

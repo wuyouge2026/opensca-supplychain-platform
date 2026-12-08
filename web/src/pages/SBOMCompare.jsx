@@ -69,10 +69,10 @@ export default function SBOMCompare() {
     { key: 'added', label: `新增 (${added.length})`, color: '#52C41A' },
     { key: 'removed', label: `删除 (${removed.length})`, color: '#F5222D' },
     { key: 'changed', label: `版本变化 (${versionChanged.length})`, color: '#FA8C16' },
-    { key: 'license', label: `License变化 (${licenseChanged.length})`, color: '#1677FF' },
+    { key: 'license', label: `License变化 (${licenseChanged.length})`, color: 'var(--os-accent)' },
   ]
 
-  const severityInfo = { patch: { label: '补丁', color: '#52C41A', bg: '#F6FFED' }, minor: { label: '次要', color: '#1677FF', bg: '#E6F7FF' }, major: { label: '主要', color: '#FA8C16', bg: '#FFF7E6' } }
+  const severityInfo = { patch: { label: '补丁', color: '#52C41A', bg: '#F6FFED' }, minor: { label: '次要', color: 'var(--os-accent)', bg: '#E6F7FF' }, major: { label: '主要', color: '#FA8C16', bg: '#FFF7E6' } }
 
   return (
     <Box>
@@ -99,7 +99,7 @@ export default function SBOMCompare() {
             <Grid item xs={12} sm={2} sx={{ textAlign: 'center' }}>
               <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.5 }}>
                 <Box sx={{ width: 32, height: 2, bgcolor: '#D9D9D9' }} />
-                <ArrowForwardIcon sx={{ color: '#1677FF' }} />
+                <ArrowForwardIcon sx={{ color: 'var(--os-accent)' }} />
                 <Box sx={{ width: 32, height: 2, bgcolor: '#D9D9D9' }} />
               </Box>
             </Grid>
@@ -144,10 +144,10 @@ export default function SBOMCompare() {
           </Card>
         </Grid>
         <Grid item xs={6} sm={3}>
-          <Card sx={{ borderRadius: 2, borderLeft: '4px solid #1677FF' }}>
+          <Card sx={{ borderRadius: 2, borderLeft: '4px solid var(--os-accent)' }}>
             <CardContent sx={{ py: 2, '&:last-child': { pb: 2 } }}>
               <Typography variant="caption" sx={{ color: 'text.secondary' }}>许可变化</Typography>
-              <Typography variant="h4" sx={{ fontWeight: 700, color: '#1677FF', mt: 0.3 }}>{summary.licenseChanged}</Typography>
+              <Typography variant="h4" sx={{ fontWeight: 700, color: 'var(--os-accent)', mt: 0.3 }}>{summary.licenseChanged}</Typography>
             </CardContent>
           </Card>
         </Grid>
@@ -166,7 +166,7 @@ export default function SBOMCompare() {
             onClick={() => setActiveTab(tab.key)}
             sx={{
               cursor: 'pointer', fontSize: 12,
-              bgcolor: activeTab === tab.key ? (tab.color || '#1677FF') : '#F5F5F5',
+              bgcolor: activeTab === tab.key ? (tab.color || 'var(--os-accent)') : '#F5F5F5',
               color: activeTab === tab.key ? '#FFF' : '#595959',
               '&:hover': { opacity: 0.85 },
             }}
@@ -226,15 +226,15 @@ export default function SBOMCompare() {
         {/* License Changed */}
         {(activeTab === 'all' || activeTab === 'license') && licenseChanged.map((item, i) => (
           <Box key={`lic-${i}`} sx={{ display: 'flex', borderBottom: '1px solid', borderColor: 'divider' }}>
-            <Box sx={{ width: 48, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: '#E6F7FF', flexShrink: 0 }}>
-              <GppGoodIcon sx={{ fontSize: 18, color: '#1677FF' }} />
+            <Box sx={{ width: 48, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: 'var(--os-accent-light)', flexShrink: 0 }}>
+              <GppGoodIcon sx={{ fontSize: 18, color: 'var(--os-accent)' }} />
             </Box>
             <Box sx={{ px: 2, py: 1.5, flex: 1, display: 'flex', alignItems: 'center', gap: 2 }}>
               <Typography variant="body2" sx={{ fontWeight: 500, minWidth: 120 }}>{item.name}</Typography>
               <Chip label={item.from} size="small" sx={{ bgcolor: '#FFF2F0', color: '#F5222D', fontSize: 11, textDecoration: 'line-through' }} />
               <ArrowForwardIcon sx={{ fontSize: 16, color: '#8C8C8C' }} />
               <Chip label={item.to} size="small" sx={{ bgcolor: '#F6FFED', color: '#52C41A', fontSize: 11, fontWeight: 600 }} />
-              <Chip label="许可证改善" size="small" sx={{ bgcolor: '#E6F7FF', color: '#1677FF', fontSize: 10, height: 20 }} />
+              <Chip label="许可证改善" size="small" sx={{ bgcolor: 'var(--os-accent-light)', color: 'var(--os-accent)', fontSize: 10, height: 20 }} />
             </Box>
           </Box>
         ))}

@@ -1,0 +1,226 @@
+/*
+ * 平台视觉主题 —— CSS 变量层（移植自 CyberStrikeAI 前端设计体系）
+ *
+ * 为什么用 CSS 变量而不是只改 MUI createTheme：
+ *   1) 深浅色切换靠 body[theme-mode] 一处驱动，组件层（MUI sx）和这层变量
+ *      各自消费，改一处颜色两边同时生效；
+ *   2) 语义化类（.os-*) 是后续"抽通用组件"的地基——页面里 1390 处 sx 内联
+ *      可以逐步迁到类上，本文件先给出壳/侧栏/页头/卡片/统计块的基础类。
+ *
+ * 数值全部取自参考设计（2026-12-08 对照记录）：
+ *   主色 #3266e3、圆角 12px、间距 20px、侧栏 224px/折叠 64px、头部 60px。
+ */
+
+:root {
+  --os-header-height: 60px;
+  --os-sider-width: 224px;
+  --os-sider-collapsed: 64px;
+  --os-radius: 12px;
+  --os-radius-small: 8px;
+  --os-gap: 20px;
+  --os-accent: #3266e3;
+  --os-accent-hover: #2758cc;
+  --os-accent-active: #2049ae;
+  --os-accent-light: #edf2ff;
+  --os-accent-light-hover: #e3ebff;
+  --os-focus-border: #3266e3;
+}
+
+/* 浅色（默认） */
+body[theme-mode='light'],
+:root {
+  --os-bg-page: #f5f7fb;
+  --os-bg-card: #ffffff;
+  --os-bg-subtle: #f9fafe;
+  --os-nav-bg: #ffffff;
+  --os-text-0: #192438;
+  --os-text-1: #465269;
+  --os-text-2: #737f93;
+  --os-text-3: #a0a9b8;
+  --os-border: rgba(36, 55, 88, 0.1);
+  --os-fill-0: rgba(36, 55, 88, 0.035);
+  --os-fill-1: rgba(36, 55, 88, 0.065);
+  --os-shadow-card: 0 1px 2px rgba(24, 39, 75, 0.04), 0 2px 6px rgba(24, 39, 75, 0.03);
+}
+
+/* 深色（数值对应参考设计 dark 表） */
+body[theme-mode='dark'] {
+  --os-accent: #81a7ff;
+  --os-accent-hover: #a0bdff;
+  --os-accent-active: #b9ceff;
+  --os-accent-light: #202d48;
+  --os-accent-light-hover: #293954;
+  --os-focus-border: #81a7ff;
+  --os-bg-page: #111620;
+  --os-bg-card: #1a212e;
+  --os-bg-subtle: #202837;
+  --os-nav-bg: #161c27;
+  --os-text-0: #e8edf6;
+  --os-text-1: #bdc7d8;
+  --os-text-2: #929fb5;
+  --os-text-3: #66738b;
+  --os-border: rgba(167, 184, 215, 0.12);
+  --os-fill-0: rgba(167, 184, 215, 0.045);
+  --os-fill-1: rgba(167, 184, 215, 0.085);
+  --os-shadow-card: none;
+}
+
+/* ===== 布局壳（与 Layout.jsx 的结构类对应） ===== */
+
+.os-shell {
+  display: flex;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--os-bg-page);
+}
+
+.os-sider {
+  flex: 0 0 var(--os-sider-width);
+  width: var(--os-sider-width);
+  height: 100%;
+  border-inline-end: 1px solid var(--os-border);
+  background: var(--os-nav-bg);
+  transition: width 0.18s ease, flex-basis 0.18s ease;
+  overflow: hidden;
+}
+
+.os-shell.is-collapsed .os-sider {
+  flex: 0 0 var(--os-sider-collapsed);
+  width: var(--os-sider-collapsed);
+}
+
+.os-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 76px;
+  height: 76px;
+  padding: 0 20px;
+  overflow: hidden;
+}
+
+.is-collapsed .os-brand { padding: 0 17px; }
+
+.os-brand-name {
+  font-weight: 750;
+  font-size: 17px;
+  letter-spacing: -0.6px;
+  color: var(--os-text-0);
+  white-space: nowrap;
+}
+
+.os-brand-name > span { color: var(--os-accent); }
+
+.os-brand-version {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--os-accent-light);
+  color: var(--os-accent);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.os-nav-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--os-border) transparent;
+  padding-bottom: 16px;
+}
+
+.os-nav-section + .os-nav-section { margin-top: 20px; }
+
+.os-nav-section-label {
+  padding: 0 24px 10px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--os-text-2);
+  letter-spacing: 0.8px;
+}
+
+/* ===== 页面骨架 ===== */
+
+.os-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.os-content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--os-gap);
+}
+
+.os-content-workspace {
+  max-width: 1440px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+/* ===== 通用块（供后续抽组件复用） ===== */
+
+.os-page-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: var(--os-gap);
+}
+
+.os-page-title {
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.3px;
+  color: var(--os-text-0);
+}
+
+.os-page-desc {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--os-text-2);
+}
+
+.os-section-card {
+  background: var(--os-bg-card);
+  border: 1px solid var(--os-border);
+  border-radius: var(--os-radius);
+  box-shadow: var(--os-shadow-card);
+}
+
+.os-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--os-gap);
+  margin-bottom: var(--os-gap);
+}
+
+/* 中屏 4 列、窄屏 2 列，与参考设计的响应式栅格一致 */
+@media (max-width: 1280px) {
+  .os-stat-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+  .os-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ===== 全局细节 ===== */
+
+::selection { background: var(--os-accent-light-hover); }
+
+:focus-visible {
+  outline: 2px solid var(--os-focus-border);
+  outline-offset: 3px;
+}
+
+/* 滚动条统一为细条（webkit 内核） */
+.os-content::-webkit-scrollbar,
+.os-nav-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+.os-content::-webkit-scrollbar-thumb,
+.os-nav-scroll::-webkit-scrollbar-thumb {
+  background: var(--os-border);
+  border-radius: 4px;
+}

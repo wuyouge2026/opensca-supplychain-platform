@@ -273,7 +273,7 @@ function AiConfigPanel() {
             <CardHeader
               title="LLM 大模型（AI 修复建议 / 智能分析）"
               titleTypographyProps={{ variant: 'subtitle1', fontWeight: 600 }}
-              avatar={<SmartToyIcon sx={{ color: '#1677FF' }} />}
+              avatar={<SmartToyIcon sx={{ color: 'var(--os-accent)' }} />}
               action={
                 <FormControlLabel
                   control={<Switch checked={form.llm_enabled} onChange={(e) => setField('llm_enabled', e.target.checked)} />}

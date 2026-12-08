@@ -29,7 +29,7 @@ import { fetchScanTasks, cancelScan } from '../api/client'
 /** 任务状态展示口径：与后端 scan_task.status 对齐。 */
 export const STATUS_META = {
   CREATED: { label: '已创建', color: '#8C8C8C', bg: '#F5F5F5' },
-  QUEUED: { label: '排队中', color: '#1677FF', bg: '#E6F7FF' },
+  QUEUED: { label: '排队中', color: 'var(--os-accent)', bg: '#E6F7FF' },
   RUNNING: { label: '扫描中', color: '#FA8C16', bg: '#FFF7E6' },
   COMPLETED: { label: '已完成', color: '#52C41A', bg: '#F6FFED' },
   FAILED: { label: '失败', color: '#F5222D', bg: '#FFF1F0' },
@@ -232,7 +232,7 @@ export default function History() {
                     <TableCell><Typography variant="caption">{formatDateTime(task.createdAt)}</Typography></TableCell>
                     <TableCell align="center">
                       <Tooltip title="任务详情">
-                        <IconButton size="small" aria-label={`scan-task-detail-${task.id}`} onClick={(e) => { e.stopPropagation(); navigate(`/scans/${task.id}`) }} sx={{ color: '#1677FF' }}>
+                        <IconButton size="small" aria-label={`scan-task-detail-${task.id}`} onClick={(e) => { e.stopPropagation(); navigate(`/scans/${task.id}`) }} sx={{ color: 'var(--os-accent)' }}>
                           <VisibilityIcon fontSize="small" />
                         </IconButton>
                       </Tooltip>
