@@ -62,6 +62,9 @@ export function canCancel(status) {
  * 导致「仪表板 → 查看全部」只能落到新建扫描表单。现在接 /api/scans 真实任务：
  * 支持按项目名搜索、按状态筛选、查看详情/结果、取消未结束任务。
  */
+/** 每页条数：与后端 limit 对齐，够一屏且不至于让首屏过大。 */
+const PAGE_SIZE = 50
+
 export default function History() {
   const navigate = useNavigate()
   const [tasks, setTasks] = useState([])
@@ -70,12 +73,20 @@ export default function History() {
   const [notice, setNotice] = useState('')
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('all')
+  const [hasMore, setHasMore] = useState(false)
 
-  const loadTasks = useCallback(async () => {
+  const loadTasks = useCallback(async (append = false, currentCount = 0) => {
     setLoading(true)
     try {
-      const data = await fetchScanTasks()
-      setTasks(data || [])
+      // 分页加载：后端按页切片（返回仍是数组），用"返回条数是否等于 limit"判断有无下一页。
+      // 之前一次性拉整表（每条含 summary，74 条就 212KB），任务量上来后首屏明显变慢。
+      // offset 由调用方传入（而不是读 tasks.length），否则 useCallback 会依赖 tasks，
+      // 追加后触发 effect 再加载，形成循环。
+      const offset = append ? currentCount : 0
+      const data = await fetchScanTasks({ limit: PAGE_SIZE, offset })
+      const rows = data || []
+      setHasMore(rows.length === PAGE_SIZE)
+      setTasks((prev) => (append ? [...prev, ...rows] : rows))
       setError('')
     } catch (err) {
       setError(err.message || '扫描任务加载失败')
@@ -113,7 +124,7 @@ export default function History() {
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2.5, flexWrap: 'wrap', gap: 1 }}>
         <Typography variant="h5" sx={{ fontWeight: 600 }}>扫描历史</Typography>
         <Box sx={{ display: 'flex', gap: 1 }}>
-          <Button variant="outlined" startIcon={<RefreshIcon />} aria-label="scan-history-refresh" onClick={loadTasks} sx={{ textTransform: 'none', borderRadius: 6 }}>
+          <Button variant="outlined" startIcon={<RefreshIcon />} aria-label="scan-history-refresh" onClick={() => loadTasks()} sx={{ textTransform: 'none', borderRadius: 6 }}>
             刷新
           </Button>
           <Button variant="contained" startIcon={<AddIcon />} onClick={() => navigate('/scans')} sx={{ textTransform: 'none', borderRadius: 6 }}>
@@ -244,6 +255,19 @@ export default function History() {
             </TableBody>
           </Table>
         </TableContainer>
+        {hasMore && (
+          <Box sx={{ display: 'flex', justifyContent: 'center', mt: 2 }}>
+            <Button
+              variant="text"
+              disabled={loading}
+              aria-label="scan-history-load-more"
+              onClick={() => loadTasks(true, tasks.length)}
+              sx={{ textTransform: 'none' }}
+            >
+              加载更多（已显示 {tasks.length} 条）
+            </Button>
+          </Box>
+        )}
       </Card>
     </Box>
   )

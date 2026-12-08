@@ -22,9 +22,29 @@ public class ScanController {
     this.scanService = scanService;
   }
 
+  /**
+   * 任务列表；带 {@code limit} 时按页切片（{@code offset} 默认 0）。
+   *
+   * <p>返回体仍是数组，保持既有前端/集成兼容；调用方用"返回条数是否等于 limit"
+   * 判断是否还有下一页。不传 limit 时行为与历史一致（整表）。
+   */
   @GetMapping
-  public List<ScanTaskDto> list() {
-    return scanService.listTasks();
+  public List<ScanTaskDto> list(
+      @RequestParam(required = false) Integer limit,
+      @RequestParam(required = false) Integer offset) {
+    return scanService.listTasks(limit, offset);
+  }
+
+  /**
+   * 重放历史任务的明细入库（运维用，仅 ADMIN，仅 COMPLETED）。
+   *
+   * <p>用于把修复前入库不完整的任务按 report.json 重新入一次（同一段入库代码），
+   * 返回本次写入/改挂的风险条数。
+   */
+  @PostMapping("/{id}/reingest")
+  public java.util.Map<String, Object> reingest(@PathVariable long id) {
+    int ingested = scanService.reingestFindings(id);
+    return java.util.Map.of("id", id, "ingested", ingested);
   }
 
   @GetMapping("/{id}")

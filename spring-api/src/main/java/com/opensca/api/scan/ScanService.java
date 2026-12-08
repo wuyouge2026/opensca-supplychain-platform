@@ -88,18 +88,39 @@ public class ScanService {
   }
 
   public List<ScanTaskDto> listTasks() {
+    return listTasks(null, null);
+  }
+
+  /**
+   * 任务列表（可选分页）。
+   *
+   * <p>为什么需要分页：原先整表返回，74 条任务就有 212 KB（每条含 summary JSON），
+   * 任务量上千后首屏会明显拖慢，且前端一次性渲染全部行。
+   *
+   * <p>为什么保持数组返回（而不是 page 对象）：现有前端与外部集成都按数组消费，
+   * 改成 {content,total} 是破坏性变更。这里用 limit/offset 切片，前端用
+   * "返回条数是否等于 limit" 判断还有没有下一页，无需额外约定。
+   *
+   * @param limit  每页条数（null 表示不分页，保持历史行为）
+   * @param offset 起始偏移（null 视为 0）
+   */
+  public List<ScanTaskDto> listTasks(Integer limit, Integer offset) {
     Long tenantId = tenantScope.requireTenantId();
-    return jdbcTemplate.query(
-        """
+    StringBuilder sql = new StringBuilder("""
         SELECT id, business_task_id, project_id, project_name, scanner_task_id, input_object_key,
                output_prefix, source_object_name, formats_json, status, progress, summary_json,
                result_object_key, report_object_keys_json, error_message, created_at, updated_at
         FROM scan_task
         WHERE tenant_id = ?
         ORDER BY id DESC
-        """,
-        mapper(),
-        tenantId);
+        """);
+    List<Object> params = new ArrayList<>(List.of(tenantId));
+    if (limit != null && limit > 0) {
+      sql.append(" LIMIT ? OFFSET ?");
+      params.add(Math.min(limit, 500));
+      params.add(offset == null || offset < 0 ? 0 : offset);
+    }
+    return jdbcTemplate.query(sql.toString(), mapper(), params.toArray());
   }
 
   public ScanTaskDto getTask(long id) {
@@ -251,16 +272,8 @@ public class ScanService {
     List<String> callbackReportObjectKeys = request.reportObjectKeys() == null ? List.of() : request.reportObjectKeys();
     if ("COMPLETED".equals(status)) {
       try {
-        // 明细（findings/components）在 report.json，result.json 只有汇总字段。
-        // 历史实现只读 result.json，导致扫描出的风险永远入不了库；这里优先取明细，取不到再退回汇总。
-        String detailKey = callbackReportObjectKeys.stream()
-            .filter(key -> key != null && (key.endsWith("/report.json") || "report.json".equals(key)))
-            .findFirst()
-            .orElse(null);
-        Map<String, Object> resultJson = detailKey == null ? null : fetchResultJson(detailKey);
-        if (resultJson == null && request.resultObjectKey() != null && !request.resultObjectKey().isBlank()) {
-          resultJson = fetchResultJson(request.resultObjectKey());
-        }
+        Map<String, Object> resultJson =
+            loadDetailJson(callbackReportObjectKeys, request.resultObjectKey());
         if (resultJson != null) {
           findingService.ingestFindings(task.id(), task.projectId(), resultJson);
           // 组件 → 资产清单：资产中心/许可证分析的数据来源（按项目+名称+版本去重）
@@ -476,6 +489,53 @@ public class ScanService {
   private List<Map<String, Object>> componentList(Map<String, Object> detailJson) {
     Object value = detailJson.get("components");
     return value instanceof List<?> list ? (List<Map<String, Object>>) list : List.of();
+  }
+
+  /**
+   * 取扫描明细 JSON：优先 {@code report.json}（含 findings/components），
+   * 取不到再退回 {@code result.json}（只有汇总字段）。
+   */
+  private Map<String, Object> loadDetailJson(List<String> reportObjectKeys, String resultObjectKey) {
+    String detailKey = reportObjectKeys == null ? null : reportObjectKeys.stream()
+        .filter(key -> key != null && (key.endsWith("/report.json") || "report.json".equals(key)))
+        .findFirst()
+        .orElse(null);
+    Map<String, Object> resultJson = detailKey == null ? null : fetchResultJson(detailKey);
+    if (resultJson == null && resultObjectKey != null && !resultObjectKey.isBlank()) {
+      resultJson = fetchResultJson(resultObjectKey);
+    }
+    return resultJson;
+  }
+
+  /**
+   * 重放一次「明细入库」：从 MinIO 重新读取 report.json 并重跑风险/资产入库。
+   *
+   * <p>为什么需要：滚动升级前的入库逻辑有缺陷（临时扫描被跨任务误去重、查询侧又用
+   * 项目子句过滤），历史任务的 finding 行是空的或残缺的。修正代码只对新扫描生效，
+   * 历史数据要靠这里重放一次才对得上（与回调走同一段入库代码，不另写一套）。
+   *
+   * <p>为什么限定 ADMIN + 仅 COMPLETED：这是运维动作，会影响风险清单内容，
+   * 不能让普通用户随手触发；未完成的任务没有明细可读。
+   */
+  @Transactional
+  public int reingestFindings(long id) {
+    com.opensca.api.security.AdminGuard.requireAdmin();
+    ScanTaskDto task = getTask(id);
+    if (!"COMPLETED".equals(task.status())) {
+      throw new com.opensca.api.common.StateConflictException(
+          "仅已完成的任务可重放入库（当前 " + task.status() + "）");
+    }
+    Map<String, Object> detail = loadDetailJson(task.reportObjectKeys(), task.resultObjectKey());
+    if (detail == null) {
+      throw new NotFoundException(
+          "任务 " + id + " 没有可用的明细 JSON（report.json / result.json 均读取失败）");
+    }
+    int ingested = findingService.ingestFindings(task.id(), task.projectId(), detail);
+    int synced = assetService.syncComponentsFromScan(task.projectId(), componentList(detail));
+    auditService.record("system", "REINGEST_SCAN", "scan_task", String.valueOf(id),
+        Map.of("ingested", ingested, "assetsSynced", synced));
+    log.info("任务 {} 明细重放入库：风险 {} 条，资产 {} 条", id, ingested, synced);
+    return ingested;
   }
 
   // Fetch result JSON from MinIO

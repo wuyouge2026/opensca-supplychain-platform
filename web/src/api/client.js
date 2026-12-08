@@ -187,9 +187,18 @@ export async function fetchScanTask(scanId) {
   return request(`/scans/${encodeURIComponent(scanId)}`)
 }
 
-/** GET /scans — 列出 Spring 业务扫描任务 */
-export async function fetchScanTasks() {
-  return request('/scans')
+/**
+ * GET /scans — 列出 Spring 业务扫描任务。
+ *
+ * 支持可选分页：传 { limit, offset } 时后端按页切片（返回仍是数组），
+ * 调用方用"返回条数是否等于 limit"判断有没有下一页。不传则保持整表行为。
+ */
+export async function fetchScanTasks({ limit, offset } = {}) {
+  const params = new URLSearchParams()
+  if (limit) params.set('limit', String(limit))
+  if (offset) params.set('offset', String(offset))
+  const qs = params.toString()
+  return request(`/scans${qs ? '?' + qs : ''}`)
 }
 
 /** GET /scan — 列出所有扫描任务 */

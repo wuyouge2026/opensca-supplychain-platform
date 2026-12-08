@@ -305,18 +305,18 @@ public class FindingService {
   private static final int RULE_ID_MAX = 191;
 
   @Transactional
-  public void ingestFindings(long scanTaskId, Long projectId, Map<String, Object> resultJson) {
+  public int ingestFindings(long scanTaskId, Long projectId, Map<String, Object> resultJson) {
     @SuppressWarnings("unchecked")
     List<Map<String, Object>> findings = (List<Map<String, Object>>) resultJson.get("findings");
     if (findings == null) {
-      return;
+      return 0;
     }
     int inserted = 0;
     int relinked = 0;
     int skipped = 0;
     int clamped = 0;
     for (Map<String, Object> f : findings) {
-      String title = stringOr(f.get("description"), f.get("title"), "");
+      String title = normalizeTitle(stringOr(f.get("description"), f.get("title"), ""));
       String severity = stringOr(f.get("severity"), f.get("severity"), "medium");
       String compName = stringOr(f.get("component_name"), f.get("componentName"), "");
       String compVersion = stringOr(f.get("component_version"), f.get("componentVersion"), "");
@@ -334,25 +334,21 @@ public class FindingService {
       }
       // 去重语义（2026-12-08 修正）：
       //   有项目 → 同一项目内 (组件, 版本, 标题) 视为同一条风险，不重复计数；
-      //   无项目（临时扫描）→ 只在**本任务内**去重。原实现无脑用 `project_id <=> ?`，
-      //   而临时扫描的 project_id 全是 NULL，`<=> NULL` 会命中其它任务的历史风险，
-      //   导致新任务的全部发现被判"重复"跳过（实测任务 103 报告 59 条、库内 0 条）。
+      //   无项目（临时扫描）→ **按本任务**去重。原实现用 `project_id <=> ?`，
+      //     而临时扫描 project_id 全是 NULL，`<=> NULL` 会命中其它任务的历史风险，
+      //     导致新任务的全部发现被判"重复"跳过（实测任务 103 报告 59 条、库内 0 条）。
+      //     scan_task_id 是服务端解析出的内部 bigint（回调按 business_task_id 取、
+      //     重放按 getTask 取，均非用户可枚举），作为作用域等价于 business_task_id。
       Long existingId = null;
-      if (projectId != null) {
-        List<Long> ids = jdbcTemplate.queryForList("""
-            SELECT id FROM finding
-            WHERE project_id = ? AND component_name = ? AND component_version = ? AND title = ?
-            ORDER BY id LIMIT 1
-            """, Long.class, projectId, compNameCol, compVersionCol, titleCol);
-        existingId = ids.isEmpty() ? null : ids.get(0);
-      } else {
-        List<Long> ids = jdbcTemplate.queryForList("""
-            SELECT id FROM finding
-            WHERE scan_task_id = ? AND component_name = ? AND component_version = ? AND title = ?
-            ORDER BY id LIMIT 1
-            """, Long.class, scanTaskId, compNameCol, compVersionCol, titleCol);
-        existingId = ids.isEmpty() ? null : ids.get(0);
-      }
+      String scopeSql = projectId != null
+          ? "SELECT id FROM finding WHERE project_id = ? AND component_name = ?"
+              + " AND component_version = ? AND title = ? ORDER BY id LIMIT 1"
+          : "SELECT id FROM finding WHERE scan_task_id = ? AND component_name = ?"
+              + " AND component_version = ? AND title = ? ORDER BY id LIMIT 1";
+      Object scopeKey = projectId != null ? projectId : scanTaskId;
+      List<Long> ids = jdbcTemplate.queryForList(
+          scopeSql, Long.class, scopeKey, compNameCol, compVersionCol, titleCol);
+      existingId = ids.isEmpty() ? null : ids.get(0);
       String raw = json.write(f);
       if (existingId != null) {
         // 复扫确认到同一条风险：把该行改挂到本次任务，任务页才有数据可看，
@@ -380,6 +376,34 @@ public class FindingService {
           "风险入库：新增 {} 条，复扫改挂 {} 条，去重跳过 {} 条，字段超长按列宽截断 {} 条（projectId={}，原文保留在 raw_json）",
           inserted, relinked, skipped, clamped, projectId);
     }
+    return inserted + relinked;
+  }
+
+  /**
+   * 把 finding 的展示标题收敛成"一行"。
+   *
+   * <p>为什么需要：扫描器常把整段描述当标题（OSV-Scanner 尤其明显），内容是多行
+   * Markdown——`### Impact`、空行、正文混在一起。列表页会渲染成一大段乱码般的文本，
+   * 用户无法扫读。这里取首个非空行、去掉行首 Markdown 记号、压缩空白；
+   * 完整原文仍在 raw_json 里，不丢证据。
+   */
+  static String normalizeTitle(String raw) {
+    if (raw == null) {
+      return "";
+    }
+    for (String line : raw.split("\\R")) {
+      String trimmed = line.strip();
+      if (trimmed.isEmpty()) {
+        continue;
+      }
+      // 去掉行首的 Markdown 记号（# 标题、- / * 列表、> 引用）
+      trimmed = trimmed.replaceFirst("^[#>*\\-\\s]+", "").strip();
+      if (trimmed.isEmpty()) {
+        continue;
+      }
+      return trimmed.replaceAll("\\s+", " ");
+    }
+    return "";
   }
 
   // --- helpers ---
