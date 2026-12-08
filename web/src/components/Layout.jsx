@@ -30,7 +30,6 @@ import MenuItem from '@mui/material/MenuItem'
 import MenuIcon from '@mui/icons-material/Menu'
 import ExpandLessIcon from '@mui/icons-material/ExpandLess'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
-import ArrowForwardIcon from '@mui/icons-material/ArrowForward'
 import SettingsIcon from '@mui/icons-material/Settings'
 
 // AI Copilot：全局右侧浮层对话窗（任意页面可用，上下文由服务端按资源 id 取数）
@@ -91,7 +90,6 @@ export default function Layout({ children, mode, onToggleTheme }) {
   // ── 分组折叠（两级下拉）：一级组与二级子组均可展开/收起；路由变化时
   //    自动展开当前路由所在的一级组与二级子组，保证高亮项始终可见。
   const [expandedGroups, setExpandedGroups] = useState(() => new Set())
-  const [expandedSections, setExpandedSections] = useState(() => new Set())
   // 叶子项子级（评估作业/批量扫描/工具引擎子项等）与组同级受控：点击上一级才展示
   const [expandedItems, setExpandedItems] = useState(() => new Set())
 
@@ -112,7 +110,6 @@ export default function Layout({ children, mode, onToggleTheme }) {
     })
   }
   const toggleGroup = toggleKey(setExpandedGroups)
-  const toggleSection = toggleKey(setExpandedSections)
   const toggleItem = toggleKey(setExpandedItems)
 
   const handleSearch = useCallback((e) => {
@@ -156,58 +153,8 @@ export default function Layout({ children, mode, onToggleTheme }) {
   const isAdmin = roleKey === 'admin'
   const visibleGroups = navGroups.filter((g) => !g.adminOnly || isAdmin)
 
-  // section 节点递归渲染：secKey 含完整祖先路径（保证唯一，并与自动展开链一致）
+  // 导航项渲染（2026-12-08 扁平化：navGroups 无 section 节点，直接渲染叶子/带子级项）
   const renderEntry = (prefix, entry, depth) => {
-    if (entry.section) {
-      const secKey = `${prefix}/${entry.label}`
-      const secExpanded = expandedSections.has(secKey)
-      const secActive = (entry.path && isActive(entry.path)) ||
-        (entry.children || []).some(entryActive)
-      const pad = 2 + depth * 2
-      return (
-        <React.Fragment key={secKey}>
-          <ListItemButton
-            onClick={() => toggleSection(secKey)}
-            sx={{
-              pl: pad + 2, pr: entry.path ? 0 : 2, py: 0, borderRadius: 0, minHeight: 34,
-              '&:hover': { bgcolor: effectiveTheme === 'dark' ? 'rgba(167,184,215,0.06)' : 'var(--os-fill-0)' },
-            }}
-          >
-            <Typography
-              data-testid={`nav-section-${secKey}`}
-              noWrap
-              sx={{
-                flexGrow: 1,
-                fontSize: 14,
-                fontWeight: 500,
-                color: secActive ? accent : 'text.primary',
-              }}
-            >
-              {entry.label}
-            </Typography>
-            {entry.path && (
-              <IconButton
-                size="small"
-                aria-label={`进入${entry.label}`}
-                onClick={(e) => { e.stopPropagation(); navigate(entry.path) }}
-                sx={{ color: 'primary.main', mr: 1 }}
-              >
-                <ArrowForwardIcon sx={{ fontSize: 14 }} />
-              </IconButton>
-            )}
-            {secExpanded
-              ? <ExpandLessIcon sx={{ fontSize: 14, color: 'text.secondary' }} />
-              : <ExpandMoreIcon sx={{ fontSize: 14, color: 'text.secondary' }} />}
-          </ListItemButton>
-          <Collapse in={secExpanded} timeout="auto" unmountOnExit>
-            <List dense disablePadding>
-              {(entry.children || []).map(child => renderEntry(secKey, child, depth + 1))}
-            </List>
-          </Collapse>
-        </React.Fragment>
-      )
-    }
-    // 叶子项子级已在 renderNavItem 内受控渲染（Collapse），不再无条件直出
     return renderNavItem(entry, depth)
   }
 
