@@ -1,21 +1,27 @@
-# 平台缺陷巡检报告（2026-12-08）
+﻿# 平台缺陷巡检报告（2026-12-08）
 
 巡检方式：容器与健康检查、日志、接口冒烟、数据库一致性 SQL、代码静态扫描、配置与安全面检查。
 所有结论均附可复现证据；标注"已验证正常"的项也记录在册，避免下次重复怀疑。
 
-## 0. 修复状态（2026-12-08 当日处理）
+## 0. 修复状态（2026-12-08 当日处理，全部完成）
 
 | 编号 | 问题 | 状态 |
 |---|---|---|
-| P1-1 | 风险清单与报告不一致（入库去重 + 查询过滤两层缺陷） | ✅ 已修复并端到端验证 |
+| P1-1 | 风险清单与报告不一致（入库去重 + 查询过滤两层缺陷） | ✅ 已修复 + 历史数据已回填（5790 条） |
 | P1-2 | 建任务缺 `flags` 抛 NPE、返回 200、泄露内部类名 | ✅ 已修复并验证 |
-| P1-3 | 登录无防爆破 | ✅ 已加限流（429）并验证 |
-| P2-1 | restart 策略漂移 | ✅ 现场修复（10/10 均 `unless-stopped`） |
-| P3-1 | web 无健康检查 | ✅ 已补（现为 healthy） |
+| P1-3 | 登录无防爆破 | ✅ 已加双维度限流 + 指数退避并验证 |
+| P2-1 | restart 策略漂移 | ✅ 现场修复（10/10 `unless-stopped`；daemon 崩溃后 10 个容器全部自动恢复，实测验证） |
+| P2-2 | 任务列表无分页 | ✅ 后端 limit/offset + 前端"加载更多" |
+| P2-3 | 情报库陈旧 | ✅ 恶意包 24.3 万条（当日拉取）、KEV/EPSS 已更新；eol 回滚、activity 受配额阻塞（见 §7） |
+| P2-4 | 磁盘将满 | ✅ 清理构建缓存/测试镜像，D 盘 0 GB → 22.6 GB |
+| P3-1 | `opensca-web` 无 healthcheck | ✅ 已补（healthy） |
 | P3-2 | `rule_id` 未写入 | ✅ 入库时写入 |
-| P3-4 | 4 组前端死接口 | ✅ 已删除（`/policy*`、`/tenants`、`/workspaces`） |
+| P3-3 | 10 处静默吞异常 | ✅ 全部补 `logger.debug`（保留原控制流） |
+| P3-4 | 4 组前端死接口 | ✅ 已删除 |
 | P3-5 | 种子任务污染列表 | ✅ 已清理（任务 1/2 及其发现） |
-| P2-2 / P2-3 / P2-4 / P3-3 / P3-6 | 分页、情报陈旧、磁盘、静默吞异常、activity 快照 | ⏳ 待排期（见文末） |
+| P3-6 | `activity-snapshot.json` 缺失 | ⛔ GitHub 匿名配额耗尽，需 `GITHUB_TOKEN`（见 §7） |
+| P3-7 | finding 标题是多行 Markdown 原文 | ✅ 入库时归一化为单行（历史 158 行已清理并重放） |
+| **新发现** | **`/api/scans` 全局限流 10 次/分，低于详情页 5 秒轮询的 12 次/分** | ✅ 严格突发限制改为只作用于"创建任务" |
 
 ## 0.1 结论速览
 
@@ -177,16 +183,15 @@ D 盘 6.3 GB，一次大包扫描（临时解压 1.3 GB × 并发）加镜像构
 
 ---
 
-## 待排期项（本次未做）
+## 后续建议（本次已全部执行，仅剩两项外部依赖）
 
-1. **P2-2 任务列表分页**：`GET /api/scans` 全表返回（74 条即 212 KB）。
-2. **P2-3 情报库刷新**：恶意包库停在 2026-11-05；`cn_vuln_db` 仅 7 条。
-3. **P2-4 磁盘**：D 盘剩 6.3 GB，建议 `docker builder prune` 回收 5.6 GB 并清理旧镜像。
-4. **P3-3 静默吞异常**：建议至少补 `logger.debug`，避免"规则 0 产出"无迹可查。
-5. **P3-6 activity 快照**：启用 `enableActivityCheck` 前需先跑一次 refresh 产出快照。
-6. **P3-7 标题清洗**：入库时取 description 首行/首 200 字，避免多行 Markdown 进标题列。
-7. **限流增强**：改"IP + 账号"双维度 + 指数退避，消除"锁死 admin"的 DoS 面。
+1. **activity 快照**：GitHub 匿名配额耗尽，配置 `GITHUB_TOKEN` 后按 §7.3 命令重跑即可（默认关闭该检查，影响面小）。
+2. **cn_vuln_db**：CNVD/CNNVD 无公开批量源，需客户侧提供导出文件后用 `--merge-cnvuln` 合并。
 
+另两条来自本次执行的经验，建议排入后续迭代：
+
+- **刷新脚本应防降级**：eol 刷新结果 131 条 vs 现有 7058 条，若无脑覆盖等于砍掉检测能力。建议阈值保护（< 现有 50% 时拒写 + WARN）。
+- **限流维度可再细化**：当前登录节流按"账号 + IP"双桶，但 IP 头可伪造；若前置网关固定了真实来源，可改为信任网关传递的 `X-Real-IP` 并在网关侧做首层限流。
 ---
 
 ## 已验证正常（避免重复怀疑）
@@ -199,3 +204,86 @@ D 盘 6.3 GB，一次大包扫描（临时解压 1.3 GB × 并发）加镜像构
 - **前端产物**：dist 无 sourcemap 泄漏；typecheck / eslint / vitest 全绿；
 - **卡死任务看门狗**：存在（>30 分钟无进展自动 mark FAILED，历史任务 73/53/37 均为该规则处理）；
 - **构建与测试**：Python 1846 passed、Java 227 run/0 fail、引擎版本门禁全绿。
+
+---
+
+## 7. 遗留项执行记录（2026-12-08 下午）
+
+### 7.1 历史数据回填（P1-1 收尾）
+
+新增运维接口 `POST /api/scans/{id}/reingest`（仅 ADMIN、仅 COMPLETED），
+从 MinIO 重新读取 `report.json` 并**复用回调同一段入库代码**重放，避免另写一套逻辑造成二次漂移。
+
+- 脚本：`scripts/ops/backfill_findings.py`（支持 `--dry-run` / `--task-id` / `--interval`，遇 429 自动等窗口重试）
+- 执行结果：**67 个任务全部成功，累计写入/改挂 5790 条，0 失败**
+- 幂等性：同一任务重放两次不会产生重复行（按 (组件, 版本, 标题) 去重后改挂）
+
+### 7.2 执行中发现的三个新缺陷
+
+**① 全局限流阈值低于前端自身轮询频率（已修复）**
+
+`RateLimitFilter` 对 `/api/scans` 前缀的所有方法限制 **10 次/分/IP**，而扫描详情页每 **5 秒**
+轮询一次（12 次/分）——实测第 11 次即 429，用户看着进度条会突然"卡住不更新"。
+
+修复：严格突发阈值只作用于**创建任务**（`POST /api/scans`），读取走 100 次/分；
+修复后连续 12 次轮询全部 200。新增 `RateLimitFilterTest`（3 项）。
+
+**② eol 数据库刷新会"降级"（已回滚，未改代码）**
+
+刷新 `eol` 只拿到 131 条，而现有库有 **7058 条**（上游接口行为变化导致逐产品抓取大面积失败）。
+直接覆盖等于把生命周期检测能力砍掉 98%。本次已回滚为原文件。
+**建议**：刷新脚本对"条目数显著下降"应拒绝写入（例如 `< 现有 50%` 时保留旧库并报 WARN）。
+
+**③ SPDX 许可证库刷新必失败（已修复）**
+
+`run()` 把 `license_db.json` 整份 JSON 当列表传给 `map_spdx`，而线上文件是
+`{source, fetched_at, licenses:[...]}` 字典——于是迭代到的是键名（str），
+`entry.get()` 直接抛 `'str' object has no attribute 'get'`。修复后刷新成功（740 条，写回保持包装结构）。
+新增 `tests/test_libpack_spdx_merge.py`（4 项）。
+
+### 7.3 情报库现状（`OPENSCA_RULES_DIR=/app/data/libpack/platform`）
+
+libpack 是**只读挂载**（`/proc/mounts` 显示 `ro`），刷新写不进去。已改为：
+
+1. 把只读 libpack 的 platform 目录复制到可写卷 `/app/data/libpack/platform`；
+2. 刷新脚本以该目录为 target 增量覆盖；
+3. compose 对 api/worker/beat（及 training-worker）注入 `OPENSCA_RULES_DIR` 指向它。
+
+| 数据 | 条目 | 状态 |
+|---|---|---|
+| malicious_packages.json | **243,167**（原 239,958） | 当日拉取 |
+| kev.json | 1,815 | 当日拉取 |
+| epss-top.json | Top 50,000 | 当日拉取 |
+| license_db.json（SPDX） | 740 | 当日拉取（修复后） |
+| eol-db.json | 7,058 | 回滚为原库（刷新结果仅 131 条） |
+| activity-snapshot.json | — | **阻塞**：GitHub 匿名配额耗尽（403，`X-RateLimit-Remaining: 0`，每小时重置） |
+| cn_vuln_db.json | 7 | 无公开批量源，需客户侧提供 CNNVD/CNVD 导出后 `--merge-cnvuln` 合并 |
+
+**activity 恢复命令**（配额重置后，或配置 `GITHUB_TOKEN` 后立即可跑）：
+
+```bash
+docker exec -e GITHUB_TOKEN=<token> opensca-api python -c "
+from pathlib import Path
+from opensca_scanner.core.intel.libpack_refresh import run
+print(run(Path('/app/data/libpack'), {'activity'}, Path('/opt/opensca/libpack/current'), None, 50000, 0, 50))
+"
+```
+
+### 7.4 其它收尾
+
+- **P2-4 磁盘**：D 盘从 **0 GB** 恢复到 **22.6 GB**（删测试镜像 + 构建缓存 + 临时产物）。
+  过程中 Docker daemon 因磁盘写满崩溃过一次，`wsl --shutdown` + 重启 Docker Desktop 后恢复，
+  10 个容器按 restart 策略自动拉起——顺带验证了 P2-1 的修复。
+- **P3-3 静默吞异常**：10 处全部改为 `except Exception as exc: logger.debug(...)`，不改变控制流。
+- **P3-7 标题归一化**：入库时取首个非空行、去掉 Markdown 记号、压缩空白；历史 158 行旧格式标题
+  已清理并对受影响任务重放（保留 1 条被人工复核引用的行）。
+- **分页**：后端 `?limit=&offset=`（上限 500，保持数组返回），前端扫描历史页每页 50 条 + "加载更多"。
+
+### 7.5 验证汇总
+
+| 项 | 结果 |
+|---|---|
+| 后端单测 | **252 passed / 0 failure**（新增 15：限流 3、登录节流 6、标题 5、分页 5 …去重/鉴权按新语义重写） |
+| Python 单测 | 1852 passed（新增 4：SPDX 合并；含租户守卫更新） |
+| 前端 | typecheck 0、eslint 0 error、vitest 261、build 成功 |
+| 端到端 | 分页切片正确；详情页 12 次轮询全 200；重放幂等；规则目录已切到可写卷；情报条目数已核对 |

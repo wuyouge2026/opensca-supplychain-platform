@@ -292,7 +292,7 @@ class TestP1TenantScope(unittest.TestCase):
     def test_scan_callback_path_is_not_tenant_scoped(self):
         # 内部回调没有登录用户，必须保持可用（不得加 requireTenantId）
         findings = read_repo("spring-api/src/main/java/com/opensca/api/finding/FindingService.java")
-        ingest = findings.split("public void ingestFindings")[1].split("private String stringOr")[0]
+        ingest = findings.split("public int ingestFindings")[1].split("private String stringOr")[0]
         self.assertNotIn("requireTenantId", ingest)
 
     def test_audit_actor_uses_current_user(self):

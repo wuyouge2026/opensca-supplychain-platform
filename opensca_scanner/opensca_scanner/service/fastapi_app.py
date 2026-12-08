@@ -2435,8 +2435,8 @@ def sign_finding_review(
             from opensca_scanner.service.auth import _USERS
             if username in _USERS and _USERS[username].get("password") == req.signer_password:
                 password_ok = True
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("VEX 签名用户表加载失败（按验证失败处理）: %s", exc)
 
     if not password_ok:
         raise HTTPException(status_code=403, detail="签名密码验证失败")

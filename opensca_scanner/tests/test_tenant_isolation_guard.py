@@ -65,8 +65,13 @@ CORE_TENANT_TABLES = (
 #   project_id = ?：ScanService 三个创建入口经 requireOwnedProject() 验证归属
 #       （A-08 修复：原先不校验，任何用户可把扫描挂到别的租户项目下），
 #       回调入库路径的 projectId 来自服务端解析的 task 行，非用户可控。
+#   scan_task_id = ?：任务级作用域。scan_task_id 是服务端解析出的内部 bigint
+#       （回调按 business_task_id 定位任务、重放接口按 getTask 做租户校验后再取），
+#       用户无法枚举，等价于 business_task_id 的可信度。FindingService 的
+#       "无项目临时扫描"去重与按任务查风险都依赖它——若改成按 project_id 过滤，
+#       临时扫描（project_id IS NULL）的发现会全部查不到/被误判重复。
 _SAFE_SCOPES = re.compile(
-    r"business_task_id|scanner_task_id|assessment_id|WHERE id = \?|WHERE f\.id = \?"
+    r"business_task_id|scanner_task_id|scan_task_id|assessment_id|WHERE id = \?|WHERE f\.id = \?"
     r"|WHERE project_id = \?|WHERE s\.project_id = \?|WHERE project_id <=> \?",
     re.IGNORECASE,
 )

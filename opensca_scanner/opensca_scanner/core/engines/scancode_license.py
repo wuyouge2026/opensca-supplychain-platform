@@ -42,8 +42,8 @@ def _record_degradation(reason: str) -> None:
         from opensca_scanner.core import scan_degradations
 
         scan_degradations.record("scancode", reason, "scancode_license", "warning")
-    except Exception:  # noqa: BLE001 —— 降级登记绝不能反向影响主流程
-        pass
+    except Exception as exc:  # noqa: BLE001 —— 降级登记绝不能反向影响主流程
+        logger.debug("scancode 降级登记失败: %s", exc)
 
 
 class ScancodeLicenseEngine:

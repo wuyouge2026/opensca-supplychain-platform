@@ -1,9 +1,12 @@
 """Fuzzing 结果接入与轻量语料检查引擎。"""
 
 import json
+import logging
 import os
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 class FuzzingEngine:
@@ -34,8 +37,8 @@ class FuzzingEngine:
                 "fuzzing",
                 "未导入 fuzzing 崩溃报告，仅执行内置 fuzz 入口/语料检查（未做实际变异执行）",
             )
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("fuzzing 降级登记失败: %s", exc)
         return self._builtin_scan(project_path)
 
     def _parse_report(self, report_path: str) -> list[dict[str, Any]]:

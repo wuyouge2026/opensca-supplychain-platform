@@ -497,8 +497,8 @@ class ActivityScoreRule(BaseRule):
                                     recent_releases += 1
                             except (ValueError, TypeError):
                                 pass
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("GitHub 发布信息解析失败: %s", exc)
 
             return {
                 "stars": data.get("stargazers_count", 0),
@@ -538,8 +538,8 @@ class ActivityScoreRule(BaseRule):
                         return json.loads(data)
                     except json.JSONDecodeError:
                         pass
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("活动缓存读取失败: %s", exc)
         return None
 
     def _set_cache(self, repo: str, data: dict[str, Any]) -> None:

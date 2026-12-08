@@ -149,7 +149,13 @@ def categorize(spdx_id: str, details: dict) -> tuple[str, list]:
 
 def map_spdx(licenses_json: dict, keep_existing: list[dict] | None = None) -> list[dict]:
     """SPDX 官方清单 → 平台 license_db.json schema；保留既有条目的中文描述。"""
-    existing = {e.get("spdx_id"): e for e in (keep_existing or [])}
+    # 防御式过滤：调用方传进来的"既有条目"历史上有过裸列表/字典包装两种形态，
+    # 非 dict 项一律跳过（否则 e.get 直接抛 AttributeError，整个刷新失败）。
+    existing = {
+        e.get("spdx_id"): e
+        for e in (keep_existing or [])
+        if isinstance(e, dict) and e.get("spdx_id")
+    }
     out: list[dict] = []
     for lic in (licenses_json or {}).get("licenses") or []:
         spdx_id = lic.get("licenseId") or ""
@@ -447,13 +453,31 @@ def run(out_dir: Path, only: list[str], libpack_root: Path | None,
             src = libpack_root / "platform" / "license_db.json" if libpack_root else Path(
                 "opensca_scanner/opensca_scanner/rules/license_db.json")
             if src.exists():
-                existing = json.loads(src.read_text(encoding="utf-8"))
+                loaded = json.loads(src.read_text(encoding="utf-8"))
+                # 库文件有两种历史形态：裸列表，或 {source, fetched_at, licenses:[...]} 包装。
+                # 直接迭代 dict 会拿到键名（str），map_spdx 里 e.get(...) 就炸——
+                # 这正是 2026-12-08 刷新 spdx 报 "'str' object has no attribute 'get'" 的原因。
+                if isinstance(loaded, dict):
+                    existing = loaded.get("licenses") or []
+                elif isinstance(loaded, list):
+                    existing = loaded
             # 实测：raw.githubusercontent.com 在部分出口被 TLS 干扰，改用官方 spdx.org 直连
             data = map_spdx(json.loads(_http(
                 "https://spdx.org/licenses/licenses.json"
             ).decode("utf-8")), existing)
+            # 保持包装形态写回：消费方（_load_json_db）两种都认，但 fetched_at 是运维判断
+            # "这份库什么时候拉的"的唯一依据，不能丢。
             (platform_dir / "license_db.json").write_text(
-                json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+                json.dumps(
+                    {
+                        "source": "spdx.org",
+                        "fetched_at": time.strftime("%Y-%m-%d"),
+                        "licenses": data,
+                    },
+                    ensure_ascii=False,
+                    indent=1,
+                ),
+                encoding="utf-8")
             results["spdx"] = f"OK {len(data)} 条"
         except Exception as exc:  # noqa: BLE001
             results["spdx"] = f"FAIL {exc}"

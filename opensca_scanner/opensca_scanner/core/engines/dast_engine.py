@@ -392,8 +392,8 @@ class DASTEngine:
                     if health.status_code == 200:
                         zap_ready = True
                         break
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("ZAP 就绪探测失败: %s", exc)
                 time.sleep(5)
                 logger.debug(f"等待 ZAP 就绪... ({attempt + 1}/12)")
 
@@ -505,8 +505,8 @@ class DASTEngine:
                     status = resp.json().get("status", "0")
                     if status == "100":
                         return
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("ZAP 扫描状态轮询失败: %s", exc)
             time.sleep(3)
 
     # ─────────────────────────────────────────────

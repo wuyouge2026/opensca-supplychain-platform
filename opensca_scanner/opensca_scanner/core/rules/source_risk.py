@@ -157,8 +157,8 @@ class SourceRiskRule(BaseRule):
                             key, value = part.split("=", 1)
                             if key in ("repository_url", "download_url", "vcs_url"):
                                 return value
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("purl 解析仓库地址失败: %s", exc)
 
         # 尝试从 raw_metadata 中提取
         if component.raw_metadata:

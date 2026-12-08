@@ -4,9 +4,12 @@
 """
 
 import json
+import logging
 import os
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 class IASTEngine:
@@ -37,8 +40,8 @@ class IASTEngine:
                 "iast",
                 "未提供 IAST 运行期报告，仅执行内置配置启发式检查（非运行时污点分析）",
             )
-        except Exception:  # noqa: BLE001 - 降级记录不可用不能拖垮扫描
-            pass
+        except Exception as exc:  # noqa: BLE001 - 降级记录不可用不能拖垮扫描
+            logger.debug("iast 降级登记失败: %s", exc)
         return self._builtin_scan(project_path)
 
     def _parse_report(self, report_path: str) -> list[dict[str, Any]]:

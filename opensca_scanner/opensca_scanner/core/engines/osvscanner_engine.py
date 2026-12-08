@@ -256,8 +256,8 @@ class OSVScannerEngine:
                     for part in parts:
                         if part.startswith("CVSS:"):
                             break
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("CVSS 评分解析失败: %s", exc)
 
         # 从 database_specific 估算
         db_specific = vuln.get("database_specific", {}) or {}

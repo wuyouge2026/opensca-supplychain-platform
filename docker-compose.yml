@@ -1,4 +1,4 @@
-# ═══════════════════════════════════════════════════════════
+﻿# ═══════════════════════════════════════════════════════════
 # OpenSCA Scanner — Docker Compose（第 1 周扫描服务闭环）
 # ═══════════════════════════════════════════════════════════
 #
@@ -162,6 +162,11 @@ services:
       # online=按原行为联网自更新；offline=只用 libpack 内的库（断网）
       OPENSCA_NETWORK_MODE: ${OPENSCA_NETWORK_MODE:-online}
       OPENSCA_LIBPACK_ROOT: ${OPENSCA_LIBPACK_ROOT:-/opt/opensca/libpack/current}
+      # 规则目录覆盖：libpack 是只读挂载（/proc/mounts 显示 ro），情报刷新写不进去。
+      # 指向可写的 /app/data/libpack/platform（由 refresh 脚本产出），未产出时该路径为空，
+      # rules_dir() 会因为找不到文件回落到包内默认规则——注意这是"静默回落"，
+      # 部署后务必确认规则确实来自这里（见 docs/platform-defect-audit-20261208.md）。
+      OPENSCA_RULES_DIR: ${OPENSCA_RULES_DIR:-/app/data/libpack/platform}
       # 规则库/特征库中心（RuleHub）：开启后各通道规则更新统一从规则中心拉取应用
       OPENSCA_RULEHUB_ENABLED: ${OPENSCA_RULEHUB_ENABLED:-true}
       OPENSCA_RULEHUB_URL: ${OPENSCA_RULEHUB_URL:-http://rulehub:8300}
@@ -259,6 +264,11 @@ services:
       # 离线库包信息（只读挂载 + 运行模式），供「规则库与特征库」页面展示
       OPENSCA_NETWORK_MODE: ${OPENSCA_NETWORK_MODE:-online}
       OPENSCA_LIBPACK_ROOT: ${OPENSCA_LIBPACK_ROOT:-/opt/opensca/libpack/current}
+      # 规则目录覆盖：libpack 是只读挂载（/proc/mounts 显示 ro），情报刷新写不进去。
+      # 指向可写的 /app/data/libpack/platform（由 refresh 脚本产出），未产出时该路径为空，
+      # rules_dir() 会因为找不到文件回落到包内默认规则——注意这是"静默回落"，
+      # 部署后务必确认规则确实来自这里（见 docs/platform-defect-audit-20261208.md）。
+      OPENSCA_RULES_DIR: ${OPENSCA_RULES_DIR:-/app/data/libpack/platform}
       # 规则库/特征库中心（RuleHub）只读转发：/api/system/rulehub/status 展示远端版本对比
       OPENSCA_RULEHUB_URL: ${OPENSCA_RULEHUB_URL:-http://rulehub:8300}
       OPENSCA_RULEHUB_TOKEN: ${OPENSCA_RULEHUB_TOKEN:-}
@@ -331,6 +341,11 @@ services:
       # online=按原行为联网自更新；offline=只用 libpack 内的库（断网）
       OPENSCA_NETWORK_MODE: ${OPENSCA_NETWORK_MODE:-online}
       OPENSCA_LIBPACK_ROOT: ${OPENSCA_LIBPACK_ROOT:-/opt/opensca/libpack/current}
+      # 规则目录覆盖：libpack 是只读挂载（/proc/mounts 显示 ro），情报刷新写不进去。
+      # 指向可写的 /app/data/libpack/platform（由 refresh 脚本产出），未产出时该路径为空，
+      # rules_dir() 会因为找不到文件回落到包内默认规则——注意这是"静默回落"，
+      # 部署后务必确认规则确实来自这里（见 docs/platform-defect-audit-20261208.md）。
+      OPENSCA_RULES_DIR: ${OPENSCA_RULES_DIR:-/app/data/libpack/platform}
       # 规则库/特征库中心（RuleHub）：开启后各通道规则更新统一从规则中心拉取应用
       OPENSCA_RULEHUB_ENABLED: ${OPENSCA_RULEHUB_ENABLED:-true}
       OPENSCA_RULEHUB_URL: ${OPENSCA_RULEHUB_URL:-http://rulehub:8300}
