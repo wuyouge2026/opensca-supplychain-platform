@@ -26,6 +26,7 @@ import AddIcon from '@mui/icons-material/Add'
 import { formatDateTime } from '../utils'
 import { fetchScanTasks, cancelScan } from '../api/client'
 import { PageHeader } from '../components/ui'
+import { useT } from '../lib/i18n'
 
 /** 任务状态展示口径：与后端 scan_task.status 对齐。 */
 export const STATUS_META = {
@@ -68,6 +69,9 @@ const PAGE_SIZE = 50
 
 export default function History() {
   const navigate = useNavigate()
+  // 阶段 C 示范点：页面文案走 useT()；词条在 i18n/zh-CN.json 与 en-US.json，
+  // 缺失键自动回落中文（三级回退见 lib/i18n.jsx）。
+  const t = useT()
   const [tasks, setTasks] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -123,15 +127,15 @@ export default function History() {
   return (
     <Box>
       <PageHeader
-        title="扫描历史"
+        title={t('scan.title', null, '扫描历史')}
         description={`共 ${filtered.length} 条任务，支持按项目名搜索与状态筛选`}
         extra={(
           <>
             <Button variant="outlined" startIcon={<RefreshIcon />} aria-label="scan-history-refresh" onClick={() => loadTasks()} sx={{ textTransform: 'none', borderRadius: 6 }}>
-              刷新
+              {t('common.refresh', null, '刷新')}
             </Button>
             <Button variant="contained" startIcon={<AddIcon />} onClick={() => navigate('/scans')} sx={{ textTransform: 'none', borderRadius: 6 }}>
-              新建扫描
+              {t('scan.newScan', null, '新建扫描')}
             </Button>
           </>
         )}
@@ -143,7 +147,7 @@ export default function History() {
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2, flexWrap: 'wrap', gap: 1 }}>
         <TextField
           size="small"
-          placeholder="按项目名称搜索"
+          placeholder={t('scan.searchPlaceholder', null, '按项目名称搜索')}
           inputProps={{ 'aria-label': 'scan-history-search' }}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
@@ -267,7 +271,8 @@ export default function History() {
               onClick={() => loadTasks(true, tasks.length)}
               sx={{ textTransform: 'none' }}
             >
-              加载更多（已显示 {tasks.length} 条）
+              {t('scan.loadMore', null, '加载更多')}
+              （{t('scan.loadMoreShown', { count: tasks.length }, `已显示 ${tasks.length} 条`)}）
             </Button>
           </Box>
         )}

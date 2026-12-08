@@ -1,7 +1,9 @@
-import React, { useState, useEffect, useCallback } from 'react';
+﻿import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { TOOL_INVENTORY } from '../constants/toolInventory';
 import { recordNavClick } from '../utils/navTelemetry';
+import LanguageIcon from '@mui/icons-material/Language'
+import { useI18n } from '../lib/i18n';
 import AppBar from '@mui/material/AppBar'
 import Toolbar from '@mui/material/Toolbar'
 import Avatar from '@mui/material/Avatar'
@@ -147,6 +149,7 @@ function getSystemTheme() {
 export default function Layout({ children, mode, onToggleTheme }) {
   const navigate = useNavigate()
   const location = useLocation()
+  const { lang, setLanguage } = useI18n()
   const [mobileOpen, setMobileOpen] = useState(false)
   const [themeMenuAnchor, setThemeMenuAnchor] = useState(null)
   const [searchQuery, setSearchQuery] = useState('')
@@ -474,6 +477,15 @@ export default function Layout({ children, mode, onToggleTheme }) {
           </MenuItem>
           <MenuItem onClick={() => handleThemeChange('system')} selected={themeMode === 'system'}>
             <SettingsBrightnessIcon fontSize="small" sx={{ mr: 1 }} /> 跟随系统
+          </MenuItem>
+          <Divider />
+          {/* 语言切换（阶段 C 基础设施示范点）：词条走静态包，切换即时生效；
+              业务页面暂未接 t()，此处先提供能力与状态展示。 */}
+          <MenuItem onClick={() => setLanguage(lang === 'zh-CN' ? 'en-US' : 'zh-CN')}>
+            <LanguageIcon fontSize="small" sx={{ mr: 1 }} />
+            <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+              {lang === 'zh-CN' ? '切换到 English' : '切换到 简体中文'}
+            </Typography>
           </MenuItem>
           <Divider />
           <MenuItem onClick={() => { localStorage.removeItem('token'); localStorage.removeItem('user'); window.location.href = '/login'; }}>

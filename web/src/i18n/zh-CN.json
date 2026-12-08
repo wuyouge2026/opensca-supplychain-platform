@@ -1,0 +1,64 @@
+{
+  "nav": {
+    "dashboard": "仪表盘",
+    "customers": "客户中心",
+    "selectCustomer": "选择客户",
+    "projects": "项目中心",
+    "scan": "扫描中心",
+    "scanBatch": "批量扫描",
+    "scanHistory": "扫描历史",
+    "tools": "工具与引擎",
+    "checklist": "检查表评估",
+    "assessment": "评估作业",
+    "compliance": "合规中心",
+    "licensePolicy": "许可证策略",
+    "risks": "风险中心",
+    "topology": "供应链拓扑",
+    "reviews": "复核与复测",
+    "retests": "复测中心",
+    "remediationDrafts": "修复建议草稿",
+    "reports": "报告中心",
+    "evidence": "证据中心",
+    "sbom": "SBOM",
+    "suppliers": "供应商中心",
+    "binary": "二进制制品",
+    "assets": "资产中心",
+    "system": "系统",
+    "aiConfig": "AI 大模型配置",
+    "audit": "审计中心",
+    "settings": "系统设置"
+  },
+  "scan": {
+    "status": {
+      "CREATED": "已创建",
+      "QUEUED": "排队中",
+      "RUNNING": "扫描中",
+      "COMPLETED": "已完成",
+      "FAILED": "失败",
+      "CANCELLED": "已取消"
+    },
+    "title": "扫描历史",
+    "refresh": "刷新",
+    "newScan": "新建扫描",
+    "searchPlaceholder": "按项目名称搜索",
+    "cancel": "取消任务",
+    "loadMore": "加载更多",
+    "loadMoreShown": "已显示 {{count}} 条"
+  },
+  "severity": {
+    "critical": "极危",
+    "high": "高危",
+    "medium": "中危",
+    "low": "低危",
+    "info": "提示",
+    "none": "安全"
+  },
+  "common": {
+    "refresh": "刷新",
+    "copy": "复制",
+    "copied": "已复制",
+    "copyFailed": "复制失败",
+    "noData": "暂无数据",
+    "language": "语言"
+  }
+}

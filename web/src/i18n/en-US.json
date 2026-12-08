@@ -1,0 +1,64 @@
+{
+  "nav": {
+    "dashboard": "Dashboard",
+    "customers": "Customers",
+    "selectCustomer": "Select Customer",
+    "projects": "Projects",
+    "scan": "Scan Center",
+    "scanBatch": "Batch Scan",
+    "scanHistory": "Scan History",
+    "tools": "Tools & Engines",
+    "checklist": "Checklist Assessment",
+    "assessment": "Assessments",
+    "compliance": "Compliance",
+    "licensePolicy": "License Policy",
+    "risks": "Risk Center",
+    "topology": "Supply Chain Topology",
+    "reviews": "Review & Retest",
+    "retests": "Retests",
+    "remediationDrafts": "Remediation Drafts",
+    "reports": "Reports",
+    "evidence": "Evidence",
+    "sbom": "SBOM",
+    "suppliers": "Suppliers",
+    "binary": "Binary Artifacts",
+    "assets": "Assets",
+    "system": "System",
+    "aiConfig": "AI Model Config",
+    "audit": "Audit Log",
+    "settings": "Settings"
+  },
+  "scan": {
+    "status": {
+      "CREATED": "Created",
+      "QUEUED": "Queued",
+      "RUNNING": "Running",
+      "COMPLETED": "Completed",
+      "FAILED": "Failed",
+      "CANCELLED": "Cancelled"
+    },
+    "title": "Scan History",
+    "refresh": "Refresh",
+    "newScan": "New Scan",
+    "searchPlaceholder": "Search by project name",
+    "cancel": "Cancel Task",
+    "loadMore": "Load more",
+    "loadMoreShown": "{{count}} shown"
+  },
+  "severity": {
+    "critical": "Critical",
+    "high": "High",
+    "medium": "Medium",
+    "low": "Low",
+    "info": "Info",
+    "none": "Safe"
+  },
+  "common": {
+    "refresh": "Refresh",
+    "copy": "Copy",
+    "copied": "Copied",
+    "copyFailed": "Copy failed",
+    "noData": "No data",
+    "language": "Language"
+  }
+}
