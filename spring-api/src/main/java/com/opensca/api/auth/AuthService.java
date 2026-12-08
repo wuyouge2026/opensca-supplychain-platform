@@ -48,10 +48,15 @@ public class AuthService {
     this.signingKey = Keys.hmacShaKeyFor(secret.getBytes());
   }
 
+  /** 兼容旧签名（不带上来源 IP 的调用方，例如单元测试）。 */
   public AuthController.LoginResponse login(String username, String password) {
+    return login(username, password, null);
+  }
+
+  public AuthController.LoginResponse login(String username, String password, String clientIp) {
     // 先做节流校验：已锁定或时间窗内失败过多直接 429，避免继续对密码哈希做计算
     String throttleKey = username == null ? "" : username.trim().toLowerCase();
-    loginThrottle.assertAllowed(throttleKey);
+    loginThrottle.assertAllowed(throttleKey, clientIp);
 
     Map<String, Object> user;
     try {
@@ -59,7 +64,7 @@ public class AuthService {
           "SELECT id, username, password_hash, display_name, role, enabled, tenant_id FROM sys_user WHERE username = ?",
           username);
     } catch (EmptyResultDataAccessException ex) {
-      loginThrottle.recordFailure(throttleKey);
+      loginThrottle.recordFailure(throttleKey, clientIp);
       throw new InvalidCredentialsException("用户名或密码错误");
     }
     if (!isEnabled(user.get("enabled"))) {
@@ -67,7 +72,7 @@ public class AuthService {
     }
     String hash = String.valueOf(user.get("password_hash"));
     if (!passwordEncoder.matches(password, hash)) {
-      loginThrottle.recordFailure(throttleKey);
+      loginThrottle.recordFailure(throttleKey, clientIp);
       throw new InvalidCredentialsException("用户名或密码错误");
     }
     loginThrottle.recordSuccess(throttleKey);

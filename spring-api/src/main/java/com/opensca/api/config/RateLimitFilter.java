@@ -32,7 +32,7 @@ public class RateLimitFilter implements Filter {
   private static final long WINDOW_MS = 60_000L;
 
   /** Burst limit for scan creation — more restrictive */
-  private static final int SCAN_BURST_MAX = 10;
+  static final int SCAN_BURST_MAX = 10;
 
   @Override
   public void doFilter(ServletRequest servletRequest, ServletResponse servletResponse, FilterChain chain)
@@ -52,7 +52,12 @@ public class RateLimitFilter implements Filter {
     String key = ip + ":" + (path.startsWith("/api/scans") ? "scan" : "default");
 
     RateWindow window = windows.computeIfAbsent(key, k -> new RateWindow());
-    int maxAllowed = path.startsWith("/api/scans") ? SCAN_BURST_MAX : MAX_REQUESTS;
+    // 严格突发限制只用于"创建扫描任务"（POST /api/scans），不要套在读取上：
+    // 扫描详情页每 5 秒轮询一次（12 次/分），而这里原本对 /api/scans 的**所有**方法
+    // 都限 10 次/分 —— 实测第 11 次就 429，用户看着进度条会突然"卡住不更新"。
+    boolean scanCreate = "POST".equalsIgnoreCase(request.getMethod())
+        && "/api/scans".equals(path);
+    int maxAllowed = scanCreate ? SCAN_BURST_MAX : MAX_REQUESTS;
 
     synchronized (window) {
       window.clean();
