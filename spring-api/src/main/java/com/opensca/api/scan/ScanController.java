@@ -17,9 +17,11 @@ import org.springframework.web.multipart.MultipartFile;
 @RequestMapping("/api/scans")
 public class ScanController {
   private final ScanService scanService;
+  private final ScanArchiveService scanArchiveService;
 
-  public ScanController(ScanService scanService) {
+  public ScanController(ScanService scanService, ScanArchiveService scanArchiveService) {
     this.scanService = scanService;
+    this.scanArchiveService = scanArchiveService;
   }
 
   /**
@@ -55,6 +57,19 @@ public class ScanController {
   @PostMapping("/{id}/cancel")
   public ScanTaskDto cancel(@PathVariable long id) {
     return scanService.cancelTask(id);
+  }
+
+  /**
+   * 事后归档（R4，仅 ADMIN）：把无项目的已完成任务挂到指定项目，并补跑资产同步。
+   *
+   * <p>用于修复历史数据（扫描创建不带 projectId 的缺陷遗留）；已关联项目的任务
+   * 会收到 409。返回补挂的 finding 条数与同步的资产条数。
+   */
+  @PostMapping("/{id}/attach-project")
+  public java.util.Map<String, Object> attachProject(
+      @PathVariable long id,
+      @RequestParam("projectId") long projectId) {
+    return scanArchiveService.attachProject(id, projectId);
   }
 
   /**

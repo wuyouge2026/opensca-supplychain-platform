@@ -19,8 +19,16 @@ import RefreshIcon from '@mui/icons-material/Refresh'
 import FileDownloadIcon from '@mui/icons-material/FileDownload'
 import VisibilityIcon from '@mui/icons-material/Visibility'
 import CancelIcon from '@mui/icons-material/Cancel'
-import { fetchReports, fetchScanTask, cancelScan, getReportDownloadUrl, downloadWithAuth } from '../api/client'
+import ArchiveIcon from '@mui/icons-material/Archive'
+import Dialog from '@mui/material/Dialog'
+import DialogTitle from '@mui/material/DialogTitle'
+import DialogContent from '@mui/material/DialogContent'
+import DialogActions from '@mui/material/DialogActions'
+import TextField from '@mui/material/TextField'
+import MenuItem from '@mui/material/MenuItem'
+import { fetchReports, fetchScanTask, cancelScan, getReportDownloadUrl, downloadWithAuth, attachScanProject, fetchProjects } from '../api/client'
 import { formatDateTime } from '../utils'
+import { useActiveCustomer } from '../hooks/useActiveCustomer'
 
 const statusMeta = {
   CREATED: { label: '已创建', bg: '#f5f5f5', color: '#8c8c8c' },
@@ -47,6 +55,20 @@ export default function ScanDetail() {
   const [reports, setReports] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  // R4 事后归档：ADMIN 专属（与后端 AdminGuard 对应）；归档弹窗选择目标项目
+  const isAdmin = (() => {
+    try {
+      return String(JSON.parse(localStorage.getItem('user') || '{}').role || '').toLowerCase() === 'admin'
+    } catch {
+      return false
+    }
+  })()
+  const [archiving, setArchiving] = useState(false)
+  const [archiveProjects, setArchiveProjects] = useState([])
+  const [archiveOpen, setArchiveOpen] = useState(false)
+  const [archiveTarget, setArchiveTarget] = useState('')
+  const [archiveError, setArchiveError] = useState('')
+  const customerId = useActiveCustomer()
 
   const load = useCallback(async () => {
     setError('')
@@ -72,6 +94,40 @@ export default function ScanDetail() {
     const timer = window.setInterval(load, 5000)
     return () => window.clearInterval(timer)
   }, [load, scan])
+
+  // 打开归档弹窗时拉取项目列表（当前客户视角）
+  const openArchiveDialog = () => {
+    setArchiveError('')
+    setArchiveOpen(true)
+    fetchProjects({ customerId })
+      .then((list) => setArchiveProjects(list || []))
+      .catch(() => setArchiveProjects([]))
+  }
+
+  // R4 提交归档：成功后刷新任务详情（project_id 已回填）
+  const submitArchive = async () => {
+    if (!archiveTarget) {
+      setArchiveError('请选择目标项目')
+      return
+    }
+    setArchiving(true)
+    setArchiveError('')
+    try {
+      const result = await attachScanProject(scanId, archiveTarget)
+      setArchiveOpen(false)
+      setError('')
+      window.alert(`归档成功：finding 补挂 ${result.findingsMoved} 条，资产同步 ${result.assetsSynced} 条`)
+      await load()
+    } catch (err) {
+      const status = err?.status || err?.response?.status
+      const msg = err?.message || err?.response?.data?.message || ''
+      setArchiveError(status === 409
+        ? `该任务已关联项目（${msg || '无需重复归档'}）`
+        : `归档失败：${msg || err.message || '未知错误'}`)
+    } finally {
+      setArchiving(false)
+    }
+  }
 
   const summary = scan?.summary || {}
   const meta = statusMeta[scan?.status] || { label: scan?.status || '--', bg: '#f5f5f5', color: '#8c8c8c' }
@@ -139,9 +195,60 @@ export default function ScanDetail() {
                   取消扫描
                 </Button>
               )}
+              {/* R4 事后归档：仅 ADMIN + 已完成 + 未关联项目时展示 */}
+              {isAdmin && scan?.status === 'COMPLETED' && !scan?.projectId && (
+                <Button
+                  variant="outlined"
+                  startIcon={<ArchiveIcon />}
+                  size="small"
+                  onClick={openArchiveDialog}
+                  sx={{ textTransform: 'none', borderRadius: 6 }}
+                >
+                  关联到项目
+                </Button>
+              )}
               <Button variant="contained" size="small" sx={{ textTransform: 'none', borderRadius: 6 }} onClick={() => navigate('/scans/' + scanId + '/result')}>查看结果</Button>
             </Box>
           </Box>
+          {/* R4 归档弹窗：选择目标项目 → attach-project 接口 */}
+          <Dialog open={archiveOpen} onClose={() => setArchiveOpen(false)} maxWidth="xs" fullWidth>
+            <DialogTitle sx={{ fontSize: 16, fontWeight: 600 }}>关联到项目（事后归档）</DialogTitle>
+            <DialogContent>
+              <Typography variant="body2" sx={{ color: 'text.secondary', mb: 2 }}>
+                把本任务与它的 {summary.total_findings ?? summary.totalFindings ?? 0} 条发现挂到指定项目，
+                并按组件清单补跑资产同步。操作仅管理员可用，审计留痕。
+              </Typography>
+              <TextField
+                select
+                fullWidth
+                label="目标项目"
+                value={archiveTarget}
+                onChange={(e) => setArchiveTarget(e.target.value)}
+                size="small"
+              >
+                {archiveProjects.map((p) => (
+                  <MenuItem key={p.id} value={String(p.id)}>{p.name}</MenuItem>
+                ))}
+                {archiveProjects.length === 0 && (
+                  <MenuItem disabled>（当前客户视角下暂无项目）</MenuItem>
+                )}
+              </TextField>
+              {archiveError && (
+                <Alert severity="error" sx={{ mt: 2 }}>{archiveError}</Alert>
+              )}
+            </DialogContent>
+            <DialogActions>
+              <Button onClick={() => setArchiveOpen(false)} sx={{ textTransform: 'none' }}>取消</Button>
+              <Button
+                variant="contained"
+                disabled={archiving || !archiveTarget}
+                onClick={submitArchive}
+                sx={{ textTransform: 'none' }}
+              >
+                {archiving ? '归档中…' : '确认归档'}
+              </Button>
+            </DialogActions>
+          </Dialog>
           <Grid container spacing={2}>
             <Grid item xs={4} sm={2}>
               <Typography variant="caption" sx={{ color: 'text.secondary' }}>状态</Typography>

@@ -211,6 +211,15 @@ export async function cancelScan(id) {
   return request(`/scans/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
 }
 
+/**
+ * 事后归档（R4，仅 ADMIN）：把无项目的已完成任务挂到指定项目并补跑资产同步。
+ * 返回 { taskId, projectId, projectName, findingsMoved, assetsSynced }；
+ * 已关联项目的任务会收到 409。
+ */
+export async function attachScanProject(id, projectId) {
+  return request(`/scans/${encodeURIComponent(id)}/attach-project?projectId=${encodeURIComponent(projectId)}`, { method: 'POST' })
+}
+
 /** 构建扫描请求体（从表单数据映射到后端 Schema） */
 export function buildScanRequest(formData) {
   const payload = {
