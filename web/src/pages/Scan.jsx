@@ -1,6 +1,7 @@
-import React, { useRef, useState } from 'react'
+﻿import React, { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { submitScan, buildScanRequest, checkBackendStatus, uploadFileDirect, createObjectScan } from '../api/client'
+import { submitScan, buildScanRequest, checkBackendStatus, uploadFileDirect, createObjectScan, fetchProjects } from '../api/client'
+import { useActiveCustomer } from '../hooks/useActiveCustomer'
 import Grid from '@mui/material/Grid'
 import Card from '@mui/material/Card'
 import CardContent from '@mui/material/CardContent'
@@ -52,6 +53,8 @@ const engineSwitches = [
 export default function Scan() {
   const navigate = useNavigate()
   const [projectName, setProjectName] = useState('')
+  const [projectId, setProjectId] = useState('')
+  const [projects, setProjects] = useState([])
   const [projectPath, setProjectPath] = useState('')
   const [formats, setFormats] = useState({ HTML: true, JSON: true, PDF: false })
   const [outputDir, setOutputDir] = useState('./output')
@@ -75,6 +78,15 @@ export default function Scan() {
   // 提交失败原因：此前失败会被静默吞掉并跳页，用户误以为已提交（问题清单第 10 项）
   const [submitError, setSubmitError] = useState('')
   const fileInputRef = useRef(null)
+  // R1：客户上下文——当前激活客户下的项目列表，供"关联项目"下拉选择
+  const customerId = useActiveCustomer()
+  useEffect(() => {
+    let mounted = true
+    fetchProjects({ customerId })
+      .then((list) => { if (mounted) setProjects(list || []) })
+      .catch(() => { if (mounted) setProjects([]) })
+    return () => { mounted = false }
+  }, [customerId])
 
   const handleFormatToggle = (fmt) => {
     setFormats(prev => ({ ...prev, [fmt]: !prev[fmt] }))
@@ -126,6 +138,7 @@ export default function Scan() {
           misconfig: Boolean(engineFlags.misconfigCheck),
         }
         const task = await createObjectScan({
+          projectId: projectId || undefined,
           projectName: projectName || selectedFile.name,
           inputObjectKey: objectKey,
           sourceObjectName: selectedFile.name,
@@ -138,6 +151,15 @@ export default function Scan() {
         navigate(`/scans/${task.id}`)
         return
       } catch (err) {
+        // R2：归属校验失败（403）是确定性错误，重试/回退毫无意义——直接终止并给出
+        // 可操作提示。判定依据：HTTP 403 或后端消息含"归属不一致/客户视角"。
+        const status = err?.status || err?.response?.status
+        const msg = err?.message || err?.response?.data?.message || ''
+        if (status === 403 || msg.includes('归属不一致') || msg.includes('客户视角')) {
+          setScanning(false)
+          setSubmitError(`项目归属校验未通过：${msg}。请切换客户视角，或先在「项目中心」创建该项目。`)
+          return
+        }
         console.warn('直传通道失败，回退 multipart:', err)
         setSubmitError(`直传失败已回退传统上传（原因：${err.message || err}）`)
       }
@@ -198,9 +220,17 @@ export default function Scan() {
   return (
     <Box>
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3 }}>
-        <Typography variant="h5" sx={{ fontWeight: 600 }}>
-          新建扫描
-        </Typography>
+        <Box>
+          <Typography variant="h5" sx={{ fontWeight: 600 }}>
+            新建扫描
+          </Typography>
+          {/* R3：客户视角提示——与顶栏切换器状态呼应，消除"选了客户但页面无反馈"的割裂 */}
+          <Typography variant="body2" sx={{ mt: 0.5, color: customerId ? 'var(--os-accent)' : 'text.secondary' }}>
+            {customerId
+              ? `当前客户视角已选定（id=${customerId}），报告将归入该客户`
+              : '未选择客户视角：扫描将作为临时任务，不归入任何客户'}
+          </Typography>
+        </Box>
         <Button
           variant="outlined"
           size="small"
@@ -219,6 +249,23 @@ export default function Scan() {
           <Card sx={{ borderRadius: 2, mb: 2 }}>
             <CardHeader title="项目信息" titleTypographyProps={{ variant: 'subtitle1', fontWeight: 600 }} />
             <CardContent sx={{ pt: 0 }}>
+              <TextField
+                select
+                fullWidth
+                label="关联项目（当前客户视角）"
+                size="small"
+                value={projectId}
+                onChange={e => setProjectId(e.target.value)}
+                helperText={customerId
+                  ? '选择项目后，报告与发现将归入该客户；不选则作为临时扫描'
+                  : '未选择客户视角（临时扫描）；可先在顶栏切换客户'}
+                sx={{ mb: 2 }}
+              >
+                <MenuItem value="">（不关联项目 · 临时扫描）</MenuItem>
+                {projects.map((p) => (
+                  <MenuItem key={p.id} value={String(p.id)}>{p.name}</MenuItem>
+                ))}
+              </TextField>
               <TextField
                 fullWidth
                 label="项目名称"

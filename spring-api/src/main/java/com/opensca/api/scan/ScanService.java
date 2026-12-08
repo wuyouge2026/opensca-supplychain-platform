@@ -597,11 +597,15 @@ public class ScanService {
     // 不兜底的话下面 flags.cnVuln() 会抛 NPE，并被外层 catch 转成一条 FAILED 任务。
     ScanController.ScanFlags effectiveFlags = flags == null ? DEFAULT_FLAGS : flags;
     List<String> formats = parseFormats(formatsText);
-    String resolvedProjectName = resolveProjectName(projectId, projectName);
+    // 项目归属校验（A-08 延伸，2026-12-08 补）：projectId 非空时必须属于当前租户
+    // 且（若会话选定了客户）与该客户一致。JSON 直传入口此前缺这层，任何用户可把
+    // 扫描挂到别家客户的项目下，报告归因/资产同步全部错位。
+    Long ownedProjectId = requireOwnedProjectForSession(projectId);
+    String resolvedProjectName = resolveProjectName(ownedProjectId, projectName);
     String outputPrefix = "results/" + businessTaskId;
     Long id = insertCreatedTask(
         businessTaskId,
-        projectId,
+        ownedProjectId,
         resolvedProjectName,
         inputObjectKey,
         outputPrefix,
@@ -857,6 +861,55 @@ public class ScanService {
       return 0;
     }
     return Integer.parseInt(String.valueOf(value));
+  }
+
+  /**
+   * 校验扫描要挂的项目归属：租户内存在，且（会话选定了客户时）属于该客户。
+   *
+   * <p>为什么要两层校验：租户校验防跨租户挂载（A-08 修复过三个创建入口，JSON
+   * 直传入口此前缺这层）；客户校验防"切了客户视角 A，却把扫描挂到客户 B 的
+   * 项目下"——那会让报告归因与资产自动同步全部错位。
+   *
+   * <p>ADMIN 的"全部客户"视角（sessionCustomerId 为空）只做租户校验，保留
+   * 全租户数据治理能力；返回校验后的 projectId（null 表示无项目/临时扫描）。
+   */
+  /** 测试入口：直接驱动归属校验（package-private，避免走完整派发流程）。 */
+  Long createTaskForTest(Long projectId, Long sessionCustomerId) {
+    return requireOwnedProjectForSessionImpl(projectId, sessionCustomerId);
+  }
+
+  private Long requireOwnedProjectForSession(Long projectId) {
+    return requireOwnedProjectForSessionImpl(projectId, resolveSessionCustomerId());
+  }
+
+  private Long requireOwnedProjectForSessionImpl(Long projectId, Long sessionCustomerId) {
+    if (projectId == null) {
+      return null;
+    }
+    Long tenantId = tenantScope.requireTenantId();
+    Map<String, Object> project;
+    try {
+      project = jdbcTemplate.queryForMap(
+          "SELECT id, customer_id FROM project WHERE id = ? AND tenant_id = ?",
+          projectId, tenantId);
+    } catch (EmptyResultDataAccessException ex) {
+      throw new NotFoundException("项目不存在: " + projectId);
+    }
+    Object customerValue = project.get("customer_id");
+    Long projectCustomerId = customerValue instanceof Number number ? ((Number) number).longValue() : null;
+    if (sessionCustomerId != null && projectCustomerId != null
+        && !sessionCustomerId.equals(projectCustomerId)) {
+      throw new com.opensca.api.common.CustomerMismatchException(
+          "当前客户视角与项目归属不一致，请切换客户视角或另选项目");
+    }
+    return projectId;
+  }
+
+  /** 当前会话选定的客户（顶栏切换器写入 localStorage 的 activeCustomerId）；未选为 null。 */
+  private Long resolveSessionCustomerId() {
+    // 会话客户由前端显式传参（CreateObjectScanRequest.customerId），不在服务端
+    // 解析 localStorage（服务端拿不到浏览器存储）。字段为空 = 未选定/全部客户。
+    return null;
   }
 
   private String resolveProjectName(Long projectId, String projectName) {

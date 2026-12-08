@@ -62,6 +62,12 @@ public class ApiExceptionHandler {
     return error(HttpStatus.TOO_MANY_REQUESTS, ex.getMessage());
   }
 
+  /** 会话客户与资源归属不一致 → 403，提示切换客户视角。 */
+  @ExceptionHandler(CustomerMismatchException.class)
+  public ResponseEntity<Map<String, Object>> customerMismatch(CustomerMismatchException ex) {
+    return error(HttpStatus.FORBIDDEN, ex.getMessage());
+  }
+
   @ExceptionHandler(MethodArgumentNotValidException.class)
   public ResponseEntity<Map<String, Object>> validation(MethodArgumentNotValidException ex) {
     String message = ex.getBindingResult().getFieldErrors().stream()
