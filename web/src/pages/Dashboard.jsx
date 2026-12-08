@@ -8,6 +8,7 @@ import { CanvasRenderer } from 'echarts/renderers'
 import { checkBackendStatus, api } from '../api/client'
 import { useActiveCustomer } from '../hooks/useActiveCustomer'
 import { getNavStats } from '../utils/navTelemetry'
+import { StatGrid } from '../components/ui'
 import Grid from '@mui/material/Grid'
 import Card from '@mui/material/Card'
 import CardContent from '@mui/material/CardContent'
@@ -263,34 +264,17 @@ export default function Dashboard() {
         </Box>
       ) : (
         <>
-          {/* KPI Cards - 6 cards（真实聚合口径） */}
-          <Grid container spacing={2} sx={{ mb: 3 }}>
-            {kpiCards.map((k, i) => (
-              <Grid item xs={6} sm={4} md={2} key={i}>
-                <Card
-                  sx={{
-                    borderRadius: 2,
-                    cursor: k.path ? 'pointer' : 'default',
-                    transition: 'all 0.2s',
-                    '&:hover': k.path ? { transform: 'translateY(-2px)', boxShadow: 3 } : {},
-                  }}
-                  onClick={() => k.path && navigate(k.path)}
-                >
-                  <CardContent sx={{ textAlign: 'center', py: 2.5 }}>
-                    <Box sx={{ color: k.color, mb: 0.5, '& .MuiSvgIcon-root': { fontSize: 24 } }}>
-                      {k.icon}
-                    </Box>
-                    <Typography variant="body2" sx={{ color: 'text.secondary', mb: 0.3, fontSize: 12 }}>
-                      {k.label}
-                    </Typography>
-                    <Typography variant="h5" sx={{ fontWeight: 700, color: k.color }}>
-                      {k.value ?? '-'}{k.suffix || ''}
-                    </Typography>
-                  </CardContent>
-                </Card>
-              </Grid>
-            ))}
-          </Grid>
+          {/* KPI Cards - 6 cards（真实聚合口径；阶段 B 统一为 os-stat-grid 栅格） */}
+          <StatGrid
+            columns={6}
+            metrics={kpiCards.map((k) => ({
+              id: k.label,
+              label: k.label,
+              value: k.value == null ? '-' : `${k.value}${k.suffix || ''}`,
+              icon: k.icon,
+              onClick: k.path ? () => navigate(k.path) : undefined,
+            }))}
+          />
 
           <Grid container spacing={2}>
             {/* 风险分布（真实） */}

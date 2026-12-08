@@ -25,6 +25,7 @@ import CancelIcon from '@mui/icons-material/Cancel'
 import AddIcon from '@mui/icons-material/Add'
 import { formatDateTime } from '../utils'
 import { fetchScanTasks, cancelScan } from '../api/client'
+import { PageHeader } from '../components/ui'
 
 /** 任务状态展示口径：与后端 scan_task.status 对齐。 */
 export const STATUS_META = {
@@ -121,17 +122,20 @@ export default function History() {
 
   return (
     <Box>
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2.5, flexWrap: 'wrap', gap: 1 }}>
-        <Typography variant="h5" sx={{ fontWeight: 600 }}>扫描历史</Typography>
-        <Box sx={{ display: 'flex', gap: 1 }}>
-          <Button variant="outlined" startIcon={<RefreshIcon />} aria-label="scan-history-refresh" onClick={() => loadTasks()} sx={{ textTransform: 'none', borderRadius: 6 }}>
-            刷新
-          </Button>
-          <Button variant="contained" startIcon={<AddIcon />} onClick={() => navigate('/scans')} sx={{ textTransform: 'none', borderRadius: 6 }}>
-            新建扫描
-          </Button>
-        </Box>
-      </Box>
+      <PageHeader
+        title="扫描历史"
+        description={`共 ${filtered.length} 条任务，支持按项目名搜索与状态筛选`}
+        extra={(
+          <>
+            <Button variant="outlined" startIcon={<RefreshIcon />} aria-label="scan-history-refresh" onClick={() => loadTasks()} sx={{ textTransform: 'none', borderRadius: 6 }}>
+              刷新
+            </Button>
+            <Button variant="contained" startIcon={<AddIcon />} onClick={() => navigate('/scans')} sx={{ textTransform: 'none', borderRadius: 6 }}>
+              新建扫描
+            </Button>
+          </>
+        )}
+      />
 
       {notice && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNotice('')}>{notice}</Alert>}
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
@@ -146,7 +150,6 @@ export default function History() {
           sx={{ maxWidth: 360 }}
           InputProps={{ startAdornment: (<InputAdornment position="start"><SearchIcon sx={{ color: '#9e9e9e' }} /></InputAdornment>) }}
         />
-        <Typography variant="body2" sx={{ color: 'text.secondary' }}>共 {filtered.length} 条任务</Typography>
       </Box>
 
       <Box sx={{ display: 'flex', gap: 1, mb: 2, flexWrap: 'wrap' }}>
