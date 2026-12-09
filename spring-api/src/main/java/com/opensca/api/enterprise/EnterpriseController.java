@@ -88,12 +88,9 @@ public class EnterpriseController {
         GROUP BY date
         ORDER BY date ASC
         """).formatted(inProject, inProject),
-        // 两个 %s 分支各带同一份过滤参数（fp=2 参，展开后共 4 个 ?）
-        java.util.Collections.singletonList(fp.length == 2
-            ? java.util.List.of(fp[0], fp[1], fp[0], fp[1]).toArray()
-            : fp).get(0));
+        trendParams(fp));
 
-    // Top risk projects
+
     List<Map<String, Object>> topRiskProjects = jdbcTemplate.queryForList(("""
         SELECT p.id, p.name,
                COUNT(f.id) AS finding_count,
@@ -129,6 +126,15 @@ public class EnterpriseController {
     result.put("top_risk_projects", topRiskProjects);
     return result;
   }
+
+  /** 两个百分比占位符分支各带同一份过滤参数：把 fp 复制成两份拼接。 */
+  private Object[] trendParams(Object[] fp) {
+    Object[] doubled = new Object[fp.length * 2];
+    System.arraycopy(fp, 0, doubled, 0, fp.length);
+    System.arraycopy(fp, 0, doubled, fp.length, fp.length);
+    return doubled;
+  }
+
 
   @GetMapping("/dashboard/export")
   public Map<String, Object> export(@RequestParam(required = false) Long customerId) {
