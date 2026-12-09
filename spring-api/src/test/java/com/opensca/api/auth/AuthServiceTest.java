@@ -38,7 +38,7 @@ class AuthServiceTest {
     // 读不到配置会回落 properties，符合“配置读不到不影响登录”的预期
     SystemSettingsService settingsService = new SystemSettingsService(jdbcTemplate, properties);
     AuthService service = new AuthService(jdbcTemplate, passwordEncoder, properties, settingsService,
-        new LoginThrottle());
+        new LoginThrottle(LoginThrottleTest.mockRedis()));
 
     AuthController.LoginResponse response = assertDoesNotThrow(() -> service.login("admin", "admin123"));
     assertThat(response.token()).isNotBlank();
