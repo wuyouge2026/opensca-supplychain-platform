@@ -67,17 +67,31 @@ public class EnterpriseController {
         """).formatted(inProject),
         fp);
 
-    // Trend — last 7 days scan/finding counts
+    // Trend — last 7 days: 每日新增任务数 + 每日新增 finding 数（两条独立序列，
+    // UNION 成同轴日期对齐；2026-12-09 修复：findings 此前硬编码 0，图例有
+    // 「发现数」但恒为 0，误导用户以为无发现增长）
     List<Map<String, Object>> trend = jdbcTemplate.queryForList(("""
-        SELECT DATE(st.created_at) AS date,
-               COUNT(*) AS scans,
-               0 AS findings
-        FROM scan_task st
-        WHERE st.created_at >= DATE_SUB(CURRENT_DATE, INTERVAL 7 DAY)
-          AND st.%s
-        GROUP BY DATE(st.created_at)
+        SELECT date, SUM(scans) AS scans, SUM(findings) AS findings
+        FROM (
+          SELECT DATE(st.created_at) AS date, COUNT(*) AS scans, 0 AS findings
+          FROM scan_task st
+          WHERE st.created_at >= DATE_SUB(CURRENT_DATE, INTERVAL 7 DAY)
+            AND st.%s
+          GROUP BY DATE(st.created_at)
+          UNION ALL
+          SELECT DATE(f.created_at) AS date, 0 AS scans, COUNT(*) AS findings
+          FROM finding f
+          WHERE f.created_at >= DATE_SUB(CURRENT_DATE, INTERVAL 7 DAY)
+            AND f.%s
+          GROUP BY DATE(f.created_at)
+        ) combined
+        GROUP BY date
         ORDER BY date ASC
-        """).formatted(inProject), fp);
+        """).formatted(inProject, inProject),
+        // 两个 %s 分支各带同一份过滤参数（fp=2 参，展开后共 4 个 ?）
+        java.util.Collections.singletonList(fp.length == 2
+            ? java.util.List.of(fp[0], fp[1], fp[0], fp[1]).toArray()
+            : fp).get(0));
 
     // Top risk projects
     List<Map<String, Object>> topRiskProjects = jdbcTemplate.queryForList(("""

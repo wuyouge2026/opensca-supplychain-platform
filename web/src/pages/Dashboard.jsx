@@ -30,6 +30,15 @@ import GppGoodIcon from '@mui/icons-material/GppGood'
 import BugReportIcon from '@mui/icons-material/BugReport'
 import DownloadIcon from '@mui/icons-material/Download'
 
+// ECharts 用 canvas 渲染，color 里传 CSS var() 不会解析（fillStyle 不支持 var）。
+// 仪表板图表里的主题色必须用运行时取值：读 body 上 theme.css 定义的 --os-accent
+// 计算值，拿不到时回落亮色主色（首帧渲染时 CSS 尚未注入的兜底）。
+export function chartAccent() {
+  if (typeof window === 'undefined') return '#3266e3'
+  const v = window.getComputedStyle(document.body).getPropertyValue('--os-accent').trim()
+  return v || '#3266e3'
+}
+
 // 2026-11-04 合并方案 A：仪表板(/) 与企业仪表盘(/enterprise) 合并为单一工作台。
 // - 工作台条（快捷入口 / 常用入口 Top10 / 后端状态）保留原样；
 // - 数据大盘区整体切换到后端聚合接口 /enterprise/dashboard（租户隔离、真实口径），
@@ -142,7 +151,7 @@ export default function Dashboard() {
         { value: severityDist.high || 0, name: '高危', itemStyle: { color: '#FA8C16' } },
         { value: severityDist.medium || 0, name: '中危', itemStyle: { color: '#FAAD14' } },
         { value: severityDist.low || 0, name: '低危', itemStyle: { color: '#52C41A' } },
-        { value: severityDist.info || 0, name: '信息', itemStyle: { color: 'var(--os-accent)' } },
+        { value: severityDist.info || 0, name: '信息', itemStyle: { color: chartAccent() } },
       ].filter(d => d.value > 0),
     }],
   }
@@ -154,7 +163,7 @@ export default function Dashboard() {
     xAxis: { type: 'category', data: trend.map(t => String(t.date || '').slice(5)) },
     yAxis: { type: 'value', minInterval: 1 },
     series: [
-      { name: '扫描数', type: 'line', data: trend.map(t => t.scans), smooth: true, lineStyle: { width: 2, color: 'var(--os-accent)' }, areaStyle: { color: 'rgba(22,119,255,0.1)' } },
+      { name: '扫描数', type: 'line', data: trend.map(t => t.scans), smooth: true, lineStyle: { width: 2, color: chartAccent() }, areaStyle: { color: 'rgba(22,119,255,0.1)' } },
       { name: '发现数', type: 'line', data: trend.map(t => t.findings), smooth: true, lineStyle: { width: 2, color: '#F5222D' }, areaStyle: { color: 'rgba(245,34,45,0.1)' } },
     ],
     grid: { left: 60, right: 20, bottom: 50, top: 20 },
