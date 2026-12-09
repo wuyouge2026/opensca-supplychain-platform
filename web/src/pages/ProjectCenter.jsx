@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react'
+﻿import React, { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Box from '@mui/material/Box'
 import MenuItem from '@mui/material/MenuItem'
@@ -274,7 +274,7 @@ export default function ProjectCenter() {
             value={form.customerId || (customerId ? String(customerId) : '')}
             onChange={(e) => setForm({ ...form, customerId: e.target.value })}
           >
-            <MenuItem value="">（不归属客户）</MenuItem>
+            {/* P0 修复：客户必填——无主项目会让客户聚合链断头（2026-12-09） */}
             {customers.map((c) => (
               <MenuItem key={c.id} value={String(c.id)}>{c.name}</MenuItem>
             ))}
