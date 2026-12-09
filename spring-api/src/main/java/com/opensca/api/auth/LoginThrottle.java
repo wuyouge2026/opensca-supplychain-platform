@@ -59,6 +59,7 @@ public class LoginThrottle {
   private final StringRedisTemplate redis;
   private final Consumer<Long> sleeper;
 
+  @org.springframework.beans.factory.annotation.Autowired
   public LoginThrottle(StringRedisTemplate redis) {
     this(redis, millis -> {
       try {

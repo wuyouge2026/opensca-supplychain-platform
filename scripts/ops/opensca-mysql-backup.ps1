@@ -65,5 +65,13 @@ try {
 }
 catch {
   Write-Log 'ERROR' ($_.Exception.Message + ' | at: ' + $_.InvocationInfo.PositionMessage)
+  # 连续失败告警：最近 3 条日志全 ERROR 时写 ALERT 文件（运维一眼可见）
+  try {
+    $recent = Get-Content $logFile -Tail 3 -Encoding UTF8
+    if (($recent | Where-Object { $_ -match '\[ERROR\]' }).Count -ge 3) {
+      Set-Content -Path (Join-Path $backupDir 'ALERT-BACKUP-FAILING.txt') -Value ("连续 3 次备份失败，最后一次: {0}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')) -Encoding UTF8
+      Write-Log 'ERROR' 'ALERT file written: ALERT-BACKUP-FAILING.txt'
+    }
+  } catch { }
   exit 1
 }
