@@ -35,6 +35,14 @@ import { TOOL_INVENTORY } from '../constants/toolInventory'
 
 export const navGroups = [
   {
+    // 总览（仪表板）置顶：登录落地页 + 跨阶段总览，符合导航位置惯例
+    label: '总览',
+    icon: <DashboardIcon />,
+    items: [
+      { label: '仪表板', path: '/', icon: <DashboardIcon /> },
+    ],
+  },
+  {
     // ① 建档：客户为中心的起点
     label: '客户与项目',
     icon: <PeopleIcon />,
@@ -102,14 +110,6 @@ export const navGroups = [
     items: [
       { label: '报告中心', path: '/reports', icon: <SummarizeIcon /> },
       { label: '证据中心', path: '/evidence', icon: <FolderZipIcon /> },
-    ],
-  },
-  {
-    // 常驻：跨阶段总览（仪表板）放首位；系统仅 ADMIN
-    label: '总览',
-    icon: <DashboardIcon />,
-    items: [
-      { label: '仪表板', path: '/', icon: <DashboardIcon /> },
     ],
   },
   {

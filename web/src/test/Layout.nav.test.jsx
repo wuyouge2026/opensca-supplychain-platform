@@ -1,4 +1,4 @@
-import React from 'react'
+﻿import React from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
@@ -25,13 +25,13 @@ function renderAt(path) {
 }
 
 const GROUPS = {
+  overview: 'nav-group-总览',
   customer: 'nav-group-客户与项目',
   asset: 'nav-group-资产梳理',
   detect: 'nav-group-技术检测',
   manage: 'nav-group-管理检测',
   risk: 'nav-group-风险处置',
   report: 'nav-group-报告交付',
-  overview: 'nav-group-总览',
 }
 
 describe('左侧导航 · 评估业务流分组', () => {
@@ -116,9 +116,10 @@ describe('左侧导航 · 评估业务流分组', () => {
     expect(screen.getByText('仪表板')).toBeTruthy()
   })
 
-  it('业务流顺序：组按 建档→资产→技术检测→管理检测→风险→报告→总览→系统 排列', () => {
+  it('组顺序：总览置顶，其后按 建档→资产→技术检测→管理检测→风险→报告，系统殿后', () => {
     renderAt('/')
-    // DOM 顺序校验：组标题 data-testid 在文档中的出现次序即导航顺序
+    // DOM 顺序校验：组标题 data-testid 在文档中的出现次序即导航顺序。
+    // 总览（仪表板=登录落地页）2026-12-09 起移到第一位（导航位置惯例）。
     const ids = Object.values(GROUPS).map((key) => screen.getByTestId(key))
     for (let i = 1; i < ids.length; i++) {
       // compareDocumentPosition: FOLLOWING(4) 表示后者在前者之后
