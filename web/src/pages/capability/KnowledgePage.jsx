@@ -49,6 +49,21 @@ export default function KnowledgePage() {
               </SectionCard>
             </Grid>
             <Grid item xs={12} md={6}>
+              <SectionCard
+                title="知识库"
+                description="智能体回答所依赖的平台口径文档（改动必须改版本号，可归因）"
+              >
+                <KeyValueList items={[
+                  { label: '知识库版本', value: k?.copilotKnowledgeVersion || '—' },
+                ]} />
+                {k?.copilotKnowledgeVersion && k.copilotKnowledgeVersion !== 'unknown' && (
+                  <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mt: 1 }}>
+                    版本随口径文档更新而变化；回答与口径冲突时可按版本归因。
+                  </Typography>
+                )}
+              </SectionCard>
+            </Grid>
+            <Grid item xs={12} md={6}>
               <SectionCard title="合规知识" description="许可判定依据与评估标准">
                 <Button size="small" sx={{ textTransform: 'none', mb: 1 }} onClick={() => navigate('/license-policy')}>
                   许可证策略 →

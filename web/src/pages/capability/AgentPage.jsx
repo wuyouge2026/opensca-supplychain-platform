@@ -37,20 +37,10 @@ export default function AgentPage() {
                 { label: 'LLM 开关', value: agent.enabled ? '已启用' : '停用' },
                 { label: '模型', value: agent.model || '—' },
                 { label: '会话历史', value: agent.historyEnabled ? '已开启（30 天保留）' : '关闭' },
+                { label: '知识库版本', value: agent.knowledgeVersion || '—' },
               ]} />
             ) : (
               <Typography variant="body2" sx={{ color: 'text.secondary' }}>状态不可用</Typography>
-            )}
-          </SectionCard>
-
-          <SectionCard title="知识库" description="智能体回答所依赖的平台口径文档（改动必须改版本号，可归因）" sx={{ mt: 2 }}>
-            <KeyValueList items={[
-              { label: '知识库版本', value: agent?.knowledgeVersion || '—' },
-            ]} />
-            {agent?.knowledgeVersion && agent.knowledgeVersion !== 'unknown' && (
-              <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mt: 1 }}>
-                版本随口径文档更新而变化；回答与口径冲突时可按版本归因。
-              </Typography>
             )}
           </SectionCard>
 

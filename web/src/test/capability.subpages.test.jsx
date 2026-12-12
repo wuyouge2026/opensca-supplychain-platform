@@ -27,19 +27,23 @@ beforeEach(() => { localStorage.clear() })
 afterEach(() => { cleanup(); localStorage.clear() })
 
 describe('能力中心二级页面', () => {
-  it('智能体页：状态/模型/知识库/工具', async () => {
+  it('智能体页：运行状态/模型/知识库版本/内置工具（知识库正文在知识资产页）', async () => {
     renderAt('/capabilities/agent', <AgentPage />)
     await waitFor(() => expect(screen.getByText('运行状态')).toBeTruthy())
     expect(screen.getAllByText('Qwen3.8-27B').length).toBeGreaterThan(0)
-    expect(screen.getByText(/平台口径文档/)).toBeTruthy()
+    // 知识库版本仍在此页状态卡（口径归因需要），但正文区块已移到知识资产页
+    expect(screen.getByText('知识库版本')).toBeTruthy()
+    expect(screen.queryByText(/平台口径文档/)).toBeNull()
     expect(screen.getByText('findings.stats')).toBeTruthy()
   })
 
-  it('知识资产页：StatGrid 四项统计 + 合规知识跳转', async () => {
+  it('知识资产页：StatGrid 四项统计 + 知识库区块 + 合规知识跳转', async () => {
     renderAt('/capabilities/knowledge', <KnowledgePage />)
     await waitFor(() => expect(screen.getAllByText('1200').length).toBeGreaterThan(0))
     expect(screen.getByText('15')).toBeTruthy()
-    expect(screen.getByText('2026-11-05b')).toBeTruthy()
+    // 版本号在统计卡与知识库区块各出现一次
+    expect(screen.getAllByText('2026-11-05b').length).toBeGreaterThan(1)
+    expect(screen.getByText(/平台口径文档/)).toBeTruthy()
     expect(screen.getByText('许可证策略 →')).toBeTruthy()
   })
 
