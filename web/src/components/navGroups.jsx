@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 左侧导航配置（2026-12-12 参考版模式重构）。
  *
  * 结构：4 大「分区」+ 区内页面项平铺——分区标题是 11px 灰字小节标签
@@ -27,7 +27,6 @@ import PolicyIcon from '@mui/icons-material/Policy'
 import BugReportIcon from '@mui/icons-material/BugReport'
 import AccountTreeIcon from '@mui/icons-material/AccountTree'
 import RateReviewIcon from '@mui/icons-material/RateReview'
-import DescriptionIcon from '@mui/icons-material/Description'
 import FolderZipIcon from '@mui/icons-material/FolderZip'
 import VerifiedIcon from '@mui/icons-material/Verified'
 import SummarizeIcon from '@mui/icons-material/Summarize'
@@ -56,42 +55,57 @@ export const navGroups = [
     id: 'operations',
     label: '安全作业',
     items: [
-      // ── 建档 ──
-      { label: '客户中心', path: '/customers', icon: <PeopleIcon /> },
-      { label: '项目中心', path: '/projects', icon: <DashboardIcon /> },
-      { label: '供应商中心', path: '/suppliers', icon: <PeopleIcon /> },
-      // ── 资产梳理 ──
-      { label: '资产中心', path: '/assets', icon: <Inventory2Icon /> },
-      { label: 'SBOM 中心', path: '/sbom', icon: <DescriptionIcon /> },
-      { label: '二进制制品', path: '/binary', icon: <Inventory2Icon /> },
-      // ── 技术检测 ──
-      { label: '扫描中心', path: '/scans', icon: <CloudUploadIcon />,
+      // ── 分类 1：项目与客户（建档）──
+      {
+        label: '项目与客户', icon: <PeopleIcon />,
+        children: [
+          { label: '客户中心', path: '/customers' },
+          { label: '项目中心', path: '/projects' },
+          { label: '供应商中心', path: '/suppliers' },
+        ],
+      },
+      // ── 分类 2：资产管理 ──
+      {
+        label: '资产管理', icon: <Inventory2Icon />,
+        children: [
+          { label: '资产中心', path: '/assets' },
+          { label: 'SBOM 中心', path: '/sbom' },
+          { label: '二进制制品', path: '/binary' },
+        ],
+      },
+      // ── 分类 3：技术检测（扫描中心可直连，子级受控展开）──
+      {
+        label: '扫描中心', path: '/scans', icon: <CloudUploadIcon />,
         children: [
           { label: '批量扫描', path: '/scans/batch' },
           { label: '扫描历史', path: '/scans/history' },
         ] },
-      { label: '工具与引擎', path: '/tools', icon: <BuildCircleIcon />,
+      {
+        label: '工具与引擎', path: '/tools', icon: <BuildCircleIcon />,
         // 有正文的工具（能力卡 / 运维说明）各自一个入口；其余只在总览里列出
         children: TOOL_INVENTORY.filter((item) => (item.nav || '').startsWith('/tools/')).map((item) => ({
           label: item.navLabel || item.name,
           path: item.nav,
         })) },
-      // ── 管理检测 ──
-      { label: '检查表评估', path: '/checklist', icon: <ChecklistIcon />,
+      // ── 分类 4：管理检测 ──
+      {
+        label: '检查表评估', path: '/checklist', icon: <ChecklistIcon />,
         children: [{ label: '评估作业', path: '/checklist/assessments' }] },
       { label: '许可证策略', path: '/license-policy', icon: <PolicyIcon /> },
       { label: '合规中心', path: '/compliance', icon: <VerifiedIcon /> },
-      // ── 风险处置 ──
+      // ── 分类 5：风险处置 ──
       { label: '风险中心', path: '/risks', icon: <BugReportIcon /> },
       { label: '供应链拓扑', path: '/topology', icon: <AccountTreeIcon /> },
-      { label: '复核与复测', path: '/reviews', icon: <RateReviewIcon />,
+      {
+        label: '复核与复测', path: '/reviews', icon: <RateReviewIcon />,
         children: [{ label: '复测中心', path: '/retests' }] },
       { label: '修复建议草稿', path: '/remediation-drafts', icon: <RateReviewIcon /> },
-      // ── 报告交付 ──
+      // ── 分类 6：报告交付 ──
       { label: '报告中心', path: '/reports', icon: <SummarizeIcon /> },
       { label: '证据中心', path: '/evidence', icon: <FolderZipIcon /> },
     ],
   },
+
   {
     id: 'platform',
     label: '平台管理',

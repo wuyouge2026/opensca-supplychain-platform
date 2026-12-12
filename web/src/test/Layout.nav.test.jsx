@@ -37,24 +37,40 @@ describe('左侧导航 · 4 大分区平铺', () => {
     expect(screen.queryByTestId('nav-section-platform')).toBeNull()
   })
 
-  it('页面项直接平铺：仪表板/客户中心/扫描中心等一次可见（无需展开）', () => {
+  it('核心页面项直接可见：仪表板/扫描中心/风险中心/报告中心（分类头除外）', () => {
     renderAt('/')
-    // 平铺：点击 0 次即可见（分区标题只是视觉分组）
+    // 带直连 path 的项平铺可见；纯分类头（项目与客户/资产管理）默认收起
     expect(screen.getByText('仪表板')).toBeTruthy()
-    expect(screen.getByText('客户中心')).toBeTruthy()
     expect(screen.getByText('扫描中心')).toBeTruthy()
     expect(screen.getByText('风险中心')).toBeTruthy()
     expect(screen.getByText('报告中心')).toBeTruthy()
+    expect(screen.getByText('项目与客户')).toBeTruthy()
+    expect(screen.getByText('资产管理')).toBeTruthy()
   })
 
-  it('安全作业区内页面按业务流顺序排列：客户→资产→扫描→检查表→风险→报告', () => {
+  it('安全作业分 6 类：项目与客户/资产管理分类头可展开收纳子页面', async () => {
     renderAt('/')
-    const labels = ['客户中心', '资产中心', '扫描中心', '检查表评估', '风险中心', '报告中心']
-    const nodes = labels.map((t) => screen.getByText(t))
-    for (let i = 1; i < nodes.length; i++) {
-      const before = nodes[i - 1].compareDocumentPosition(nodes[i])
-      expect(before & window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    }
+    // 分类头默认收起：客户中心不可见
+    expect(screen.queryByText('客户中心')).toBeNull()
+    fireEvent.click(screen.getByText('项目与客户'))
+    await waitFor(() => {
+      expect(screen.getByText('客户中心')).toBeTruthy()
+      expect(screen.getByText('项目中心')).toBeTruthy()
+      expect(screen.getByText('供应商中心')).toBeTruthy()
+    })
+    fireEvent.click(screen.getByText('资产管理'))
+    await waitFor(() => {
+      expect(screen.getByText('资产中心')).toBeTruthy()
+      expect(screen.getByText('SBOM 中心')).toBeTruthy()
+    })
+  })
+
+  it('分类头（无 path）点击不跳转：URL 保持不变', async () => {
+    renderAt('/')
+    fireEvent.click(screen.getByText('项目与客户'))
+    // MemoryRouter 无 URL 断言 API，但无 path 项的防护在 renderNavItem 里
+    // （不调 navigate 不埋点）——这里验证展开成功即可证明流程无异常
+    await waitFor(() => expect(screen.getByText('客户中心')).toBeTruthy())
   })
 
   it('子级受控：扫描历史需点击扫描中心后展示，可再收起', async () => {

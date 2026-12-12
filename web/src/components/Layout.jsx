@@ -155,7 +155,7 @@ export default function Layout({ children, mode, onToggleTheme }) {
     const active = isActive(item.path)
     const children = item.children || []
     const hasChildren = children.length > 0
-    const expanded = expandedItems.has(item.path)
+    const expanded = expandedItems.has(item.path || item.label)
     // 子级激活时父项保持绿色（位置感）：即使子级被手动收起也能看出当前在哪条链上
     const childActive = hasChildren && children.some(entryActive)
     const lit = active || childActive
@@ -167,9 +167,14 @@ export default function Layout({ children, mode, onToggleTheme }) {
       <ListItem key={item.path} disablePadding sx={{ mb: 0.2, display: 'block' }}>
         <ListItemButton
           onClick={() => {
+            // 无 path 的纯分类头：点击只展开/收起子级（不跳转、不埋点）
+            if (!item.path) {
+              if (hasChildren) toggleItem(item.label)
+              return
+            }
             recordNavClick(item.path, item.label)   // R5 埋点：仅页面项跳转（旁路，异常不影响导航）
             // 有子级：点击 = 跳转 + 切换子级展示（2026-11-04 纯手动展开，含叶子项子级）
-            if (hasChildren) toggleItem(item.path)
+            if (hasChildren) toggleItem(item.path || item.label)
             handleNav(item.path)
           }}
           selected={active}
