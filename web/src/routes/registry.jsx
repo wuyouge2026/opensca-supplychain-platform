@@ -1,4 +1,4 @@
-﻿import { Navigate, useParams } from 'react-router-dom'
+import { Navigate, useParams } from 'react-router-dom'
 import { lazyPage } from './lazyPage'
 
 /**
@@ -65,6 +65,7 @@ const BinaryCenter = lazyPage(() => import('../pages/BinaryCenter'))
 // 企业仪表盘已并入仪表盘（2026-11-04 合并方案 A）：/enterprise 重定向到 /
 const RemediationDrafts = lazyPage(() => import('../pages/RemediationDrafts'))
 const ToolInventory = lazyPage(() => import('../pages/ToolInventory'))
+const CapabilityCenter = lazyPage(() => import('../pages/CapabilityCenter'))
 const ToolDetail = lazyPage(() => import('../pages/ToolDetail'))
 
 /** 旧链接兼容：/supply-tools/<key> 已并入 /tools/<key>（单工具页不再分两处） */
@@ -117,6 +118,7 @@ export const PAGE_ROUTES = [
   { path: '/audit', Component: AuditCenter, gate: CUSTOMER },
   { path: '/binary', Component: BinaryCenter, gate: CUSTOMER },
   { path: '/tools', Component: ToolInventory, gate: CUSTOMER },
+{ path: '/capabilities', Component: CapabilityCenter, gate: CUSTOMER },
   { path: '/tools/:toolKey', Component: ToolDetail, gate: CUSTOMER },
   { path: '/settings', Component: SystemSetting, gate: CUSTOMER },
   { path: '/ai-config', Component: AiDetection, gate: CUSTOMER },

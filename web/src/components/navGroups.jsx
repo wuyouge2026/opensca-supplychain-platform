@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 左侧导航配置（2026-12-12 参考版模式重构）。
  *
  * 结构：4 大「分区」+ 区内页面项平铺——分区标题是 11px 灰字小节标签
@@ -17,6 +17,7 @@
  * 与 routes/registry.jsx 的契约由 test/routes.registry.test.jsx 校验。
  */
 import DashboardIcon from '@mui/icons-material/Dashboard'
+import MemoryIcon from '@mui/icons-material/Memory'
 import PeopleIcon from '@mui/icons-material/People'
 import Inventory2Icon from '@mui/icons-material/Inventory2'
 import CloudUploadIcon from '@mui/icons-material/CloudUpload'
@@ -48,6 +49,7 @@ export const navGroups = [
     label: '工作台',
     items: [
       { label: '仪表板', path: '/', icon: <DashboardIcon /> },
+      { label: '能力中心', path: '/capabilities', icon: <MemoryIcon /> },
     ],
   },
   {

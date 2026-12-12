@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 共享展示组件（阶段 B）：页头、区块卡、统计栅格、严重度标签、状态标签。
  *
  * 设计蓝本来自 CyberStrikeAI 参考前端的 ui.jsx（PageHeader/SectionCard/StatGrid/
@@ -11,8 +11,8 @@
  */
 import React from 'react'
 import Box from '@mui/material/Box'
-import Card from '@mui/material/Card'
 import Chip from '@mui/material/Chip'
+import Card from '@mui/material/Card'
 import Typography from '@mui/material/Typography'
 import Alert from '@mui/material/Alert'
 import Button from '@mui/material/Button'
