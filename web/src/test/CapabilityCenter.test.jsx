@@ -9,6 +9,16 @@ import CapabilityCenter from '../pages/CapabilityCenter'
  */
 
 vi.mock('../api/client', () => ({
+  getCapabilities: vi.fn().mockResolvedValue({
+    agent: { available: true, enabled: true, model: 'Qwen3.8-27B', historyEnabled: true,
+      knowledgeVersion: '2026-11-05b',
+      tools: ['findings.stats', 'checklist.summary', 'scans.recent', 'projects.search'] },
+    knowledge: { copilotKnowledgeVersion: '2026-11-05b',
+      intelLastCollect: '2026-12-12T08:00:00Z', intelVulnCount: 1200,
+      licensePolicyCount: 15, checklistTemplateCount: 1 },
+    skills: { copilotToolCount: 4,
+      copilotTools: ['findings.stats', 'checklist.summary', 'scans.recent', 'projects.search'] },
+  }),
   getRulehubStatus: vi.fn().mockResolvedValue({
     channels: [
       { name: 'trivy-db', localVersion: '0.76.0', hubVersion: '0.76.0', upToDate: true },
@@ -53,7 +63,7 @@ describe('能力中心', () => {
 
   it('AI 模型状态卡片：阈值/模型/Key 状态', async () => {
     renderPage()
-    await waitFor(() => expect(screen.getByText('Qwen3.8-27B')).toBeTruthy())
+    await waitFor(() => expect(screen.getAllByText('Qwen3.8-27B').length).toBeGreaterThan(0))
     expect(screen.getByText('0.5')).toBeTruthy()
     expect(screen.getByText('已配置')).toBeTruthy()
   })
@@ -61,5 +71,30 @@ describe('能力中心', () => {
   it('通道版本映射：trivy 卡片显示 trivy-db 通道版本', async () => {
     renderPage()
     await waitFor(() => expect(screen.getByText(/通道 trivy-db · 0\.76\.0/)).toBeTruthy())
+  })
+})
+
+describe('能力中心 · 三域卡片（参考版 capabilities 对应物）', () => {
+  beforeEach(() => { localStorage.clear() })
+  afterEach(() => { cleanup(); localStorage.clear() })
+
+  it('智能体卡片：Copilot 可用/模型/知识库版本', async () => {
+    renderPage()
+    await waitFor(() => expect(screen.getByText('智能体')).toBeTruthy())
+    expect(screen.getAllByText('Qwen3.8-27B').length).toBeGreaterThan(0)
+    expect(screen.getByText('2026-11-05b')).toBeTruthy()
+  })
+
+  it('知识资产卡片：情报采集/许可策略/模板数', async () => {
+    renderPage()
+    await waitFor(() => expect(screen.getByText('知识资产')).toBeTruthy())
+    expect(screen.getAllByText('15').length).toBeGreaterThan(0)
+  })
+
+  it('技能卡片：Copilot 内置工具 4 个芯片', async () => {
+    renderPage()
+    await waitFor(() => expect(screen.getAllByText(/内置工具/).length).toBeGreaterThan(0))
+    expect(screen.getByText('findings.stats')).toBeTruthy()
+    expect(screen.getByText('projects.search')).toBeTruthy()
   })
 })

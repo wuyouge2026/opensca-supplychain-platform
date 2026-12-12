@@ -21,11 +21,12 @@ import CardContent from '@mui/material/CardContent'
 import Typography from '@mui/material/Typography'
 import Button from '@mui/material/Button'
 import CircularProgress from '@mui/material/CircularProgress'
+import Chip from '@mui/material/Chip'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import MemoryIcon from '@mui/icons-material/Memory'
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome'
 import { TOOL_INVENTORY } from '../constants/toolInventory'
-import { getRulehubStatus, getAiConfig } from '../api/client'
+import { getRulehubStatus, getAiConfig, getCapabilities } from '../api/client'
 import { PageHeader, SectionCard, StatGrid, ErrorBanner, StatusTag, KeyValueList } from '../components/ui'
 
 /** RuleHub 通道名 ←→ 引擎 key 映射（通道覆盖的引擎共享该通道版本）。 */
@@ -44,17 +45,20 @@ export default function CapabilityCenter() {
   const [error, setError] = useState('')
   const [rulehub, setRulehub] = useState(null)
   const [aiConfig, setAiConfig] = useState(null)
+  const [caps, setCaps] = useState(null)
 
   const load = useCallback(async () => {
     setError('')
     setLoading(true)
     try {
-      const [rh, ai] = await Promise.all([
+      const [rh, ai, cap] = await Promise.all([
         getRulehubStatus().catch(() => null),
         getAiConfig().catch(() => null),
+        getCapabilities().catch(() => null),
       ])
       setRulehub(rh)
       setAiConfig(ai)
+      setCaps(cap)
     } catch (err) {
       setError(err.message || '加载失败')
     } finally {
@@ -177,6 +181,62 @@ export default function CapabilityCenter() {
                   管理 AI 配置 →
                 </Button>
               </SectionCard>
+
+        {/* ── 参考版 capabilities 三域（2026-12-12）：智能体 / 知识资产 / 技能 ── */}
+        <Grid container spacing={2} sx={{ mt: 1 }}>
+          <Grid item xs={12} md={6}>
+            <SectionCard
+              title="智能体"
+              description={caps?.agent?.available
+                ? 'Copilot AI 助手可用 · 全局右侧浮层唤起'
+                : 'Copilot 未启用或 LLM 未配置（系统设置 → AI 大模型配置）'}
+            >
+              {caps?.agent ? (
+                <KeyValueList items={[
+                  { label: '可用状态', value: caps.agent.available ? '可用' : '不可用' },
+                  { label: '模型', value: caps.agent.model || '—' },
+                  { label: '会话历史', value: caps.agent.historyEnabled ? '已开启（30 天保留）' : '关闭' },
+                  { label: '知识库版本', value: caps.agent.knowledgeVersion },
+                ]} />
+              ) : (
+                <Typography variant="body2" sx={{ color: 'text.secondary' }}>状态不可用</Typography>
+              )}
+            </SectionCard>
+          </Grid>
+          <Grid item xs={12} md={6}>
+            <SectionCard
+              title="知识资产"
+              description="漏洞情报 · 许可策略 · 检查表模板 · 助手知识库"
+            >
+              {caps?.knowledge ? (
+                <KeyValueList items={[
+                  { label: '情报库最后采集', value: (caps.knowledge.intelLastCollect || '—').slice(0, 19).replace('T', ' ') },
+                  { label: '情报库漏洞条目', value: caps.knowledge.intelVulnCount ?? '—' },
+                  { label: '许可策略', value: caps.knowledge.licensePolicyCount ?? '—' },
+                  { label: '检查表模板', value: caps.knowledge.checklistTemplateCount ?? '—' },
+                ]} />
+              ) : (
+                <Typography variant="body2" sx={{ color: 'text.secondary' }}>状态不可用</Typography>
+              )}
+            </SectionCard>
+          </Grid>
+          <Grid item xs={12}>
+            <SectionCard
+              title="技能（Copilot 内置工具）"
+              description={`智能体可调用的平台工具，共 ${caps?.skills?.copilotToolCount ?? '—'} 个`}
+            >
+              {caps?.skills?.copilotTools ? (
+                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+                  {caps.skills.copilotTools.map((name) => (
+                    <Chip key={name} label={name} size="small" variant="outlined" sx={{ fontWeight: 500 }} />
+                  ))}
+                </Box>
+              ) : (
+                <Typography variant="body2" sx={{ color: 'text.secondary' }}>状态不可用</Typography>
+              )}
+            </SectionCard>
+          </Grid>
+        </Grid>
             </Grid>
           </Grid>
         </>

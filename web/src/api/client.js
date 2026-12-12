@@ -1249,6 +1249,14 @@ export async function getLibpackInfo() {
  * 返回本地 libpack 生效信息（local）、RuleHub 各通道远端版本（channels）、
  * 扫描服务侧更新任务状态（scanner.updateState）。规则中心未部署/不可达时降级。
  */
+/**
+ * GET /enterprise/capabilities - 能力中心聚合（智能体/知识资产/技能三域）。
+ * 返回 { agent: {...}, knowledge: {...}, skills: {...} }。
+ */
+export async function getCapabilities() {
+  return request('/enterprise/capabilities')
+}
+
 export async function getRulehubStatus() {
   return request('/system/rulehub/status')
 }
