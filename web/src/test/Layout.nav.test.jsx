@@ -27,14 +27,38 @@ function renderAt(path) {
 const SECTIONS = {
   workspace: 'nav-section-workspace',
   operations: 'nav-section-operations',
+  capabilities: 'nav-section-capabilities',
 }
 
 describe('左侧导航 · 4 大分区平铺', () => {
-  it('分区标题可见：工作台/安全作业（普通角色无平台管理）', () => {
+  it('分区标题可见：工作台/安全作业/能力中心（普通角色无平台管理）', () => {
     renderAt('/')
     expect(screen.getByTestId(SECTIONS.workspace)).toBeTruthy()
     expect(screen.getByTestId(SECTIONS.operations)).toBeTruthy()
+    expect(screen.getByTestId(SECTIONS.capabilities)).toBeTruthy()
     expect(screen.queryByTestId('nav-section-platform')).toBeNull()
+  })
+
+  it('能力中心与工作台/安全作业平级，位于安全作业之后、平台管理之前', () => {
+    renderAt('/')
+    const order = ['workspace', 'operations', 'capabilities'].map((k) => screen.getByTestId(SECTIONS[k]))
+    for (let i = 1; i < order.length; i++) {
+      const rel = order[i - 1].compareDocumentPosition(order[i])
+      expect(rel & window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    }
+  })
+
+  it('能力中心分区含三个子级（智能体/知识资产/技能），能力总览可跳转', async () => {
+    renderAt('/')
+    expect(screen.getByText('能力总览')).toBeTruthy()
+    // 子级受控：默认收起
+    expect(screen.queryByText('智能体')).toBeNull()
+    fireEvent.click(screen.getByText('能力总览'))
+    await waitFor(() => {
+      expect(screen.getByText('智能体')).toBeTruthy()
+      expect(screen.getByText('知识资产')).toBeTruthy()
+      expect(screen.getByText('技能')).toBeTruthy()
+    })
   })
 
   it('核心页面项直接可见：仪表板/扫描中心/风险中心/报告中心（分类头除外）', () => {

@@ -48,12 +48,6 @@ export const navGroups = [
     label: '工作台',
     items: [
       { label: '仪表板', path: '/', icon: <DashboardIcon /> },
-      { label: '能力中心', path: '/capabilities', icon: <MemoryIcon />,
-        children: [
-          { label: '智能体', path: '/capabilities/agent' },
-          { label: '知识资产', path: '/capabilities/knowledge' },
-          { label: '技能', path: '/capabilities/skills' },
-        ] },
     ],
   },
   {
@@ -110,6 +104,18 @@ export const navGroups = [
     ],
   },
 
+  {
+    id: 'capabilities',
+    label: '能力中心',
+    items: [
+      { label: '能力总览', path: '/capabilities', icon: <MemoryIcon />,
+        children: [
+          { label: '智能体', path: '/capabilities/agent' },
+          { label: '知识资产', path: '/capabilities/knowledge' },
+          { label: '技能', path: '/capabilities/skills' },
+        ] },
+    ],
+  },
   {
     id: 'platform',
     label: '平台管理',
