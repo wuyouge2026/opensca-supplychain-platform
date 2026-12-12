@@ -182,7 +182,8 @@ class CopilotToolsTest {
   @Test
   void toolNamesMatchDefinitions() {
     assertEquals(List.of("findings.stats", "checklist.summary", "scans.recent", "projects.search",
-            "license.policy", "reports.list", "findings.top"), CopilotTools.names());
+            "license.policy", "reports.list", "findings.top", "scan.diagnose"),
+        CopilotTools.names());
   }
 
   @Test
@@ -191,5 +192,80 @@ class CopilotToolsTest {
     Map<String, Object> result = tools.execute("projects.search", Map.of("keyword", "   "));
     assertEquals(Boolean.FALSE, result.get("ok"));
     assertTrue(String.valueOf(result.get("error")).contains("keyword"));
+  }
+
+  // ── scan.diagnose（扫描诊断助手，2026-12-13）──────────────────────────
+
+  /** 带失败原因的任务构造器。 */
+  private static ScanTaskDto failedScan(long id, String status, String errorMessage,
+      List<String> reportKeys) {
+    return new ScanTaskDto(id, "b" + id, 1L, "项目1", "s" + id, "k", "p",
+        "src", List.of("json"), status, 100, Map.of(), "r", reportKeys,
+        errorMessage, Instant.now(), Instant.now());
+  }
+
+  @Test
+  void scanDiagnoseRequiresScanTaskId() {
+    Map<String, Object> result = tools.execute("scan.diagnose", Map.of());
+    assertEquals(Boolean.FALSE, result.get("ok"));
+    // 报错要指向下一步：先取任务 id
+    assertTrue(String.valueOf(result.get("error")).contains("scans.recent"));
+  }
+
+  @Test
+  void scanDiagnoseTimeoutHintsSplitInput() {
+    when(scanService.getTask(7L)).thenReturn(failedScan(7L, "FAILED",
+        "扫描任务长时间无进展（超过 30 分钟），已自动标记失败；如为引擎中断，请重新发起扫描。",
+        List.of()));
+    Map<String, Object> result = tools.execute("scan.diagnose", Map.of("scanTaskId", 7));
+    assertEquals(Boolean.TRUE, result.get("ok"));
+    @SuppressWarnings("unchecked")
+    Map<String, Object> data = (Map<String, Object>) result.get("data");
+    assertEquals("FAILED", data.get("status"));
+    // 超时模式 → 建议拆分制品
+    assertTrue(String.valueOf(data.get("hint")).contains("拆分"));
+  }
+
+  @Test
+  void scanDiagnosePathWhitelistHintsSettings() {
+    when(scanService.getTask(8L)).thenReturn(failedScan(8L, "FAILED",
+        "Scanner API 拒绝请求（400 BAD_REQUEST）: jelly_path 不在允许的工具目录内: /opt/jelly/bin/jelly",
+        List.of()));
+    @SuppressWarnings("unchecked")
+    Map<String, Object> data = (Map<String, Object>) tools.execute(
+        "scan.diagnose", Map.of("scanTaskId", 8)).get("data");
+    // 路径白名单 → 指向系统设置核对引擎路径
+    assertTrue(String.valueOf(data.get("hint")).contains("系统设置"));
+  }
+
+  @Test
+  void scanDiagnoseMissingObjectHintsReupload() {
+    when(scanService.getTask(9L)).thenReturn(failedScan(9L, "FAILED",
+        "S3 operation failed; code: NoSuchKey, message: Object does not exist, "
+            + "resource: /opensca-artifacts/uploads/x/probe.zip",
+        List.of()));
+    @SuppressWarnings("unchecked")
+    Map<String, Object> data = (Map<String, Object>) tools.execute(
+        "scan.diagnose", Map.of("scanTaskId", 9)).get("data");
+    assertTrue(String.valueOf(data.get("hint")).contains("重新上传"));
+  }
+
+  @Test
+  void scanDiagnoseCompletedWithoutReportsSetsReportsReadyFalse() {
+    when(scanService.getTask(10L)).thenReturn(failedScan(10L, "COMPLETED", "", List.of()));
+    @SuppressWarnings("unchecked")
+    Map<String, Object> data = (Map<String, Object>) tools.execute(
+        "scan.diagnose", Map.of("scanTaskId", 10)).get("data");
+    assertEquals(Boolean.FALSE, data.get("reportsReady"));
+    assertTrue(String.valueOf(data.get("hint")).contains("未生成报告"));
+  }
+
+  @Test
+  void scanDiagnoseNotFoundDoesNotLeakExistence() {
+    when(scanService.getTask(99L)).thenThrow(new RuntimeException("forbidden"));
+    Map<String, Object> result = tools.execute("scan.diagnose", Map.of("scanTaskId", 99));
+    assertEquals(Boolean.FALSE, result.get("ok"));
+    // 越权与不存在同一句话，不泄露「存在但不是你的」
+    assertTrue(String.valueOf(result.get("error")).contains("未找到可访问"));
   }
 }

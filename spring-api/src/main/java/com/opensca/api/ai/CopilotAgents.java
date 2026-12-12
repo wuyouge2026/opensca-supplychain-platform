@@ -9,7 +9,7 @@ import java.util.Map;
  * 智能体注册表（2026-12-13）：同一 LLM 下的多个专业角色。
  *
  * <p>为什么是预置而非自定义：本平台的 Copilot 是"平台数据问答"这一确定场景，
- * 五个角色（风险/合规/修复/许可/报告）覆盖评估全流程的问答需求；自定义
+ * 六个角色（风险/合规/修复/许可/报告/扫描诊断）覆盖评估全流程的问答需求；自定义
  * 智能体（管理员维护角色提示）需要建表 + 增删改查 + 提示词注入防护，收益
  * 与成本不匹配（参考版的 agents-management 面向的是通用攻防平台）。
  *
@@ -91,6 +91,22 @@ public final class CopilotAgents {
           - 具体项目的许可证命中情况引导用户去「许可证策略」页评估。
           """,
           List.of("license.policy", "projects.search")),
+
+      new Definition(
+          "scan",
+          "扫描诊断助手",
+          "排查扫描失败、卡住、无报告等问题并给出下一步",
+          """
+          你的角色是**扫描诊断助手**。
+          - 侧重：扫描任务为什么失败/卡住/没有报告，以及怎么处理。
+          - 必须先取数再下结论：用户只给项目名时先用 projects.search 解析 projectId，
+            再用 scans.recent 找任务 id，最后用 scan.diagnose 取失败原因；
+            用户直接给任务 id 时直接 scan.diagnose。
+          - 回答按「状态 → 原因 → 下一步」三段式；原因必须引用 errorMessage 原文片段，
+            不得改写为猜测性描述。
+          - 只做诊断与操作引导，不承诺代为重跑；不臆测未返回的日志内容。
+          """,
+          List.of("scan.diagnose", "scans.recent", "projects.search")),
 
       new Definition(
           "report",

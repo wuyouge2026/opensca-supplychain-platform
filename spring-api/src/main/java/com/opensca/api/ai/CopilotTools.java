@@ -77,7 +77,12 @@ public class CopilotTools {
           "name", "findings.top",
           "args", "projectId（必填）、severity（可选）、limit（可选，默认 10，上限 20）",
           "desc", "某个项目按严重度排序的风险明细（组件名/版本/标题/状态），"
-              + "用于回答「最严重的几个问题是什么」；只要计数用 findings.stats"));
+              + "用于回答「最严重的几个问题是什么」；只要计数用 findings.stats"),
+      Map.of(
+          "name", "scan.diagnose",
+          "args", "scanTaskId（必填：扫描任务 id，可由 scans.recent 取得）",
+          "desc", "扫描任务诊断：状态、进度、阶段提示、失败原因，并按已知错误模式"
+              + "给出可操作的下一步建议；回答「扫描为什么失败 / 卡住了」时用本工具"));
 
   private final FindingService findingService;
   private final ScanService scanService;
@@ -127,6 +132,7 @@ public class CopilotTools {
         case "license.policy" -> licensePolicy(safeArgs);
         case "reports.list" -> reportsList(safeArgs);
         case "findings.top" -> findingsTop(safeArgs);
+        case "scan.diagnose" -> scanDiagnose(safeArgs);
         default -> fail(tool, "未知工具；可用：" + String.join("、", names()));
       };
     } catch (RuntimeException e) {
@@ -328,6 +334,102 @@ public class CopilotTools {
     data.put("limit", limit);
     data.put("findings", rows);
     return ok("findings.top", data);
+  }
+
+  /**
+   * 扫描任务诊断：状态 + 进度 + 阶段提示 + 失败原因 + 可操作建议。
+   *
+   * <p>为什么有独立工具而不是复用 scans.recent：recent 只回状态（列表场景省
+   * token），诊断需要 errorMessage / progress / stageMessage 全量字段，且要
+   * 按错误模式给出下一步——这些逻辑集中在这里，助手只负责转述。
+   */
+  private Map<String, Object> scanDiagnose(Map<String, Object> args) {
+    Long scanTaskId = asLong(args.get("scanTaskId"));
+    if (scanTaskId == null) {
+      return fail("scan.diagnose", "缺少必填参数 scanTaskId（可先用 scans.recent 取任务 id）");
+    }
+    ScanTaskDto task;
+    try {
+      task = scanService.getTask(scanTaskId);
+    } catch (RuntimeException e) {
+      // 越权/不存在都走这里：不向模型泄露「存在但不是你的」这类信息
+      return fail("scan.diagnose", "未找到可访问的扫描任务：" + scanTaskId);
+    }
+    if (task == null) {
+      return fail("scan.diagnose", "未找到可访问的扫描任务：" + scanTaskId);
+    }
+
+    String status = task.status() == null ? "" : task.status();
+    String errorMessage = task.errorMessage() == null ? "" : task.errorMessage();
+    String stage = "";
+    if (task.summary() != null && task.summary().get("stageMessage") != null) {
+      stage = String.valueOf(task.summary().get("stageMessage"));
+    }
+
+    Map<String, Object> data = new LinkedHashMap<>();
+    data.put("scanTaskId", task.id());
+    data.put("projectName", task.projectName());
+    data.put("status", status);
+    data.put("progress", task.progress());
+    if (!stage.isEmpty()) {
+      data.put("stageMessage", stage);
+    }
+    if (!errorMessage.isEmpty()) {
+      data.put("errorMessage", errorMessage);
+    }
+    data.put("hint", diagnoseHint(status, errorMessage));
+
+    // 已完成的任务顺带说明产物是否齐备（用户常问「扫完了但没报告」）
+    if ("COMPLETED".equals(status)) {
+      boolean hasReports = task.reportObjectKeys() != null && !task.reportObjectKeys().isEmpty();
+      data.put("reportsReady", hasReports);
+      if (!hasReports) {
+        data.put("hint", "任务已完成但未生成报告文件；可到扫描详情页点「查看结果」，"
+            + "若仍为空建议重新发起扫描");
+      }
+    }
+    return ok("scan.diagnose", data);
+  }
+
+  /**
+   * 按已知失败模式给出可操作的下一步。
+   *
+   * <p>这些模式来自 2026-12-09 的 FAILED 任务归因（8 个任务 4 类根因），
+   * 是运维实际处理路径，不是凭空推测——助手照此转述即可，避免给出「请检查网络」
+   * 这类无信息量的建议。
+   */
+  private static String diagnoseHint(String status, String errorMessage) {
+    String lower = errorMessage.toLowerCase(Locale.ROOT);
+    if ("RUNNING".equals(status) || "QUEUED".equals(status) || "CREATED".equals(status)) {
+      return "任务尚未结束，进度以 progress 为准；超过 30 分钟无进展会被自动标记失败";
+    }
+    if (errorMessage.isEmpty()) {
+      if ("FAILED".equals(status)) {
+        return "任务失败但未记录原因（引擎中断或进程被杀）：建议重新发起扫描；"
+            + "若反复失败，请运维查看扫描服务与 worker 日志";
+      }
+      return "任务状态正常，无失败信息";
+    }
+    if (lower.contains("长时间无进展") || lower.contains("超时")) {
+      return "超时保护触发：输入体积过大或引擎耗时过长。建议拆分制品/缩小扫描范围后重试，"
+          + "或联系运维调整超时阈值";
+    }
+    if (lower.contains("不在允许的工具目录内")) {
+      return "引擎路径未通过白名单校验：到「系统设置 → 工具与引擎」核对对应引擎的路径配置，"
+          + "确认容器内实际路径与配置一致后重试";
+    }
+    if (lower.contains("nosuchkey") || lower.contains("object does not exist")) {
+      return "输入制品在对象存储中不存在：文件可能已被清理或上传中断。请重新上传再发起扫描";
+    }
+    if (lower.contains("traceback") || lower.contains("runtime_mode")
+        || lower.contains("cannot access local variable")) {
+      return "扫描引擎内部错误：属平台缺陷而非用户操作问题。建议把这个任务 id 报给平台维护方，"
+          + "附上错误信息；同时可尝试裁剪输入后重新扫描";
+    }
+    if (lower.contains("拒绝请求") || lower.contains("bad_request")) {
+      return "扫描服务拒绝了请求参数：核对扫描表单里的引擎开关与路径配置是否合法";
+    }
+    return "任务失败，原因见 errorMessage；可先重试一次，仍失败则把该任务 id 与错误信息报给维护方";
   }
 
   /** 严重度排序权重（数值越小越严重）。未知值排在最后。 */
