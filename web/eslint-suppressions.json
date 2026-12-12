@@ -1,9 +1,4 @@
 {
-  "src/components/Layout.jsx": {
-    "no-unused-vars": {
-      "count": 4
-    }
-  },
   "src/pages/BatchScan.jsx": {
     "no-unused-vars": {
       "count": 3
