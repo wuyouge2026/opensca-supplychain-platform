@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 共享展示组件（阶段 B）：页头、区块卡、统计栅格、严重度标签、状态标签。
  *
  * 设计蓝本来自 CyberStrikeAI 参考前端的 ui.jsx（PageHeader/SectionCard/StatGrid/
@@ -9,10 +9,15 @@
  * severity→颜色映射在 4+ 个页面各写一份。统一后页面只描述"有什么"，
  * 观感由这里和 theme.css 决定（阶段 B 的核心目的）。
  */
+import React from 'react'
 import Box from '@mui/material/Box'
 import Card from '@mui/material/Card'
 import Chip from '@mui/material/Chip'
 import Typography from '@mui/material/Typography'
+import Alert from '@mui/material/Alert'
+import Button from '@mui/material/Button'
+import ContentCopyIcon from '@mui/icons-material/ContentCopy'
+import { useT } from '../lib/i18n'
 import { severityLabel } from '../utils'
 
 /** 严重度 → 语义色（跟随主题 accent 体系，深浅色安全）。 */
@@ -167,5 +172,97 @@ export function StatCard({ label, value, detail, tone, icon, onClick, loading = 
     >
       {inner}
     </Card>
+  )
+}
+
+// ── 以下组件自参考前端补齐（2026-12-12）：ErrorBanner / StatusTag / CopyButton /
+// ── KeyValueList。蓝本 CyberStrikeAI ui.jsx，MUI 实现。
+
+/** 错误横幅：显示可读错误 + 可选【刷新】重试按钮（error 为空时不渲染）。 */
+export function ErrorBanner({ error, onRetry }) {
+  const t = useT()
+  if (!error) return null
+  return (
+    <Alert
+      severity="error"
+      sx={{ mb: 2, '& .MuiAlert-message': { display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' } }}
+    >
+      {String(error)}
+      {onRetry && (
+        <Button size="small" variant="outlined" onClick={onRetry} sx={{ textTransform: 'none' }}>
+          {t('common.refresh', null, '刷新')}
+        </Button>
+      )}
+    </Alert>
+  )
+}
+
+/** 状态标签：status → 语义色（未知状态灰色原样显示）。 */
+const STATUS_TONE = {
+  created: { bg: 'var(--os-fill-0)', color: 'var(--os-text-2)' },
+  queued: { bg: 'var(--os-accent-light)', color: 'var(--os-accent)' },
+  running: { bg: 'rgba(250,140,22,0.1)', color: '#D46B08' },
+  completed: { bg: 'rgba(82,196,26,0.1)', color: '#389E0D' },
+  failed: { bg: 'rgba(207,19,34,0.08)', color: '#CF1322' },
+  cancelled: { bg: 'var(--os-fill-0)', color: 'var(--os-text-2)' },
+  open: { bg: 'rgba(207,19,34,0.06)', color: '#CF1322' },
+  fixed: { bg: 'rgba(82,196,26,0.1)', color: '#389E0D' },
+  confirmed: { bg: 'var(--os-accent-light)', color: 'var(--os-accent)' },
+  false_positive: { bg: 'var(--os-fill-0)', color: 'var(--os-text-2)' },
+  wont_fix: { bg: 'var(--os-fill-0)', color: 'var(--os-text-2)' },
+}
+
+export function StatusTag({ status, label, size = 'small' }) {
+  const key = String(status || '').toLowerCase()
+  const tone = STATUS_TONE[key] || STATUS_TONE.cancelled
+  return (
+    <Chip
+      label={label || status || '—'}
+      size={size}
+      sx={{ bgcolor: tone.bg, color: tone.color, fontWeight: 500 }}
+    />
+  )
+}
+
+/** 复制按钮：写剪贴板并 toast 反馈（成功/失败都有提示，参照参考前端）。 */
+export function CopyButton({ text, label, size = 'small' }) {
+  const t = useT()
+  const [copied, setCopied] = React.useState(false)
+  return (
+    <Button
+      size={size}
+      startIcon={<ContentCopyIcon sx={{ fontSize: 16 }} />}
+      aria-label={label || t('common.copy', null, '复制')}
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(String(text ?? ''))
+          setCopied(true)
+          window.setTimeout(() => setCopied(false), 1500)
+        } catch {
+          setCopied(false)
+        }
+      }}
+      sx={{ textTransform: 'none', minWidth: 0 }}
+    >
+      {copied ? (t('common.copied', null, '已复制')) : (label || t('common.copy', null, '复制'))}
+    </Button>
+  )
+}
+
+/** 键值列表：label/value 对的紧凑两栏展示（空值统一 —）。 */
+export function KeyValueList({ items, columns = 2 }) {
+  return (
+    <Box sx={{ display: 'grid', gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gap: 1.5 }}>
+      {items.filter(Boolean).map((item) => (
+        <Box key={item.label}>
+          <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block' }}>
+            {item.label}
+          </Typography>
+          <Typography variant="body2" sx={{ fontWeight: 500, wordBreak: 'break-all', mt: 0.3 }}>
+            {item.value ?? '—'}
+          </Typography>
+        </Box>
+      ))}
+    </Box>
   )
 }

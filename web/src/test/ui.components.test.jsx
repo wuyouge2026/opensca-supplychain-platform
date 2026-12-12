@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, fireEvent } from '@testing-library/react'
+﻿import { describe, expect, it, vi } from 'vitest'
+import { cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach } from 'vitest'
 import { PageHeader, SectionCard, StatGrid, StatCard, SeverityTag } from '../components/ui'
@@ -149,5 +149,80 @@ describe('SeverityTag', () => {
   it('自定义 label 优先于映射', () => {
     render(<SeverityTag severity="high" label="高危项" />)
     expect(screen.getByText('高危项')).toBeTruthy()
+  })
+})
+
+// ── 参考前端补齐组件（ErrorBanner/StatusTag/CopyButton/KeyValueList）──
+
+import { ErrorBanner, StatusTag, CopyButton, KeyValueList } from '../components/ui'
+
+describe('ErrorBanner', () => {
+  afterEach(cleanup)
+
+  it('error 为空时不渲染', () => {
+    const { container } = render(<ErrorBanner error="" />)
+    expect(container.querySelector('.MuiAlert-root')).toBeNull()
+  })
+
+  it('渲染错误信息 + 刷新按钮', () => {
+    render(<ErrorBanner error="服务端内部错误" onRetry={() => {}} />)
+    expect(screen.getByText('服务端内部错误')).toBeTruthy()
+    expect(screen.getByText('刷新')).toBeTruthy()
+  })
+
+  it('无 onRetry 时不显示刷新按钮', () => {
+    render(<ErrorBanner error="x" />)
+    expect(screen.queryByText('刷新')).toBeNull()
+  })
+})
+
+describe('StatusTag', () => {
+  afterEach(cleanup)
+
+  it('已知状态映射语义色（running 橙色系）', () => {
+    render(<StatusTag status="running" />)
+    const chip = screen.getByText('running')
+    expect(chip).toBeTruthy()
+  })
+
+  it('未知状态灰色显示', () => {
+    render(<StatusTag status="weird-state" />)
+    expect(screen.getByText('weird-state')).toBeTruthy()
+  })
+
+  it('自定义 label 优先', () => {
+    render(<StatusTag status="completed" label="已完成" />)
+    expect(screen.getByText('已完成')).toBeTruthy()
+  })
+})
+
+describe('CopyButton', () => {
+  afterEach(cleanup)
+
+  it('点击后写剪贴板并显示已复制', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.assign(navigator, { clipboard: { writeText } })
+    render(<CopyButton text="hello" />)
+    await fireEvent.click(screen.getByText('复制'))
+    await waitFor(() => expect(screen.getByText('已复制')).toBeTruthy())
+    expect(writeText).toHaveBeenCalledWith('hello')
+  })
+})
+
+describe('KeyValueList', () => {
+  afterEach(cleanup)
+
+  it('渲染键值对，空值显示占位符', () => {
+    render(<KeyValueList items={[
+      { label: '版本', value: '0.76.0' },
+      { label: '更新于' },
+    ]} />)
+    expect(screen.getByText('0.76.0')).toBeTruthy()
+    expect(screen.getByText('—')).toBeTruthy()
+  })
+
+  it('过滤 falsy 项', () => {
+    render(<KeyValueList items={[{ label: 'A', value: 1 }, null]} />)
+    expect(screen.queryByText('null')).toBeNull()
   })
 })

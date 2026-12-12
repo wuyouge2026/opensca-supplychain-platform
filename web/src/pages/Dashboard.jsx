@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import ReactEChartsCore from 'echarts-for-react/lib/core'
 import * as echarts from 'echarts/core'
@@ -8,7 +8,7 @@ import { CanvasRenderer } from 'echarts/renderers'
 import { checkBackendStatus, api } from '../api/client'
 import { useActiveCustomer } from '../hooks/useActiveCustomer'
 import { getNavStats } from '../utils/navTelemetry'
-import { StatGrid } from '../components/ui'
+import { StatGrid, PageHeader, ErrorBanner } from '../components/ui'
 import Grid from '@mui/material/Grid'
 import Card from '@mui/material/Card'
 import CardContent from '@mui/material/CardContent'
@@ -56,14 +56,10 @@ export default function Dashboard() {
   const [exportError, setExportError] = useState('')
   const [entLoading, setEntLoading] = useState(true)
 
-  useEffect(() => {
-    checkBackendStatus().then(status => {
-      setBackendOnline(status.online)
-    }).catch(() => {
-      setBackendOnline(false)
-    })
-
-    // 真实数据大盘：后端一次聚合（KPI / 风险分布 / 7 天趋势 / Top 风险项目）；按激活客户过滤
+// 参考前端 dashboard 模式（2026-12-12）：加载逻辑提取为 loadEntData，
+// 供 60 秒自动刷新与 ErrorBanner 的【刷新】按钮复用。
+  const [entTick, setEntTick] = useState(0)
+  const loadEntData = useCallback(() => {
     const qs = customerId ? `?customerId=${encodeURIComponent(customerId)}` : ''
     api.get(`/enterprise/dashboard${qs}`)
       .then((d) => setEntData(d))
@@ -71,6 +67,18 @@ export default function Dashboard() {
       .finally(() => setEntLoading(false))
   }, [customerId])
 
+  useEffect(() => {
+    checkBackendStatus().then(status => {
+      setBackendOnline(status.online)
+    }).catch(() => {
+      setBackendOnline(false)
+    })
+
+    loadEntData()
+    // 自动刷新：60 秒（参考版 dashboard 同参数）
+    const timer = window.setInterval(loadEntData, 60000)
+    return () => window.clearInterval(timer)
+  }, [customerId, loadEntData, entTick])
   const handleExport = () => {
     const qs = customerId ? `?customerId=${encodeURIComponent(customerId)}` : ''
     setExportError('')
@@ -233,31 +241,29 @@ export default function Dashboard() {
         </Card>
       )}
 
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3 }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-          <Typography variant="h5" sx={{ fontWeight: 600 }}>
-            仪表板
-          </Typography>
-          <Chip
-            label={backendOnline === null ? '检测中...' : backendOnline ? '后端已连接' : '后端未连接'}
-            size="small"
-            icon={backendOnline ? <CheckCircleIcon /> : backendOnline === false ? <ErrorIcon /> : null}
-            sx={{
-              fontSize: 11,
-              bgcolor: backendOnline === null ? '#f1f5f9' : backendOnline ? '#f0fdf4' : '#fef2f2',
-              color: backendOnline === null ? '#64748b' : backendOnline ? '#16a34a' : '#dc2626',
-            }}
-          />
-        </Box>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-          <Button variant="outlined" size="small" startIcon={<DownloadIcon />} onClick={handleExport}>
-            导出 CSV
-          </Button>
-          <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-            v3.0.0 | 供应链安全评估引擎
-          </Typography>
-        </Box>
-      </Box>
+      {/* 参考前端 dashboard 模式（2026-12-12）：PageHeader 统一页头 + 描述行 */}
+      <PageHeader
+        title="仪表板"
+        description="供应链安全评估总览 · 按当前客户视角统计"
+        extra={(
+          <>
+            <Chip
+              label={backendOnline === null ? '检测中...' : backendOnline ? '后端已连接' : '后端未连接'}
+              size="small"
+              icon={backendOnline ? <CheckCircleIcon /> : backendOnline === false ? <ErrorIcon /> : null}
+              sx={{
+                fontSize: 11,
+                bgcolor: backendOnline === null ? '#f1f5f9' : backendOnline ? '#f0fdf4' : '#fef2f2',
+                color: backendOnline === null ? '#64748b' : backendOnline ? '#16a34a' : '#dc2626',
+              }}
+            />
+            <Button variant="outlined" size="small" startIcon={<DownloadIcon />} onClick={handleExport}>
+              导出 CSV
+            </Button>
+          </>
+        )}
+      >
+      </PageHeader>
 
       {/* 数据大盘（后端聚合真实数据） */}
       {exportError && (
@@ -266,7 +272,7 @@ export default function Dashboard() {
         </Alert>
       )}
       {entError ? (
-        <Alert severity="warning" sx={{ mb: 3 }}>数据加载失败: {entError}</Alert>
+        <ErrorBanner error={`数据加载失败: ${entError}`} onRetry={() => { setEntLoading(true); setEntTick(t => t + 1) }} />
       ) : entLoading ? (
         <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '30vh', mb: 3 }}>
           <CircularProgress />
