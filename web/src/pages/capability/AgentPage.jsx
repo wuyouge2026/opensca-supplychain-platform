@@ -44,6 +44,40 @@ export default function AgentPage() {
             )}
           </SectionCard>
 
+          <SectionCard
+            title="智能体清单"
+            description={`预置 ${caps?.agent?.agents?.length ?? 0} 个专业角色，Copilot 浮层顶部可切换（切换即开新对话）`}
+            sx={{ mt: 2 }}
+          >
+            <Box sx={{ display: 'grid', gap: 1.5 }}>
+              {(caps?.agent?.agents || []).map((item) => (
+                <Box
+                  key={item.id}
+                  data-testid={`agent-card-${item.id}`}
+                  sx={{ p: 1.5, border: '1px solid', borderColor: 'var(--os-border)', borderRadius: 2 }}
+                >
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                    <Typography variant="body2" sx={{ fontWeight: 600 }}>{item.name}</Typography>
+                    {item.id === caps?.agent?.defaultAgent && (
+                      <StatusTag status="completed" label="默认" size="small" />
+                    )}
+                  </Box>
+                  <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mt: 0.5 }}>
+                    {item.description}
+                  </Typography>
+                  <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75, mt: 0.75 }}>
+                    {(item.tools || []).map((tool) => (
+                      <Chip key={tool} label={tool} size="small" variant="outlined" sx={{ height: 22, fontSize: 11.5 }} />
+                    ))}
+                  </Box>
+                </Box>
+              ))}
+              {!(caps?.agent?.agents || []).length && (
+                <Typography variant="body2" sx={{ color: 'text.secondary' }}>智能体清单不可用</Typography>
+              )}
+            </Box>
+          </SectionCard>
+
           <SectionCard title="内置工具" description={`智能体可调用的平台查询工具，共 ${caps?.skills?.copilotTools?.length ?? 0} 个`} sx={{ mt: 2 }}>
             <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
               {(caps?.skills?.copilotTools || []).map((name) => (

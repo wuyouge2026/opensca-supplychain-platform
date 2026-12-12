@@ -121,6 +121,8 @@ export default function CopilotDrawer() {
   const [view, setView] = useState('chat')
   const [messages, setMessages] = useState([])
   const [conversationId, setConversationId] = useState(null)
+  // 智能体选择（2026-12-13）：risk/compliance/remediation；null=服务端默认
+  const [agentId, setAgentId] = useState(null)
   const [conversations, setConversations] = useState([])
   const [historyLoading, setHistoryLoading] = useState(false)
   const [input, setInput] = useState('')
@@ -130,6 +132,9 @@ export default function CopilotDrawer() {
   const pathname = typeof window === 'undefined' ? '/' : window.location.pathname
   const context = useMemo(() => resolveContext(pathname), [pathname])
   const historyEnabled = Boolean(status.historyEnabled)
+  // 智能体清单（后端下发）；空数组时选择器隐藏，行为等同改造前的单助手
+  const agents = Array.isArray(status.agents) ? status.agents : []
+  const effectiveAgent = agentId || status.defaultAgent || (agents[0]?.id ?? null)
 
   useEffect(() => {
     let cancelled = false
@@ -169,6 +174,19 @@ export default function CopilotDrawer() {
     setError('')
     setView('chat')
   }, [])
+
+  /**
+   * 切换智能体：不同角色的系统提示与工具集不同，混在同一条会话里会让
+   * 历史 assistant 消息按错误口径续答；因此切换即开新对话。
+   */
+  const switchAgent = (nextId) => {
+    if (!nextId || nextId === effectiveAgent) return
+    setAgentId(nextId)
+    setMessages([])
+    setConversationId(null)
+    setError('')
+  }
+
 
   const openHistory = useCallback(() => {
     setError('')
@@ -238,6 +256,7 @@ export default function CopilotDrawer() {
         resourceId: context.resourceId,
         conversationId,
         question,
+        agentId,
       }))
       setMessages([...nextMessages, { role: 'assistant', content: String(data?.answer || ''),
         toolCalls: Array.isArray(data?.toolCalls) ? data.toolCalls : [] }])
@@ -347,6 +366,25 @@ export default function CopilotDrawer() {
             </Box>
           </Box>
           <Divider />
+          {view === 'chat' && agents.length > 1 ? (
+            <Box sx={{ px: 2.5, py: 1, display: 'flex', gap: 0.75, flexWrap: 'wrap', alignItems: 'center' }}>
+              <Typography sx={{ fontSize: 12, color: 'text.secondary', mr: 0.5 }}>智能体</Typography>
+              {agents.map((a) => (
+                <Chip
+                  key={a.id}
+                  size="small"
+                  label={a.name}
+                  title={a.description}
+                  data-testid={`copilot-agent-${a.id}`}
+                  variant={effectiveAgent === a.id ? 'filled' : 'outlined'}
+                  color={effectiveAgent === a.id ? 'primary' : 'default'}
+                  onClick={() => switchAgent(a.id)}
+                  sx={{ height: 24, fontSize: 12.5, fontWeight: 500 }}
+                />
+              ))}
+            </Box>
+          ) : null}
+          {view === 'chat' && agents.length > 1 ? <Divider /> : null}
 
           {view === 'history' ? (
             <>

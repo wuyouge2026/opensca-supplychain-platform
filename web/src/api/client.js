@@ -1128,13 +1128,15 @@ export async function copilotChat(payload) {
  * 对话历史以服务端存储为真相源：客户端若能上传历史，就可以伪造 assistant 消息
  * 污染模型上下文。因此 payload 里不应出现 history/content 字段。
  */
-export function buildCopilotChatPayload({ page, resourceType, resourceId, conversationId, question }) {
+export function buildCopilotChatPayload({ page, resourceType, resourceId, conversationId, question, agentId }) {
   return {
     page,
     resourceType,
     resourceId,
     conversationId: conversationId || null,
     question,
+    // 智能体 id（risk/compliance/remediation）；空值时后端回退默认角色
+    agentId: agentId || null,
   }
 }
 

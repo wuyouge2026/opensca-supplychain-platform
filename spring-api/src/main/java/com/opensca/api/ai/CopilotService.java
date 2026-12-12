@@ -88,9 +88,15 @@ public class CopilotService {
   /** 每用户的滑动窗口计数（单实例内存；多副本场景需换集中式限流）。 */
   private final Map<String, Deque<Long>> rateWindows = new ConcurrentHashMap<>();
 
-  /** 知识库 + 工具协议：与固定系统提示一并作为 system 消息发出。 */
-  private String systemContent() {
-    return SYSTEM_PROMPT + "\n\n" + knowledge.text() + "\n\n" + toolProtocol();
+  /**
+   * 角色提示 + 知识库 + 工具协议：与通用系统提示一并作为 system 消息发出。
+   *
+   * @param agent 当前智能体（决定角色提示与可用工具清单）
+   */
+  private String systemContent(CopilotAgents.Definition agent) {
+    String focus = agent == null ? "" : agent.focus();
+    return SYSTEM_PROMPT + "\n\n" + focus + "\n\n" + knowledge.text()
+        + "\n\n" + toolProtocol(agent);
   }
 
   /**
@@ -147,12 +153,16 @@ public class CopilotService {
    * 各家不同的工具调用协议；JSON 规格只依赖“模型能输出 JSON”这一条，换模型不用改代码，
    * 网关也保持纯文本进出（不扩协议）。
    */
-  private static String toolProtocol() {
+  private static String toolProtocol(CopilotAgents.Definition agent) {
     StringBuilder builder = new StringBuilder();
     builder.append("## 可用工具（需要精确数字时用；结果是只读数据回灌，最多 ")
         .append(MAX_TOOL_ROUNDS)
         .append(" 次）\n");
     for (Map<String, Object> tool : CopilotTools.DEFINITIONS) {
+      // 只声明本角色授权的工具：收敛选择面，减少模型选错工具与上下文浪费
+      if (!CopilotAgents.allows(agent, String.valueOf(tool.get("name")))) {
+        continue;
+      }
       builder.append("- ").append(tool.get("name"))
           .append("：").append(tool.get("desc"))
           .append("；参数：").append(tool.get("args")).append('\n');
@@ -207,6 +217,9 @@ public class CopilotService {
     status.put("retentionDays", conversationService.retentionDays());
     status.put("maxMessagesPerConversation", conversationService.maxMessagesPerConversation());
     status.put("knowledgeVersion", knowledge.version());
+    // 智能体清单（前端选择器）：id/名称/说明/可用工具
+    status.put("agents", CopilotAgents.all());
+    status.put("defaultAgent", CopilotAgents.DEFAULT_ID);
     return status;
   }
 
@@ -226,6 +239,21 @@ public class CopilotService {
       String resourceId,
       Long conversationId,
       String question) {
+    return chat(page, resourceType, resourceId, conversationId, question, null);
+  }
+
+  /**
+   * 带智能体选择的对话（2026-12-13）。
+   *
+   * @param agentId 智能体 id（risk/compliance/remediation）；空或未知回退默认角色
+   */
+  public Map<String, Object> chat(
+      String page,
+      String resourceType,
+      String resourceId,
+      Long conversationId,
+      String question,
+      String agentId) {
     AuthService.SessionUser actor = TenantContext.get();
     String username = actor == null ? "anonymous" : actor.username();
     requireRateLimit(username);
@@ -272,7 +300,8 @@ public class CopilotService {
             : conversationService.recentMessages(conversation, MAX_HISTORY_MESSAGES);
 
     List<Map<String, String>> messages = new ArrayList<>();
-    messages.add(Map.of("role", "system", "content", systemContent()));
+    CopilotAgents.Definition agent = CopilotAgents.find(agentId);
+    messages.add(Map.of("role", "system", "content", systemContent(agent)));
     for (Map<String, String> item : history) {
       String role = item.get("role") == null ? "" : item.get("role").trim().toLowerCase(Locale.ROOT);
       String content = item.get("content") == null ? "" : item.get("content").trim();
@@ -310,7 +339,11 @@ public class CopilotService {
       }
       String tool = String.valueOf(call.get("tool"));
       Map<String, Object> args = asArgs(call.get("args"));
-      Map<String, Object> toolResult = tools.execute(tool, args);
+      // 纵深防御：模型可能越界调用本角色未授权的工具（提示里没列也可能臆造），
+      // 执行侧再挡一次——否则角色收敛形同虚设
+      Map<String, Object> toolResult = CopilotAgents.allows(agent, tool)
+          ? tools.execute(tool, args)
+          : Map.of("error", "当前智能体不支持该工具：" + tool);
       toolCalls.add(trace(tool, args, toolResult));
       messages.add(Map.of("role", "assistant", "content", answer));
       messages.add(Map.of("role", "user",

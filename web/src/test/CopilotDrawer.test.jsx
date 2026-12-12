@@ -62,7 +62,7 @@ describe('AI Copilot 浮层', () => {
     expect(payload.resourceType).toBe('none')
     // 关键契约：payload 里不得出现 history（对话历史以服务端为真相源）
     expect(Object.keys(payload).sort()).toEqual([
-      'conversationId', 'page', 'question', 'resourceId', 'resourceType',
+      'agentId', 'conversationId', 'page', 'question', 'resourceId', 'resourceType',
     ])
     expect(payload).not.toHaveProperty('history')
 
@@ -238,5 +238,66 @@ describe('AI Copilot 浮层', () => {
     expect(formatConversationTime(new Date(now - 2 * 86400000).toISOString(), now)).toBe('2 天前')
     expect(formatConversationTime('', now)).toBe('')
     expect(formatConversationTime('not-a-date', now)).toBe('')
+  })
+})
+
+describe('AI Copilot 浮层 · 多智能体', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('状态返回多个智能体时渲染选择器，默认选中 defaultAgent', async () => {
+    getCopilotStatus.mockResolvedValue({
+      available: true,
+      model: 'test-model',
+      defaultAgent: 'risk',
+      agents: [
+        { id: 'risk', name: '风险评估助手', description: '查风险', tools: ['findings.stats'] },
+        { id: 'compliance', name: '合规评估助手', description: '查合规', tools: ['checklist.summary'] },
+      ],
+    })
+
+    render(<CopilotDrawer />)
+    fireEvent.click(screen.getByLabelText('copilot-open'))
+    await waitFor(() => expect(screen.getByTestId('copilot-agent-risk')).toBeTruthy())
+    expect(screen.getByTestId('copilot-agent-compliance')).toBeTruthy()
+  })
+
+  it('切换智能体后发送，payload 带所选 agentId', async () => {
+    getCopilotStatus.mockResolvedValue({
+      available: true,
+      model: 'test-model',
+      defaultAgent: 'risk',
+      agents: [
+        { id: 'risk', name: '风险评估助手', description: '查风险', tools: ['findings.stats'] },
+        { id: 'compliance', name: '合规评估助手', description: '查合规', tools: ['checklist.summary'] },
+      ],
+    })
+    copilotChat.mockResolvedValue({ answer: 'ok', contextSummary: { type: 'none' } })
+
+    render(<CopilotDrawer />)
+    fireEvent.click(screen.getByLabelText('copilot-open'))
+    await waitFor(() => expect(screen.getByTestId('copilot-agent-compliance')).toBeTruthy())
+
+    fireEvent.click(screen.getByTestId('copilot-agent-compliance'))
+    const input = screen.getByPlaceholderText(/输入问题/)
+    fireEvent.change(input, { target: { value: '等保评分如何？' } })
+    fireEvent.click(screen.getByLabelText('copilot-send'))
+
+    await waitFor(() => expect(copilotChat).toHaveBeenCalledTimes(1))
+    expect(copilotChat.mock.calls[0][0].agentId).toBe('compliance')
+  })
+
+  it('只有单个智能体时不渲染选择器（行为等同改造前的单助手）', async () => {
+    getCopilotStatus.mockResolvedValue({
+      available: true,
+      model: 'test-model',
+      agents: [{ id: 'risk', name: '风险评估助手', description: '查风险', tools: ['findings.stats'] }],
+    })
+
+    render(<CopilotDrawer />)
+    fireEvent.click(screen.getByLabelText('copilot-open'))
+    await waitFor(() => expect(getCopilotStatus).toHaveBeenCalled())
+    expect(screen.queryByTestId('copilot-agent-risk')).toBeNull()
   })
 })

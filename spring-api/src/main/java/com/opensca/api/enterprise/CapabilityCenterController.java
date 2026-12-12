@@ -62,6 +62,9 @@ public class CapabilityCenterController {
     agent.put("historyEnabled", status.get("historyEnabled"));
     agent.put("knowledgeVersion", copilotKnowledge.version());
     agent.put("tools", CopilotTools.names());
+    // 智能体清单（含各自可用工具）：能力中心 → 智能体页展示
+    agent.put("agents", status.get("agents"));
+    agent.put("defaultAgent", status.get("defaultAgent"));
     result.put("agent", agent);
 
     // ── 知识资产 ──

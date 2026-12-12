@@ -62,7 +62,8 @@ public class CopilotController {
         request.resourceType(),
         request.resourceId(),
         request.conversationId(),
-        request.question());
+        request.question(),
+        request.agentId());
   }
 
   /**
@@ -123,5 +124,6 @@ public class CopilotController {
    * 否则客户端可以伪造 assistant 消息污染模型上下文。旧客户端多传该字段会被忽略。
    */
   public record ChatRequest(
-      String page, String resourceType, String resourceId, Long conversationId, String question) {}
+      String page, String resourceType, String resourceId, Long conversationId,
+      String question, String agentId) {}
 }

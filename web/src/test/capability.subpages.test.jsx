@@ -7,7 +7,7 @@ import SkillsPage from '../pages/capability/SkillsPage'
 
 vi.mock('../api/client', () => ({
   getCapabilities: vi.fn().mockResolvedValue({
-    agent: { available: true, enabled: true, model: 'Qwen3.8-27B', historyEnabled: true, knowledgeVersion: '2026-11-05b', tools: ['findings.stats'] },
+    agent: { available: true, enabled: true, model: 'Qwen3.8-27B', historyEnabled: true, knowledgeVersion: '2026-11-05b', tools: ['findings.stats'], defaultAgent: 'risk', agents: [{ id: 'risk', name: '风险评估助手', description: '查看风险分布', tools: ['findings.stats'] }, { id: 'compliance', name: '合规评估助手', description: '解释检查表评分', tools: ['checklist.summary'] }] },
     knowledge: { copilotKnowledgeVersion: '2026-11-05b', intelLastCollect: '2026-12-12T08:00:00Z', intelVulnCount: 1200, licensePolicyCount: 15, checklistTemplateCount: 1 },
     skills: { copilotToolCount: 1, copilotTools: ['findings.stats'] },
   }),
@@ -34,7 +34,8 @@ describe('能力中心二级页面', () => {
     // 知识库版本仍在此页状态卡（口径归因需要），但正文区块已移到知识资产页
     expect(screen.getByText('知识库版本')).toBeTruthy()
     expect(screen.queryByText(/平台口径文档/)).toBeNull()
-    expect(screen.getByText('findings.stats')).toBeTruthy()
+    // findings.stats 在「智能体清单」与「内置工具」各出现一次
+    expect(screen.getAllByText('findings.stats').length).toBeGreaterThan(0)
   })
 
   it('知识资产页：StatGrid 四项统计 + 知识库区块 + 合规知识跳转', async () => {
@@ -52,5 +53,20 @@ describe('能力中心二级页面', () => {
     await waitFor(() => expect(screen.getByText('findings.stats')).toBeTruthy())
     expect(screen.getByText('Trivy 漏洞扫描')).toBeTruthy()
     expect(screen.getByText('工具与引擎总览 →')).toBeTruthy()
+  })
+})
+
+describe('智能体清单（多智能体）', () => {
+  beforeEach(() => { localStorage.clear() })
+  afterEach(() => { cleanup(); localStorage.clear() })
+
+  it('智能体页展示预置角色与各自工具', async () => {
+    renderAt('/capabilities/agent', <AgentPage />)
+    await waitFor(() => expect(screen.getByText('智能体清单')).toBeTruthy())
+    expect(screen.getByText('风险评估助手')).toBeTruthy()
+    expect(screen.getByText('合规评估助手')).toBeTruthy()
+    expect(screen.getByText('默认')).toBeTruthy()
+    expect(screen.getByTestId('agent-card-risk')).toBeTruthy()
+    expect(screen.getByTestId('agent-card-compliance')).toBeTruthy()
   })
 })
