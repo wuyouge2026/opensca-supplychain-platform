@@ -3,10 +3,14 @@ package com.opensca.api.ai;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.opensca.api.asset.AssetDto;
+import com.opensca.api.asset.AssetService;
 import com.opensca.api.checklist.ChecklistAssessmentService;
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.config.JsonSupport;
@@ -43,6 +47,8 @@ class CopilotToolsTest {
   private ProjectService projectService;
   private LicensePolicyService licensePolicyService;
   private ReportService reportService;
+  private AssetService assetService;
+  private RemediationDraftService remediationDraftService;
   private CopilotTools tools;
 
   @BeforeEach
@@ -53,9 +59,12 @@ class CopilotToolsTest {
     projectService = mock(ProjectService.class);
     licensePolicyService = mock(LicensePolicyService.class);
     reportService = mock(ReportService.class);
+    assetService = mock(AssetService.class);
+    remediationDraftService = mock(RemediationDraftService.class);
     // 用真实序列化：长度上限是按真实结果长度算的
     tools = new CopilotTools(findingService, scanService, assessmentService,
         projectService, licensePolicyService, reportService,
+        assetService, remediationDraftService,
         new JsonSupport(new ObjectMapper()));
   }
 
@@ -182,7 +191,8 @@ class CopilotToolsTest {
   @Test
   void toolNamesMatchDefinitions() {
     assertEquals(List.of("findings.stats", "checklist.summary", "scans.recent", "projects.search",
-            "license.policy", "reports.list", "findings.top", "scan.diagnose"),
+            "license.policy", "reports.list", "findings.top", "scan.diagnose",
+            "supplier.risk", "assets.list", "review.status"),
         CopilotTools.names());
   }
 
@@ -267,5 +277,138 @@ class CopilotToolsTest {
     assertEquals(Boolean.FALSE, result.get("ok"));
     // 越权与不存在同一句话，不泄露「存在但不是你的」
     assertTrue(String.valueOf(result.get("error")).contains("未找到可访问"));
+  }
+
+  // ── supplier.risk / assets.list / review.status（2026-12-13）────────────
+
+  private static ProjectDto project(long id, String name, String supplier) {
+    return new ProjectDto(id, name, "c" + id, supplier, "张三", "ACTIVE",
+        null, Instant.now(), Instant.now(), 1L, "客户A");
+  }
+
+  private static AssetDto asset(long id, String name, String version, int vulns, int critical) {
+    return new AssetDto(id, 1L, name, version, "npm", "pkg:npm/" + name + "@" + version,
+        "MIT", vulns, critical, 80, Instant.now(), Instant.now());
+  }
+
+  @Test
+  void supplierRiskWithoutArgReturnsRanking() {
+    when(projectService.listProjects(null)).thenReturn(List.of(
+        project(1L, "p1", "供应商甲"),
+        project(2L, "p2", "供应商甲"),
+        project(3L, "p3", "供应商乙"),
+        project(4L, "p4", "")));
+
+    @SuppressWarnings("unchecked")
+    Map<String, Object> data = (Map<String, Object>) tools.execute(
+        "supplier.risk", Map.of()).get("data");
+
+    // 3 个分组：甲 / 乙 / 未登记供应商
+    assertEquals(3, data.get("total"));
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> ranking = (List<Map<String, Object>>) data.get("suppliers");
+    // 项目数倒序：供应商甲（2）排第一
+    assertEquals("供应商甲", ranking.get(0).get("supplier"));
+    assertEquals(2, ranking.get(0).get("projectCount"));
+  }
+
+  @Test
+  void supplierRiskWithArgReturnsProjectSeverity() {
+    when(projectService.listProjects(null)).thenReturn(List.of(
+        project(1L, "p1", "供应商甲")));
+    when(findingService.listFindings(1L, null, null)).thenReturn(List.of(
+        finding("critical", "OPEN", "trivy"),
+        finding("high", "OPEN", "trivy")));
+
+    @SuppressWarnings("unchecked")
+    Map<String, Object> data = (Map<String, Object>) tools.execute(
+        "supplier.risk", Map.of("supplier", "甲")).get("data");
+
+    assertEquals(1, data.get("matchedProjects"));
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> projects = (List<Map<String, Object>>) data.get("projects");
+    assertEquals(2, projects.get(0).get("findingCount"));
+  }
+
+  @Test
+  void supplierRiskNoMatchGivesHint() {
+    when(projectService.listProjects(null)).thenReturn(List.of(project(1L, "p1", "供应商甲")));
+    @SuppressWarnings("unchecked")
+    Map<String, Object> data = (Map<String, Object>) tools.execute(
+        "supplier.risk", Map.of("supplier", "不存在的供应商")).get("data");
+    assertEquals(0, data.get("matchedProjects"));
+    assertTrue(String.valueOf(data.get("hint")).contains("未找到"));
+  }
+
+  @Test
+  void assetsListSortsByVulnsDesc() {
+    when(assetService.listAssets(null)).thenReturn(List.of(
+        asset(1L, "lodash", "4.17.20", 3, 1),
+        asset(2L, "minimist", "1.2.5", 10, 4)));
+
+    @SuppressWarnings("unchecked")
+    Map<String, Object> data = (Map<String, Object>) tools.execute(
+        "assets.list", Map.of()).get("data");
+
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> assets = (List<Map<String, Object>>) data.get("assets");
+    // 漏洞数倒序：minimist(10) 在前
+    assertEquals("minimist", assets.get(0).get("name"));
+    assertEquals(10, assets.get(0).get("vulns"));
+  }
+
+  @Test
+  void assetsListKeywordFiltersByNameOrEcosystem() {
+    when(assetService.listAssets(null)).thenReturn(List.of(
+        asset(1L, "lodash", "4.17.20", 3, 1),
+        asset(2L, "spring-core", "5.3.0", 1, 0)));
+
+    @SuppressWarnings("unchecked")
+    Map<String, Object> data = (Map<String, Object>) tools.execute(
+        "assets.list", Map.of("keyword", "lodash")).get("data");
+
+    assertEquals(2, data.get("total"));
+    assertEquals(1, data.get("matched"));
+  }
+
+  @Test
+  void assetsListEmptyGivesHint() {
+    when(assetService.listAssets(null)).thenReturn(List.of());
+    @SuppressWarnings("unchecked")
+    Map<String, Object> data = (Map<String, Object>) tools.execute(
+        "assets.list", Map.of()).get("data");
+    assertTrue(String.valueOf(data.get("hint")).contains("扫描"));
+  }
+
+  @Test
+  void reviewStatusCountsPendingReview() {
+    when(findingService.listFindings(5L, null, null)).thenReturn(List.of(
+        finding("high", "OPEN", "trivy"),
+        finding("medium", "OPEN", "trivy"),
+        finding("low", "FIXED", "trivy")));
+
+    @SuppressWarnings("unchecked")
+    Map<String, Object> data = (Map<String, Object>) tools.execute(
+        "review.status", Map.of("projectId", 5)).get("data");
+
+    assertEquals(3, data.get("total"));
+    assertEquals(2, data.get("pendingReview"));
+    assertTrue(String.valueOf(data.get("hint")).contains("未复核"));
+  }
+
+  @Test
+  void reviewStatusDegradesWhenDraftsDisabled() {
+    when(findingService.listFindings(5L, null, null)).thenReturn(List.of());
+    // limit 默认是 DEFAULT_ROWS：用 isNull + anyInt 匹配，避免参数不匹配导致
+    // Mockito 返回空列表（那会掩盖「未启用应降级」这条路径）
+    when(remediationDraftService.listDrafts(isNull(), anyInt()))
+        .thenThrow(new IllegalStateException("草稿功能未启用"));
+
+    Map<String, Object> result = tools.execute("review.status", Map.of("projectId", 5));
+    // 草稿不可用不影响整轮回答
+    assertEquals(Boolean.TRUE, result.get("ok"));
+    @SuppressWarnings("unchecked")
+    Map<String, Object> data = (Map<String, Object>) result.get("data");
+    assertEquals(Boolean.FALSE, data.get("draftAvailable"));
   }
 }

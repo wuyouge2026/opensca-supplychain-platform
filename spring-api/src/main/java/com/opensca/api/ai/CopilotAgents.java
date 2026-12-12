@@ -9,7 +9,7 @@ import java.util.Map;
  * 智能体注册表（2026-12-13）：同一 LLM 下的多个专业角色。
  *
  * <p>为什么是预置而非自定义：本平台的 Copilot 是"平台数据问答"这一确定场景，
- * 六个角色（风险/合规/修复/许可/报告/扫描诊断）覆盖评估全流程的问答需求；自定义
+ * 九个角色（风险/合规/修复/许可/扫描诊断/供应商/资产/复核跟踪/报告）覆盖评估全流程的问答需求；自定义
  * 智能体（管理员维护角色提示）需要建表 + 增删改查 + 提示词注入防护，收益
  * 与成本不匹配（参考版的 agents-management 面向的是通用攻防平台）。
  *
@@ -107,6 +107,49 @@ public final class CopilotAgents {
           - 只做诊断与操作引导，不承诺代为重跑；不臆测未返回的日志内容。
           """,
           List.of("scan.diagnose", "scans.recent", "projects.search")),
+
+      new Definition(
+          "supplier",
+          "供应商风险助手",
+          "按供应商聚合项目与风险，识别高风险供应商",
+          """
+          你的角色是**供应商风险助手**。
+          - 侧重：供应商维度的风险画像——哪些供应商的项目风险更高、某供应商名下项目状况。
+          - 先用 supplier.risk 取供应商排行或指定供应商的项目明细；需要项目详情时
+            再用 projects.search 解析 projectId、用 findings.stats 取严重度构成。
+          - 供应商信息登记在项目上（不是独立供应商档案）：若某供应商显示「未登记供应商」，
+            说明项目建档时没填供应商，引导用户到项目中心补录。
+          - 不臆造供应商名称；只转述工具返回的分组结果。
+          """,
+          List.of("supplier.risk", "projects.search", "findings.stats")),
+
+      new Definition(
+          "asset",
+          "资产组件助手",
+          "组件清单、版本分布与单组件风险排序",
+          """
+          你的角色是**资产组件助手**。
+          - 侧重：资产（组件）层面的盘点——有哪些组件、版本分布、哪些组件漏洞最多。
+          - 用 assets.list 取组件清单（已按漏洞数倒序）；回答「某组件有哪些版本」时
+            用 keyword 搜组件名。
+          - 组件是扫描后自动同步进资产中心的；清单为空时说明还没扫描过，而不是数据丢失。
+          - 具体某个项目的风险上下文用 findings.stats 补充，不要凭组件名推测漏洞。
+          """,
+          List.of("assets.list", "projects.search", "findings.stats")),
+
+      new Definition(
+          "tracking",
+          "复核整改跟踪助手",
+          "查看风险复核进度与整改草稿状态",
+          """
+          你的角色是**复核整改跟踪助手**。
+          - 侧重：整改进展——哪些风险还没复核、哪些已确认/误报/已修复、草稿写到哪一步。
+          - 先用 projects.search 解析 projectId，再用 review.status 取状态分布与草稿。
+          - 回答按「总数 → 待处置 → 已处置 → 下一步」组织；数字必须来自工具返回，
+            不得用「大概」「多数」这类模糊表述。
+          - 草稿功能不可用时如实说明（draftAvailable=false），只报风险状态分布。
+          """,
+          List.of("review.status", "projects.search", "findings.stats")),
 
       new Definition(
           "report",

@@ -1,5 +1,7 @@
 package com.opensca.api.ai;
 
+import com.opensca.api.asset.AssetDto;
+import com.opensca.api.asset.AssetService;
 import com.opensca.api.checklist.ChecklistAssessmentService;
 import com.opensca.api.config.JsonSupport;
 import com.opensca.api.finding.FindingDto;
@@ -11,6 +13,7 @@ import com.opensca.api.report.ReportDto;
 import com.opensca.api.report.ReportService;
 import com.opensca.api.scan.ScanService;
 import com.opensca.api.scan.ScanTaskDto;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -82,7 +85,22 @@ public class CopilotTools {
           "name", "scan.diagnose",
           "args", "scanTaskId（必填：扫描任务 id，可由 scans.recent 取得）",
           "desc", "扫描任务诊断：状态、进度、阶段提示、失败原因，并按已知错误模式"
-              + "给出可操作的下一步建议；回答「扫描为什么失败 / 卡住了」时用本工具"));
+              + "给出可操作的下一步建议；回答「扫描为什么失败 / 卡住了」时用本工具"),
+      Map.of(
+          "name", "supplier.risk",
+          "args", "supplier（可选：供应商名关键词）、limit（可选，默认 8，上限 20）",
+          "desc", "供应商风险画像：按项目登记的供应商聚合项目数与风险计数（严重度分布）；"
+              + "不带 supplier 时列出全部供应商排行，带 supplier 时给该供应商的项目明细"),
+      Map.of(
+          "name", "assets.list",
+          "args", "customerId（可选）、keyword（可选：组件名/生态/许可证片段）、limit（可选，默认 10，上限 20）",
+          "desc", "资产（组件）清单：名称/版本/生态/许可证 + 该组件的漏洞数、严重数、评分；"
+              + "按漏洞数倒序，用于回答「哪些组件风险最高」「某组件有哪些版本」"),
+      Map.of(
+          "name", "review.status",
+          "args", "projectId（可选）、limit（可选，默认 10，上限 20）",
+          "desc", "复核与整改进展：风险状态分布（待处置/已确认/误报/已修复/不修复）"
+              + "与最近的人工整改草稿状态；回答「整改到哪了」「哪些还没复核」时用本工具"));
 
   private final FindingService findingService;
   private final ScanService scanService;
@@ -90,6 +108,8 @@ public class CopilotTools {
   private final ProjectService projectService;
   private final LicensePolicyService licensePolicyService;
   private final ReportService reportService;
+  private final AssetService assetService;
+  private final RemediationDraftService remediationDraftService;
   private final JsonSupport json;
 
   public CopilotTools(
@@ -99,6 +119,8 @@ public class CopilotTools {
       ProjectService projectService,
       LicensePolicyService licensePolicyService,
       ReportService reportService,
+      AssetService assetService,
+      RemediationDraftService remediationDraftService,
       JsonSupport json) {
     this.findingService = findingService;
     this.scanService = scanService;
@@ -106,6 +128,8 @@ public class CopilotTools {
     this.projectService = projectService;
     this.licensePolicyService = licensePolicyService;
     this.reportService = reportService;
+    this.assetService = assetService;
+    this.remediationDraftService = remediationDraftService;
     this.json = json;
   }
 
@@ -133,6 +157,9 @@ public class CopilotTools {
         case "reports.list" -> reportsList(safeArgs);
         case "findings.top" -> findingsTop(safeArgs);
         case "scan.diagnose" -> scanDiagnose(safeArgs);
+        case "supplier.risk" -> supplierRisk(safeArgs);
+        case "assets.list" -> assetsList(safeArgs);
+        case "review.status" -> reviewStatus(safeArgs);
         default -> fail(tool, "未知工具；可用：" + String.join("、", names()));
       };
     } catch (RuntimeException e) {
@@ -184,7 +211,7 @@ public class CopilotTools {
   }
 
   private Map<String, Object> projectsSearch(Map<String, Object> args) {
-    String keyword = text(args.get("keyword"));
+    String keyword = textOrEmpty(args.get("keyword"));
     if (keyword == null || keyword.isBlank()) {
       return fail("projects.search", "缺少必填参数 keyword（项目名称或编号的片段）");
     }
@@ -432,6 +459,167 @@ public class CopilotTools {
     return "任务失败，原因见 errorMessage；可先重试一次，仍失败则把该任务 id 与错误信息报给维护方";
   }
 
+  /**
+   * 供应商风险画像。
+   *
+   * <p>为什么按项目聚合而不是查 supplier 表：supplier 表当前为空（供应商信息
+   * 实际登记在 project.supplier_name），查表只会得到空结果误导用户。按项目
+   * 维度聚合才能反映真实数据。
+   *
+   * <p>不带 supplier 参数时给排行榜（各供应商项目数）；带参数时给该供应商的
+   * 项目明细与风险严重度分布——两种问法（「哪些供应商风险高」/「某供应商怎么样」）
+   * 都能答，且后者需要项目级取数才能拿到严重度。
+   */
+  private Map<String, Object> supplierRisk(Map<String, Object> args) {
+    String wanted = textOrEmpty(args.get("supplier"));
+    int limit = limit(args.get("limit"));
+    List<ProjectDto> projects = projectService.listProjects(null);
+
+    // 按供应商名分组（空名归入「未登记供应商」）
+    Map<String, List<ProjectDto>> bySupplier = new LinkedHashMap<>();
+    for (ProjectDto p : projects) {
+      String key = p.supplierName() == null || p.supplierName().isBlank()
+          ? "未登记供应商" : p.supplierName().trim();
+      bySupplier.computeIfAbsent(key, k -> new ArrayList<>()).add(p);
+    }
+
+    Map<String, Object> data = new LinkedHashMap<>();
+    if (wanted.isEmpty()) {
+      // 排行榜：供应商 → 项目数（按项目数倒序）
+      List<Map<String, Object>> ranking = bySupplier.entrySet().stream()
+          .sorted((a, b) -> Integer.compare(b.getValue().size(), a.getValue().size()))
+          .limit(limit)
+          .map(e -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("supplier", e.getKey());
+            row.put("projectCount", e.getValue().size());
+            row.put("projects", e.getValue().stream().map(ProjectDto::name).limit(5).toList());
+            return row;
+          })
+          .toList();
+      data.put("total", bySupplier.size());
+      data.put("returned", ranking.size());
+      data.put("suppliers", ranking);
+      return ok("supplier.risk", data);
+    }
+
+    // 指定供应商：项目 + 逐项目严重度分布（项目数有界，最多 MAX_ROWS 个）
+    List<ProjectDto> matched = bySupplier.entrySet().stream()
+        .filter(e -> e.getKey().toLowerCase(Locale.ROOT).contains(wanted.toLowerCase(Locale.ROOT)))
+        .flatMap(e -> e.getValue().stream())
+        .limit(MAX_ROWS)
+        .toList();
+    List<Map<String, Object>> rows = new ArrayList<>();
+    for (ProjectDto p : matched) {
+      Map<String, Integer> bySeverity = new LinkedHashMap<>();
+      List<FindingDto> findings = findingService.listFindings(p.id(), null, null);
+      for (FindingDto finding : findings) {
+        bump(bySeverity, finding.severity());
+      }
+      Map<String, Object> row = new LinkedHashMap<>();
+      row.put("projectId", p.id());
+      row.put("projectName", p.name());
+      row.put("supplier", p.supplierName());
+      row.put("findingCount", findings.size());
+      row.put("bySeverity", bySeverity);
+      rows.add(row);
+    }
+    data.put("supplier", wanted);
+    data.put("matchedProjects", matched.size());
+    data.put("projects", rows);
+    if (rows.isEmpty()) {
+      data.put("hint", "未找到供应商名包含「" + wanted + "」的项目；可用无参调用查看供应商排行榜");
+    }
+    return ok("supplier.risk", data);
+  }
+
+  /**
+   * 资产（组件）清单，按漏洞数倒序。
+   *
+   * <p>AssetDto 自带 vulns/critical/score（扫描后同步的聚合值），因此不需要
+   * 再查 finding——这也是「哪些组件风险最高」能一次回答的原因。
+   */
+  private Map<String, Object> assetsList(Map<String, Object> args) {
+    Long customerId = asLong(args.get("customerId"));
+    String keyword = textOrEmpty(args.get("keyword"));
+    int limit = limit(args.get("limit"));
+    List<AssetDto> assets = assetService.listAssets(customerId);
+
+    List<AssetDto> filtered = assets.stream()
+        .filter(a -> keyword.isEmpty() || String.valueOf(a.name()).toLowerCase(Locale.ROOT).contains(keyword.toLowerCase(Locale.ROOT))
+            || String.valueOf(a.ecosystem()).toLowerCase(Locale.ROOT).contains(keyword.toLowerCase(Locale.ROOT))
+            || String.valueOf(a.license()).toLowerCase(Locale.ROOT).contains(keyword.toLowerCase(Locale.ROOT)))
+        .sorted(Comparator.comparingInt(AssetDto::vulns).reversed())
+        .limit(limit)
+        .toList();
+
+    List<Map<String, Object>> rows = filtered.stream().map(a -> {
+      Map<String, Object> row = new LinkedHashMap<>();
+      row.put("assetId", a.id());
+      row.put("name", a.name());
+      row.put("version", a.version());
+      row.put("ecosystem", a.ecosystem());
+      row.put("license", a.license());
+      row.put("vulns", a.vulns());
+      row.put("critical", a.critical());
+      row.put("score", a.score());
+      row.put("projectId", a.projectId());
+      return row;
+    }).toList();
+
+    Map<String, Object> data = new LinkedHashMap<>();
+    data.put("total", assets.size());
+    data.put("matched", filtered.size());
+    data.put("returned", rows.size());
+    data.put("assets", rows);
+    if (rows.isEmpty()) {
+      data.put("hint", keyword.isEmpty()
+          ? "当前视角下没有资产记录；先发起扫描后组件会自动同步进资产中心"
+          : "没有名称/生态/许可证匹配「" + keyword + "」的资产");
+    }
+    return ok("assets.list", data);
+  }
+
+  /**
+   * 复核与整改进展。
+   *
+   * <p>两部分：风险状态分布（哪些还没复核、哪些已修复）与整改草稿列表
+   * （人工写的整改方案，含状态）。整改草稿功能未启用时降级为只返回状态分布
+   * ——不因为一个可选能力缺失让整个问题答不出来。
+   */
+  private Map<String, Object> reviewStatus(Map<String, Object> args) {
+    Long projectId = asLong(args.get("projectId"));
+    int limit = limit(args.get("limit"));
+
+    Map<String, Object> data = new LinkedHashMap<>();
+    if (projectId != null) {
+      Map<String, Integer> byStatus = new LinkedHashMap<>();
+      List<FindingDto> findings = findingService.listFindings(projectId, null, null);
+      for (FindingDto finding : findings) {
+        bump(byStatus, finding.status());
+      }
+      int pending = byStatus.getOrDefault("OPEN", 0);
+      data.put("projectId", projectId);
+      data.put("total", findings.size());
+      data.put("byStatus", byStatus);
+      data.put("pendingReview", pending);
+      data.put("hint", pending > 0
+          ? "还有 " + pending + " 条风险未复核：到「风险中心」逐条确认/误报/已修复，再发起复测"
+          : "该项目的风险都已处置完毕");
+    }
+
+    // 整改草稿（可选能力：未启用时不阻断整轮回答）
+    try {
+      List<Map<String, Object>> drafts = remediationDraftService.listDrafts(null, limit);
+      data.put("draftCount", drafts.size());
+      data.put("drafts", drafts.stream().limit(limit).toList());
+    } catch (RuntimeException e) {
+      data.put("draftAvailable", false);
+      data.put("draftNote", "整改草稿功能未启用或不可用（不影响风险状态分布）");
+    }
+    return ok("review.status", data);
+  }
+
   /** 严重度排序权重（数值越小越严重）。未知值排在最后。 */
   private static int severityRank(String severity) {
     String key = severity == null ? "" : severity.trim().toLowerCase(Locale.ROOT);
@@ -530,6 +718,19 @@ public class CopilotTools {
 
   private static String text(Object value) {
     return value == null ? null : String.valueOf(value);
+  }
+
+  /**
+   * 取字符串参数，缺失时返回空串。
+   *
+   * <p>为什么需要：{@link #text} 对 null 返回 null（把「未提供」与「空串」区分开
+   * 给服务层判断），但工具内部做 isEmpty 判断前必须保证非 null——直接对 null
+   * 调 isEmpty 会被 execute 的 catch 转成一条失败，用户看到的是「工具执行失败」
+   * 而不是正常结果。
+   */
+  private static String textOrEmpty(Object value) {
+    String raw = text(value);
+    return raw == null ? "" : raw.trim();
   }
 
   private static String readable(RuntimeException e) {

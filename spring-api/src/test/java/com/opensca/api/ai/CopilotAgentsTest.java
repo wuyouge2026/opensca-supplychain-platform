@@ -16,11 +16,12 @@ import org.junit.jupiter.api.Test;
 class CopilotAgentsTest {
 
   @Test
-  void 六个预置角色齐全() {
+  void 九个预置角色齐全() {
     List<Map<String, Object>> all = CopilotAgents.all();
-    assertThat(all).hasSize(6);
+    assertThat(all).hasSize(9);
     assertThat(all).extracting(m -> m.get("id"))
-        .containsExactly("risk", "compliance", "remediation", "license", "scan", "report");
+        .containsExactly("risk", "compliance", "remediation", "license",
+            "scan", "supplier", "asset", "tracking", "report");
   }
 
   @Test
@@ -33,6 +34,13 @@ class CopilotAgentsTest {
     // 诊断助手拿诊断工具 + 任务列表 + 项目搜索（不拿 findings/检查表）
     assertThat(CopilotAgents.find("scan").tools())
         .containsExactly("scan.diagnose", "scans.recent", "projects.search");
+    // 供应商助手查供应商聚合；资产助手查组件；跟踪助手查复核进展
+    assertThat(CopilotAgents.find("supplier").tools())
+        .containsExactly("supplier.risk", "projects.search", "findings.stats");
+    assertThat(CopilotAgents.find("asset").tools())
+        .containsExactly("assets.list", "projects.search", "findings.stats");
+    assertThat(CopilotAgents.find("tracking").tools())
+        .containsExactly("review.status", "projects.search", "findings.stats");
     // 修复助手补了 findings.top（明细），仍不拿检查表工具
     assertThat(CopilotAgents.find("remediation").tools())
         .containsExactly("findings.stats", "findings.top", "projects.search");
@@ -78,7 +86,9 @@ class CopilotAgentsTest {
     for (CopilotAgents.Definition agent : List.of(
         CopilotAgents.find("risk"), CopilotAgents.find("compliance"),
         CopilotAgents.find("remediation"), CopilotAgents.find("license"),
-        CopilotAgents.find("scan"), CopilotAgents.find("report"))) {
+        CopilotAgents.find("scan"), CopilotAgents.find("supplier"),
+        CopilotAgents.find("asset"), CopilotAgents.find("tracking"),
+        CopilotAgents.find("report"))) {
       assertThat(agent.focus()).isNotBlank();
       assertThat(agent.name()).isNotBlank();
       assertThat(agent.description()).isNotBlank();
