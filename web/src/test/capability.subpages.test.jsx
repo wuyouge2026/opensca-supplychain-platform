@@ -62,11 +62,16 @@ describe('智能体清单（多智能体）', () => {
 
   it('智能体页展示预置角色与各自工具', async () => {
     renderAt('/capabilities/agent', <AgentPage />)
-    await waitFor(() => expect(screen.getByText('智能体清单')).toBeTruthy())
+    // 标题带数量（参考版排版：智能体（N））
+    await waitFor(() => expect(screen.getByText(/智能体（2）/)).toBeTruthy())
     expect(screen.getByText('风险评估助手')).toBeTruthy()
     expect(screen.getByText('合规评估助手')).toBeTruthy()
     expect(screen.getByText('默认')).toBeTruthy()
-    expect(screen.getByTestId('agent-card-risk')).toBeTruthy()
-    expect(screen.getByTestId('agent-card-compliance')).toBeTruthy()
+    expect(screen.getByTestId('agent-row-risk')).toBeTruthy()
+    expect(screen.getByTestId('agent-row-compliance')).toBeTruthy()
+    // 表格列头（参考版排版：名称/类型/描述）
+    expect(screen.getByText('类型')).toBeTruthy()
+    expect(screen.getByText('工具')).toBeTruthy()
+    expect(screen.getByText('描述')).toBeTruthy()
   })
 })
