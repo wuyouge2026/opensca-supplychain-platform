@@ -1,18 +1,20 @@
 /**
- * 左侧导航分组（2026-12-08 按评估业务流重排）。
+ * 左侧导航配置（2026-12-12 参考版模式重构）。
  *
- * 业务流（用户确认）：先建客户信息，以客户为中心开展检查工作：
- *   ① 客户与项目（建档）
- *   ② 资产梳理（目标系统资产盘点，手工录入 + 扫描自动同步两向）
- *   ③ 技术检测（SCA 扫描、工具引擎）
- *   ④ 管理检测（检查表评估、许可证/合规核查）
- *   ⑤ 风险处置（风险复核/复测/整改、拓扑）
- *   ⑥ 报告交付（报告/证据）
- * 外加常驻入口：仪表板（跨阶段总览）与系统（ADMIN）。
+ * 结构：4 大「分区」+ 区内页面项平铺——分区标题是 11px 灰字小节标签
+ * （不可点击，由 Layout 渲染为 cs-nav-section-label 形态），页面项直接
+ * 平铺，到任何页面 1 次点击。这与 CyberStrikeAI 参考前端的
+ * NAV_SECTIONS（工作台/安全作业/能力中心/平台管理）模式一致。
  *
- * 每个阶段一个一级组，层级一律 2 层（组→项/子级），任何页面 ≤2 次点击。
- * 与 routes/registry.jsx 的契约由 test/routes.registry.test.jsx 校验：
- * 导航路径必须能被路由接住，静态页面必须有导航入口（除显式 nav:false）。
+ * 分区语义（按供应链评估业务流）：
+ * - 工作台：仪表板（登录落地页）
+ * - 安全作业：建档 → 资产 → 技术检测 → 管理检测 → 风险处置 → 报告交付
+ *   （评估流程的全部执行页面，按业务流顺序排列）
+ * - 平台管理：AI 配置 / 审计 / 系统设置（ADMIN）
+ *
+ * 子级约定：带 children 的项（扫描中心/检查表评估/复核与复测/工具与引擎）
+ * 保持受控展开——点击父项跳转 + 展开子级；工具子项来自 TOOL_INVENTORY。
+ * 与 routes/registry.jsx 的契约由 test/routes.registry.test.jsx 校验。
  */
 import DashboardIcon from '@mui/icons-material/Dashboard'
 import PeopleIcon from '@mui/icons-material/People'
@@ -33,40 +35,34 @@ import SmartToyIcon from '@mui/icons-material/SmartToy'
 import HistoryIcon from '@mui/icons-material/History'
 import { TOOL_INVENTORY } from '../constants/toolInventory'
 
+/**
+ * 分区列表。
+ *
+ * 每个分区：{ id, label, items }。
+ * items 内的项：{ label, path, icon, children?, adminOnly? }——
+ * children 为受控子级（点击父项展开）；adminOnly 在 Layout 过滤。
+ */
 export const navGroups = [
   {
-    // 总览（仪表板）置顶：登录落地页 + 跨阶段总览，符合导航位置惯例
-    label: '总览',
-    icon: <DashboardIcon />,
+    id: 'workspace',
+    label: '工作台',
     items: [
       { label: '仪表板', path: '/', icon: <DashboardIcon /> },
     ],
   },
   {
-    // ① 建档：客户为中心的起点
-    label: '客户与项目',
-    icon: <PeopleIcon />,
+    id: 'operations',
+    label: '安全作业',
     items: [
+      // ── 建档 ──
       { label: '客户中心', path: '/customers', icon: <PeopleIcon /> },
       { label: '项目中心', path: '/projects', icon: <DashboardIcon /> },
       { label: '供应商中心', path: '/suppliers', icon: <PeopleIcon /> },
-    ],
-  },
-  {
-    // ② 资产梳理：目标系统资产盘点（手工录入；扫描完成后组件自动同步入库）
-    label: '资产梳理',
-    icon: <Inventory2Icon />,
-    items: [
+      // ── 资产梳理 ──
       { label: '资产中心', path: '/assets', icon: <Inventory2Icon /> },
       { label: 'SBOM 中心', path: '/sbom', icon: <DescriptionIcon /> },
       { label: '二进制制品', path: '/binary', icon: <Inventory2Icon /> },
-    ],
-  },
-  {
-    // ③ 技术检测：SCA 扫描与引擎
-    label: '技术检测',
-    icon: <CloudUploadIcon />,
-    items: [
+      // ── 技术检测 ──
       { label: '扫描中心', path: '/scans', icon: <CloudUploadIcon />,
         children: [
           { label: '批量扫描', path: '/scans/batch' },
@@ -78,42 +74,26 @@ export const navGroups = [
           label: item.navLabel || item.name,
           path: item.nav,
         })) },
-    ],
-  },
-  {
-    // ④ 管理检测：检查表评估 + 政策核查
-    label: '管理检测',
-    icon: <ChecklistIcon />,
-    items: [
+      // ── 管理检测 ──
       { label: '检查表评估', path: '/checklist', icon: <ChecklistIcon />,
         children: [{ label: '评估作业', path: '/checklist/assessments' }] },
       { label: '许可证策略', path: '/license-policy', icon: <PolicyIcon /> },
       { label: '合规中心', path: '/compliance', icon: <VerifiedIcon /> },
-    ],
-  },
-  {
-    // ⑤ 风险处置：技术+管理检测的产出在此闭环
-    label: '风险处置',
-    icon: <BugReportIcon />,
-    items: [
+      // ── 风险处置 ──
       { label: '风险中心', path: '/risks', icon: <BugReportIcon /> },
       { label: '供应链拓扑', path: '/topology', icon: <AccountTreeIcon /> },
       { label: '复核与复测', path: '/reviews', icon: <RateReviewIcon />,
         children: [{ label: '复测中心', path: '/retests' }] },
       { label: '修复建议草稿', path: '/remediation-drafts', icon: <RateReviewIcon /> },
-    ],
-  },
-  {
-    // ⑥ 报告交付
-    label: '报告交付',
-    icon: <SummarizeIcon />,
-    items: [
+      // ── 报告交付 ──
       { label: '报告中心', path: '/reports', icon: <SummarizeIcon /> },
       { label: '证据中心', path: '/evidence', icon: <FolderZipIcon /> },
     ],
   },
   {
-    label: '系统', adminOnly: true, icon: <SettingsIcon />,
+    id: 'platform',
+    label: '平台管理',
+    adminOnly: true,
     items: [
       { label: 'AI 大模型配置', path: '/ai-config', icon: <SmartToyIcon /> },
       { label: '审计中心', path: '/audit', icon: <HistoryIcon /> },

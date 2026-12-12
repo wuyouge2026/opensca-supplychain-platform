@@ -1,21 +1,21 @@
 ﻿import React from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { render, screen } from '@testing-library/react'
-import { describe, expect, it, beforeEach } from 'vitest'
+import { describe, expect, it, beforeEach, afterEach } from 'vitest'
 import Layout from '../components/Layout'
 
 /**
- * R4 角色权限过滤：
- * - 系统组（AI 配置/审计中心/系统设置）仅 ADMIN 可见；
- * - 客户中心组对全部角色可见；
- * - 用户区显示真实身份。
+ * 导航角色过滤（R4）——分区平铺结构下：platform 分区（ADMIN 专属）仅
+ * 管理员可见；workspace/operations 分区对所有角色可见。
  */
 
-function setUser(role, username = 'tester') {
-  localStorage.setItem('user', JSON.stringify({ username, role }))
+function setUser(role, name) {
+  window.localStorage.setItem('user', JSON.stringify({ role, username: name }))
+  window.localStorage.setItem('token', 'test-token')
 }
 
-function renderAt(path = '/') {
+function renderAt(path, role = 'ADMIN', name = 'admin') {
+  setUser(role, name)
   return render(
     <MemoryRouter initialEntries={[path]}>
       <Layout mode="light">内容</Layout>
@@ -24,30 +24,33 @@ function renderAt(path = '/') {
 }
 
 beforeEach(() => {
-  localStorage.clear()
+  window.localStorage.clear()
+})
+
+afterEach(() => {
+  window.localStorage.clear()
 })
 
 describe('导航角色过滤（R4）', () => {
-  it('ADMIN：系统组可见（含系统设置）', () => {
-    setUser('ADMIN', 'admin')
-    renderAt('/')
-    // 组标题存在即可（组内项需展开，组标题本身始终渲染）
-    expect(screen.getByTestId('nav-group-系统')).toBeTruthy()
+  it('ADMIN：平台管理分区可见（含系统设置）', () => {
+    renderAt('/', 'ADMIN', 'admin')
+    expect(screen.getByTestId('nav-section-platform')).toBeTruthy()
     expect(screen.getAllByText('admin').length).toBeGreaterThan(0)
     expect(screen.getByText('管理员')).toBeTruthy()
   })
 
-  it('USER：系统组不可见，资源与配置组仍在', () => {
-    setUser('USER', 'viewer')
-    renderAt('/')
-    expect(screen.queryByTestId('nav-group-系统')).toBeNull()
-    expect(screen.getByTestId('nav-group-客户与项目')).toBeTruthy()
+  it('USER：平台管理分区不可见，安全作业分区仍在', () => {
+    renderAt('/', 'USER', 'viewer')
+    expect(screen.queryByTestId('nav-section-platform')).toBeNull()
+    expect(screen.getByTestId('nav-section-operations')).toBeTruthy()
     expect(screen.getAllByText('viewer').length).toBeGreaterThan(0)
   })
 
-  it('未知/空角色：按最小权限（系统组不可见）', () => {
-    renderAt('/')
-    expect(screen.queryByTestId('nav-group-系统')).toBeNull()
-    expect(screen.getByTestId('nav-group-客户与项目')).toBeTruthy()
+  it('未知/空角色：按最小权限（平台管理分区不可见）', () => {
+    window.localStorage.removeItem('user')
+    window.localStorage.removeItem('token')
+    renderAt('/', 'UNKNOWN', 'guest')
+    expect(screen.queryByTestId('nav-section-platform')).toBeNull()
+    expect(screen.getByTestId('nav-section-operations')).toBeTruthy()
   })
 })

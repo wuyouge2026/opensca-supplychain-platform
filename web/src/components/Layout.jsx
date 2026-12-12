@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { recordNavClick } from '../utils/navTelemetry';
 import LanguageIcon from '@mui/icons-material/Language'
@@ -30,7 +30,6 @@ import MenuItem from '@mui/material/MenuItem'
 import MenuIcon from '@mui/icons-material/Menu'
 import ExpandLessIcon from '@mui/icons-material/ExpandLess'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
-import SettingsIcon from '@mui/icons-material/Settings'
 
 // AI Copilot：全局右侧浮层对话窗（任意页面可用，上下文由服务端按资源 id 取数）
 import CopilotDrawer from './CopilotDrawer'
@@ -42,9 +41,6 @@ import LightModeIcon from '@mui/icons-material/LightMode'
 import SettingsBrightnessIcon from '@mui/icons-material/SettingsBrightness'
 import NotificationsIcon from '@mui/icons-material/Notifications'
 import SearchIcon from '@mui/icons-material/Search'
-import ScienceIcon from '@mui/icons-material/Science'
-import RuleIcon from '@mui/icons-material/Rule'
-import PrecisionManufacturingIcon from '@mui/icons-material/PrecisionManufacturing'
 
 const drawerWidth = 256
 
@@ -89,14 +85,12 @@ export default function Layout({ children, mode, onToggleTheme }) {
 
   // ── 分组折叠（两级下拉）：一级组与二级子组均可展开/收起；路由变化时
   //    自动展开当前路由所在的一级组与二级子组，保证高亮项始终可见。
-  const [expandedGroups, setExpandedGroups] = useState(() => new Set())
   // 叶子项子级（评估作业/批量扫描/工具引擎子项等）与组同级受控：点击上一级才展示
   const [expandedItems, setExpandedItems] = useState(() => new Set())
 
   const entryActive = (entry) => (entry.path && isActive(entry.path)) ||
     (entry.children || []).some(entryActive)
 
-  const isGroupActive = (group) => group.items.some(entryActive)
 
   // 2026-11-04 交互调整：导航改为纯手动展开/收起——下一级目录只在点击上一级目录后展示，
   // 不再随路由自动展开激活链。位置感由父级链的绿色高亮保证（组/子组标题在子项激活时仍变绿）。
@@ -109,7 +103,6 @@ export default function Layout({ children, mode, onToggleTheme }) {
       return next
     })
   }
-  const toggleGroup = toggleKey(setExpandedGroups)
   const toggleItem = toggleKey(setExpandedItems)
 
   const handleSearch = useCallback((e) => {
@@ -265,46 +258,26 @@ export default function Layout({ children, mode, onToggleTheme }) {
 
       {/* Nav */}
       <Box sx={{ flexGrow: 1, overflow: 'auto', py: 1 }}>
+        {/* 参考版模式（2026-12-12）：4 大分区（灰色小标题不可点）+ 页面项平铺 */}
         {visibleGroups.map((group, gi) => {
-          const expanded = expandedGroups.has(group.label)
-          return (
-            <Box key={group.label} sx={{ mb: 0 }}>
-              {gi > 0 && (
-                <Divider sx={{ mx: 2, my: 0.5, borderColor: 'var(--os-border)' }} />
-              )}
-              <ListItemButton
-                onClick={() => toggleGroup(group.label)}
-                sx={{
-                  px: 2, py: 0, borderRadius: 0, minHeight: 40,
-                  '&:hover': { bgcolor: effectiveTheme === 'dark' ? 'rgba(167,184,215,0.06)' : 'var(--os-fill-0)' },
-                }}
-              >
-                <ListItemIcon sx={{ minWidth: 34, color: isGroupActive(group) ? accent : '#585858', '& .MuiSvgIcon-root': { fontSize: 18 } }}>
-                  {group.icon}
-                </ListItemIcon>
-                <Typography
-                  data-testid={`nav-group-${group.label}`}
-                  noWrap
-                  sx={{
-                    flexGrow: 1,
-                    fontSize: 14,
-                    fontWeight: 500,
-                    color: isGroupActive(group) ? accent : 'text.primary',
-                  }}
-                >
-                  {group.label}
-                </Typography>
-                {expanded
-                  ? <ExpandLessIcon sx={{ fontSize: 16, color: 'text.secondary' }} />
-                  : <ExpandMoreIcon sx={{ fontSize: 16, color: 'text.secondary' }} />}
-              </ListItemButton>
-              <Collapse in={expanded} timeout="auto" unmountOnExit>
-                <List dense disablePadding>
-                  {group.items.map(item => renderEntry(group.label, item, 0))}
-                </List>
-              </Collapse>
-            </Box>
-          )
+        const items = group.items.filter((item) => !item.adminOnly || isAdmin)
+        if (!items.length) return null
+        return (
+        <Box key={group.id} sx={{ mb: 1 }}>
+          <Typography
+            data-testid={`nav-section-${group.id}`}
+            sx={{
+              px: 2, pt: gi === 0 ? 0.5 : 1.5, pb: 0.5, fontSize: 11, fontWeight: 500,
+              color: 'text.secondary', letterSpacing: '0.8px',
+            }}
+          >
+            {group.label}
+          </Typography>
+          <List dense disablePadding>
+            {items.map((item) => renderEntry(group.id, item, 0))}
+          </List>
+        </Box>
+        )
         })}
       </Box>
 
