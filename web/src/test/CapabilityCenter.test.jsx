@@ -85,10 +85,11 @@ describe('能力中心 · 三域卡片（参考版 capabilities 对应物）', (
     expect(screen.getByText('2026-11-05b')).toBeTruthy()
   })
 
-  it('知识资产卡片：情报采集/许可策略/模板数', async () => {
+  it('知识资产卡片：最后采集 + 跳转详情（许可策略数在二级页）', async () => {
     renderPage()
     await waitFor(() => expect(screen.getByText('知识资产')).toBeTruthy())
-    expect(screen.getAllByText('15').length).toBeGreaterThan(0)
+    // 总览卡片只显示最后采集时间；许可策略数已移到二级页
+    expect(screen.getByText('查看知识资产 →')).toBeTruthy()
   })
 
   it('技能卡片：Copilot 内置工具 4 个芯片', async () => {

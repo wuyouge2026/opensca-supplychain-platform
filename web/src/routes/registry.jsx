@@ -66,6 +66,9 @@ const BinaryCenter = lazyPage(() => import('../pages/BinaryCenter'))
 const RemediationDrafts = lazyPage(() => import('../pages/RemediationDrafts'))
 const ToolInventory = lazyPage(() => import('../pages/ToolInventory'))
 const CapabilityCenter = lazyPage(() => import('../pages/CapabilityCenter'))
+const AgentPage = lazyPage(() => import('../pages/capability/AgentPage'))
+const KnowledgePage = lazyPage(() => import('../pages/capability/KnowledgePage'))
+const SkillsPage = lazyPage(() => import('../pages/capability/SkillsPage'))
 const ToolDetail = lazyPage(() => import('../pages/ToolDetail'))
 
 /** 旧链接兼容：/supply-tools/<key> 已并入 /tools/<key>（单工具页不再分两处） */
@@ -119,6 +122,9 @@ export const PAGE_ROUTES = [
   { path: '/binary', Component: BinaryCenter, gate: CUSTOMER },
   { path: '/tools', Component: ToolInventory, gate: CUSTOMER },
 { path: '/capabilities', Component: CapabilityCenter, gate: CUSTOMER },
+      { path: '/capabilities/agent', Component: AgentPage, gate: CUSTOMER },
+      { path: '/capabilities/knowledge', Component: KnowledgePage, gate: CUSTOMER },
+      { path: '/capabilities/skills', Component: SkillsPage, gate: CUSTOMER },
   { path: '/tools/:toolKey', Component: ToolDetail, gate: CUSTOMER },
   { path: '/settings', Component: SystemSetting, gate: CUSTOMER },
   { path: '/ai-config', Component: AiDetection, gate: CUSTOMER },

@@ -192,12 +192,16 @@ export default function CapabilityCenter() {
                 : 'Copilot 未启用或 LLM 未配置（系统设置 → AI 大模型配置）'}
             >
               {caps?.agent ? (
-                <KeyValueList items={[
-                  { label: '可用状态', value: caps.agent.available ? '可用' : '不可用' },
-                  { label: '模型', value: caps.agent.model || '—' },
-                  { label: '会话历史', value: caps.agent.historyEnabled ? '已开启（30 天保留）' : '关闭' },
-                  { label: '知识库版本', value: caps.agent.knowledgeVersion },
-                ]} />
+                <>
+                  <KeyValueList items={[
+                    { label: '可用状态', value: caps.agent.available ? '可用' : '不可用' },
+                    { label: '模型', value: caps.agent.model || '—' },
+                    { label: '知识库版本', value: caps.agent.knowledgeVersion },
+                  ]} />
+                  <Button size="small" sx={{ textTransform: 'none', mt: 1 }} onClick={() => navigate('/capabilities/agent')}>
+                    查看智能体详情 →
+                  </Button>
+                </>
               ) : (
                 <Typography variant="body2" sx={{ color: 'text.secondary' }}>状态不可用</Typography>
               )}
@@ -209,12 +213,15 @@ export default function CapabilityCenter() {
               description="漏洞情报 · 许可策略 · 检查表模板 · 助手知识库"
             >
               {caps?.knowledge ? (
-                <KeyValueList items={[
-                  { label: '情报库最后采集', value: (caps.knowledge.intelLastCollect || '—').slice(0, 19).replace('T', ' ') },
-                  { label: '情报库漏洞条目', value: caps.knowledge.intelVulnCount ?? '—' },
-                  { label: '许可策略', value: caps.knowledge.licensePolicyCount ?? '—' },
-                  { label: '检查表模板', value: caps.knowledge.checklistTemplateCount ?? '—' },
-                ]} />
+                <>
+                  <KeyValueList items={[
+                    { label: '情报库最后采集', value: (caps.knowledge.intelLastCollect || '—').slice(0, 19).replace('T', ' ') },
+                    { label: '情报库漏洞条目', value: caps.knowledge.intelVulnCount ?? '—' },
+                  ]} />
+                  <Button size="small" sx={{ textTransform: 'none', mt: 1 }} onClick={() => navigate('/capabilities/knowledge')}>
+                    查看知识资产 →
+                  </Button>
+                </>
               ) : (
                 <Typography variant="body2" sx={{ color: 'text.secondary' }}>状态不可用</Typography>
               )}
@@ -226,11 +233,16 @@ export default function CapabilityCenter() {
               description={`智能体可调用的平台工具，共 ${caps?.skills?.copilotToolCount ?? '—'} 个`}
             >
               {caps?.skills?.copilotTools ? (
-                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
-                  {caps.skills.copilotTools.map((name) => (
-                    <Chip key={name} label={name} size="small" variant="outlined" sx={{ fontWeight: 500 }} />
-                  ))}
-                </Box>
+                <>
+                  <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+                    {caps.skills.copilotTools.map((name) => (
+                      <Chip key={name} label={name} size="small" variant="outlined" sx={{ fontWeight: 500 }} />
+                    ))}
+                  </Box>
+                  <Button size="small" sx={{ textTransform: 'none', mt: 1 }} onClick={() => navigate('/capabilities/skills')}>
+                    查看技能详情 →
+                  </Button>
+                </>
               ) : (
                 <Typography variant="body2" sx={{ color: 'text.secondary' }}>状态不可用</Typography>
               )}
