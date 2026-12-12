@@ -13,7 +13,9 @@ import com.opensca.api.config.JsonSupport;
 import com.opensca.api.finding.FindingDto;
 import com.opensca.api.finding.FindingService;
 import com.opensca.api.project.ProjectDto;
+import com.opensca.api.license.LicensePolicyService;
 import com.opensca.api.project.ProjectService;
+import com.opensca.api.report.ReportService;
 import com.opensca.api.scan.ScanService;
 import com.opensca.api.scan.ScanTaskDto;
 import java.time.Instant;
@@ -39,6 +41,8 @@ class CopilotToolsTest {
   private ScanService scanService;
   private ChecklistAssessmentService assessmentService;
   private ProjectService projectService;
+  private LicensePolicyService licensePolicyService;
+  private ReportService reportService;
   private CopilotTools tools;
 
   @BeforeEach
@@ -47,9 +51,12 @@ class CopilotToolsTest {
     scanService = mock(ScanService.class);
     assessmentService = mock(ChecklistAssessmentService.class);
     projectService = mock(ProjectService.class);
+    licensePolicyService = mock(LicensePolicyService.class);
+    reportService = mock(ReportService.class);
     // 用真实序列化：长度上限是按真实结果长度算的
     tools = new CopilotTools(findingService, scanService, assessmentService,
-        projectService, new JsonSupport(new ObjectMapper()));
+        projectService, licensePolicyService, reportService,
+        new JsonSupport(new ObjectMapper()));
   }
 
   private static FindingDto finding(String severity, String status, String source) {
@@ -174,8 +181,8 @@ class CopilotToolsTest {
 
   @Test
   void toolNamesMatchDefinitions() {
-    assertEquals(List.of("findings.stats", "checklist.summary", "scans.recent", "projects.search"),
-        CopilotTools.names());
+    assertEquals(List.of("findings.stats", "checklist.summary", "scans.recent", "projects.search",
+            "license.policy", "reports.list", "findings.top"), CopilotTools.names());
   }
 
   @Test

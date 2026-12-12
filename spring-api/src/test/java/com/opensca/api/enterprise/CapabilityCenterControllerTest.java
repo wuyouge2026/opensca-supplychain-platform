@@ -65,7 +65,8 @@ class CapabilityCenterControllerTest {
     assertThat(knowledge.get("licensePolicyCount")).isEqualTo(15);
     assertThat(knowledge.get("intelLastCollect")).isEqualTo("2026-12-12T08:00:00Z");
     Map<?, ?> skills = (Map<?, ?>) result.get("skills");
-    assertThat((List<?>) skills.get("copilotTools")).hasSize(4);
+    // 工具总数随角色扩面（2026-12-13：4 → 7，新增 license.policy/reports.list/findings.top）
+    assertThat((List<?>) skills.get("copilotTools")).hasSize(7);
   }
 
   @Test

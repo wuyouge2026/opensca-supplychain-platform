@@ -5,12 +5,16 @@ import com.opensca.api.config.JsonSupport;
 import com.opensca.api.finding.FindingDto;
 import com.opensca.api.finding.FindingService;
 import com.opensca.api.project.ProjectDto;
+import com.opensca.api.license.LicensePolicyService;
 import com.opensca.api.project.ProjectService;
+import com.opensca.api.report.ReportDto;
+import com.opensca.api.report.ReportService;
 import com.opensca.api.scan.ScanService;
 import com.opensca.api.scan.ScanTaskDto;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.springframework.stereotype.Component;
 
@@ -58,12 +62,29 @@ public class CopilotTools {
           "name", "projects.search",
           "args", "keyword（必填：项目名称或编号的任意片段，如 \"ft-01\" 或 \"React\"）",
           "desc", "按名称 / 编号模糊搜索项目，返回 id、名称、编号、状态与所属客户；"
-              + "用户只给出项目名称或编号而未给出 projectId 时，必须先用本工具解析出 id"));
+              + "用户只给出项目名称或编号而未给出 projectId 时，必须先用本工具解析出 id"),
+      Map.of(
+          "name", "license.policy",
+          "args", "licenseId（可选：按许可证 ID 精确过滤，如 MIT、GPL-3.0）",
+          "desc", "许可证合规策略清单：每个许可证的处置动作（允许/告警/禁止）、义务与备注；"
+              + "回答许可证冲突、传染性、是否可用等问题时用本工具取判定依据"),
+      Map.of(
+          "name", "reports.list",
+          "args", "customerId（可选）、scanTaskId（可选）、limit（可选，默认 10，上限 24）",
+          "desc", "报告清单：返回报告 id、名称、格式、所属任务与生成时间；"
+              + "回答「有哪些报告」「报告在哪下载」类问题时用本工具"),
+      Map.of(
+          "name", "findings.top",
+          "args", "projectId（必填）、severity（可选）、limit（可选，默认 10，上限 20）",
+          "desc", "某个项目按严重度排序的风险明细（组件名/版本/标题/状态），"
+              + "用于回答「最严重的几个问题是什么」；只要计数用 findings.stats"));
 
   private final FindingService findingService;
   private final ScanService scanService;
   private final ChecklistAssessmentService assessmentService;
   private final ProjectService projectService;
+  private final LicensePolicyService licensePolicyService;
+  private final ReportService reportService;
   private final JsonSupport json;
 
   public CopilotTools(
@@ -71,11 +92,15 @@ public class CopilotTools {
       ScanService scanService,
       ChecklistAssessmentService assessmentService,
       ProjectService projectService,
+      LicensePolicyService licensePolicyService,
+      ReportService reportService,
       JsonSupport json) {
     this.findingService = findingService;
     this.scanService = scanService;
     this.assessmentService = assessmentService;
     this.projectService = projectService;
+    this.licensePolicyService = licensePolicyService;
+    this.reportService = reportService;
     this.json = json;
   }
 
@@ -99,6 +124,9 @@ public class CopilotTools {
         case "checklist.summary" -> checklistSummary(safeArgs);
         case "scans.recent" -> scansRecent(safeArgs);
         case "projects.search" -> projectsSearch(safeArgs);
+        case "license.policy" -> licensePolicy(safeArgs);
+        case "reports.list" -> reportsList(safeArgs);
+        case "findings.top" -> findingsTop(safeArgs);
         default -> fail(tool, "未知工具；可用：" + String.join("、", names()));
       };
     } catch (RuntimeException e) {
@@ -197,6 +225,122 @@ public class CopilotTools {
     data.put("limit", limit);
     data.put("scans", rows);
     return ok("scans.recent", data);
+  }
+
+  /**
+   * 许可证策略清单（合规判定依据）。按 licenseId 可选过滤；
+   * 未配置策略时返回空列表 + hint，而不是报错（空态是正常业务状态）。
+   */
+  private Map<String, Object> licensePolicy(Map<String, Object> args) {
+    String wanted = text(args.get("licenseId"));
+    List<LicensePolicyService.PolicyRow> all = licensePolicyService.listPolicies();
+    List<Map<String, Object>> rows = all.stream()
+        .filter(p -> wanted.isEmpty() || wanted.equalsIgnoreCase(p.licenseId()))
+        .limit(MAX_ROWS)
+        .map(p -> {
+          Map<String, Object> row = new LinkedHashMap<>();
+          row.put("licenseId", p.licenseId());
+          row.put("action", p.action() == null ? "" : p.action().name());
+          row.put("obligation", p.obligation());
+          row.put("note", p.note());
+          return row;
+        })
+        .toList();
+    Map<String, Object> data = new LinkedHashMap<>();
+    data.put("total", all.size());
+    data.put("returned", rows.size());
+    data.put("policies", rows);
+    if (rows.isEmpty()) {
+      data.put("hint", wanted.isEmpty()
+          ? "许可证策略尚未配置，请到「许可证策略」页维护判定口径"
+          : "未找到该许可证的策略：" + wanted);
+    }
+    return ok("license.policy", data);
+  }
+
+  /**
+   * 报告清单（可选按客户 / 扫描任务过滤）。
+   *
+   * <p>租户隔离由 ReportService 内部完成——本工具只做参数收敛与字段裁剪，
+   * 不绕过服务层鉴权。
+   */
+  private Map<String, Object> reportsList(Map<String, Object> args) {
+    Long customerId = asLong(args.get("customerId"));
+    Long scanTaskId = asLong(args.get("scanTaskId"));
+    int limit = limit(args.get("limit"));
+    List<ReportDto> reports = reportService.listReports(scanTaskId, customerId);
+    List<Map<String, Object>> rows = reports.stream()
+        .limit(limit)
+        .map(r -> {
+          Map<String, Object> row = new LinkedHashMap<>();
+          row.put("id", r.id());
+          row.put("name", r.name());
+          row.put("format", r.format());
+          row.put("scanTaskId", r.scanTaskId());
+          row.put("businessTaskId", r.businessTaskId());
+          row.put("createdAt", String.valueOf(r.createdAt()));
+          return row;
+        })
+        .toList();
+    Map<String, Object> data = new LinkedHashMap<>();
+    data.put("total", reports.size());
+    data.put("returned", rows.size());
+    data.put("limit", limit);
+    data.put("reports", rows);
+    return ok("reports.list", data);
+  }
+
+  /**
+   * 按严重度取 Top N 风险明细。
+   *
+   * <p>与 findings.stats 的分工：stats 只给计数（省 token），top 给明细
+   * （用户问「最严重的几个是什么」时才用）。排序 critical&gt;high&gt;medium&gt;
+   * low&gt;info，同级别按 id 倒序（近期优先）。
+   */
+  private Map<String, Object> findingsTop(Map<String, Object> args) {
+    Long projectId = asLong(args.get("projectId"));
+    if (projectId == null) {
+      return fail("findings.top", "缺少必填参数 projectId");
+    }
+    String severity = text(args.get("severity"));
+    int limit = limit(args.get("limit"));
+    List<FindingDto> findings = findingService.listFindings(projectId, severity, "");
+    List<Map<String, Object>> rows = findings.stream()
+        .sorted(Comparator
+            .comparingInt((FindingDto f) -> severityRank(f.severity()))
+            .thenComparing(Comparator.comparingLong(FindingDto::id).reversed()))
+        .limit(limit)
+        .map(f -> {
+          Map<String, Object> row = new LinkedHashMap<>();
+          row.put("id", f.id());
+          row.put("title", f.title());
+          row.put("severity", f.severity());
+          row.put("componentName", f.componentName());
+          row.put("componentVersion", f.componentVersion());
+          row.put("status", f.status());
+          return row;
+        })
+        .toList();
+    Map<String, Object> data = new LinkedHashMap<>();
+    data.put("projectId", projectId);
+    data.put("total", findings.size());
+    data.put("returned", rows.size());
+    data.put("limit", limit);
+    data.put("findings", rows);
+    return ok("findings.top", data);
+  }
+
+  /** 严重度排序权重（数值越小越严重）。未知值排在最后。 */
+  private static int severityRank(String severity) {
+    String key = severity == null ? "" : severity.trim().toLowerCase(Locale.ROOT);
+    return switch (key) {
+      case "critical" -> 0;
+      case "high" -> 1;
+      case "medium" -> 2;
+      case "low" -> 3;
+      case "info" -> 4;
+      default -> 5;
+    };
   }
 
   // ── 结果包装：只读、有界、可读 ──────────────────────────────────────

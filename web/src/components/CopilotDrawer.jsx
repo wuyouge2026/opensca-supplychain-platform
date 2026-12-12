@@ -6,6 +6,7 @@ import Button from '@mui/material/Button'
 import Chip from '@mui/material/Chip'
 import CircularProgress from '@mui/material/CircularProgress'
 import Divider from '@mui/material/Divider'
+import MenuItem from '@mui/material/MenuItem'
 import Drawer from '@mui/material/Drawer'
 import Fab from '@mui/material/Fab'
 import IconButton from '@mui/material/IconButton'
@@ -367,21 +368,31 @@ export default function CopilotDrawer() {
           </Box>
           <Divider />
           {view === 'chat' && agents.length > 1 ? (
-            <Box sx={{ px: 2.5, py: 1, display: 'flex', gap: 0.75, flexWrap: 'wrap', alignItems: 'center' }}>
-              <Typography sx={{ fontSize: 12, color: 'text.secondary', mr: 0.5 }}>智能体</Typography>
-              {agents.map((a) => (
-                <Chip
-                  key={a.id}
-                  size="small"
-                  label={a.name}
-                  title={a.description}
-                  data-testid={`copilot-agent-${a.id}`}
-                  variant={effectiveAgent === a.id ? 'filled' : 'outlined'}
-                  color={effectiveAgent === a.id ? 'primary' : 'default'}
-                  onClick={() => switchAgent(a.id)}
-                  sx={{ height: 24, fontSize: 12.5, fontWeight: 500 }}
-                />
-              ))}
+            <Box sx={{ px: 2.5, py: 1, display: 'flex', alignItems: 'center', gap: 1 }}>
+              <Typography sx={{ fontSize: 12, color: 'text.secondary', flexShrink: 0 }}>智能体</Typography>
+              <TextField
+                select
+                size="small"
+                fullWidth
+                value={effectiveAgent || ''}
+                onChange={(e) => switchAgent(e.target.value)}
+                data-testid="copilot-agent-select"
+                sx={{
+                  '& .MuiOutlinedInput-root': { fontSize: 13, borderRadius: 1.5 },
+                  '& .MuiSelect-select': { py: 0.5 },
+                }}
+              >
+                {agents.map((a) => (
+                  <MenuItem key={a.id} value={a.id} data-testid={`copilot-agent-${a.id}`}>
+                    <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
+                      <Typography sx={{ fontSize: 13, fontWeight: 500, lineHeight: 1.3 }}>{a.name}</Typography>
+                      <Typography sx={{ fontSize: 11, color: 'text.secondary', lineHeight: 1.3 }}>
+                        {a.description}
+                      </Typography>
+                    </Box>
+                  </MenuItem>
+                ))}
+              </TextField>
             </Box>
           ) : null}
           {view === 'chat' && agents.length > 1 ? <Divider /> : null}

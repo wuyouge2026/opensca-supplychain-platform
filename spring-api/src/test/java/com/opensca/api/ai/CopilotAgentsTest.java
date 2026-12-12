@@ -16,10 +16,23 @@ import org.junit.jupiter.api.Test;
 class CopilotAgentsTest {
 
   @Test
-  void 三个预置角色齐全() {
+  void 五个预置角色齐全() {
     List<Map<String, Object>> all = CopilotAgents.all();
-    assertThat(all).hasSize(3);
-    assertThat(all).extracting(m -> m.get("id")).containsExactly("risk", "compliance", "remediation");
+    assertThat(all).hasSize(5);
+    assertThat(all).extracting(m -> m.get("id"))
+        .containsExactly("risk", "compliance", "remediation", "license", "report");
+  }
+
+  @Test
+  void 新增角色工具面独立() {
+    // 许可证助手不拿扫描/检查表工具；报告助手不拿检查表工具
+    assertThat(CopilotAgents.find("license").tools())
+        .containsExactly("license.policy", "projects.search");
+    assertThat(CopilotAgents.find("report").tools())
+        .containsExactly("reports.list", "findings.stats", "projects.search");
+    // 修复助手补了 findings.top（明细），仍不拿检查表工具
+    assertThat(CopilotAgents.find("remediation").tools())
+        .containsExactly("findings.stats", "findings.top", "projects.search");
   }
 
   @Test
@@ -60,7 +73,9 @@ class CopilotAgentsTest {
   @Test
   void 每个角色都有非空角色提示() {
     for (CopilotAgents.Definition agent : List.of(
-        CopilotAgents.find("risk"), CopilotAgents.find("compliance"), CopilotAgents.find("remediation"))) {
+        CopilotAgents.find("risk"), CopilotAgents.find("compliance"),
+        CopilotAgents.find("remediation"), CopilotAgents.find("license"),
+        CopilotAgents.find("report"))) {
       assertThat(agent.focus()).isNotBlank();
       assertThat(agent.name()).isNotBlank();
       assertThat(agent.description()).isNotBlank();

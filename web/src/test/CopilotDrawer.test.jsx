@@ -246,7 +246,7 @@ describe('AI Copilot 浮层 · 多智能体', () => {
     vi.clearAllMocks()
   })
 
-  it('状态返回多个智能体时渲染选择器，默认选中 defaultAgent', async () => {
+  it('状态返回多个智能体时渲染下拉选择器，默认选中 defaultAgent', async () => {
     getCopilotStatus.mockResolvedValue({
       available: true,
       model: 'test-model',
@@ -259,8 +259,9 @@ describe('AI Copilot 浮层 · 多智能体', () => {
 
     render(<CopilotDrawer />)
     fireEvent.click(screen.getByLabelText('copilot-open'))
-    await waitFor(() => expect(screen.getByTestId('copilot-agent-risk')).toBeTruthy())
-    expect(screen.getByTestId('copilot-agent-compliance')).toBeTruthy()
+    await waitFor(() => expect(screen.getByTestId('copilot-agent-select')).toBeTruthy())
+    // 默认角色名显示在 Select 里
+    expect(screen.getByText('风险评估助手')).toBeTruthy()
   })
 
   it('切换智能体后发送，payload 带所选 agentId', async () => {
@@ -277,9 +278,14 @@ describe('AI Copilot 浮层 · 多智能体', () => {
 
     render(<CopilotDrawer />)
     fireEvent.click(screen.getByLabelText('copilot-open'))
-    await waitFor(() => expect(screen.getByTestId('copilot-agent-compliance')).toBeTruthy())
+    await waitFor(() => expect(screen.getByTestId('copilot-agent-select')).toBeTruthy())
 
+    // 展开下拉并选合规助手
+    fireEvent.mouseDown(screen.getByTestId('copilot-agent-select').querySelector('[role="combobox"]')
+      || screen.getByRole('combobox'))
+    await waitFor(() => expect(screen.getByTestId('copilot-agent-compliance')).toBeTruthy())
     fireEvent.click(screen.getByTestId('copilot-agent-compliance'))
+
     const input = screen.getByPlaceholderText(/输入问题/)
     fireEvent.change(input, { target: { value: '等保评分如何？' } })
     fireEvent.click(screen.getByLabelText('copilot-send'))
@@ -298,6 +304,6 @@ describe('AI Copilot 浮层 · 多智能体', () => {
     render(<CopilotDrawer />)
     fireEvent.click(screen.getByLabelText('copilot-open'))
     await waitFor(() => expect(getCopilotStatus).toHaveBeenCalled())
-    expect(screen.queryByTestId('copilot-agent-risk')).toBeNull()
+    expect(screen.queryByTestId('copilot-agent-select')).toBeNull()
   })
 })
