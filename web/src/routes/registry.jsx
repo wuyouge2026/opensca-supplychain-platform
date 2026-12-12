@@ -80,7 +80,7 @@ const NONE = 'none'
 /** 正式页面路由：驱动 App 的 <Route> 生成，也是导航存在性的校核基准。 */
 export const PAGE_ROUTES = [
   { path: '/', Component: Dashboard, gate: CUSTOMER },
-  { path: '/projects', Component: ProjectCenter, gate: CUSTOMER },
+  { path: '/projects', Component: ProjectCenter, gate: CUSTOMER, nav: false },
   { path: '/customers', Component: CustomerCenter, gate: NONE, nav: false },
   { path: '/select-customer', Component: SelectCustomer, gate: NONE, nav: false },
   { path: '/customers/:customerId', Component: CustomerDetail, gate: NONE },

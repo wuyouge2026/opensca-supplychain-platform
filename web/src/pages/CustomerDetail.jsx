@@ -221,7 +221,10 @@ export default function CustomerDetail() {
             <CardContent>
               <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
                 <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>软件（技术评估对象）</Typography>
-                <Button size="small" startIcon={<AddIcon />} onClick={openLink} sx={{ textTransform: 'none' }}>登记已有软件</Button>
+                <Box sx={{ display: 'flex', gap: 1 }}>
+                  <Button size="small" startIcon={<AddIcon />} onClick={() => navigate(`/projects?customerId=${id}`)} sx={{ textTransform: 'none' }}>新建项目</Button>
+                  <Button size="small" startIcon={<AddIcon />} onClick={openLink} sx={{ textTransform: 'none' }}>登记已有软件</Button>
+                </Box>
               </Box>
               <TableContainer>
                 <Table size="small">

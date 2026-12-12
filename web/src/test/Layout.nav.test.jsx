@@ -1,4 +1,4 @@
-﻿import React from 'react'
+import React from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
@@ -55,8 +55,9 @@ describe('左侧导航 · 4 大分区平铺', () => {
     fireEvent.click(screen.getByText('项目与客户'))
     await waitFor(() => {
       expect(screen.getByText('客户中心')).toBeTruthy()
-      expect(screen.getByText('项目中心')).toBeTruthy()
       expect(screen.getByText('供应商中心')).toBeTruthy()
+      // 项目中心已并入客户详情（2026-12-12 合并），不再单列导航项
+      expect(screen.queryByText('项目中心')).toBeNull()
     })
     fireEvent.click(screen.getByText('资产管理'))
     await waitFor(() => {

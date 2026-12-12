@@ -60,7 +60,6 @@ export const navGroups = [
         label: '项目与客户', icon: <PeopleIcon />,
         children: [
           { label: '客户中心', path: '/customers' },
-          { label: '项目中心', path: '/projects' },
           { label: '供应商中心', path: '/suppliers' },
         ],
       },

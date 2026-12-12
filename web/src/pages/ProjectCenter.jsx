@@ -1,5 +1,5 @@
-﻿import React, { useCallback, useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import React, { useCallback, useEffect, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import Box from '@mui/material/Box'
 import MenuItem from '@mui/material/MenuItem'
 import Typography from '@mui/material/Typography'
@@ -53,7 +53,10 @@ export default function ProjectCenter() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
-  const [form, setForm] = useState(EMPTY_FORM)
+  // URL ?customerId= 预填（客户详情「新建项目」入口跳转过来时自动选中客户）
+  const [searchParams] = useSearchParams()
+  const presetCustomerId = searchParams.get('customerId') || ''
+  const [form, setForm] = useState({ ...EMPTY_FORM, customerId: presetCustomerId })
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState('')
   const [notice, setNotice] = useState('')
