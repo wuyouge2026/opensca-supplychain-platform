@@ -217,9 +217,11 @@ public class CopilotService {
     status.put("retentionDays", conversationService.retentionDays());
     status.put("maxMessagesPerConversation", conversationService.maxMessagesPerConversation());
     status.put("knowledgeVersion", knowledge.version());
-    // 智能体清单（前端选择器）：id/名称/说明/可用工具
+    // 智能体清单（前端选择器）：id/名称/说明/分组/可用工具
     status.put("agents", CopilotAgents.all());
     status.put("defaultAgent", CopilotAgents.DEFAULT_ID);
+    // 分组 id → 中文名（前端下拉按组渲染，不在前端硬编码翻译）
+    status.put("agentGroups", CopilotAgents.GROUPS);
     return status;
   }
 

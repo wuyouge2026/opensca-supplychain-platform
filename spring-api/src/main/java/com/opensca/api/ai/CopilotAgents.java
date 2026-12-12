@@ -9,7 +9,7 @@ import java.util.Map;
  * 智能体注册表（2026-12-13）：同一 LLM 下的多个专业角色。
  *
  * <p>为什么是预置而非自定义：本平台的 Copilot 是"平台数据问答"这一确定场景，
- * 九个角色（风险/合规/修复/许可/扫描诊断/供应商/资产/复核跟踪/报告）覆盖评估全流程的问答需求；自定义
+ * 十个角色（风险/合规/修复/许可/扫描诊断/供应商/资产/依赖链路/复核跟踪/报告）覆盖评估全流程的问答需求；按「分析类/处置类/运维类」三组呈现。自定义
  * 智能体（管理员维护角色提示）需要建表 + 增删改查 + 提示词注入防护，收益
  * 与成本不匹配（参考版的 agents-management 面向的是通用攻防平台）。
  *
@@ -35,7 +35,8 @@ public final class CopilotAgents {
    * @param tools      可用工具名（必须是 CopilotTools.DEFINITIONS 的子集）
    */
   public record Definition(
-      String id, String name, String description, String focus, List<String> tools) {}
+      String id, String name, String description, String focus, String group,
+      List<String> tools) {}
 
   private static final List<Definition> DEFINITIONS = List.of(
       new Definition(
@@ -48,6 +49,7 @@ public final class CopilotAgents {
           - 回答风险问题时，先取数再下结论；给出可核对的依据（组件名/版本/严重度/状态）。
           - 修复方向只做简述（"升级到 X 以上"这类），具体整改清单引导用户去风险中心与修复建议草稿。
           """,
+          "analysis",
           List.of("findings.stats", "scans.recent", "projects.search")),
 
       new Definition(
@@ -61,6 +63,7 @@ public final class CopilotAgents {
           - 等保/许可证类问题：说明判定依据来源（合规中心控制项、许可证策略），
             不臆测未给出的控制项编号或条款。
           """,
+          "analysis",
           List.of("checklist.summary", "projects.search")),
 
       new Definition(
@@ -75,6 +78,7 @@ public final class CopilotAgents {
           - 每条建议必须包含：动作（升级/替换/缓解）、目标版本或替代方案、验证方式。
           - 不承诺平台会代为修复；引导用户用「修复建议草稿」记录整改项。
           """,
+          "remediation",
           List.of("findings.stats", "findings.top", "projects.search")),
 
       new Definition(
@@ -90,6 +94,7 @@ public final class CopilotAgents {
           - 不给出法律意见；涉及商业风险时建议由法务复核。
           - 具体项目的许可证命中情况引导用户去「许可证策略」页评估。
           """,
+          "analysis",
           List.of("license.policy", "projects.search")),
 
       new Definition(
@@ -106,6 +111,7 @@ public final class CopilotAgents {
             不得改写为猜测性描述。
           - 只做诊断与操作引导，不承诺代为重跑；不臆测未返回的日志内容。
           """,
+          "operations",
           List.of("scan.diagnose", "scans.recent", "projects.search")),
 
       new Definition(
@@ -121,6 +127,7 @@ public final class CopilotAgents {
             说明项目建档时没填供应商，引导用户到项目中心补录。
           - 不臆造供应商名称；只转述工具返回的分组结果。
           """,
+          "analysis",
           List.of("supplier.risk", "projects.search", "findings.stats")),
 
       new Definition(
@@ -135,7 +142,25 @@ public final class CopilotAgents {
           - 组件是扫描后自动同步进资产中心的；清单为空时说明还没扫描过，而不是数据丢失。
           - 具体某个项目的风险上下文用 findings.stats 补充，不要凭组件名推测漏洞。
           """,
+          "analysis",
           List.of("assets.list", "projects.search", "findings.stats")),
+
+      new Definition(
+          "dependency",
+          "依赖链路助手",
+          "查组件被谁依赖、依赖谁，识别单点与传递依赖",
+          """
+          你的角色是**依赖链路助手**。
+          - 侧重：组件在依赖树中的位置——谁依赖它（上游）、它依赖谁（下游）、
+            传递依赖层数、是不是单点依赖。
+          - 先用 projects.search 解析 projectId，再用 graph.deps 取依赖邻域；
+            组件名不确定时先用 assets.list 查清单。
+          - 回答要区分方向：上游影响面（改它会影响谁）与下游风险面（它引入的风险）；
+            不要把两个方向混为一谈。
+          - 项目没有拓扑数据时如实说明（需先完成扫描并同步依赖），不臆测依赖关系。
+          """,
+          "analysis",
+          List.of("graph.deps", "assets.list", "projects.search")),
 
       new Definition(
           "tracking",
@@ -149,6 +174,7 @@ public final class CopilotAgents {
             不得用「大概」「多数」这类模糊表述。
           - 草稿功能不可用时如实说明（draftAvailable=false），只报风险状态分布。
           """,
+          "operations",
           List.of("review.status", "projects.search", "findings.stats")),
 
       new Definition(
@@ -163,7 +189,15 @@ public final class CopilotAgents {
           - 解释评分时说明口径（风险密度/严重度加权），不承诺"评分一定会提升到 X"。
           - 报告下载与证据导出引导到「报告中心」「证据中心」。
           """,
+          "remediation",
           List.of("reports.list", "findings.stats", "projects.search")));
+
+  /** 角色分组（下拉按组渲染；新增角色必须落在这三组之一）。 */
+  public static final Map<String, String> GROUPS = new java.util.LinkedHashMap<>() {{
+    put("analysis", "分析类");
+    put("remediation", "处置类");
+    put("operations", "运维类");
+  }};
 
   private CopilotAgents() {}
 
@@ -207,6 +241,7 @@ public final class CopilotAgents {
     map.put("id", d.id());
     map.put("name", d.name());
     map.put("description", d.description());
+    map.put("group", d.group());
     map.put("tools", d.tools());
     return map;
   }

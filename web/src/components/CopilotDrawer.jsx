@@ -6,6 +6,7 @@ import Button from '@mui/material/Button'
 import Chip from '@mui/material/Chip'
 import CircularProgress from '@mui/material/CircularProgress'
 import Divider from '@mui/material/Divider'
+import ListSubheader from '@mui/material/ListSubheader'
 import MenuItem from '@mui/material/MenuItem'
 import Drawer from '@mui/material/Drawer'
 import Fab from '@mui/material/Fab'
@@ -136,6 +137,18 @@ export default function CopilotDrawer() {
   // 智能体清单（后端下发）；空数组时选择器隐藏，行为等同改造前的单助手
   const agents = Array.isArray(status.agents) ? status.agents : []
   const effectiveAgent = agentId || status.defaultAgent || (agents[0]?.id ?? null)
+  // 分组渲染（10 个角色平铺已经难扫）：组顺序按后端 GROUPS 声明顺序，
+  // 组内保持后端返回顺序（默认角色自然排在最前）。后端未给 groups 时退化为单组。
+  const agentGroups = status.agentGroups && typeof status.agentGroups === 'object'
+    ? Object.entries(status.agentGroups)
+    : []
+  const groupedAgents = agentGroups.length
+    ? agentGroups.map(([groupId, label]) => ({
+      groupId,
+      label,
+      items: agents.filter((a) => a.group === groupId),
+    })).filter((g) => g.items.length)
+    : [{ groupId: 'all', label: null, items: agents }]
 
   useEffect(() => {
     let cancelled = false
@@ -382,16 +395,27 @@ export default function CopilotDrawer() {
                   '& .MuiSelect-select': { py: 0.5 },
                 }}
               >
-                {agents.map((a) => (
-                  <MenuItem key={a.id} value={a.id} data-testid={`copilot-agent-${a.id}`}>
-                    <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
-                      <Typography sx={{ fontSize: 13, fontWeight: 500, lineHeight: 1.3 }}>{a.name}</Typography>
-                      <Typography sx={{ fontSize: 11, color: 'text.secondary', lineHeight: 1.3 }}>
-                        {a.description}
-                      </Typography>
-                    </Box>
-                  </MenuItem>
-                ))}
+                {groupedAgents.flatMap((group) => [
+                  group.label
+                    ? <ListSubheader
+                        key={`grp-${group.groupId}`}
+                        data-testid={`copilot-agent-group-${group.groupId}`}
+                        sx={{ fontSize: 11, fontWeight: 600, lineHeight: '28px', minHeight: 28, bgcolor: 'background.paper' }}
+                      >
+                        {group.label}
+                      </ListSubheader>
+                    : null,
+                  ...group.items.map((a) => (
+                    <MenuItem key={a.id} value={a.id} data-testid={`copilot-agent-${a.id}`}>
+                      <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
+                        <Typography sx={{ fontSize: 13, fontWeight: 500, lineHeight: 1.3 }}>{a.name}</Typography>
+                        <Typography sx={{ fontSize: 11, color: 'text.secondary', lineHeight: 1.3 }}>
+                          {a.description}
+                        </Typography>
+                      </Box>
+                    </MenuItem>
+                  )),
+                ])}
               </TextField>
             </Box>
           ) : null}

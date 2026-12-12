@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -17,6 +18,7 @@ import com.opensca.api.config.JsonSupport;
 import com.opensca.api.finding.FindingDto;
 import com.opensca.api.finding.FindingService;
 import com.opensca.api.project.ProjectDto;
+import com.opensca.api.graph.GraphService;
 import com.opensca.api.license.LicensePolicyService;
 import com.opensca.api.project.ProjectService;
 import com.opensca.api.report.ReportService;
@@ -49,6 +51,7 @@ class CopilotToolsTest {
   private ReportService reportService;
   private AssetService assetService;
   private RemediationDraftService remediationDraftService;
+  private GraphService graphService;
   private CopilotTools tools;
 
   @BeforeEach
@@ -61,10 +64,11 @@ class CopilotToolsTest {
     reportService = mock(ReportService.class);
     assetService = mock(AssetService.class);
     remediationDraftService = mock(RemediationDraftService.class);
+    graphService = mock(GraphService.class);
     // 用真实序列化：长度上限是按真实结果长度算的
     tools = new CopilotTools(findingService, scanService, assessmentService,
         projectService, licensePolicyService, reportService,
-        assetService, remediationDraftService,
+        assetService, remediationDraftService, graphService,
         new JsonSupport(new ObjectMapper()));
   }
 
@@ -192,7 +196,7 @@ class CopilotToolsTest {
   void toolNamesMatchDefinitions() {
     assertEquals(List.of("findings.stats", "checklist.summary", "scans.recent", "projects.search",
             "license.policy", "reports.list", "findings.top", "scan.diagnose",
-            "supplier.risk", "assets.list", "review.status"),
+            "supplier.risk", "assets.list", "graph.deps", "review.status"),
         CopilotTools.names());
   }
 
@@ -410,5 +414,50 @@ class CopilotToolsTest {
     @SuppressWarnings("unchecked")
     Map<String, Object> data = (Map<String, Object>) result.get("data");
     assertEquals(Boolean.FALSE, data.get("draftAvailable"));
+  }
+
+  // ── graph.deps（依赖链路助手，2026-12-13）────────────────────────────
+
+  @Test
+  void graphDepsRequiresProjectId() {
+    Map<String, Object> result = tools.execute("graph.deps", Map.of("component", "lodash"));
+    assertEquals(Boolean.FALSE, result.get("ok"));
+    assertTrue(String.valueOf(result.get("error")).contains("projects.search"));
+  }
+
+  @Test
+  void graphDepsPassesThroughServiceResult() {
+    Map<String, Object> payload = new java.util.LinkedHashMap<>();
+    payload.put("projectId", 3L);
+    payload.put("matched", List.of(Map.of("ref", "pkg:npm/lodash@4.17.20", "name", "lodash")));
+    payload.put("dependents", List.of(Map.of("ref", "pkg:npm/app@1.0.0", "name", "app", "depth", 1)));
+    payload.put("dependencies", List.of());
+    when(graphService.componentDependencies(3L, "lodash", 1)).thenReturn(payload);
+
+    @SuppressWarnings("unchecked")
+    Map<String, Object> data = (Map<String, Object>) tools.execute(
+        "graph.deps", Map.of("projectId", 3, "component", "lodash")).get("data");
+
+    assertEquals(3L, data.get("projectId"));
+    assertEquals(1, ((List<?>) data.get("dependents")).size());
+    assertEquals(0, ((List<?>) data.get("dependencies")).size());
+  }
+
+  @Test
+  void graphDepsDepthIsClampedByArgument() {
+    when(graphService.componentDependencies(3L, "", 2)).thenReturn(Map.of("projectId", 3L));
+    tools.execute("graph.deps", Map.of("projectId", 3, "depth", 2));
+    // 参数透传：depth 生效（越界收敛在服务层，工具只传原值）
+    verify(graphService).componentDependencies(3L, "", 2);
+  }
+
+  @Test
+  void graphDepsServiceErrorBecomesReadableFailure() {
+    when(graphService.componentDependencies(9L, "x", 1))
+        .thenThrow(new RuntimeException("项目不存在: 9"));
+    Map<String, Object> result = tools.execute(
+        "graph.deps", Map.of("projectId", 9, "component", "x"));
+    assertEquals(Boolean.FALSE, result.get("ok"));
+    assertTrue(String.valueOf(result.get("error")).contains("项目不存在"));
   }
 }

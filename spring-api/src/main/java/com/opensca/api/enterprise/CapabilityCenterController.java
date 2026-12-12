@@ -65,6 +65,7 @@ public class CapabilityCenterController {
     // 智能体清单（含各自可用工具）：能力中心 → 智能体页展示
     agent.put("agents", status.get("agents"));
     agent.put("defaultAgent", status.get("defaultAgent"));
+    agent.put("groups", status.get("agentGroups"));
     result.put("agent", agent);
 
     // ── 知识资产 ──

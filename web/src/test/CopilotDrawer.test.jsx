@@ -251,9 +251,11 @@ describe('AI Copilot 浮层 · 多智能体', () => {
       available: true,
       model: 'test-model',
       defaultAgent: 'risk',
+      agentGroups: { analysis: '分析类', remediation: '处置类', operations: '运维类' },
       agents: [
-        { id: 'risk', name: '风险评估助手', description: '查风险', tools: ['findings.stats'] },
-        { id: 'compliance', name: '合规评估助手', description: '查合规', tools: ['checklist.summary'] },
+        { id: 'risk', name: '风险评估助手', description: '查风险', group: 'analysis', tools: ['findings.stats'] },
+        { id: 'compliance', name: '合规评估助手', description: '查合规', group: 'analysis', tools: ['checklist.summary'] },
+        { id: 'scan', name: '扫描诊断助手', description: '查故障', group: 'operations', tools: ['scan.diagnose'] },
       ],
     })
 
@@ -269,9 +271,11 @@ describe('AI Copilot 浮层 · 多智能体', () => {
       available: true,
       model: 'test-model',
       defaultAgent: 'risk',
+      agentGroups: { analysis: '分析类', remediation: '处置类', operations: '运维类' },
       agents: [
-        { id: 'risk', name: '风险评估助手', description: '查风险', tools: ['findings.stats'] },
-        { id: 'compliance', name: '合规评估助手', description: '查合规', tools: ['checklist.summary'] },
+        { id: 'risk', name: '风险评估助手', description: '查风险', group: 'analysis', tools: ['findings.stats'] },
+        { id: 'compliance', name: '合规评估助手', description: '查合规', group: 'analysis', tools: ['checklist.summary'] },
+        { id: 'scan', name: '扫描诊断助手', description: '查故障', group: 'operations', tools: ['scan.diagnose'] },
       ],
     })
     copilotChat.mockResolvedValue({ answer: 'ok', contextSummary: { type: 'none' } })
@@ -305,5 +309,53 @@ describe('AI Copilot 浮层 · 多智能体', () => {
     fireEvent.click(screen.getByLabelText('copilot-open'))
     await waitFor(() => expect(getCopilotStatus).toHaveBeenCalled())
     expect(screen.queryByTestId('copilot-agent-select')).toBeNull()
+  })
+})
+
+describe('AI Copilot 浮层 · 智能体分组', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('下拉按后端分组渲染小节标题（分析类/运维类）', async () => {
+    getCopilotStatus.mockResolvedValue({
+      available: true,
+      model: 'test-model',
+      defaultAgent: 'risk',
+      agentGroups: { analysis: '分析类', remediation: '处置类', operations: '运维类' },
+      agents: [
+        { id: 'risk', name: '风险评估助手', description: '查风险', group: 'analysis', tools: [] },
+        { id: 'scan', name: '扫描诊断助手', description: '查故障', group: 'operations', tools: [] },
+      ],
+    })
+
+    render(<CopilotDrawer />)
+    fireEvent.click(screen.getByLabelText('copilot-open'))
+    await waitFor(() => expect(screen.getByTestId('copilot-agent-select')).toBeTruthy())
+
+    fireEvent.mouseDown(screen.getByRole('combobox'))
+    await waitFor(() => expect(screen.getByTestId('copilot-agent-group-analysis')).toBeTruthy())
+    expect(screen.getByText('分析类')).toBeTruthy()
+    // 空组（处置类）不渲染小节
+    expect(screen.queryByTestId('copilot-agent-group-remediation')).toBeNull()
+  })
+
+  it('后端未给分组时退化为单组（不渲染小节标题，行为同改造前）', async () => {
+    getCopilotStatus.mockResolvedValue({
+      available: true,
+      model: 'test-model',
+      agents: [
+        { id: 'risk', name: '风险评估助手', description: '查风险', tools: [] },
+        { id: 'scan', name: '扫描诊断助手', description: '查故障', tools: [] },
+      ],
+    })
+
+    render(<CopilotDrawer />)
+    fireEvent.click(screen.getByLabelText('copilot-open'))
+    await waitFor(() => expect(screen.getByTestId('copilot-agent-select')).toBeTruthy())
+
+    fireEvent.mouseDown(screen.getByRole('combobox'))
+    await waitFor(() => expect(screen.getByTestId('copilot-agent-risk')).toBeTruthy())
+    expect(screen.queryByTestId(/copilot-agent-group-/)).toBeNull()
   })
 })

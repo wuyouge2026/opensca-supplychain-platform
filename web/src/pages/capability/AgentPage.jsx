@@ -32,6 +32,8 @@ export default function AgentPage() {
   const [search, setSearch] = useState('')
 
   const agents = useMemo(() => caps?.agent?.agents ?? [], [caps])
+  // 分组 id → 中文名（后端下发，与浮层下拉同源）
+  const groupLabels = useMemo(() => caps?.agent?.groups ?? {}, [caps])
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase()
     if (!needle) return agents
@@ -91,8 +93,9 @@ export default function AgentPage() {
               <Table size="small">
                 <TableHead>
                   <TableRow>
-                    <TableCell sx={{ fontWeight: 600, width: '26%' }}>智能体</TableCell>
-                    <TableCell sx={{ fontWeight: 600, width: '12%' }}>类型</TableCell>
+                    <TableCell sx={{ fontWeight: 600, width: '24%' }}>智能体</TableCell>
+                    <TableCell sx={{ fontWeight: 600, width: '10%' }}>分组</TableCell>
+                    <TableCell sx={{ fontWeight: 600, width: '10%' }}>类型</TableCell>
                     <TableCell sx={{ fontWeight: 600, width: '30%' }}>工具</TableCell>
                     <TableCell sx={{ fontWeight: 600 }}>描述</TableCell>
                   </TableRow>
@@ -112,6 +115,11 @@ export default function AgentPage() {
                           sx={{ color: 'text.secondary', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 11 }}
                         >
                           {item.id}
+                        </Typography>
+                      </TableCell>
+                      <TableCell>
+                        <Typography variant="body2" sx={{ fontSize: 12.5, color: 'text.secondary' }}>
+                          {groupLabels[item.group] || '—'}
                         </Typography>
                       </TableCell>
                       <TableCell>
@@ -146,7 +154,7 @@ export default function AgentPage() {
                   ))}
                   {!filtered.length && (
                     <TableRow>
-                      <TableCell colSpan={4} align="center" sx={{ py: 3, color: 'text.secondary' }}>
+                      <TableCell colSpan={5} align="center" sx={{ py: 3, color: 'text.secondary' }}>
                         {agents.length ? '没有匹配的智能体' : '智能体清单不可用'}
                       </TableCell>
                     </TableRow>

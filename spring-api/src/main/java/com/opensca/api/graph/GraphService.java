@@ -5,7 +5,10 @@ import com.opensca.api.scanner.ScannerClient;
 import com.opensca.api.security.TenantScope;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.Set;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -27,6 +30,9 @@ import org.springframework.transaction.annotation.Transactional;
 public class GraphService {
 
   private static final Logger log = LoggerFactory.getLogger(GraphService.class);
+
+  /** 单次查询返回的节点上限：够回答"谁依赖我"，又不至于撑爆工具结果。 */
+  private static final int MAX_MATCHED_NODES = 30;
 
   private final JdbcTemplate jdbcTemplate;
   private final TenantScope tenantScope;
@@ -154,6 +160,131 @@ public class GraphService {
       dependencies.add(entry);
     }
     return dependencies;
+  }
+
+  /**
+   * 组件依赖邻域（2026-12-13，依赖链路助手用）。
+   *
+   * <p>为什么不做整图：projectGraph 需要 scanner 计算且返回全量节点/边，
+   * 对「某个组件被谁依赖」这种单点问题既慢又容易在工具层被长度上限截断。
+   * 定向查 component_edge 做双向 BFS，只返回邻域，结果小而稳定。
+   *
+   * @param projectId     项目 id（越权与不存在同样 404）
+   * @param componentName 组件名片段（大小写不敏感；空则只看项目拓扑统计）
+   * @param depth         展开层数（1~3，默认 1）
+   * @return 匹配节点 + 上游（谁依赖它）+ 下游（它依赖谁）+ 传递依赖
+   */
+  public Map<String, Object> componentDependencies(long projectId, String componentName, int depth) {
+    Long tenantId = tenantScope.requireTenantId();
+    List<Map<String, Object>> projects = jdbcTemplate.queryForList(
+        "SELECT id, name FROM project WHERE id = ? AND tenant_id = ?", projectId, tenantId);
+    if (projects.isEmpty()) {
+      // 越权与不存在返回同样结果，避免被用来探测其它租户的项目
+      throw new NotFoundException("项目不存在: " + projectId);
+    }
+    Long scanTaskId = latestScanWithGraph(projectId, tenantId);
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("projectId", projectId);
+    out.put("projectName", projects.get(0).get("name"));
+    out.put("scanTaskId", scanTaskId);
+    if (scanTaskId == null) {
+      out.put("matched", List.of());
+      out.put("notice", "该项目还没有拓扑数据（需先完成一次扫描并同步组件依赖）");
+      return out;
+    }
+
+    String needle = componentName == null ? "" : componentName.trim().toLowerCase(Locale.ROOT);
+    List<Map<String, Object>> allNodes = jdbcTemplate.queryForList(
+        "SELECT node_ref, name, version, ecosystem FROM component_node "
+            + "WHERE project_id = ? AND tenant_id = ? AND scan_task_id = ?",
+        projectId, tenantId, scanTaskId);
+
+    // name → node_ref / 反查表（依赖边只存 ref，回填名字要查表）
+    Map<String, Map<String, Object>> byRef = new LinkedHashMap<>();
+    for (Map<String, Object> node : allNodes) {
+      byRef.put(String.valueOf(node.get("node_ref")), node);
+    }
+    List<Map<String, Object>> matched = allNodes.stream()
+        .filter(n -> needle.isEmpty()
+            || String.valueOf(n.get("name")).toLowerCase(Locale.ROOT).contains(needle))
+        .limit(MAX_MATCHED_NODES)
+        .toList();
+    out.put("matched", matched.stream().map(GraphService::nodeBrief).toList());
+    out.put("totalNodes", allNodes.size());
+
+    if (matched.isEmpty() || needle.isEmpty()) {
+      out.put("hint", needle.isEmpty()
+          ? "未指定组件名：可先用资产组件助手（assets.list）查组件清单再指定名称"
+          : "未找到名称包含「" + componentName + "」的组件；该项目拓扑共 "
+              + allNodes.size() + " 个节点");
+      return out;
+    }
+
+    List<Map<String, Object>> edges = jdbcTemplate.queryForList(
+        "SELECT from_ref, to_ref FROM component_edge "
+            + "WHERE project_id = ? AND tenant_id = ? AND scan_task_id = ?",
+        projectId, tenantId, scanTaskId);
+
+    // 双向邻接：谁依赖我（incoming）/ 我依赖谁（outgoing）
+    Map<String, List<String>> dependentsOf = new LinkedHashMap<>();
+    Map<String, List<String>> dependenciesOf = new LinkedHashMap<>();
+    for (Map<String, Object> edge : edges) {
+      String from = String.valueOf(edge.get("from_ref"));
+      String to = String.valueOf(edge.get("to_ref"));
+      dependentsOf.computeIfAbsent(to, k -> new ArrayList<>()).add(from);
+      dependenciesOf.computeIfAbsent(from, k -> new ArrayList<>()).add(to);
+    }
+
+    int effectiveDepth = Math.max(1, Math.min(3, depth));
+    Map<String, Object> target = matched.get(0);
+    String targetRef = String.valueOf(target.get("node_ref"));
+
+    out.put("target", nodeBrief(target));
+    out.put("dependents", expand(dependentsOf, targetRef, effectiveDepth, byRef));
+    out.put("dependencies", expand(dependenciesOf, targetRef, effectiveDepth, byRef));
+    out.put("depth", effectiveDepth);
+    out.put("edgeCount", edges.size());
+    return out;
+  }
+
+  /** 单向 BFS：按层返回依赖对象（含名字回填与深度）。 */
+  private static List<Map<String, Object>> expand(Map<String, List<String>> adjacency, String start,
+      int depth, Map<String, Map<String, Object>> byRef) {
+    List<Map<String, Object>> result = new ArrayList<>();
+    Set<String> seen = new LinkedHashSet<>();
+    seen.add(start);
+    List<String> frontier = List.of(start);
+    for (int level = 1; level <= depth && !frontier.isEmpty(); level++) {
+      List<String> next = new ArrayList<>();
+      for (String current : frontier) {
+        for (String neighbour : adjacency.getOrDefault(current, List.of())) {
+          if (!seen.add(neighbour)) {
+            continue;
+          }
+          Map<String, Object> node = byRef.get(neighbour);
+          Map<String, Object> row = node == null
+              ? new LinkedHashMap<>(Map.of("ref", neighbour))
+              : new LinkedHashMap<>(nodeBrief(node));
+          row.put("depth", level);
+          result.add(row);
+          next.add(neighbour);
+          if (result.size() >= MAX_MATCHED_NODES) {
+            return result;
+          }
+        }
+      }
+      frontier = next;
+    }
+    return result;
+  }
+
+  private static Map<String, Object> nodeBrief(Map<String, Object> node) {
+    Map<String, Object> brief = new LinkedHashMap<>();
+    brief.put("ref", node.get("node_ref"));
+    brief.put("name", node.get("name"));
+    brief.put("version", node.get("version"));
+    brief.put("ecosystem", node.get("ecosystem"));
+    return brief;
   }
 
   /**

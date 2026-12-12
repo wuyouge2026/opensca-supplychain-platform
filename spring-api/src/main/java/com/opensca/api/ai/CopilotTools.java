@@ -7,6 +7,7 @@ import com.opensca.api.config.JsonSupport;
 import com.opensca.api.finding.FindingDto;
 import com.opensca.api.finding.FindingService;
 import com.opensca.api.project.ProjectDto;
+import com.opensca.api.graph.GraphService;
 import com.opensca.api.license.LicensePolicyService;
 import com.opensca.api.project.ProjectService;
 import com.opensca.api.report.ReportDto;
@@ -97,6 +98,11 @@ public class CopilotTools {
           "desc", "资产（组件）清单：名称/版本/生态/许可证 + 该组件的漏洞数、严重数、评分；"
               + "按漏洞数倒序，用于回答「哪些组件风险最高」「某组件有哪些版本」"),
       Map.of(
+          "name", "graph.deps",
+          "args", "projectId（必填）、component（组件名片段，如 lodash）、depth（可选 1~3，默认 1）",
+          "desc", "组件依赖链路：该组件被谁依赖（上游）、它依赖谁（下游）、传递依赖层级；"
+              + "回答「谁用了这个组件」「传递依赖有哪些」「哪个是单点依赖」时用本工具"),
+      Map.of(
           "name", "review.status",
           "args", "projectId（可选）、limit（可选，默认 10，上限 20）",
           "desc", "复核与整改进展：风险状态分布（待处置/已确认/误报/已修复/不修复）"
@@ -110,6 +116,7 @@ public class CopilotTools {
   private final ReportService reportService;
   private final AssetService assetService;
   private final RemediationDraftService remediationDraftService;
+  private final GraphService graphService;
   private final JsonSupport json;
 
   public CopilotTools(
@@ -121,6 +128,7 @@ public class CopilotTools {
       ReportService reportService,
       AssetService assetService,
       RemediationDraftService remediationDraftService,
+      GraphService graphService,
       JsonSupport json) {
     this.findingService = findingService;
     this.scanService = scanService;
@@ -130,6 +138,7 @@ public class CopilotTools {
     this.reportService = reportService;
     this.assetService = assetService;
     this.remediationDraftService = remediationDraftService;
+    this.graphService = graphService;
     this.json = json;
   }
 
@@ -160,6 +169,7 @@ public class CopilotTools {
         case "supplier.risk" -> supplierRisk(safeArgs);
         case "assets.list" -> assetsList(safeArgs);
         case "review.status" -> reviewStatus(safeArgs);
+        case "graph.deps" -> graphDeps(safeArgs);
         default -> fail(tool, "未知工具；可用：" + String.join("、", names()));
       };
     } catch (RuntimeException e) {
@@ -618,6 +628,29 @@ public class CopilotTools {
       data.put("draftNote", "整改草稿功能未启用或不可用（不影响风险状态分布）");
     }
     return ok("review.status", data);
+  }
+
+  /**
+   * 组件依赖链路（供应链视角的核心能力：这个组件在依赖树的什么位置）。
+   *
+   * <p>与 assets.list 的分工：assets 答「有哪些组件/漏洞多少」，graph.deps 答
+   * 「它被谁依赖、依赖谁」——后者是供应链风险传染路径判断的依据。
+   */
+  private Map<String, Object> graphDeps(Map<String, Object> args) {
+    Long projectId = asLong(args.get("projectId"));
+    if (projectId == null) {
+      return fail("graph.deps", "缺少必填参数 projectId（可先用 projects.search 解析）");
+    }
+    String component = textOrEmpty(args.get("component"));
+    Long depthArg = asLong(args.get("depth"));
+    int depth = depthArg == null ? 1 : depthArg.intValue();
+    try {
+      return ok("graph.deps",
+          graphService.componentDependencies(projectId, component, depth));
+    } catch (RuntimeException e) {
+      // 越权/不存在/无拓扑数据都由此收敛为可读原因
+      return fail("graph.deps", readable(e));
+    }
   }
 
   /** 严重度排序权重（数值越小越严重）。未知值排在最后。 */
