@@ -2,6 +2,7 @@ package com.opensca.api.permission;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.opensca.api.ai.AiController;
 import com.opensca.api.ai.RemediationDraftController;
 import com.opensca.api.asset.AssetController;
 import com.opensca.api.finding.FindingController;
@@ -9,39 +10,52 @@ import com.opensca.api.project.ProjectController;
 import com.opensca.api.scan.ScanController;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 
 /**
- * 写端点的权限注解结构覆盖。
+ * 写端点的权限注解结构覆盖（<b>v1 范围内</b>的控制器）。
  *
  * <p>为什么用反射而不是起 Spring 上下文：本仓库的测试约定是纯 JUnit + Mockito，没有
  * {@code @SpringBootTest}/{@code MockMvc} 基建；而"哪个方法标了什么注解"本身就是编译产物里的
  * 静态事实，不需要容器。真正跑一遍拦截器由 {@code AuthInterceptorPermissionTest} 覆盖，
- * 这里守的是另一件事——<b>有没有人新加写接口却忘了标注</b>。忘了标不会报错、不会变慢，
- * 只会让接口静默地不受动作权限约束，这是本模型最危险的失败模式。
+ * 这里守的是另一件事——<b>本轮的这几个控制器里，有没有人新加写接口却忘了标注</b>。
  *
- * <p>三个断言各自对应一种失败：
+ * <p>范围要说清楚：{@code CONTROLLERS} 是一份**硬编码清单**，只含 v1 纳入动作权限的 6 个
+ * 控制器。新增一个控制器类不会自动进入这里——那种漏网要靠在评审/后续扩展清单时补类名，
+ * 本测试不声称能发现它。清单内"新加写方法"，以及把写方法上的注解搬走，都会被这里拦住。
+ *
+ * <p>四个断言各自对应一种失败：
  * <ul>
+ *   <li>基线数量（{@link #写端点基线数量发生变化时必须在清单里显式同步}）→ 方法被搬到别的类、
+ *       或映射注解从这几类里消失时，后三条断言会在"零个方法"上全绿；先钉住数量
  *   <li>漏标（写端点既无 {@link RequirePermission} 也无 {@link NoPermissionRequired}）→ 静默放行
  *   <li>双标（两个注解同时出现）→ 运行期已被拦截器 fail-closed 拒绝，这里让它在 CI 就红
- *   <li>拼错权限串（如 {@code finding:reviews}）→ 除 ADMIN 外全员 403，等于把接口锁死
+ *   <li>权限串与端点对不上（拼错、或把两个端点的码互换）→ 前者全员 403，后者是"关错了门"，
+ *       单看"是否是已知的 7 个码之一"都发现不了
  * </ul>
  */
 class PermissionAnnotationCoverageTest {
 
-  /** 本轮纳入动作权限的 5 个控制器；其它控制器由 {@code AuthInterceptor.ADMIN_ENDPOINTS} 等既有规则管。 */
+  /**
+   * 本轮纳入动作权限的 6 个控制器（v1 范围）；其它控制器由 {@code AuthInterceptor.ADMIN_ENDPOINTS}
+   * 等既有规则管。新增类要进这里才受本测试保护。
+   */
   private static final List<Class<?>> CONTROLLERS =
       List.of(
           FindingController.class,
           ScanController.class,
           ProjectController.class,
           AssetController.class,
-          RemediationDraftController.class);
+          RemediationDraftController.class,
+          AiController.class);
 
   /**
    * 本轮 7 个动作权限码，与 {@code V23__role_permission.sql} 的种子逐字一致。
@@ -58,6 +72,74 @@ class PermissionAnnotationCoverageTest {
           "scan:cancel",
           "project:edit",
           "asset:edit");
+
+  /** 写端点总数：6 个控制器 × 各自的 POST/PUT/DELETE/PATCH。见下方基线用例。 */
+  private static final int WRITE_ENDPOINT_COUNT = 20;
+
+  /** "本端点显式不需要动作权限"在期望表里的取值（Map 不允许 null 值）。 */
+  private static final String NO_PERMISSION = "NO_PERMISSION_REQUIRED";
+
+  /**
+   * 每个写端点**应挂**哪个权限码。这张表是本次修复的核心：只断言"是 7 个已知码之一"时，
+   * 把 {@code finding:review} 与 {@code finding:retest} 互换仍会全绿——那正是"关错了门"。
+   *
+   * <p>键是 {@code Controller#method}（本清单里没有同名重载）。显式豁免的端点也列出来，
+   * 它们的代码同样是一种决定，不该只由"漏了注解"来间接表达。
+   */
+  private static final Map<String, String> EXPECTED_ENDPOINT_CODES =
+      Map.ofEntries(
+          Map.entry("FindingController#review", "finding:review"),
+          Map.entry("FindingController#retest", "finding:retest"),
+          Map.entry("FindingController#updateVex", "finding:review"),
+          Map.entry("FindingController#importVex", "finding:review"),
+          Map.entry("ScanController#reingest", NO_PERMISSION),
+          Map.entry("ScanController#cancel", "scan:cancel"),
+          Map.entry("ScanController#attachProject", NO_PERMISSION),
+          Map.entry("ScanController#delete", "scan:cancel"),
+          Map.entry("ScanController#create", "scan:create"),
+          Map.entry("ScanController#createFromObject", "scan:create"),
+          Map.entry("ScanController#presignUploadUrl", NO_PERMISSION),
+          Map.entry("ProjectController#create", "project:edit"),
+          Map.entry("AssetController#create", "asset:edit"),
+          Map.entry("AssetController#update", "asset:edit"),
+          Map.entry("AssetController#delete", "asset:edit"),
+          Map.entry("RemediationDraftController#update", "remediation:draft"),
+          Map.entry("RemediationDraftController#review", "remediation:draft"),
+          Map.entry("RemediationDraftController#delete", "remediation:draft"),
+          Map.entry("AiController#suggestion", NO_PERMISSION),
+          Map.entry("AiController#createRemediationDraft", "remediation:draft"));
+
+  @Test
+  void 写端点基线数量发生变化时必须在清单里显式同步() {
+    // 后三条断言都遍历 writeMethods()。如果有人把方法搬到别的类、或把 @PostMapping 换成
+    // 不受 isWriteEndpoint 识别的映射，writeMethods() 会缩水甚至归零，而"每个方法都有注解"
+    // 在空集合上恒真。基线数量把这种静默失效变成红。
+    assertThat(writeMethods())
+        .as(
+            "写端点基线是 %d 个。数量变化本身不一定是错，但必须同步更新 CONTROLLERS/"
+                + "WRITE_ENDPOINT_COUNT/EXPECTED_ENDPOINT_CODES，让变化可见；"
+                + "实际方法清单：%s",
+            WRITE_ENDPOINT_COUNT,
+            names(writeMethods()))
+        .hasSize(WRITE_ENDPOINT_COUNT);
+  }
+
+  @Test
+  void 每个写端点挂的权限码与约定一一对应() {
+    Map<String, String> actual = new LinkedHashMap<>();
+    for (Method method : writeMethods()) {
+      RequirePermission required = method.getAnnotation(RequirePermission.class);
+      actual.put(endpointKey(method), required == null ? NO_PERMISSION : required.value());
+    }
+
+    assertThat(actual)
+        .as(
+            "端点 → 权限码必须逐条对得上：把 finding:review 与 finding:retest 互换、把"
+                + "remediation:draft 挂到只读端点，都能通过「只检查已知 7 个码」的弱断言。"
+                + "实际映射：%s",
+            actual)
+        .containsExactlyInAnyOrderEntriesOf(EXPECTED_ENDPOINT_CODES);
+  }
 
   @Test
   void 每个写端点都标注了权限或显式豁免() {
@@ -113,7 +195,7 @@ class PermissionAnnotationCoverageTest {
         .isEmpty();
   }
 
-  /** 5 个控制器里所有的写方法（{@code @PostMapping}/{@code @PutMapping}/{@code @DeleteMapping}）。 */
+  /** 6 个控制器里所有的写方法（POST/PUT/DELETE/PATCH）。 */
   private static List<Method> writeMethods() {
     List<Method> writes = new ArrayList<>();
     for (Class<?> controller : CONTROLLERS) {
@@ -127,9 +209,16 @@ class PermissionAnnotationCoverageTest {
   }
 
   private static boolean isWriteEndpoint(Method method) {
+    // PATCH 也是写：本仓库 CustomerController 已在用，漏掉它会让 PATCH 写端点不受任何断言约束
     return method.isAnnotationPresent(PostMapping.class)
         || method.isAnnotationPresent(PutMapping.class)
-        || method.isAnnotationPresent(DeleteMapping.class);
+        || method.isAnnotationPresent(DeleteMapping.class)
+        || method.isAnnotationPresent(PatchMapping.class);
+  }
+
+  /** 期望表的键：{@code Controller#method}（本清单没有重载，重复会因 Map 覆盖而被下面的 size 断言暴露）。 */
+  private static String endpointKey(Method method) {
+    return method.getDeclaringClass().getSimpleName() + "#" + method.getName();
   }
 
   /** 失败信息里的可定位标识：重载方法（如 ScanController 的两个 create）会带参数类型区分。 */
@@ -147,5 +236,9 @@ class PermissionAnnotationCoverageTest {
         + "("
         + params
         + ")";
+  }
+
+  private static List<String> names(List<Method> methods) {
+    return methods.stream().map(PermissionAnnotationCoverageTest::describe).toList();
   }
 }
