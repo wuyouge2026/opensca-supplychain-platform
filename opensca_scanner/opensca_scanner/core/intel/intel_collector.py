@@ -741,7 +741,9 @@ class IntelCollector:
 
         params: dict[str, Any] = {"per_page": 50, "type": "reviewed"}
         if since:
-            params["since"] = since.strftime("%Y-%m-%dT%H:%M:%SZ")
+            # GitHub /advisories **不支持 since**（实测传与不传返回同一批），
+            # 用 updated 做增量：只取上次采集后被修改过的 advisory。
+            params["updated"] = ">=" + since.strftime("%Y-%m-%dT%H:%M:%SZ")
 
         resp = _get_with_retry(
             self._http_client,
@@ -1064,13 +1066,27 @@ def run_intel_cycle(scanned_components: list[dict[str, Any]] | None = None) -> d
                 since = datetime.datetime.fromisoformat(last_time.replace("Z", "+00:00"))
 
         # 1. 采集
-        new_vulns = collector.collect_all(since)
-        if not new_vulns:
+        collected = collector.collect_all(since)
+        if not collected:
             logger.info("无新漏洞")
             now = datetime.datetime.now(datetime.timezone.utc).isoformat()
             state["last_collect_time"] = now
             save_intel_state(state)
             return {"new_vulns": 0, "matches": 0, "findings_created": 0, "notifications": 0}
+
+        # 1b. 与已知集合比对，得到**真正首次见到**的漏洞。
+        # 为什么需要：GitHub 每轮会回同一批最新 advisory（无有效增量参数时），
+        # 若把"采到多少"当成"新增多少"，界面就会永远显示同一批重复条目。
+        known_ids = list(dict.fromkeys(state.get("last_vuln_ids", []) or []))
+        known_set = set(known_ids)
+        new_vulns = [v for v in collected if v.get("id") and v["id"] not in known_set]
+        if not new_vulns:
+            logger.info("本次采集 %d 条，均为已知漏洞（无新增）", len(collected))
+            state["last_collect_time"] = datetime.datetime.now(
+                datetime.timezone.utc).isoformat()
+            save_intel_state(state)
+            return {"new_vulns": 0, "matches": 0, "findings_created": 0, "notifications": 0}
+        logger.info("本次采集 %d 条，其中新增 %d 条", len(collected), len(new_vulns))
 
         # 2. 匹配
         components = scanned_components or []
@@ -1089,8 +1105,12 @@ def run_intel_cycle(scanned_components: list[dict[str, Any]] | None = None) -> d
         # 6. 更新状态
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
         state["last_collect_time"] = now
-        new_ids = [v["id"] for v in new_vulns[:1000]]
-        state["last_vuln_ids"] = (state.get("last_vuln_ids", []) + new_ids)[-2000:]
+        # 去重（保持插入顺序）后再截断：重复追加会让 2000 这个上限变成"假的容量",
+        # 实际只记录了不到 2000 个不同漏洞
+        new_ids = [v["id"] for v in new_vulns if v.get("id")]
+        merged_ids = list(dict.fromkeys(known_ids + new_ids))
+        state["last_vuln_ids"] = merged_ids[-2000:]
+        logger.info("已知漏洞累计 %d 条（上限 2000）", len(state["last_vuln_ids"]))
         save_intel_state(state)
 
         return {
@@ -1104,16 +1124,40 @@ def run_intel_cycle(scanned_components: list[dict[str, Any]] | None = None) -> d
 
 
 def _persist_intel_findings(findings: list[dict[str, Any]]) -> None:
-    """将情报发现的漏洞持久化到扫描存储。"""
+    """将情报发现的漏洞**合并**写入扫描存储。
+
+    为什么必须合并而不是直接 set_findings：``set_findings`` 的实现是把
+    ``item["findings"]`` **整体替换**为传入列表。原来逐条调用
+    ``set_findings(scan_id, [finding])`` 会把该扫描**已有的风险发现全部清空**，
+    只剩最后写入的那一条——属于静默数据丢失。
+
+    这里先读出已有发现，按 id 合并（情报发现优先覆盖同 id），再一次性写回。
+    """
     try:
         from opensca_scanner.service.db import create_storage
 
         storage = create_storage()
+        by_scan: dict[str, list[dict[str, Any]]] = {}
         for finding in findings:
             scan_id = finding.get("scan_id", "")
             if scan_id:
-                storage.set_findings(scan_id, [finding])
-        logger.info("已将 %d 条情报发现入库", len(findings))
+                by_scan.setdefault(scan_id, []).append(finding)
+
+        for scan_id, batch in by_scan.items():
+            item = storage.get(scan_id) or {}
+            existing = item.get("findings") or []
+            # 按 id 合并：保留原有发现，同 id 用情报发现覆盖（信息更新更完整）
+            merged: dict[str, dict[str, Any]] = {}
+            for old in existing:
+                key = str(old.get("id") or "")
+                if key:
+                    merged[key] = old
+            for new in batch:
+                key = str(new.get("id") or "")
+                if key:
+                    merged[key] = new
+            storage.set_findings(scan_id, list(merged.values()))
+        logger.info("已将 %d 条情报发现合并入库（%d 个扫描）", len(findings), len(by_scan))
     except Exception as e:
         logger.error("情报发现入库失败: %s", e)
 
