@@ -112,6 +112,15 @@ class AuthInterceptorPermissionTest {
   }
 
   @Test
+  void 两个注解同时出现时按拒绝处理() throws Exception {
+    // 声明自相矛盾不属于"管理员恒定放行"那种有名字的故意失败开放：那条只为权限表配错时留后门，
+    // 注解冲突是代码里的声明错误，必须失败关闭——否则歧义声明会静默变成"不需要权限"。
+    assertThat(AuthInterceptor.resolvePermission(method("conflicting"), "USER", Set.of(PERMISSION)))
+        .isFalse();
+    assertThat(AuthInterceptor.resolvePermission(method("conflicting"), "ADMIN", Set.of())).isFalse();
+  }
+
+  @Test
   void 没有方法可看时不过问权限() {
     // 与"非 HandlerMethod 处理器跳过"同口径：没有注解可读，就不参与动作权限判定
     assertThat(AuthInterceptor.resolvePermission(null, "USER", null)).isTrue();
@@ -137,6 +146,25 @@ class AuthInterceptorPermissionTest {
               assertThat(event.getLevel()).isEqualTo(Level.WARN);
               assertThat(event.getFormattedMessage()).contains(PERMISSION).contains("USER");
             });
+  }
+
+  @Test
+  void 声明冲突的端点返回403并记录冲突日志() throws Exception {
+    givenSession("USER");
+
+    assertThat(interceptor.preHandle(request, response, handlerFor("conflicting"))).isFalse();
+
+    verify(response).setStatus(403);
+    // 错误信息要能区分"声明写错了"与"权限不够"：前者是代码缺陷，不是让管理员去开权限
+    assertThat(body.toString()).contains("403").contains("@RequirePermission");
+    assertThat(logs.list)
+        .anySatisfy(
+            event -> {
+              assertThat(event.getLevel()).isEqualTo(Level.WARN);
+              assertThat(event.getFormattedMessage()).contains("冲突");
+            });
+    // 声明都自相矛盾了，不必再查授权表（查了也只会把问题掩盖成普通拒绝）
+    verifyNoInteractions(permissionService);
   }
 
   @Test
@@ -198,6 +226,11 @@ class AuthInterceptorPermissionTest {
 
   @NoPermissionRequired
   private void free() {}
+
+  /** 声明自相矛盾：既要求权限、又声明不需要权限。 */
+  @RequirePermission(PERMISSION)
+  @NoPermissionRequired
+  private void conflicting() {}
 
   private void plain() {}
 }

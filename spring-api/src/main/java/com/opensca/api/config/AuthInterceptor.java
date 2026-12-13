@@ -4,6 +4,7 @@ import com.opensca.api.auth.AuthService;
 import com.opensca.api.permission.NoPermissionRequired;
 import com.opensca.api.permission.PermissionGuard;
 import com.opensca.api.permission.PermissionService;
+import com.opensca.api.permission.RequirePermission;
 import com.opensca.api.security.TenantContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
@@ -151,6 +152,14 @@ public class AuthInterceptor implements HandlerInterceptor {
     // 直接跳过而不是拒绝——它们本就不在这套权限模型里，拒绝会把前端静态文件一并锁死。
     if (handler instanceof HandlerMethod handlerMethod) {
       Method actionMethod = handlerMethod.getMethod();
+      // 两个注解同时出现是声明错误（既要求权限、又声明不需要权限）。这没有"给管理员留着改回来"
+      // 的兜底理由（那只针对权限表配错），所以失败关闭：拒绝，并单独记一条能区分于"权限不够"的 WARN。
+      if (hasConflictingPermissionDeclarations(actionMethod)) {
+        log.warn("端点权限声明冲突: method={} path={} 同时标注 @RequirePermission 与 @NoPermissionRequired，按拒绝处理",
+            request.getMethod(), path);
+        writeError(response, 403, "权限配置错误：端点同时标注了 @RequirePermission 与 @NoPermissionRequired");
+        return false;
+      }
       // 先看有没有要求、再查库：绝大多数端点没有 @RequirePermission，逐请求查一次
       // role_permission 是把一次白查挂在全站上。
       String permission = PermissionGuard.requiredPermission(actionMethod);
@@ -211,16 +220,32 @@ public class AuthInterceptor implements HandlerInterceptor {
    * com.opensca.api.permission.RequirePermission} 都表示"本端点不参与动作权限判定"：
    * 前两个是声明，第三个是绝大多数只读端点。
    *
+   * <p>反过来，两个注解同时出现是**自相矛盾**，按失败关闭拒绝：本设计里唯一故意失败开放的是
+   * {@link PermissionGuard#allows} 里"ADMIN 恒定放行"（权限表配错时的防死锁后门），注解歧义
+   * 没有这种理由。
+   *
    * @param method 控制器方法，可为 null（无方法可看则不参与判定）
    * @param role 当前角色
    * @param granted 该角色已授予的权限串；null 按未授予处理（见 {@link PermissionGuard#allows}）
    * @return 放行返回 true，否则 false
    */
   static boolean resolvePermission(Method method, String role, Set<String> granted) {
-    if (method == null || method.isAnnotationPresent(NoPermissionRequired.class)) {
+    if (method == null) {
+      return true;
+    }
+    if (hasConflictingPermissionDeclarations(method)) {
+      return false;
+    }
+    if (method.isAnnotationPresent(NoPermissionRequired.class)) {
       return true;
     }
     return PermissionGuard.allows(role, PermissionGuard.requiredPermission(method), granted);
+  }
+
+  /** 同一方法既标注「需要权限」又标注「不需要权限」：声明自相矛盾。 */
+  private static boolean hasConflictingPermissionDeclarations(Method method) {
+    return method.isAnnotationPresent(RequirePermission.class)
+        && method.isAnnotationPresent(NoPermissionRequired.class);
   }
 
   private boolean constantTimeEquals(String a, String b) {
