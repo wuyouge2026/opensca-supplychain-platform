@@ -20,6 +20,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.opensca.api.ai.action.CopilotActionService;
+import com.opensca.api.ai.action.NoTenantException;
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.auth.AuthService;
 import com.opensca.api.config.JsonSupport;
@@ -318,7 +319,7 @@ class CopilotServiceActionTest {
     when(conversationService.createConversation(any(), any(), any(), any())).thenReturn(5L);
     String reason = "当前账号没有租户归属，无法创建动作提案";
     when(actionService.propose(any(), any(), any(), any()))
-        .thenThrow(new IllegalStateException(reason));
+        .thenThrow(new NoTenantException(reason));
     when(scanner.postMap(anyString(), any())).thenReturn(Map.of("answer", ACTION_JSON));
     CopilotService service = service(true);
 

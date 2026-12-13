@@ -94,9 +94,9 @@ class CopilotActionEndpointTest {
     when(actionService.pending()).thenReturn(pending);
 
     assertThat(controller.pendingActions())
-        .as("与 /conversations 同形：{items: [...]}，前端复用同一种列表读取")
-        .containsOnlyKeys("items")
-        .containsEntry("items", pending);
+        .as("{items, hasMore}：pending 比上限多取一条，界面据此提示「还有更多」")
+        .containsEntry("items", pending)
+        .containsEntry("hasMore", false);
 
     verify(actionService).pending();
   }

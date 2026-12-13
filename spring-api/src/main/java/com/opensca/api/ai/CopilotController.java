@@ -183,7 +183,12 @@ public class CopilotController {
   @RequirePermission("finding:review")
   public Map<String, Object> pendingActions() {
     requireActionsEnabled();
-    return Map.of("items", actionService.pending());
+    // pending 比上限多取一条：这里裁到 20 并把「还有更多」暴露给界面
+    List<Map<String, Object>> all = actionService.pending();
+    boolean hasMore = all.size() > 20;
+    return Map.of(
+        "items", hasMore ? all.subList(0, 20) : all,
+        "hasMore", hasMore);
   }
 
   /**

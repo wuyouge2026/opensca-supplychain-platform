@@ -481,7 +481,7 @@ public class CopilotService {
             proposedAction = actionService.propose(agent.id(), active, actionId, args);
             // 答句与历史都只放服务端文案：原始 JSON 会让模型把「提议过」当成「已执行」
             answer = proposalAnswer(proposedAction, args);
-          } catch (IllegalArgumentException | IllegalStateException ex) {
+          } catch (IllegalArgumentException | com.opensca.api.ai.action.NoTenantException ex) {
             // 拒绝文案（超限 / 命中 0 条 / 项目歧义）本来就是写给用户看的：作为回答返回，不 500。
             // IllegalStateException 同理（无登录态 / 无租户归属）：那是服务端能说清的原因，
             // 把聊天气泡变成 500 只会让用户看到一个无法排障的错误。
@@ -572,14 +572,15 @@ public class CopilotService {
    * @param args 模型给出的动作参数（只取 {@code projectKeyword} 做指代）
    * @return 形如「已为「ft-01」准备 3 条风险的「风险复核」提案，请确认后执行。」
    */
+  /**
+   * 提案的确认提示语。项目名用 {@code propose} 解析并冻结的 {@code projectName}
+   * （不是模型给的关键词——那可能对不上任何项目，也可能对应多个）；没有时退回「你」。
+   */
   private static String proposalAnswer(Map<String, Object> proposal, Map<String, Object> args) {
     int count = proposal.get("targetCount") instanceof Number number ? number.intValue() : 0;
     String actionName = String.valueOf(proposal.getOrDefault("actionName", "动作"));
-    Object keyword = args.get("projectKeyword");
-    String subject =
-        keyword == null || String.valueOf(keyword).isBlank()
-            ? "你"
-            : "「" + String.valueOf(keyword).trim() + "」";
+    String projectName = String.valueOf(proposal.getOrDefault("projectName", ""));
+    String subject = projectName.isBlank() ? "你" : "「" + projectName + "」";
     return "已为" + subject + "准备 " + count + " 条风险的「" + actionName + "」提案，请确认后执行。";
   }
 

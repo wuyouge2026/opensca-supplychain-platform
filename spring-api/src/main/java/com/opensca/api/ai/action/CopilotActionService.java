@@ -156,7 +156,7 @@ public class CopilotActionService {
     }
     Long tenantId = actor.tenantId();
     if (tenantId == null) {
-      throw new IllegalStateException("当前账号没有租户归属，无法创建动作提案");
+      throw new NoTenantException("当前账号没有租户归属，无法创建动作提案");
     }
 
     // 5. 权限前置：/chat 不需要动作权限，若这里不查，「角色有权但用户没权」的用户会拿到一张
@@ -376,7 +376,7 @@ public class CopilotActionService {
       FROM copilot_action_proposal
       WHERE tenant_id = ? AND user_id = ? AND status = 'PENDING' AND expires_at > ?
       ORDER BY created_at DESC
-      LIMIT 20
+      LIMIT 21
       """;
 
   /** 执行完成的状态回写：条件里带 {@code status = 'PENDING'}，并发下的第二次确认改不动（幂等兜底）。 */
