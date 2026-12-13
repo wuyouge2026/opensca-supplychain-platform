@@ -92,13 +92,25 @@ CREATE TABLE role_permission (
 
 | 权限串 | 名称 | 模块 | 对应页面接口 |
 |---|---|---|---|
-| `finding:review` | 风险复核 | 风险 | `POST /api/findings/{id}/review` |
+| `finding:review` | 风险复核 | 风险 | `POST /api/findings/{id}/review`、`PUT /api/findings/{id}/vex`、`POST /api/findings/vex/import` |
 | `finding:retest` | 发起复测 | 风险 | `POST /api/findings/{id}/retest` |
-| `remediation:draft` | 整改草稿维护 | 风险 | `POST/PUT/DELETE /api/remediation-drafts*` |
-| `scan:create` | 发起扫描 | 扫描 | `POST /api/scans` |
-| `scan:cancel` | 取消扫描 | 扫描 | `POST /api/scans/{id}/cancel` |
-| `project:create` | 创建项目 | 项目 | `POST /api/projects` |
-| `asset:write` | 资产维护 | 资产 | `POST/PUT/DELETE /api/assets*` |
+| `remediation:draft` | 整改草稿维护 | 风险 | `PUT /api/remediation-drafts/{id}`、`POST /{id}/review`、`DELETE /{id}`、**`POST /api/ai/findings/{id}/remediation-drafts`（生成草稿）** |
+| `scan:create` | 发起扫描 | 扫描 | `POST /api/scans`（multipart 与 JSON 两个重载） |
+| `scan:cancel` | 取消扫描 | 扫描 | `POST /api/scans/{id}/cancel`、`DELETE /api/scans/{id}` |
+| `project:edit` | 项目维护 | 项目 | `POST /api/projects` |
+| `asset:edit` | 资产维护 | 资产 | `POST/PUT/DELETE /api/assets*` |
+
+**权限码以本节为准**（与 `web/src/access/permissions.ts` 的既有枚举逐字一致）：代码与数据库用的是
+`project:edit` / `asset:edit`，不是早期草稿里的 `project:create` / `asset:write`。复用既有枚举
+是为了不让前端出现两套码，改名会同时打破前后端契约。
+
+`v1` 覆盖 **20 个写端点**（6 个 Controller）：上述动作对应的端点，加上 `ScanController` 的
+`reingest` / `attach-project` / `upload-url` 与 `AiController` 的 `suggestion` —— 这四个显式标
+`@NoPermissionRequired` 并各带一行理由（本轮范围外）。
+
+**已知语义放宽**：`DELETE /api/scans/{id}` 复用 `scan:cancel`，因为 7 个码里没有删除项，
+而新增第 8 个码需要新迁移（V23 已应用，改它会破坏 Flyway checksum）。代价是**只要被授予
+cancel 就能删除扫描**。若将来出现「可取消但不可删除」的角色，必须先补 `scan:delete`。
 
 不收录（保持现状，仍只有管理员能做的走 `AdminGuard`）：AI 配置、知识库、用户管理、
 许可证策略、检查表模板、系统设置。这些已经是 admin-only，本轮不动。
@@ -141,8 +153,8 @@ INSERT INTO permission (code, name, module) VALUES
   ('remediation:draft','整改草稿维护','remediation'),
   ('scan:create','发起扫描','scan'),
   ('scan:cancel','取消扫描','scan'),
-  ('project:create','创建项目','project'),
-  ('asset:write','资产维护','asset');
+  ('project:edit','项目维护','project'),
+  ('asset:edit','资产维护','asset');
 
 -- 当前实际行为：任何登录用户都能做 → ADMIN 与 USER 都授予
 INSERT INTO role_permission (role_code, permission, granted_by)
