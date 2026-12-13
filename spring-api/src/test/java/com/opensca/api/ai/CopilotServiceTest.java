@@ -66,7 +66,9 @@ class CopilotServiceTest {
     tools = mock(CopilotTools.class);
     conversationService = mock(CopilotConversationService.class);
     service = new CopilotService(scanner, findingService, projectService, scanService,
-        auditService, aiConfigService, json, conversationService, new CopilotKnowledge(), tools);
+        auditService, aiConfigService, json, conversationService,
+        new CopilotKnowledge(mock(org.springframework.jdbc.core.JdbcTemplate.class),
+            mock(com.opensca.api.audit.AuditService.class)), tools);
     TenantContext.set(new AuthService.SessionUser(1L, "admin", "Administrator", "ADMIN", 0L, 1L));
   }
 

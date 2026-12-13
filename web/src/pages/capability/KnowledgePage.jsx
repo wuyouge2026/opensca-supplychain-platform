@@ -1,19 +1,88 @@
-import React from 'react'
+import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
 import CircularProgress from '@mui/material/CircularProgress'
 import Typography from '@mui/material/Typography'
 import Grid from '@mui/material/Grid'
+import Alert from '@mui/material/Alert'
+import Dialog from '@mui/material/Dialog'
+import DialogTitle from '@mui/material/DialogTitle'
+import DialogContent from '@mui/material/DialogContent'
+import DialogActions from '@mui/material/DialogActions'
+import TextField from '@mui/material/TextField'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import { PageHeader, SectionCard, StatGrid, KeyValueList, ErrorBanner } from '../../components/ui'
 import useCapabilities from '../../hooks/useCapabilities'
+import { getCopilotKnowledge, updateCopilotKnowledge, restoreCopilotKnowledge } from '../../api/client'
 
 /** 知识资产页：漏洞情报 / 许可策略 / 检查表模板 / Copilot 知识库（知识域）。 */
 export default function KnowledgePage() {
   const navigate = useNavigate()
   const { caps, loading, error, reload } = useCapabilities()
   const k = caps?.knowledge
+
+  // ── 知识库在线编辑（2026-12-13）──
+  const [knowledge, setKnowledge] = useState(null)
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
+  const [saveNotice, setSaveNotice] = useState('')
+
+  const knowledgeSourceLabel = (source) => {
+    if (source === 'db') return '在线编辑版'
+    if (source === 'packaged') return '内置默认版'
+    return '—'
+  }
+
+  const openEditor = async () => {
+    setSaveError('')
+    setSaveNotice('')
+    setEditorOpen(true)
+    try {
+      const data = await getCopilotKnowledge()
+      setKnowledge(data)
+      setDraft(data?.content || '')
+    } catch (err) {
+      setSaveError(err.message || '读取知识库失败（需管理员权限）')
+    }
+  }
+
+  const submitKnowledge = async () => {
+    setSaving(true)
+    setSaveError('')
+    setSaveNotice('')
+    try {
+      const saved = await updateCopilotKnowledge(draft)
+      setKnowledge((prev) => ({ ...prev, ...saved }))
+      setSaveNotice(`已保存，版本 ${saved?.version || '—'}，即刻生效（无需重启）`)
+      await reload()
+    } catch (err) {
+      // 后端的校验失败原因直接展示：内容超长/缺 version 行/改了内容没改版本
+      setSaveError(err.message || '保存失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const restoreKnowledge = async () => {
+    setSaving(true)
+    setSaveError('')
+    try {
+      const restored = await restoreCopilotKnowledge()
+      setKnowledge((prev) => ({ ...prev, ...restored }))
+      const data = await getCopilotKnowledge()
+      setKnowledge(data)
+      setDraft(data?.content || '')
+      setSaveNotice(`已恢复内置默认版（版本 ${restored?.version || '—'}）`)
+      await reload()
+    } catch (err) {
+      setSaveError(err.message || '恢复失败')
+    } finally {
+      setSaving(false)
+    }
+  }
 
   return (
     <Box>
@@ -52,9 +121,15 @@ export default function KnowledgePage() {
               <SectionCard
                 title="知识库"
                 description="智能体回答所依赖的平台口径文档（改动必须改版本号，可归因）"
+                extra={(
+                  <Button size="small" variant="outlined" onClick={openEditor} sx={{ textTransform: 'none' }}>
+                    编辑
+                  </Button>
+                )}
               >
                 <KeyValueList items={[
                   { label: '知识库版本', value: k?.copilotKnowledgeVersion || '—' },
+                  { label: '内容来源', value: knowledgeSourceLabel(k?.copilotKnowledgeSource || knowledge?.source) },
                 ]} />
                 {k?.copilotKnowledgeVersion && k.copilotKnowledgeVersion !== 'unknown' && (
                   <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mt: 1 }}>
@@ -79,6 +154,63 @@ export default function KnowledgePage() {
           </Grid>
         </>
       )}
+
+      {/* 知识库在线编辑（仅管理员）：正文含 version: 行，改内容必须同时改版本号 */}
+      <Dialog open={editorOpen} onClose={() => !saving && setEditorOpen(false)} maxWidth="md" fullWidth>
+        <DialogTitle sx={{ fontSize: 16, fontWeight: 600 }}>
+          编辑知识库
+          {knowledge?.version ? `（当前版本 ${knowledge.version}）` : ''}
+        </DialogTitle>
+        <DialogContent>
+          <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mb: 1.5 }}>
+            正文是 Markdown，第一段需保留 <code>version:</code> 行。**修改内容必须同时改版本号**，
+            否则保存会被拒绝（事后要能按版本归因）。保存后即刻生效，无需重启。
+            上限 {knowledge?.maxChars ?? '—'} 字符，超长会被拒绝而非静默截断。
+          </Typography>
+          <TextField
+            fullWidth
+            multiline
+            minRows={16}
+            maxRows={26}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            inputProps={{ 'aria-label': 'knowledge-content' }}
+            placeholder={'version: 2026-12-13a\n\n# 平台口径\n...'}
+            sx={{
+              '& textarea': {
+                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                fontSize: 12.5,
+                lineHeight: 1.6,
+              },
+            }}
+          />
+          <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mt: 1 }}>
+            当前 {draft.length} / {knowledge?.maxChars ?? '—'} 字符
+          </Typography>
+          {saveError && <Alert severity="error" sx={{ mt: 1.5 }}>{saveError}</Alert>}
+          {saveNotice && <Alert severity="success" sx={{ mt: 1.5 }}>{saveNotice}</Alert>}
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button
+            onClick={restoreKnowledge}
+            disabled={saving || knowledge?.source === 'packaged'}
+            sx={{ textTransform: 'none', mr: 'auto' }}
+          >
+            恢复内置默认
+          </Button>
+          <Button onClick={() => setEditorOpen(false)} disabled={saving} sx={{ textTransform: 'none' }}>
+            关闭
+          </Button>
+          <Button
+            variant="contained"
+            onClick={submitKnowledge}
+            disabled={saving || !draft.trim()}
+            sx={{ textTransform: 'none' }}
+          >
+            {saving ? '保存中…' : '保存'}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   )
 }

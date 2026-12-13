@@ -71,6 +71,8 @@ public class CapabilityCenterController {
     // ── 知识资产 ──
     Map<String, Object> knowledge = new LinkedHashMap<>();
     knowledge.put("copilotKnowledgeVersion", copilotKnowledge.version());
+    // 正文来源：db（在线编辑版）/ packaged（内置默认）——普通用户也可见
+    knowledge.put("copilotKnowledgeSource", copilotKnowledge.source());
     // 情报库：scanner /intel/state 转发（内部凭据；不可用时置空，页面显示 —）
     Map<String, Object> intelState = safeIntelState();
     knowledge.put("intelLastCollect", intelState.get("last_collect_time"));

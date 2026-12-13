@@ -1,16 +1,26 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import AgentPage from '../pages/capability/AgentPage'
 import KnowledgePage from '../pages/capability/KnowledgePage'
 import SkillsPage from '../pages/capability/SkillsPage'
+import { getCopilotKnowledge, updateCopilotKnowledge, restoreCopilotKnowledge } from '../api/client'
 
 vi.mock('../api/client', () => ({
   getCapabilities: vi.fn().mockResolvedValue({
     agent: { available: true, enabled: true, model: 'Qwen3.8-27B', historyEnabled: true, knowledgeVersion: '2026-11-05b', tools: ['findings.stats'], defaultAgent: 'risk', groups: { analysis: '分析类', remediation: '处置类' }, agents: [{ id: 'risk', name: '风险评估助手', description: '查看风险分布', group: 'analysis', tools: ['findings.stats'] }, { id: 'compliance', name: '合规评估助手', description: '解释检查表评分', group: 'analysis', tools: ['checklist.summary'] }] },
-    knowledge: { copilotKnowledgeVersion: '2026-11-05b', intelLastCollect: '2026-12-12T08:00:00Z', intelVulnCount: 1200, licensePolicyCount: 15, checklistTemplateCount: 1 },
+    knowledge: { copilotKnowledgeVersion: '2026-11-05b', copilotKnowledgeSource: 'packaged', intelLastCollect: '2026-12-12T08:00:00Z', intelVulnCount: 1200, licensePolicyCount: 15, checklistTemplateCount: 1 },
     skills: { copilotToolCount: 1, copilotTools: ['findings.stats'] },
   }),
+  getCopilotKnowledge: vi.fn().mockResolvedValue({
+    content: 'version: 2026-12-13a\n\n# 平台口径\n- 规则',
+    version: '2026-12-13a',
+    source: 'packaged',
+    updatedAt: '',
+    maxChars: 12000,
+  }),
+  updateCopilotKnowledge: vi.fn(),
+  restoreCopilotKnowledge: vi.fn(),
   getRulehubStatus: vi.fn().mockResolvedValue({ channels: [] }),
   getAiConfig: vi.fn().mockResolvedValue({}),
 }))
@@ -76,5 +86,84 @@ describe('智能体清单（多智能体）', () => {
     expect(screen.getByText('描述')).toBeTruthy()
     // 分组列显示后端下发的中文分组名
     expect(screen.getAllByText('分析类').length).toBeGreaterThan(0)
+  })
+})
+
+describe('知识资产 · 知识库在线编辑', () => {
+  beforeEach(() => { localStorage.clear(); vi.clearAllMocks() })
+  afterEach(() => { cleanup(); localStorage.clear() })
+
+  it('知识库卡片显示内容来源与编辑入口', async () => {
+    renderAt('/capabilities/knowledge', <KnowledgePage />)
+    await waitFor(() => expect(screen.getByText('知识库')).toBeTruthy())
+    expect(screen.getByText('内容来源')).toBeTruthy()
+    expect(screen.getByText('内置默认版')).toBeTruthy()
+    expect(screen.getByText('编辑')).toBeTruthy()
+  })
+
+  it('点编辑读取正文并填入编辑器', async () => {
+    renderAt('/capabilities/knowledge', <KnowledgePage />)
+    await waitFor(() => expect(screen.getByText('编辑')).toBeTruthy())
+    fireEvent.click(screen.getByText('编辑'))
+    await waitFor(() => expect(getCopilotKnowledge).toHaveBeenCalled())
+    const area = await screen.findByLabelText('knowledge-content')
+    expect(area.value).toContain('version: 2026-12-13a')
+  })
+
+  it('保存成功显示新版本与即时生效提示', async () => {
+    updateCopilotKnowledge.mockResolvedValue({ version: '2026-12-13b', source: 'db' })
+    renderAt('/capabilities/knowledge', <KnowledgePage />)
+    await waitFor(() => expect(screen.getByText('编辑')).toBeTruthy())
+    fireEvent.click(screen.getByText('编辑'))
+    const area = await screen.findByLabelText('knowledge-content')
+    fireEvent.change(area, { target: { value: 'version: 2026-12-13b\n\n新口径' } })
+    fireEvent.click(screen.getByText('保存'))
+    await waitFor(() => expect(updateCopilotKnowledge).toHaveBeenCalled())
+    expect(updateCopilotKnowledge.mock.calls[0][0]).toContain('2026-12-13b')
+    await waitFor(() => expect(screen.getByText(/已保存，版本 2026-12-13b/)).toBeTruthy())
+  })
+
+  it('后端校验失败（改内容没改版本）时展示原因', async () => {
+    updateCopilotKnowledge.mockRejectedValue(
+      new Error('内容已修改但版本号未变（仍为 2026-12-13a）。请同时更新 version: 行'))
+    renderAt('/capabilities/knowledge', <KnowledgePage />)
+    await waitFor(() => expect(screen.getByText('编辑')).toBeTruthy())
+    fireEvent.click(screen.getByText('编辑'))
+    const area = await screen.findByLabelText('knowledge-content')
+    fireEvent.change(area, { target: { value: 'version: 2026-12-13a\n\n改过但没改版本' } })
+    fireEvent.click(screen.getByText('保存'))
+    await waitFor(() => expect(screen.getByText(/版本号未变/)).toBeTruthy())
+  })
+
+
+  it('恢复内置默认：调用恢复接口并刷新正文', async () => {
+    restoreCopilotKnowledge.mockResolvedValue({ version: '2026-11-05b', source: 'packaged' })
+    getCopilotKnowledge
+      .mockResolvedValueOnce({
+        content: 'version: 2026-12-13a\n\n在线版',
+        version: '2026-12-13a',
+        source: 'db',
+        updatedAt: '2026-12-13 08:00:00',
+        maxChars: 12000,
+      })
+      .mockResolvedValueOnce({
+        content: 'version: 2026-11-05b\n\n内置默认',
+        version: '2026-11-05b',
+        source: 'packaged',
+        updatedAt: '',
+        maxChars: 12000,
+      })
+
+    renderAt('/capabilities/knowledge', <KnowledgePage />)
+    await waitFor(() => expect(screen.getByText('编辑')).toBeTruthy())
+    fireEvent.click(screen.getByText('编辑'))
+    await screen.findByLabelText('knowledge-content')
+
+    fireEvent.click(screen.getByText('恢复内置默认'))
+    await waitFor(() => expect(restoreCopilotKnowledge).toHaveBeenCalled())
+    await waitFor(() => expect(screen.getByText(/已恢复内置默认版/)).toBeTruthy())
+    // 正文同步回内置默认
+    const area = screen.getByLabelText('knowledge-content')
+    expect(area.value).toContain('内置默认')
   })
 })

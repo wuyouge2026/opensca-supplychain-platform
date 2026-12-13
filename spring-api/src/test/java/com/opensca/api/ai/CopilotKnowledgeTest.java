@@ -1,10 +1,24 @@
 package com.opensca.api.ai;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
+import com.opensca.api.audit.AuditService;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
  * Copilot 知识库的加载与口径校验。
@@ -20,7 +34,18 @@ import org.junit.jupiter.api.Test;
  */
 class CopilotKnowledgeTest {
 
-  private final CopilotKnowledge knowledge = new CopilotKnowledge();
+  private JdbcTemplate jdbcTemplate;
+  private AuditService auditService;
+  private CopilotKnowledge knowledge;
+
+  @BeforeEach
+  void setUp() {
+    // 空库：system_config 没有记录 → 回退打包默认（内容语义断言针对打包默认）
+    jdbcTemplate = mock(JdbcTemplate.class);
+    auditService = mock(AuditService.class);
+    when(jdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(List.of());
+    knowledge = new CopilotKnowledge(jdbcTemplate, auditService);
+  }
 
   @Test
   void loadsAndExposesVersion() {
@@ -93,5 +118,71 @@ class CopilotKnowledgeTest {
         "model 与 prompt_version", "每 2 小时自动检查" }) {
       assertTrue(text.contains(point), "页面口径缺失：" + point);
     }
+  }
+
+  // ── 在线编辑（2026-12-13）────────────────────────────────────────────
+
+  @Test
+  void 空库时回退打包默认() {
+    assertEquals("packaged", knowledge.source());
+    assertNotEquals("unknown", knowledge.version());
+  }
+
+  @Test
+  void 保存后即时生效且来源变db() {
+    String content = "version: 2026-12-13a\n\n# 平台口径\n- 新规则";
+    when(jdbcTemplate.queryForList(anyString(), any(Object[].class)))
+        .thenReturn(List.of())
+        .thenReturn(List.of(Map.of("config_value", content, "updated_at", "2026-12-13 08:00:00")));
+
+    Map<String, String> saved = knowledge.save(content);
+
+    assertEquals("db", saved.get("source"));
+    assertEquals("2026-12-13a", saved.get("version"));
+    assertEquals(content, saved.get("content"));
+    verify(auditService).record(eq("system"), eq("UPDATE_COPILOT_KNOWLEDGE"),
+        eq("system_config"), eq(CopilotKnowledge.CONFIG_KEY), any());
+  }
+
+  @Test
+  void 内容变了但版本没变_拒绝保存() {
+    String previous = "version: 2026-12-13a\n\n原内容";
+    String changed = "version: 2026-12-13a\n\n改过的内容";
+    when(jdbcTemplate.queryForList(anyString(), any(Object[].class)))
+        .thenReturn(List.of(Map.of("config_value", previous, "updated_at", "")));
+
+    IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+        () -> knowledge.save(changed));
+    assertTrue(ex.getMessage().contains("版本号未变"));
+    // 拒绝时不得写库
+    verify(jdbcTemplate, never()).update(anyString(), any(Object[].class));
+  }
+
+  @Test
+  void 缺version行_拒绝保存() {
+    when(jdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(List.of());
+    IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+        () -> knowledge.save("没有版本行的内容"));
+    assertTrue(ex.getMessage().contains("version:"));
+  }
+
+  @Test
+  void 超长内容_拒绝保存而非静默截断() {
+    String over = "version: 2026-12-13a\n" + "x".repeat(CopilotKnowledge.MAX_CHARS);
+    when(jdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(List.of());
+    IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+        () -> knowledge.save(over));
+    assertTrue(ex.getMessage().contains("上限"));
+  }
+
+  @Test
+  void 恢复默认会删除在线编辑版() {
+    when(jdbcTemplate.queryForList(anyString(), any(Object[].class)))
+        .thenReturn(List.of(Map.of("config_value", "version: 2026-12-13a\n临时", "updated_at", "")))
+        .thenReturn(List.of());
+    Map<String, String> restored = knowledge.restoreDefault();
+    assertEquals("packaged", restored.get("source"));
+    verify(jdbcTemplate).update(eq("DELETE FROM system_config WHERE config_key = ?"),
+        eq(CopilotKnowledge.CONFIG_KEY));
   }
 }

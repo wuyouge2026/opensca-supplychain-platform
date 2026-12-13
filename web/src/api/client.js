@@ -1255,6 +1255,27 @@ export async function getLibpackInfo() {
  * GET /enterprise/capabilities - 能力中心聚合（智能体/知识资产/技能三域）。
  * 返回 { agent: {...}, knowledge: {...}, skills: {...} }。
  */
+/**
+ * GET /system/copilot-knowledge — Copilot 知识库正文（仅管理员）。
+ * 返回 { content, version, source: 'db'|'packaged', updatedAt, maxChars }。
+ */
+export async function getCopilotKnowledge() {
+  return request('/system/copilot-knowledge')
+}
+
+/**
+ * PUT /system/copilot-knowledge — 保存在线编辑版（仅管理员）。
+ * 版本号从正文的 `version:` 行解析；内容变了但版本没变时后端拒绝（保归因）。
+ */
+export async function updateCopilotKnowledge(content) {
+  return request('/system/copilot-knowledge', { method: 'PUT', body: { content } })
+}
+
+/** POST /system/copilot-knowledge/restore — 恢复打包默认（仅管理员）。 */
+export async function restoreCopilotKnowledge() {
+  return request('/system/copilot-knowledge/restore', { method: 'POST' })
+}
+
 export async function getCapabilities() {
   return request('/enterprise/capabilities')
 }
