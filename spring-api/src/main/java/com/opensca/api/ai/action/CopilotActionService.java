@@ -7,6 +7,8 @@ import com.opensca.api.common.StateConflictException;
 import com.opensca.api.config.JsonSupport;
 import com.opensca.api.finding.FindingDto;
 import com.opensca.api.finding.FindingService;
+import com.opensca.api.permission.PermissionGuard;
+import com.opensca.api.permission.PermissionService;
 import com.opensca.api.project.ProjectDto;
 import com.opensca.api.project.ProjectService;
 import com.opensca.api.security.TenantContext;
@@ -52,6 +54,15 @@ public class CopilotActionService {
   private static final Duration PROPOSAL_TTL = Duration.ofMinutes(10);
 
   /**
+   * 提案所需动作权限码：与确认端点 {@code CopilotController#confirmAction} 上的
+   * {@code @RequirePermission("finding:review")} 是同一个码。
+   *
+   * <p>为什么提案阶段也要查：{@code /chat} 标了 {@code @NoPermissionRequired}，只按智能体角色收敛
+   * 拦不住「用户没有复核权」。不查就会给出一张点下去必然 403 的卡片——死路只有点到才知道。
+   */
+  private static final String REQUIRED_PERMISSION = "finding:review";
+
+  /**
    * 落库语句。{@code args_json} / {@code preview_json} 用 {@code CAST(? AS JSON)} 显式转换，
    * 不依赖连接参数 {@code characterEncoding} 或 MySQL 的隐式转换——JSON 列收到非法文本必须报错，
    * 而不是存成字符串。
@@ -68,18 +79,21 @@ public class CopilotActionService {
   private final ProjectService projectService;
   private final JsonSupport json;
   private final AuditService auditService;
+  private final PermissionService permissionService;
 
   public CopilotActionService(
       JdbcTemplate jdbcTemplate,
       FindingService findingService,
       ProjectService projectService,
       JsonSupport json,
-      AuditService auditService) {
+      AuditService auditService,
+      PermissionService permissionService) {
     this.jdbcTemplate = jdbcTemplate;
     this.findingService = findingService;
     this.projectService = projectService;
     this.json = json;
     this.auditService = auditService;
+    this.permissionService = permissionService;
   }
 
   /**
@@ -92,6 +106,8 @@ public class CopilotActionService {
    *   <li>{@link CopilotActionRegistry#requireValidReviewStatus(String)} —— 状态白名单。
    *       状态原样传入、<b>不 trim</b>：校验器刻意不规范化首尾空白（下游 switch 会静默落空），
    *       服务层若先 trim 就等于放行一次静默失败；</li>
+   *   <li>当前用户是否被授予 {@code finding:review}（{@link PermissionGuard#allows}）：{@code /chat}
+   *       本身不需要权限，而确认端点需要。提案阶段不查，用户就会拿到一张点下去必然 403 的卡片；</li>
    *   <li>{@code projectId} 优先；否则用 {@code projectKeyword} 走 {@link ProjectService#searchProjects}
    *       解析。命中 0 个或多个项目都拒绝——写操作不能靠猜挑一个项目；</li>
    *   <li>{@link FindingService#listFindings(Long, String, String)} 取候选；
@@ -109,8 +125,8 @@ public class CopilotActionService {
    * @param rawArgs 模型给出的原始参数
    * @return {@code {proposalId, actionId, actionName, targetCount, projectName, status, comment,
    *     preview, expiresAt}}
-   * @throws IllegalArgumentException 动作不存在 / 角色无权 / 状态非法 / 项目无法唯一解析 /
-   *     命中 0 条 / 命中超过单批上限
+   * @throws IllegalArgumentException 动作不存在 / 角色无权 / 当前用户没有 {@code finding:review} /
+   *     状态非法 / 项目无法唯一解析 / 命中 0 条 / 命中超过单批上限
    * @throws IllegalStateException 无登录态或账号无租户归属（不应由 HTTP 路径触发）
    */
   public Map<String, Object> propose(
@@ -143,7 +159,19 @@ public class CopilotActionService {
       throw new IllegalStateException("当前账号没有租户归属，无法创建动作提案");
     }
 
-    // 5. 解析目标项目与候选风险。
+    // 5. 权限前置：/chat 不需要动作权限，若这里不查，「角色有权但用户没权」的用户会拿到一张
+    //    点下去必然 403 的卡片。用 PermissionGuard 而不是直接 contains：确认端点的拦截器就是
+    //    PermissionGuard.allows（ADMIN 恒定放行），提案与确认必须同一口径，否则管理员会出现
+    //    「能确认、不能提案」的不对称。仍在任何业务数据查询之前，越权意图不触发查库。
+    if (!PermissionGuard.allows(
+        actor.role(), REQUIRED_PERMISSION, permissionService.grantedTo(actor.role()))) {
+      throw new IllegalArgumentException(
+          "当前账号没有风险复核权限（"
+              + REQUIRED_PERMISSION
+              + "），无法创建动作提案；请联系管理员授予该权限，或到风险中心直接复核");
+    }
+
+    // 6. 解析目标项目与候选风险。
     long projectId = resolveProjectId(args);
     String severity = text(args.get("severity"));
     List<FindingDto> candidates = findingService.listFindings(projectId, severity, null);
@@ -157,7 +185,7 @@ public class CopilotActionService {
               + "；请放宽筛选条件后重试");
     }
 
-    // 6. 批次上限：拒绝而不是截断。静默截断会让用户以为全部生效。
+    // 7. 批次上限：拒绝而不是截断。静默截断会让用户以为全部生效。
     int cap = action.maxBatch();
     if (candidates.size() > cap) {
       throw new IllegalArgumentException(
@@ -170,7 +198,7 @@ public class CopilotActionService {
               + " 条，请缩小范围（例如指定 severity）后重试");
     }
 
-    // 7. 冻结：只留具体 id，绝不把 projectKeyword 写进执行参数。
+    // 8. 冻结：只留具体 id，绝不把 projectKeyword 写进执行参数。
     List<Long> findingIds = candidates.stream().map(FindingDto::id).toList();
     String comment = text(args.get("comment"));
     // 项目名是展示字段，但必须在提案时**连同参数一起冻结**：刷新恢复的卡片读快照，
@@ -204,7 +232,7 @@ public class CopilotActionService {
     String proposalId = UUID.randomUUID().toString();
     Instant expiresAt = Instant.now().plus(PROPOSAL_TTL);
 
-    // 8. 落库。target_count 用冻结 id 的数量，不用筛选条件的"预期条数"。
+    // 9. 落库。target_count 用冻结 id 的数量，不用筛选条件的"预期条数"。
     jdbcTemplate.update(
         INSERT_PROPOSAL,
         proposalId,

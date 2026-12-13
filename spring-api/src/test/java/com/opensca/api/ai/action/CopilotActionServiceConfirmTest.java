@@ -22,6 +22,7 @@ import com.opensca.api.common.StateConflictException;
 import com.opensca.api.config.JsonSupport;
 import com.opensca.api.finding.FindingDto;
 import com.opensca.api.finding.FindingService;
+import com.opensca.api.permission.PermissionService;
 import com.opensca.api.project.ProjectDto;
 import com.opensca.api.project.ProjectService;
 import com.opensca.api.security.TenantContext;
@@ -38,6 +39,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 确认执行 / 取消 / 待确认列表的契约测试。
@@ -56,7 +58,9 @@ import org.springframework.jdbc.core.RowMapper;
  * </ul>
  *
  * <p>纯 JUnit 5 + Mockito + AssertJ，无 Spring 上下文：{@code @Transactional} 的注解语义无法在
- * 单元测试里证明，因此这里断言的是可观察行为（失败路径上零状态回写、零审计），注解本身在报告里说明。
+ * 单元测试里证明，因此这里断言的是可观察行为（失败路径上零状态回写、零审计）；注解本身由
+ * {@link #confirm标注了Transactional以保证单批全成或全败()} 用反射守住——它是「单事务全成或全败」
+ * 的唯一执行者，被删掉时上面那些失败路径用例仍然全绿（mock 的 {@code submitReview} 不会回滚）。
  */
 class CopilotActionServiceConfirmTest {
 
@@ -67,6 +71,7 @@ class CopilotActionServiceConfirmTest {
   private FindingService findingService;
   private ProjectService projectService;
   private AuditService auditService;
+  private PermissionService permissionService;
   private JsonSupport json;
   private CopilotActionService service;
 
@@ -76,16 +81,43 @@ class CopilotActionServiceConfirmTest {
     findingService = mock(FindingService.class);
     projectService = mock(ProjectService.class);
     auditService = mock(AuditService.class);
+    permissionService = mock(PermissionService.class);
+    // 提案路径（本类里的「提案把项目名一并冻结」用例）要求当前用户被授予 finding:review。
+    when(permissionService.grantedTo(anyString())).thenReturn(java.util.Set.of("finding:review"));
     // 真实 JsonSupport：断言要落在 args_json / preview_json 的真实序列化结果上。
     json = new JsonSupport(new ObjectMapper());
     TenantContext.set(new AuthService.SessionUser(1L, "alice", "Alice", "USER", 0L, 7L));
     service =
-        new CopilotActionService(jdbcTemplate, findingService, projectService, json, auditService);
+        new CopilotActionService(
+            jdbcTemplate, findingService, projectService, json, auditService, permissionService);
   }
 
   @AfterEach
   void tearDown() {
     TenantContext.clear();
+  }
+
+  // ── 结构：事务边界 ─────────────────────────────────────
+
+  /**
+   * {@code confirm} 必须是 {@code @Transactional}：设计文档第 5.3 步要求「单事务，任一失败则全部
+   * 回滚，提案保持 PENDING 可重试」。
+   *
+   * <p>为什么用反射而不是跑一次真事务：本仓库没有 {@code @SpringBootTest} 基建，而「方法上有没有
+   * 这个注解」是编译产物里的静态事实。这条断言不可替代——{@code confirm} 里的两条 {@code submitReview}
+   * 在单测里是 mock，删掉注解后 {@link #任一失败则整体回滚并保持PENDING()} 依然全绿，线上却会留下
+   * 「改了一半 + 提案仍 PENDING」的重复 {@code finding_review} 行。结构断言让这种回归在 CI 就红。
+   *
+   * <p>刻意不断言 {@code propose / cancel}：它们各自只有一条 INSERT / 一条按 {@code status='PENDING'}
+   * 收窄的 UPDATE，本身就原子，多挂一个注解只会扩大事务范围，不构成设计契约。
+   */
+  @Test
+  void confirm标注了Transactional以保证单批全成或全败() throws Exception {
+    assertThat(CopilotActionService.class.getMethod("confirm", String.class))
+        .as(
+            "confirm 的 @Transactional 是设计里「单事务全成或全败」的唯一执行者；"
+                + "删掉它单测仍会全绿，但线上会留下部分写入 + 可重复确认的提案")
+        .matches(method -> method.isAnnotationPresent(Transactional.class));
   }
 
   // ── 执行：冻结参数 ─────────────────────────────────────

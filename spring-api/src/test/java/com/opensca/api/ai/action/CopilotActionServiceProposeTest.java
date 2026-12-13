@@ -3,6 +3,8 @@ package com.opensca.api.ai.action;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -17,11 +19,13 @@ import com.opensca.api.finding.FindingDto;
 import com.opensca.api.finding.FindingService;
 import com.opensca.api.project.ProjectDto;
 import com.opensca.api.project.ProjectService;
+import com.opensca.api.permission.PermissionService;
 import com.opensca.api.security.TenantContext;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -61,6 +65,7 @@ class CopilotActionServiceProposeTest {
   private JdbcTemplate jdbcTemplate;
   private FindingService findingService;
   private ProjectService projectService;
+  private PermissionService permissionService;
   private JsonSupport json;
   private CopilotActionService service;
 
@@ -69,11 +74,14 @@ class CopilotActionServiceProposeTest {
     jdbcTemplate = mock(JdbcTemplate.class);
     findingService = mock(FindingService.class);
     projectService = mock(ProjectService.class);
+    permissionService = mock(PermissionService.class);
+    // 默认：当前用户（USER）被授予 finding:review。没有授权的用例自己覆盖这个桩。
+    when(permissionService.grantedTo(anyString())).thenReturn(Set.of("finding:review"));
     // 真实 JsonSupport（真实序列化），只 mock 数据访问：断言要落在最终写进 args_json 的文本上。
     json = new JsonSupport(new ObjectMapper());
     TenantContext.set(new AuthService.SessionUser(1L, "alice", "Alice", "USER", 0L, 7L));
     service = new CopilotActionService(
-        jdbcTemplate, findingService, projectService, json, mock(AuditService.class));
+        jdbcTemplate, findingService, projectService, json, mock(AuditService.class), permissionService);
   }
 
   @AfterEach
@@ -114,6 +122,10 @@ class CopilotActionServiceProposeTest {
   void 提案把解析后的id冻结进args_json() {
     when(projectService.searchProjects("支付平台", null))
         .thenReturn(List.of(project(9L, "支付平台", "PAY-1")));
+    // 必须桩住 getProject：projectName 会在提案时一并冻结进 args_json（见 CopilotActionService
+    // 第 7 步）。不桩的话 mock 返回 null → 项目名退化成空串，"args_json 不含项目名" 就成了
+    // 一条在真实环境里反过来的断言（生产输出恰恰包含项目名）。
+    when(projectService.getProject(9L)).thenReturn(project(9L, "支付平台", "PAY-1"));
     when(findingService.listFindings(9L, null, null))
         .thenReturn(List.of(
             finding(101L, "log4j 反序列化", "critical", "log4j-core"),
@@ -144,10 +156,15 @@ class CopilotActionServiceProposeTest {
     assertThat(frozenIds)
         .as("冻结的是解析后的具体 id，确认时不再重新解析")
         .containsExactly(101, 102);
+    assertThat(frozen)
+        .as("项目名随参数一起冻结：刷新恢复的卡片读快照，不重新查项目")
+        .containsEntry("projectName", "支付平台");
     assertThat(argsJson)
-        .as("关键词只是本次解析的输入，不得进入执行参数")
+        .as(
+            "关键词只是本次解析的输入，不得作为关键词进入执行参数；但解析出的项目名必须被冻结"
+                + "（生产输出本来就包含它——断言「不含项目名」只会因为没桩 getProject 而假绿）")
         .doesNotContain("projectKeyword")
-        .doesNotContain("支付平台");
+        .contains("支付平台");
     assertThat(((Number) insert[COL_TARGET_COUNT]).intValue()).isEqualTo(2);
 
     assertThat(insert[COL_TENANT_ID]).isEqualTo(7L);
@@ -221,6 +238,41 @@ class CopilotActionServiceProposeTest {
 
     // 前端按空串省略「备注」行；返回 null 会让契约多一种形态
     assertThat(result).containsEntry("comment", "");
+  }
+
+  @Test
+  void 当前用户没有复核权限时拒绝且不落库() {
+    // /chat 本身不需要权限，但「确认执行」需要 finding:review。若提案阶段不查，用户会拿到一张
+    // 点下去必然 403 的卡片——死路必须在发卡之前断掉，而不是在点击之后。
+    when(permissionService.grantedTo("USER")).thenReturn(Set.of("scan:create"));
+
+    assertThatThrownBy(
+            () -> service.propose(
+                "remediation", 55L, "finding.review", Map.of("projectId", 9, "status", "CONFIRMED")))
+        .isInstanceOf(IllegalArgumentException.class)
+        .as("异常 message 会直接成为聊天气泡的答案，必须说清缺哪个权限")
+        .hasMessageContaining("finding:review")
+        .hasMessageContaining("权限");
+
+    verifyNoInteractions(jdbcTemplate, findingService, projectService);
+  }
+
+  @Test
+  void 管理员即使授权表为空也允许提案() {
+    // 与确认端点同口径：AuthInterceptor 对 ADMIN 恒定放行（权限表配错时不能把管理员锁死在门外）。
+    // 提案侧若严格要求「授权集合必须包含 finding:review」，就会出现「管理员能确认、却不能提案」。
+    TenantContext.set(new AuthService.SessionUser(2L, "root", "Root", "ADMIN", 0L, 7L));
+    when(permissionService.grantedTo("ADMIN")).thenReturn(Set.of());
+    when(findingService.listFindings(9L, null, null))
+        .thenReturn(List.of(finding(101L, "log4j 反序列化", "critical", "log4j-core")));
+    when(projectService.getProject(9L)).thenReturn(project(9L, "支付平台", "PAY-1"));
+
+    Map<String, Object> result =
+        service.propose(
+            "remediation", 55L, "finding.review", Map.of("projectId", 9, "status", "FIXED"));
+
+    assertThat(result).containsEntry("targetCount", 1);
+    verify(jdbcTemplate).update(anyString(), any(Object[].class));
   }
 
   @Test
