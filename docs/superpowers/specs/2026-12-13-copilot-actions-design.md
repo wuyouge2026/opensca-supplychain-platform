@@ -1,12 +1,25 @@
 # Copilot 动作能力（白名单写工具 + 二次确认）设计
 
 日期：2026-12-13
-状态：待审批（依赖权限模型项目先落地）
+状态：**已批准，进入实施**（权限模型已于同日落地，前置依赖已满足）
 关联：`2026-12-13-role-permission-model-design.md`（前置）、`CopilotTools`、`CopilotService`
 
 > **前置依赖**：本文档的“AI 不能越权”以 `2026-12-13-role-permission-model-design.md`
 > 提供的 `@RequirePermission` 鉴权为基准。权限项目先做，本项目后做。
 >
+> **第一阶段落地后的事实校正（2026-12-13 晚）**——以下取代文档里此前的假设：
+> - 权限模型已上线：`@RequirePermission` / `PermissionGuard` / `AuthInterceptor` 判定全部生效，
+>   7 个权限码与 `web/src/access/permissions.ts` 的枚举逐字一致
+> - `POST /api/findings/{id}/review` **已经**被 `@RequirePermission("finding:review")` 保护。
+>   因此“确认执行”端点必须**同样**标 `@RequirePermission("finding:review")`——AI 的权限上限
+>   就是执行人的权限，这一点现在由框架强制，不靠我们手写判断
+> - 迁移：V23 已被权限模型占用且已应用，本项目用 **V24**（回滚脚本放 `db/rollback/`）
+> - 覆盖测试 `PermissionAnnotationCoverageTest` 目前监视 6 个控制器；本项目新增的
+>   `CopilotController` 端点需要纳入监视（`chat` 标 `@NoPermissionRequired` 并写理由，
+>   `confirm` 标 `@RequirePermission("finding:review")`）
+> - `CopilotService` 构造器已有 **10 个**依赖；新增动作服务会让它变成 11 个——注意仓库踩过
+>   “多构造器导致 Spring 6.1 回落到无参构造”的坑，保持单一构造器
+
 > **已定结论（builder check 后）**：
 > 1. 模型输出动作时，**服务端生成气泡文案并存库**（不存原始 JSON）；原始提案只存
 >    `copilot_action_proposal.args_json`，历史回放不会把 JSON 灌回模型
