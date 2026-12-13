@@ -24,6 +24,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -49,6 +51,8 @@ import org.springframework.web.server.ResponseStatusException;
  */
 @Service
 public class CopilotService {
+
+  private static final Logger log = LoggerFactory.getLogger(CopilotService.class);
 
   private static final int MAX_QUESTION_CHARS = 2000;
   private static final int MAX_HISTORY_MESSAGES = 8;
@@ -76,6 +80,17 @@ public class CopilotService {
    */
   private static final String ACTION_UNSUPPORTED_ANSWER =
       "我没法执行这个操作：当前角色不支持该动作。你可以让我先查询数据，或到页面上直接操作。";
+
+  /**
+   * 动作载荷被拒绝的两种原因（写入 WARN 日志与审计 {@code detail.actionRefused}）。
+   *
+   * <p>为什么要区分：{@code unknown-action} 更可能是模型幻觉/提示注入编造了动作 id，
+   * {@code agent-not-permitted} 更可能是角色配置太窄。两者排障方向完全相反，混成一个值
+   * 就把唯一线索丢了。用户看到的话术仍然是同一句（不暴露内部动作 id）。
+   */
+  private static final String REFUSED_UNKNOWN_ACTION = "unknown-action";
+
+  private static final String REFUSED_AGENT_NOT_PERMITTED = "agent-not-permitted";
 
   /** 固定的系统提示（产品知识 + 行为边界）。 */
   private static final String SYSTEM_PROMPT = """
@@ -442,6 +457,8 @@ public class CopilotService {
     List<Map<String, Object>> toolCalls = new ArrayList<>();
     Map<String, Object> result = null;
     Map<String, Object> proposedAction = null;
+    // 动作载荷被拒绝的原因（null = 本轮没有被拒的动作）：只进日志与审计，不进回答。
+    String actionRefused = null;
     String answer = "";
     for (int round = 0; round <= MAX_TOOL_ROUNDS; round++) {
       if (round == MAX_TOOL_ROUNDS) {
@@ -472,6 +489,18 @@ public class CopilotService {
                 ex.getMessage() == null ? "无法创建动作提案，请调整条件后重试" : ex.getMessage();
           }
         } else {
+          // 拒绝必须留痕：审计里只记 actionRefused，日志里再给 agent/action。
+          // 「模型试过写、被挡了」是提示注入与角色配错的第一手信号，静默丢弃等于放弃排查。
+          // 只记 id 与原因，**绝不记 args**：参数里是用户业务数据，日志不是审计流水。
+          actionRefused =
+              CopilotActionRegistry.find(actionId) == null
+                  ? REFUSED_UNKNOWN_ACTION
+                  : REFUSED_AGENT_NOT_PERMITTED;
+          log.warn(
+              "Copilot 动作载荷被拒绝: reason={} agent={} action={}（不记录参数）",
+              actionRefused,
+              agent.id(),
+              actionId);
           answer = ACTION_UNSUPPORTED_ANSWER;
         }
         // 动作是终态：成功则等用户确认，失败则文案已就绪。都不再进入工具回灌轮。
@@ -508,6 +537,10 @@ public class CopilotService {
     detail.put("questionChars", asked.length());
     detail.put("answerChars", answer.length());
     detail.put("toolCalls", toolCalls.size());
+    // 只在真的被拒时出现：其余审计行与改造前逐字段一致
+    if (actionRefused != null) {
+      detail.put("actionRefused", actionRefused);
+    }
     auditService.record(username, "COPILOT_CHAT", "copilot", type, detail);
 
     Map<String, Object> response = new LinkedHashMap<>();

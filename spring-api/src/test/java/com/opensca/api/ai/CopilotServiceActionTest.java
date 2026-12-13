@@ -1,5 +1,6 @@
 package com.opensca.api.ai;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -14,6 +15,10 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.opensca.api.ai.action.CopilotActionService;
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.auth.AuthService;
@@ -32,6 +37,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.slf4j.LoggerFactory;
 
 /**
  * Copilot 对话接入写动作提案的契约测试。
@@ -68,6 +74,7 @@ class CopilotServiceActionTest {
   private CopilotConversationService conversationService;
   private CopilotActionService actionService;
   private CopilotKnowledge knowledge;
+  private ListAppender<ILoggingEvent> logs;
 
   @BeforeEach
   void setUp() {
@@ -96,11 +103,19 @@ class CopilotServiceActionTest {
     when(aiConfigService.effectiveConfig()).thenReturn(config);
 
     TenantContext.set(new AuthService.SessionUser(1L, "admin", "Administrator", "ADMIN", 0L, 1L));
+
+    // 被拒绝的动作载荷必须留痕：只挂在本类 logger 上，避免其它类的日志混进断言。
+    Logger logger = (Logger) LoggerFactory.getLogger(CopilotService.class);
+    logs = new ListAppender<>();
+    logs.start();
+    logger.addAppender(logs);
   }
 
   @AfterEach
   void tearDown() {
     TenantContext.clear();
+    Logger logger = (Logger) LoggerFactory.getLogger(CopilotService.class);
+    logger.detachAppender(logs);
   }
 
   /** 只有开关不同的同一个服务；其它依赖全部是本类的 mock。 */
@@ -118,6 +133,23 @@ class CopilotServiceActionTest {
     List<Map<String, String>> messages =
         (List<Map<String, String>>) ((Map<String, Object>) payload.getValue()).get("messages");
     return messages.get(0).get("content");
+  }
+
+  /** 本轮 COPILOT_CHAT 审计的 detail。 */
+  @SuppressWarnings("unchecked")
+  private Map<String, Object> chatAuditDetail() {
+    ArgumentCaptor<Map<String, Object>> detail = ArgumentCaptor.forClass(Map.class);
+    verify(auditService)
+        .record(eq("admin"), eq("COPILOT_CHAT"), eq("copilot"), anyString(), detail.capture());
+    return detail.getValue();
+  }
+
+  /** 本类 logger 上的 WARN 文本（拒绝留痕用）。 */
+  private List<String> warnMessages() {
+    return logs.list.stream()
+        .filter(event -> event.getLevel() == Level.WARN)
+        .map(ILoggingEvent::getFormattedMessage)
+        .toList();
   }
 
   private Map<String, Object> proposal(String proposalId, int targetCount) {
@@ -223,6 +255,22 @@ class CopilotServiceActionTest {
     assertTrue(service.actionsEnabled());
     assertFalse(systemContent().contains("## 可执行动作"),
         "该角色没有授权动作时不得注入动作清单");
+
+    // 拒绝要留痕：审计里能看出「模型试过写、被角色挡了」，日志能定位到是哪个智能体、哪个动作。
+    // 这是排障与提示注入调查最需要的信号，而用户看到的仍然只有那一句通用文案。
+    assertThat(chatAuditDetail())
+        .as("COPILOT_CHAT 审计必须留下拒绝原因，否则这条安全事件在审计里完全不可见")
+        .containsEntry("actionRefused", "agent-not-permitted");
+    assertThat(warnMessages())
+        .as("WARN 要能定位到智能体与动作（不含参数）")
+        .anySatisfy(message ->
+            assertThat(message)
+                .contains("agent-not-permitted")
+                .contains("risk")
+                .contains("finding.review"));
+    assertThat(warnMessages())
+        .as("日志里绝不能出现动作参数：参数可能带用户业务数据")
+        .allSatisfy(message -> assertThat(message).doesNotContain("ft-01"));
   }
 
   /** 未知动作与越权动作走同一条兜底：一句话拒绝，不回显模型原始载荷。 */
@@ -249,6 +297,15 @@ class CopilotServiceActionTest {
     ArgumentCaptor<String> persisted = ArgumentCaptor.forClass(String.class);
     verify(conversationService).appendMessage(eq(5L), eq("assistant"), persisted.capture());
     assertFalse(persisted.getValue().contains("{"), "历史里同样不得写入原始动作 JSON");
+
+    // 未知动作与角色无权是两种不同的失败：一个可能是模型幻觉/注入编造了动作 id，
+    // 另一个是角色配置太窄。审计里混成一个值就等于放弃了区分它们的唯一线索。
+    assertThat(chatAuditDetail())
+        .as("未知动作的拒绝原因必须与「角色无权」区分开")
+        .containsEntry("actionRefused", "unknown-action");
+    assertThat(warnMessages())
+        .anySatisfy(message ->
+            assertThat(message).contains("unknown-action").contains("finding.delete"));
   }
 
   /**
