@@ -208,6 +208,22 @@ class AuthInterceptorPermissionTest {
     verify(response, never()).setStatus(403);
   }
 
+  @Test
+  void 权限矩阵接口只对管理员开放() throws Exception {
+    // R4：/api/system/permissions 由 ADMIN_ENDPOINTS 的前缀规则把关（写入侧没有动作权限码）。
+    // 这条同时钉住两件事：非管理员在进入控制器之前就被拒；拒绝发生在动作权限查询之前。
+    when(request.getRequestURI()).thenReturn("/api/system/permissions");
+    when(request.getMethod()).thenReturn("GET");
+    givenSession("USER");
+
+    assertThat(interceptor.preHandle(request, response, handlerFor("plain"))).isFalse();
+    verify(response).setStatus(403);
+    verifyNoInteractions(permissionService);
+
+    givenSession("ADMIN");
+    assertThat(interceptor.preHandle(request, response, handlerFor("plain"))).isTrue();
+  }
+
   private void givenSession(String role) {
     when(authService.requireSession(TOKEN))
         .thenReturn(new AuthService.SessionUser(7L, "u", "用户", role, 0L, null));

@@ -40,7 +40,8 @@ public class AuthInterceptor implements HandlerInterceptor {
       "/api/settings", "ADMIN",
       "/api/tenants", "ADMIN",
       "/api/workspaces", "ADMIN",
-      "/api/users", "ADMIN"
+      "/api/users", "ADMIN",
+      "/api/system/permissions", "ADMIN"
   );
 
   /**
