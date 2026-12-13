@@ -87,8 +87,11 @@ public class ScanController {
    * 删除扫描任务（仅终态：COMPLETED/FAILED/CANCELLED）。
    * 运行中/排队中任务会收到 409，请先取消；子记录（findings/reports/sbom 等）随主记录一起删除。
    *
-   * <p>权限复用 {@code scan:cancel}：7 个权限码里没有删除专用项，删除是取消的加重形态，
-   * 映射到既有的更窄语义开关是保守方向；目前不存在「能取消但不能删除」的调用方。
+   * <p>权限复用 {@code scan:cancel}：7 个权限码里没有删除专用项。**这个映射不是"保守方向"，
+   * 而是明确放宽**——持有「取消扫描」的人因此也获得「删除扫描」：取消只是让任务停下来，
+   * 删除会连同 findings/reports/sbom 等子记录一起物理删除，是更重的动作。之所以接受这个代价：
+   * 删除只允许终态任务（运行中先取消），且目前不存在「能取消但不能删除」的调用方；
+   * 一旦出现只该取消、不该删除的角色，必须新增独立的 {@code scan:delete} 权限码，而不是继续借用。
    */
   @org.springframework.web.bind.annotation.DeleteMapping("/{id}")
   @RequirePermission("scan:cancel")
