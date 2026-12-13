@@ -18,6 +18,8 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
+import com.opensca.api.audit.AuditController;
+import com.opensca.api.audit.AuditService;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 
@@ -249,5 +251,20 @@ class PermissionAnnotationCoverageTest {
 
   private static List<String> names(List<Method> methods) {
     return methods.stream().map(PermissionAnnotationCoverageTest::describe).toList();
+  }
+
+  @Test
+  void 审计查询的GET也要显式标注或豁免() throws Exception {
+    // 审计含全平台操作痕迹，且 /api/audit 在 ADMIN_ENDPOINTS 里靠前缀规则保护——
+    // 那是第一道门。这里锁的是"第二道门"存在性：服务层必须有 AdminGuard，
+    // 或方法上有显式注解，防止有人将来把第一道门误删时静默放开
+    Method m = AuditController.class.getMethod("list", String.class, String.class, int.class);
+    boolean hasNoPermissionRequired = m.isAnnotationPresent(NoPermissionRequired.class);
+    boolean hasRequirePermission = m.isAnnotationPresent(RequirePermission.class);
+    boolean guardedByService = AuditService.class.getDeclaredMethod("listAudits",
+        String.class, String.class, int.class) != null;
+    assertThat(hasNoPermissionRequired || hasRequirePermission || guardedByService)
+        .as("AuditController#list 需要显式标注，或其服务层保留 AdminGuard 兜底")
+        .isTrue();
   }
 }

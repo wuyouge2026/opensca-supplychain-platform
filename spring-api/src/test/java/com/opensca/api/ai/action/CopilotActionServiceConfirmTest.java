@@ -501,4 +501,22 @@ class CopilotActionServiceConfirmTest {
     rows.add(second);
     return rows;
   }
+
+  @Test
+  void 存量提案的动作被下架后确认409() {
+    // 场景：v1 发的 finding.review 提案还没确认，v2 下架了该动作（registry 移除）。
+    // 如果 confirm 不再校验 action_id，存量提案会被同一条执行路径照常执行——
+    // "下架动作"就只挡得住新提案。这里直接把 registry 挖空来模拟下架。
+    try (org.mockito.MockedStatic<CopilotActionRegistry> mocked =
+             org.mockito.Mockito.mockStatic(CopilotActionRegistry.class)) {
+      mocked.when(() -> CopilotActionRegistry.find("finding.review")).thenReturn(null);
+
+      Map<String, Object> frozen = frozen(List.of(202L), "FIXED", "升级到 2.17.1");
+      givenProposal(proposalRow("PENDING", Instant.now().plusSeconds(600), json.write(frozen)));
+
+      assertThatThrownBy(() -> service.confirm(PROPOSAL_ID))
+          .isInstanceOf(StateConflictException.class)
+          .hasMessageContaining("已不再支持");
+    }
+  }
 }

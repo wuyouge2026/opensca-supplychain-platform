@@ -192,7 +192,7 @@ public class FindingService {
     jdbcTemplate.update("UPDATE finding SET status = ? WHERE id = ?", newStatus, findingId);
 
     auditService.record(reviewer != null && !reviewer.isBlank() ? reviewer : "system",
-        "REVIEW_FINDING", "finding", String.valueOf(findingId),
+        AuditService.ACTION_REVIEW_FINDING, "finding", String.valueOf(findingId),
         Map.of("reviewStatus", reviewStatus, "newStatus", newStatus, "comment", comment != null ? comment : ""));
 
     return getFinding(findingId);

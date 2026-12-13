@@ -1,5 +1,6 @@
 package com.opensca.api.permission;
 
+import com.opensca.api.audit.AuditService;
 import com.opensca.api.security.AdminGuard;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -39,7 +40,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class PermissionController {
 
   /** 审计动作名：与其它动作常量一样集中声明，避免字符串散落。 */
-  public static final String ACTION_UPDATE_ROLE_PERMISSION = "UPDATE_ROLE_PERMISSION";
+  public static final String ACTION_UPDATE_ROLE_PERMISSION = AuditService.ACTION_UPDATE_ROLE_PERMISSION;
 
   private final PermissionService permissionService;
   private final PermissionAdminService permissionAdminService;

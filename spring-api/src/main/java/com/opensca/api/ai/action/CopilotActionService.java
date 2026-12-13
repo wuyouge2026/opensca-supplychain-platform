@@ -349,7 +349,7 @@ public class CopilotActionService {
   private static final String PROPOSAL_TARGET_TYPE = "copilot_action_proposal";
 
   /** 审计动作名：一次确认执行一条审计，能独立回答「谁确认了哪份提案、实际改了哪些 id」。 */
-  private static final String AUDIT_ACTION_EXECUTE = "COPILOT_ACTION_EXECUTE";
+  private static final String AUDIT_ACTION_EXECUTE = AuditService.ACTION_COPILOT_ACTION_EXECUTE;
 
   /**
    * 读一行提案。
@@ -428,6 +428,14 @@ public class CopilotActionService {
   public Map<String, Object> confirm(String proposalId) {
     AuthService.SessionUser actor = requireActor();
     Map<String, Object> proposal = requireOwned(proposalId, actor);
+
+    // 存量提案的动作可能已在 v2 被下架：确认时仍按注册表校验，
+    // 否则「下架动作」只挡得住新提案，挡不住存量提案被执行
+    String proposalActionId = String.valueOf(proposal.get("actionId"));
+    if (CopilotActionRegistry.find(proposalActionId) == null) {
+      throw new StateConflictException(
+          "该提案使用的动作（" + proposalActionId + "）已不再支持，无法执行；请重新发起提案");
+    }
 
     String state = text(proposal.get("status"));
     if (!STATUS_PENDING.equals(state)) {

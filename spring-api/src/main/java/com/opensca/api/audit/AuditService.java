@@ -24,6 +24,12 @@ public class AuditService {
    * <p>否则会出现“谁把审计关了”这件事本身没有记录的死角——而关掉审计正是最需要留痕的动作。
    */
   public static final String ACTION_UPDATE_SYSTEM_CONFIG = "UPDATE_SYSTEM_CONFIG";
+  /** Copilot 提案执行（唯一的 AI 发起写路径）。 */
+  public static final String ACTION_COPILOT_ACTION_EXECUTE = "COPILOT_ACTION_EXECUTE";
+  /** 角色权限矩阵保存。 */
+  public static final String ACTION_UPDATE_ROLE_PERMISSION = "UPDATE_ROLE_PERMISSION";
+  /** 风险复核（页面与 AI 提案共用同一服务方法）。 */
+  public static final String ACTION_REVIEW_FINDING = "REVIEW_FINDING";
 
   /** 检查表模板导入/发布（设计文档 §4.5）：动作名集中在这里，与既有约定一致。 */
   public static final String ACTION_CHECKLIST_TEMPLATE_IMPORT = "CHECKLIST_TEMPLATE_IMPORT";
