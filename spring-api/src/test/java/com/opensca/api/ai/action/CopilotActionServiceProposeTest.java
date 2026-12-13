@@ -1,0 +1,308 @@
+package com.opensca.api.ai.action;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.opensca.api.auth.AuthService;
+import com.opensca.api.config.JsonSupport;
+import com.opensca.api.finding.FindingDto;
+import com.opensca.api.finding.FindingService;
+import com.opensca.api.project.ProjectDto;
+import com.opensca.api.project.ProjectService;
+import com.opensca.api.security.TenantContext;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+/**
+ * 提案生成（解析 + 冻结 + 落库）的契约测试。
+ *
+ * <p>锁定的四类约束，失败任何一条都意味着「用户确认的东西」和「实际执行的东西」可能不一致：
+ * <ul>
+ *   <li><b>超限拒绝而不是截断</b>：命中 9 条却只冻结 5 条，用户会以为 9 条全改了；</li>
+ *   <li><b>冻结具体 id</b>：args_json 里只能是解析后的 findingIds，不能留关键词——否则确认时
+ *       模型再改一次筛选条件，执行的就是另一批数据；</li>
+ *   <li><b>预览是给人看的</b>：每条目标都要能列出标题/严重度/组件，确认卡片才可核对；</li>
+ *   <li><b>无权限不落库</b>：角色收敛失败必须发生在任何数据库交互之前。</li>
+ * </ul>
+ *
+ * <p>纯 JUnit 5 + Mockito：没有 Spring 上下文。INSERT 参数通过捕获 {@code JdbcTemplate.update}
+ * 的 varargs 快照断言，因此测试的是"服务要写什么"，不是"数据库最终存了什么"（后者由 Task 9
+ * 在容器里核对）。
+ */
+class CopilotActionServiceProposeTest {
+
+  private static final ObjectMapper MAPPER = new ObjectMapper();
+
+  /** INSERT 参数里的下标（与 CopilotActionService 的列顺序一一对应）。 */
+  private static final int COL_TENANT_ID = 1;
+
+  private static final int COL_USER_ID = 2;
+  private static final int COL_CONVERSATION_ID = 3;
+  private static final int COL_ACTION_ID = 4;
+  private static final int COL_ARGS_JSON = 5;
+  private static final int COL_PREVIEW_JSON = 6;
+  private static final int COL_TARGET_COUNT = 7;
+
+  private JdbcTemplate jdbcTemplate;
+  private FindingService findingService;
+  private ProjectService projectService;
+  private JsonSupport json;
+  private CopilotActionService service;
+
+  @BeforeEach
+  void setUp() {
+    jdbcTemplate = mock(JdbcTemplate.class);
+    findingService = mock(FindingService.class);
+    projectService = mock(ProjectService.class);
+    // 真实 JsonSupport（真实序列化），只 mock 数据访问：断言要落在最终写进 args_json 的文本上。
+    json = new JsonSupport(new ObjectMapper());
+    TenantContext.set(new AuthService.SessionUser(1L, "alice", "Alice", "USER", 0L, 7L));
+    service = new CopilotActionService(jdbcTemplate, findingService, projectService, json);
+  }
+
+  @AfterEach
+  void tearDown() {
+    TenantContext.clear();
+  }
+
+  @Test
+  void 命中超过上限时拒绝并说明条数() {
+    when(findingService.listFindings(9L, null, null)).thenReturn(findings(9));
+
+    IllegalArgumentException ex = assertThrows(
+        IllegalArgumentException.class,
+        () -> service.propose(
+            "remediation", 55L, "finding.review", Map.of("projectId", 9, "status", "CONFIRMED")),
+        "命中 9 条、上限 5 条时必须抛错，不能悄悄只处理前 5 条");
+
+    assertThat(ex.getMessage())
+        .as("异常 message 直接给用户看，必须同时说明命中条数与上限")
+        .contains("9")
+        .contains("5");
+    verifyNoInteractions(jdbcTemplate);
+  }
+
+  @Test
+  void 命中0条时拒绝() {
+    when(findingService.listFindings(9L, null, null)).thenReturn(List.of());
+
+    assertThatThrownBy(
+            () -> service.propose(
+                "remediation", 55L, "finding.review", Map.of("projectId", 9, "status", "CONFIRMED")))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("没有命中");
+    verifyNoInteractions(jdbcTemplate);
+  }
+
+  @Test
+  void 提案把解析后的id冻结进args_json() {
+    when(projectService.searchProjects("支付平台", null))
+        .thenReturn(List.of(project(9L, "支付平台", "PAY-1")));
+    when(findingService.listFindings(9L, null, null))
+        .thenReturn(List.of(
+            finding(101L, "log4j 反序列化", "critical", "log4j-core"),
+            finding(102L, "jackson 反序列化", "high", "jackson-databind")));
+
+    Map<String, Object> result = service.propose(
+        "remediation",
+        55L,
+        "finding.review",
+        Map.of(
+            "projectKeyword", "支付平台",
+            "status", "FIXED",
+            "comment", "升级到 2.17.1"));
+
+    Object[] insert = capturedInsertArgs();
+    String argsJson = (String) insert[COL_ARGS_JSON];
+    Map<String, Object> frozen = json.readMap(argsJson);
+
+    assertThat(frozen.get("status"))
+        .as("状态按校验通过的值原样冻结")
+        .isEqualTo("FIXED");
+    assertThat(frozen.get("comment")).isEqualTo("升级到 2.17.1");
+    assertThat(((Number) frozen.get("projectId")).longValue())
+        .as("项目关键词必须解析成具体 projectId 一并冻结")
+        .isEqualTo(9L);
+    @SuppressWarnings("unchecked")
+    List<Integer> frozenIds = (List<Integer>) frozen.get("findingIds");
+    assertThat(frozenIds)
+        .as("冻结的是解析后的具体 id，确认时不再重新解析")
+        .containsExactly(101, 102);
+    assertThat(argsJson)
+        .as("关键词只是本次解析的输入，不得进入执行参数")
+        .doesNotContain("projectKeyword")
+        .doesNotContain("支付平台");
+    assertThat(((Number) insert[COL_TARGET_COUNT]).intValue()).isEqualTo(2);
+
+    assertThat(insert[COL_TENANT_ID]).isEqualTo(7L);
+    assertThat(insert[COL_USER_ID]).isEqualTo(1L);
+    assertThat(insert[COL_CONVERSATION_ID]).isEqualTo(55L);
+    assertThat(insert[COL_ACTION_ID]).isEqualTo("finding.review");
+    assertThat(result)
+        .containsEntry("actionId", "finding.review")
+        .containsEntry("actionName", "风险复核")
+        .containsEntry("targetCount", 2);
+    assertThat(result.get("proposalId")).as("提案 id 使用 36 位 UUID 文本").isInstanceOf(String.class);
+    assertThat(result.get("expiresAt")).isNotNull();
+  }
+
+  @Test
+  void 预览逐条列出风险标题() throws Exception {
+    when(findingService.listFindings(9L, null, null))
+        .thenReturn(List.of(
+            finding(101L, "log4j 反序列化", "critical", "log4j-core"),
+            finding(102L, "jackson 反序列化", "high", "jackson-databind")));
+
+    service.propose(
+        "remediation", 55L, "finding.review", Map.of("projectId", 9, "status", "CONFIRMED"));
+
+    String previewJson = (String) capturedInsertArgs()[COL_PREVIEW_JSON];
+    List<Map<String, Object>> preview =
+        MAPPER.readValue(previewJson, new TypeReference<List<Map<String, Object>>>() {});
+
+    assertThat(preview).hasSize(2);
+    assertThat(preview.get(0))
+        .as("确认卡片要能逐条展示「改哪一条」")
+        .containsEntry("findingId", 101)
+        .containsEntry("title", "log4j 反序列化")
+        .containsEntry("severity", "critical")
+        .containsEntry("componentName", "log4j-core");
+    assertThat(preview.get(1))
+        .containsEntry("findingId", 102)
+        .containsEntry("title", "jackson 反序列化")
+        .containsEntry("severity", "high")
+        .containsEntry("componentName", "jackson-databind");
+  }
+
+  @Test
+  void 角色无权时不落库() {
+    assertThatThrownBy(
+            () -> service.propose(
+                "risk", 55L, "finding.review", Map.of("projectId", 9, "status", "CONFIRMED")))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("无权");
+
+    verifyNoInteractions(jdbcTemplate);
+    verifyNoInteractions(findingService, projectService);
+  }
+
+  @Test
+  void 未知动作不落库() {
+    assertThatThrownBy(
+            () -> service.propose(
+                "remediation", 55L, "finding.delete", Map.of("projectId", 9, "status", "CONFIRMED")))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("不支持的动作");
+
+    verifyNoInteractions(jdbcTemplate);
+    verifyNoInteractions(findingService, projectService);
+  }
+
+  @Test
+  void 复核状态带首尾空白时在落库前拒绝() {
+    // 注册表的校验不做 trim：下游 submitReview 会 toUpperCase 后错过全部 case，静默不改状态。
+    // 服务层必须原样把模型给的状态交给校验器，不能先 trim 掉空白。
+    assertThatThrownBy(
+            () -> service.propose(
+                "remediation", 55L, "finding.review", Map.of("projectId", 9, "status", "CONFIRMED ")))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("复核状态");
+
+    verifyNoInteractions(jdbcTemplate);
+    verifyNoInteractions(findingService, projectService);
+  }
+
+  @Test
+  void 项目关键字命中多个时拒绝而不是随便挑一个() {
+    when(projectService.searchProjects("支付", null))
+        .thenReturn(List.of(project(9L, "支付平台", "PAY-1"), project(10L, "支付网关", "PAY-2")));
+
+    assertThatThrownBy(
+            () -> service.propose(
+                "remediation", 55L, "finding.review", Map.of("projectKeyword", "支付", "status", "CONFIRMED")))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("2")
+        .hasMessageContaining("projectId");
+
+    verifyNoInteractions(jdbcTemplate);
+    verifyNoInteractions(findingService);
+  }
+
+  @Test
+  void 项目关键字命中0个时拒绝() {
+    when(projectService.searchProjects("不存在的项目", null)).thenReturn(List.of());
+
+    assertThatThrownBy(
+            () -> service.propose(
+                "remediation",
+                55L,
+                "finding.review",
+                Map.of("projectKeyword", "不存在的项目", "status", "CONFIRMED")))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("没有找到");
+
+    verifyNoInteractions(jdbcTemplate);
+    verifyNoInteractions(findingService);
+  }
+
+  // ── helpers ──────────────────────────────────────────────
+
+  /** 捕获唯一一次 INSERT，返回其 varargs 参数快照。 */
+  private Object[] capturedInsertArgs() {
+    ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+    ArgumentCaptor<Object[]> params = ArgumentCaptor.forClass(Object[].class);
+    verify(jdbcTemplate).update(sql.capture(), params.capture());
+    assertThat(sql.getValue()).contains("INSERT INTO copilot_action_proposal");
+    return params.getValue();
+  }
+
+  private List<FindingDto> findings(int count) {
+    List<FindingDto> rows = new ArrayList<>();
+    for (int i = 0; i < count; i++) {
+      rows.add(finding(101L + i, "风险 " + (i + 1), "high", "component-" + (i + 1)));
+    }
+    return rows;
+  }
+
+  private static FindingDto finding(long id, String title, String severity, String component) {
+    Instant at = Instant.parse("2026-01-01T00:00:00Z");
+    return new FindingDto(
+        id,
+        100L,
+        9L,
+        title,
+        severity,
+        component,
+        "1.0.0",
+        "OPEN",
+        null,
+        null,
+        null,
+        null,
+        null,
+        Map.of(),
+        List.of(),
+        List.of(),
+        at,
+        at);
+  }
+
+  private static ProjectDto project(long id, String name, String code) {
+    return new ProjectDto(
+        id, name, code, null, null, "ACTIVE", null, Instant.EPOCH, Instant.EPOCH, null, null);
+  }
+}
