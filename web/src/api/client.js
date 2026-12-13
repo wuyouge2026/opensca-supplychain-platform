@@ -1170,6 +1170,19 @@ export async function listCopilotConversations(limit) {
   return data?.items || []
 }
 
+/**
+ * GET /ai/copilot/actions — 当前用户待确认的动作提案（仅 PENDING 且未过期）。
+ *
+ * 对话历史只保留 `{role, content}`，内联在消息上的提案随刷新丢失；抽屉打开时用它把仍待确认
+ * 的提案取回来，字段与 `/chat` 的 `proposedAction` 同形，可直接复用确认卡片。
+ *
+ * @returns {Promise<Array>} 待确认提案列表；没有时为空数组
+ */
+export async function listCopilotActions() {
+  const data = await request('/ai/copilot/actions')
+  return data?.items || []
+}
+
 /** GET /ai/copilot/conversations/{id} — 会话详情（含消息，按时间升序） */
 export async function getCopilotConversation(id) {
   return request(`/ai/copilot/conversations/${encodeURIComponent(id)}`)

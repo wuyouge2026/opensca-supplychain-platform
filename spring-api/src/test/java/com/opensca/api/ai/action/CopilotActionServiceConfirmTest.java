@@ -20,7 +20,9 @@ import com.opensca.api.auth.AuthService;
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.common.StateConflictException;
 import com.opensca.api.config.JsonSupport;
+import com.opensca.api.finding.FindingDto;
 import com.opensca.api.finding.FindingService;
+import com.opensca.api.project.ProjectDto;
 import com.opensca.api.project.ProjectService;
 import com.opensca.api.security.TenantContext;
 import java.sql.Timestamp;
@@ -335,6 +337,81 @@ class CopilotActionServiceConfirmTest {
     assertThat(item.get("expiresAt")).as("有效期以 ISO-8601 文本返回").isInstanceOf(String.class);
   }
 
+  @Test
+  void 待确认列表补齐项目名状态与备注() {
+    Map<String, Object> frozen = defaultFrozen();
+    frozen.put("projectName", "支付平台");
+    givenPending(proposalRow("PENDING", Instant.now().plusSeconds(600), json.write(frozen)));
+
+    Map<String, Object> item = service.pending().get(0);
+
+    assertThat(item)
+        .as("刷新后的卡片必须与 /chat 的 proposedAction 同形，否则会缺「动作/项目/备注」三行")
+        .containsEntry("projectName", "支付平台")
+        .containsEntry("status", "FIXED")
+        .containsEntry("comment", "升级到 2.17.1");
+    // 展示字段一律来自冻结快照：项目后来改名/被删，也不能让刷新后的卡片与用户当时看到的不一致。
+    verifyNoInteractions(projectService, findingService);
+  }
+
+  @Test
+  void 待确认列表对缺项目名的旧提案返回空串且不回查项目() {
+    givenPending(
+        proposalRow("PENDING", Instant.now().plusSeconds(600), json.write(defaultFrozen())));
+
+    Map<String, Object> item = service.pending().get(0);
+
+    assertThat(item)
+        .as("旧行没有冻结项目名时退化为空串（卡片省略该行），而不是去查项目表")
+        .containsEntry("projectName", "")
+        .containsEntry("status", "FIXED")
+        .containsEntry("comment", "升级到 2.17.1");
+    verifyNoInteractions(projectService);
+  }
+
+  @Test
+  void 提案把项目名一并冻结进args_json() {
+    Instant at = Instant.parse("2026-01-01T00:00:00Z");
+    FindingDto finding =
+        new FindingDto(
+            101L,
+            100L,
+            9L,
+            "log4j 反序列化",
+            "critical",
+            "log4j-core",
+            "1.0.0",
+            "OPEN",
+            null,
+            null,
+            null,
+            null,
+            null,
+            Map.of(),
+            List.of(),
+            List.of(),
+            at,
+            at);
+    when(findingService.listFindings(9L, null, null)).thenReturn(List.of(finding));
+    when(projectService.getProject(9L))
+        .thenReturn(
+            new ProjectDto(
+                9L, "支付平台", "PAY-1", null, null, "ACTIVE", null, Instant.EPOCH, Instant.EPOCH,
+                null, null));
+
+    Map<String, Object> result =
+        service.propose(
+            "remediation", 55L, "finding.review", Map.of("projectId", 9, "status", "FIXED"));
+
+    ArgumentCaptor<Object[]> params = ArgumentCaptor.forClass(Object[].class);
+    verify(jdbcTemplate).update(anyString(), params.capture());
+    Map<String, Object> frozen = json.readMap((String) params.getValue()[5]);
+    assertThat(frozen)
+        .as("项目名必须在提案时随参数冻结：刷新恢复时读快照，不重新查项目")
+        .containsEntry("projectName", "支付平台");
+    assertThat(result).containsEntry("projectName", "支付平台");
+  }
+
   // ── helpers ──────────────────────────────────────────
 
   /** 默认冻结快照：两条目标、FIXED 状态。 */
@@ -368,6 +445,12 @@ class CopilotActionServiceConfirmTest {
   private void givenProposal(Map<String, Object> row) {
     when(jdbcTemplate.queryForObject(anyString(), any(RowMapper.class), any(Object[].class)))
         .thenReturn(row);
+  }
+
+  /** 模拟 {@code pending()} 的列表查询（与 {@code givenProposal} 的区别是 query 而非 queryForObject）。 */
+  private void givenPending(Map<String, Object> row) {
+    when(jdbcTemplate.query(anyString(), any(RowMapper.class), any(Object[].class)))
+        .thenReturn(List.of(row));
   }
 
   private static List<Map<String, Object>> preview() {

@@ -36,6 +36,7 @@ import {
   deleteCopilotConversation,
   getCopilotConversation,
   getCopilotStatus,
+  listCopilotActions,
   listCopilotConversations,
 } from '../api/client'
 import { groupForPath, pickPrompts } from '../constants/copilotPrompts'
@@ -377,6 +378,8 @@ export default function CopilotDrawer() {
   const [status, setStatus] = useState({ available: false, checked: false })
   const [view, setView] = useState('chat')
   const [messages, setMessages] = useState([])
+  // 刷新后从服务端取回的待确认提案：对话历史只留 {role, content}，内联卡片随之丢失。
+  const [pendingProposals, setPendingProposals] = useState([])
   const [conversationId, setConversationId] = useState(null)
   // 智能体选择（2026-12-13）：risk/compliance/remediation；null=服务端默认
   const [agentId, setAgentId] = useState(null)
@@ -419,9 +422,53 @@ export default function CopilotDrawer() {
     }
   }, [])
 
+  // 内联在消息上的提案 id：刷新恢复的列表里若还有同一条，只渲染内联那张，避免重复。
+  const inlineProposalIds = useMemo(() => {
+    const ids = new Set()
+    messages.forEach((item) => {
+      const id = item?.proposedAction?.proposalId
+      if (id) ids.add(id)
+    })
+    return ids
+  }, [messages])
+
+  // 追加在消息流尾部的「仍待确认」提案（按 proposalId 去重，服务端列表自身重复也只留一条）。
+  const outstandingProposals = useMemo(() => {
+    const seen = new Set()
+    return pendingProposals.filter((item) => {
+      const id = item?.proposalId
+      if (!id || seen.has(id) || inlineProposalIds.has(id)) return false
+      seen.add(id)
+      return true
+    })
+  }, [pendingProposals, inlineProposalIds])
+
+  /**
+   * 抽屉每次打开取一次待确认提案。
+   *
+   * 失败时**不改变已有列表、也不弹错误**：AI 被关闭/无权限/网络异常时抽屉本身仍要能提问，
+   * 拉列表只是补充信息。确认成功的卡片由 {@link dropSettledProposal} 立即移除，
+   * 下次打开时以服务端返回为准。
+   */
+  useEffect(() => {
+    if (!open) return undefined
+    let cancelled = false
+    Promise.resolve()
+      .then(() => listCopilotActions())
+      .then((items) => {
+        if (!cancelled) setPendingProposals(Array.isArray(items) ? items : [])
+      })
+      .catch(() => {
+        // 静默失败：保留上一次的列表，抽屉照常可用。
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open])
+
   useEffect(() => {
     if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight
-  }, [messages, sending])
+  }, [messages, outstandingProposals, sending])
 
   const refreshConversations = useCallback(async () => {
     setHistoryLoading(true)
@@ -456,6 +503,18 @@ export default function CopilotDrawer() {
         ? { ...item, proposedAction: { ...item.proposedAction, outcome } }
         : item
     )))
+  }, [])
+
+  /**
+   * 确认/取消成功后把提案从「待确认」列表里立即移除。
+   *
+   * 服务端此后也不会再返回它，但等下次打开才消失会让用户以为操作没生效（卡片还挂着可点的按钮）。
+   * 409/403 等终态不移除：卡片本身要留着展示服务端给的原文。
+   */
+  const dropSettledProposal = useCallback((proposalId, outcome) => {
+    if (!proposalId || !outcome) return
+    if (outcome.phase !== 'done' && outcome.phase !== 'cancelled') return
+    setPendingProposals((current) => current.filter((item) => item?.proposalId !== proposalId))
   }, [])
 
   /**
@@ -780,7 +839,7 @@ export default function CopilotDrawer() {
                 </Alert>
               ) : null}
 
-              {messages.length === 0 && !sending ? (
+              {messages.length === 0 && outstandingProposals.length === 0 && !sending ? (
                 <Box
                   sx={{
                     flex: 1,
@@ -874,13 +933,48 @@ export default function CopilotDrawer() {
                           {!isUser && item.proposedAction ? (
                             <CopilotActionCard
                               proposal={item.proposedAction}
-                              onOutcome={(outcome) => recordActionOutcome(index, outcome)}
+                              onOutcome={(outcome) => {
+                                recordActionOutcome(index, outcome)
+                                // 同一条提案可能也在恢复列表里：内联卡片确认后同样要移除
+                                dropSettledProposal(item.proposedAction.proposalId, outcome)
+                              }}
                             />
                           ) : null}
                         </Box>
                       </ListItem>
                     )
                   })}
+                  {/* 刷新恢复的待确认提案：追加在消息流尾部，并明确是「之前发起、尚未执行」的遗留项 */}
+                  {outstandingProposals.length > 0 ? (
+                    <ListItem
+                      disableGutters
+                      disablePadding
+                      data-testid="copilot-outstanding-proposals"
+                      sx={{
+                        mt: messages.length ? 2 : 0,
+                        mb: 1,
+                        flexDirection: 'column',
+                        alignItems: 'stretch',
+                        gap: 1,
+                      }}
+                    >
+                      <Box>
+                        <Typography sx={{ fontSize: 12.5, fontWeight: 600, color: 'text.secondary', mb: 0.25 }}>
+                          待确认的动作提案（{outstandingProposals.length}）
+                        </Typography>
+                        <Typography sx={{ fontSize: 12, color: 'text.secondary', lineHeight: 1.6 }}>
+                          这些是之前发起、还没有确认执行的动作；刷新后仍可确认或取消。
+                        </Typography>
+                      </Box>
+                      {outstandingProposals.map((item) => (
+                        <CopilotActionCard
+                          key={item.proposalId}
+                          proposal={item}
+                          onOutcome={(outcome) => dropSettledProposal(item.proposalId, outcome)}
+                        />
+                      ))}
+                    </ListItem>
+                  ) : null}
                   {sending ? (
                     <ListItem disableGutters disablePadding>
                       <CircularProgress size={18} sx={{ mr: 1.25 }} />

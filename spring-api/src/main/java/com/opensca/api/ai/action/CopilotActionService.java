@@ -107,7 +107,8 @@ public class CopilotActionService {
    * @param conversationId 关联会话 id（可空：无会话的批量/脚本入口）
    * @param actionId 模型给出的动作 id
    * @param rawArgs 模型给出的原始参数
-   * @return {@code {proposalId, actionId, actionName, targetCount, preview, expiresAt}}
+   * @return {@code {proposalId, actionId, actionName, targetCount, projectName, status, comment,
+   *     preview, expiresAt}}
    * @throws IllegalArgumentException 动作不存在 / 角色无权 / 状态非法 / 项目无法唯一解析 /
    *     命中 0 条 / 命中超过单批上限
    * @throws IllegalStateException 无登录态或账号无租户归属（不应由 HTTP 路径触发）
@@ -172,9 +173,14 @@ public class CopilotActionService {
     // 7. 冻结：只留具体 id，绝不把 projectKeyword 写进执行参数。
     List<Long> findingIds = candidates.stream().map(FindingDto::id).toList();
     String comment = text(args.get("comment"));
+    // 项目名是展示字段，但必须在提案时**连同参数一起冻结**：刷新恢复的卡片读快照，
+    // 项目之后改名/删除都不会让「用户当时看到的」与「卡片重绘的」不一致。
+    // 放在 INSERT 之前取：取不到（NotFoundException）只是空串，不能反过来影响已落库的提案。
+    String projectName = resolveProjectName(projectId);
 
     Map<String, Object> frozen = new LinkedHashMap<>();
     frozen.put("projectId", projectId);
+    frozen.put("projectName", projectName);
     frozen.put("findingIds", findingIds);
     // R8：校验对大小写不敏感，冻结值统一上浮。下游 submitReview 只把 finding.status 上浮成大写，
     // 却把原值写进 finding_review.status——不归一的话复核历史里会出现 fixed/FIXED 两种读法。
@@ -217,7 +223,7 @@ public class CopilotActionService {
     result.put("actionName", action.name());
     result.put("targetCount", findingIds.size());
     // 确认卡片要能回答「改成什么状态、哪个项目、什么备注」；只加字段，不动前面的校验与冻结。
-    result.put("projectName", resolveProjectName(projectId));
+    result.put("projectName", projectName);
     result.put("status", status.toUpperCase(Locale.ROOT));
     result.put("comment", comment == null ? "" : comment);
     result.put("preview", preview);
@@ -286,6 +292,11 @@ public class CopilotActionService {
   /** 取字符串参数：不做 trim，保留模型原始值（状态校验依赖这一点）。 */
   private static String text(Object value) {
     return value == null ? null : String.valueOf(value);
+  }
+
+  /** 面向展示的文本：缺字段时给空串（前端按空串省略整行，避免多一种 null 形态）。 */
+  private static String orEmpty(String value) {
+    return value == null ? "" : value;
   }
 
   /** 取长整型参数；数字或可解析的数字串之外一律视为未提供。 */
@@ -484,7 +495,12 @@ public class CopilotActionService {
    * 当前用户待确认的提案（PENDING 且未过期），按创建时间倒序，最多 20 条。
    *
    * <p>供页面刷新后重绘卡片；字段与 {@link #propose} 的返回对齐（{@code proposalId / actionId /
-   * actionName / targetCount / preview / expiresAt / createdAt}），前端可以复用同一个卡片组件。
+   * actionName / targetCount / projectName / status / comment / preview / expiresAt / createdAt}），
+   * 前端可以复用同一个卡片组件。
+   *
+   * <p><b>展示字段一律读提案时冻结的快照</b>（{@code args_json} 里的 {@code projectName / status /
+   * comment}，{@code preview_json} 里的逐条预览），不重新查项目、也不重新推导状态：刷新后的卡片
+   * 必须与用户当时看到的一致，而项目名可能已改名、状态也可能已不是当下的默认值。
    *
    * @return 待确认提案列表；没有时为空列表
    */
@@ -500,11 +516,15 @@ public class CopilotActionService {
     for (Map<String, Object> row : rows) {
       String actionId = text(row.get("actionId"));
       CopilotActionRegistry.ActionDef action = CopilotActionRegistry.find(actionId);
+      Map<String, Object> frozen = json.readMap(text(row.get("argsJson")));
       Map<String, Object> item = new LinkedHashMap<>();
       item.put("proposalId", row.get("id"));
       item.put("actionId", actionId);
       item.put("actionName", action == null ? actionId : action.name());
       item.put("targetCount", row.get("targetCount"));
+      item.put("projectName", orEmpty(text(frozen.get("projectName"))));
+      item.put("status", orEmpty(text(frozen.get("status"))));
+      item.put("comment", orEmpty(text(frozen.get("comment"))));
       item.put("preview", json.readList(text(row.get("previewJson"))));
       item.put("expiresAt", String.valueOf(row.get("expiresAt")));
       item.put("createdAt", String.valueOf(row.get("createdAt")));
