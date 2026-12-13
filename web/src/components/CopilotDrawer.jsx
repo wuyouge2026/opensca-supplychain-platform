@@ -29,7 +29,9 @@ import SendIcon from '@mui/icons-material/Send'
 import SmartToyIcon from '@mui/icons-material/SmartToy'
 import {
   buildCopilotChatPayload,
+  cancelCopilotAction,
   clearCopilotConversations,
+  confirmCopilotAction,
   copilotChat,
   deleteCopilotConversation,
   getCopilotConversation,
@@ -115,6 +117,206 @@ function toolCallLabel(call) {
     return `${name}：查询失败（${call.error || '原因未知'}）`
   }
   return `已查询 ${name}${call.rows == null ? '' : `（${call.rows} 条）`}`
+}
+
+/** 提案是否已过期（无 expiresAt 或非法时间视为未过期，避免把正常提案误锁死）。 */
+function isProposalExpired(expiresAt, now = Date.now()) {
+  if (!expiresAt) return false
+  const time = new Date(expiresAt).getTime()
+  return !Number.isNaN(time) && time <= now
+}
+
+/**
+ * 剩余有效期的静态估算：只给「N 分钟后失效」这种相对提示，不做秒级倒计时。
+ *
+ * 倒计时会让人盯着时间而不是核对影响面；而且真正失效以服务端 409 为准。
+ */
+export function formatExpiresIn(expiresAt, now = Date.now()) {
+  if (!expiresAt) return ''
+  const time = new Date(expiresAt).getTime()
+  if (Number.isNaN(time)) return ''
+  const remaining = time - now
+  if (remaining <= 0) return '已过期'
+  const minutes = Math.ceil(remaining / 60000)
+  if (minutes < 60) return `${minutes} 分钟后失效`
+  return `${Math.ceil(minutes / 60)} 小时后失效`
+}
+
+/** 卡片已不可再操作的状态：按钮一律禁用。 */
+const CARD_LOCKED_PHASES = new Set(['done', 'cancelled', 'expired', 'conflict', 'forbidden'])
+
+/**
+ * 动作确认卡片：把 /chat 返回的 proposedAction 变成「看得到影响面、再点确认」的一步。
+ *
+ * 措辞必须是「将要执行」而不是「已执行」：卡片出现时数据还没有变化，让用户误以为
+ * 已经生效是写操作里最危险的误导。真正的结果行只在 confirm 成功后显示。
+ *
+ * 409（过期 / 已执行）与 403（无 finding:review）都由服务端判定，前端只负责把
+ * 原文展示出来并锁定卡片——不猜测、不重试、不把失败说成成功。
+ */
+export function CopilotActionCard({ proposal }) {
+  const [phase, setPhase] = useState('idle')
+  const [message, setMessage] = useState('')
+  const [executedCount, setExecutedCount] = useState(null)
+  // 请求进行中的同步锁：setState 要等下一次渲染，双击的第二下可能在按钮禁用前就进来。
+  const inFlightRef = useRef(false)
+
+  if (!proposal) return null
+  const { proposalId, actionName, targetCount, preview, expiresAt } = proposal
+
+  const busy = phase === 'confirming' || phase === 'cancelling'
+  const expired = isProposalExpired(expiresAt)
+  const locked = busy || expired || CARD_LOCKED_PHASES.has(phase)
+
+  /** 错误归类：只有服务端明确给出的 409/403 才是「终态」，其余保留可重试。 */
+  const applyError = (err) => {
+    const status = err?.status
+    if (status === 409) setPhase('conflict')
+    else if (status === 403) setPhase('forbidden')
+    else setPhase('idle')
+    setMessage(err?.message || '操作失败，请稍后重试')
+  }
+
+  const handleConfirm = async () => {
+    if (inFlightRef.current) return
+    if (isProposalExpired(expiresAt)) {
+      setPhase('expired')
+      return
+    }
+    if (CARD_LOCKED_PHASES.has(phase)) return
+    inFlightRef.current = true
+    setPhase('confirming')
+    setMessage('')
+    try {
+      const data = await confirmCopilotAction(proposalId)
+      setExecutedCount(typeof data?.targetCount === 'number' ? data.targetCount : null)
+      setPhase('done')
+    } catch (err) {
+      applyError(err)
+    } finally {
+      inFlightRef.current = false
+    }
+  }
+
+  const handleCancel = async () => {
+    if (inFlightRef.current) return
+    if (isProposalExpired(expiresAt)) {
+      setPhase('expired')
+      return
+    }
+    if (CARD_LOCKED_PHASES.has(phase)) return
+    inFlightRef.current = true
+    setPhase('cancelling')
+    setMessage('')
+    try {
+      await cancelCopilotAction(proposalId)
+      setPhase('cancelled')
+    } catch (err) {
+      applyError(err)
+    } finally {
+      inFlightRef.current = false
+    }
+  }
+
+  // 成功：卡片换成结果行，留在消息里让用户看得见结果（而不是弹一个转身即逝的 toast）。
+  if (phase === 'done') {
+    return (
+      <Paper
+        elevation={0}
+        sx={{ px: 2, py: 1.25, borderRadius: 2, width: '100%', bgcolor: 'action.hover' }}
+      >
+        <Typography data-testid="copilot-action-result" sx={{ fontSize: 13.5, fontWeight: 500, lineHeight: 1.7 }}>
+          已执行：{executedCount ?? targetCount} 条风险已标记为该状态
+        </Typography>
+      </Paper>
+    )
+  }
+
+  if (phase === 'cancelled') {
+    return (
+      <Paper
+        elevation={0}
+        sx={{ px: 2, py: 1.25, borderRadius: 2, width: '100%', bgcolor: 'action.hover' }}
+      >
+        <Typography data-testid="copilot-action-result" sx={{ fontSize: 13.5, color: 'text.secondary', lineHeight: 1.7 }}>
+          已取消，不会执行此动作。
+        </Typography>
+      </Paper>
+    )
+  }
+
+  return (
+    <Paper
+      elevation={0}
+      variant="outlined"
+      data-testid="copilot-action-card"
+      sx={{ px: 2, py: 1.5, borderRadius: 2, width: '100%', borderColor: 'warning.main', bgcolor: 'background.paper' }}
+    >
+      <Typography sx={{ fontSize: 14, fontWeight: 600, lineHeight: 1.5 }}>
+        ⚠ 将要执行：{actionName}
+      </Typography>
+      <Typography sx={{ fontSize: 12.5, color: 'text.secondary', mt: 0.5 }}>
+        影响 {targetCount} 条（上限 5）
+      </Typography>
+      <Box component="ul" sx={{ m: 0, mt: 0.75, pl: 2.25, color: 'text.secondary' }}>
+        {(Array.isArray(preview) ? preview : []).map((item, index) => (
+          <Typography
+            component="li"
+            key={`${item?.findingId ?? 'item'}-${index}`}
+            data-testid="copilot-action-preview-item"
+            sx={{ fontSize: 12.5, lineHeight: 1.7, wordBreak: 'break-word' }}
+          >
+            {`${item?.severity ?? ''} ${item?.componentName ?? ''} ${item?.title ?? ''}`.trim()}
+          </Typography>
+        ))}
+      </Box>
+
+      {message ? (
+        <Alert
+          severity={phase === 'conflict' || phase === 'forbidden' ? 'warning' : 'error'}
+          sx={{
+            mt: 1,
+            py: 0.25,
+            px: 1,
+            borderRadius: 1.5,
+            fontSize: 12.5,
+            alignItems: 'center',
+            '& .MuiAlert-icon': { py: 0, mr: 0.75, fontSize: 18 },
+            '& .MuiAlert-message': { py: 0 },
+          }}
+        >
+          {message}
+        </Alert>
+      ) : null}
+
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 1.25 }}>
+        <Typography sx={{ fontSize: 11.5, color: expired ? 'warning.main' : 'text.secondary', mr: 'auto' }}>
+          {formatExpiresIn(expiresAt)}
+        </Typography>
+        <Button
+          size="small"
+          variant="contained"
+          color="warning"
+          aria-label="copilot-action-confirm"
+          disabled={locked}
+          onClick={handleConfirm}
+          sx={{ textTransform: 'none', fontSize: 12.5, minWidth: 0, px: 1.5 }}
+        >
+          {phase === 'confirming' ? <CircularProgress size={12} sx={{ mr: 0.5, color: 'inherit' }} /> : null}
+          {phase === 'confirming' ? '执行中…' : '确认执行'}
+        </Button>
+        <Button
+          size="small"
+          aria-label="copilot-action-cancel"
+          disabled={locked}
+          onClick={handleCancel}
+          sx={{ textTransform: 'none', fontSize: 12.5, minWidth: 0, px: 1.5 }}
+        >
+          {phase === 'cancelling' ? '取消中…' : '取消'}
+        </Button>
+      </Box>
+    </Paper>
+  )
 }
 
 export default function CopilotDrawer() {
@@ -273,7 +475,9 @@ export default function CopilotDrawer() {
         agentId,
       }))
       setMessages([...nextMessages, { role: 'assistant', content: String(data?.answer || ''),
-        toolCalls: Array.isArray(data?.toolCalls) ? data.toolCalls : [] }])
+        toolCalls: Array.isArray(data?.toolCalls) ? data.toolCalls : [],
+        // 提案挂在它所属的这条回答上：卡片不能脱离上下文单独漂在列表顶部
+        proposedAction: data?.proposedAction || null }])
       if (data?.conversationId) setConversationId(data.conversationId)
     } catch (err) {
       setError(err.message || 'AI 助手暂时不可用')
@@ -559,36 +763,51 @@ export default function CopilotDrawer() {
                         >
                           {isUser ? <PersonOutlineIcon sx={{ fontSize: 18 }} /> : <SmartToyIcon sx={{ fontSize: 18 }} />}
                         </Avatar>
-                        <Paper
-                          elevation={0}
+                        <Box
                           sx={{
-                            px: 2,
-                            py: 1.5,
-                            borderRadius: 2,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: isUser ? 'flex-end' : 'flex-start',
+                            gap: 1,
+                            flex: 1,
                             minWidth: 0,
                             maxWidth: '100%',
-                            whiteSpace: 'pre-wrap',
-                            wordBreak: 'break-word',
-                            fontSize: 15.5,
-                            lineHeight: 1.8,
-                            bgcolor: isUser ? 'primary.main' : 'action.hover',
-                            color: isUser ? 'primary.contrastText' : 'text.primary',
                           }}
                         >
-                          {item.content}
-                          {Array.isArray(item.toolCalls) && item.toolCalls.length > 0 ? (
-                            <Box sx={{ mt: 1, pt: 1, borderTop: '1px dashed', borderColor: 'divider' }}>
-                              {item.toolCalls.map((call, callIndex) => (
-                                <Typography
-                                  key={`${call?.tool || 'tool'}-${callIndex}`}
-                                  sx={{ fontSize: 11.5, color: call?.ok === false ? 'warning.main' : 'text.secondary' }}
-                                >
-                                  {toolCallLabel(call)}
-                                </Typography>
-                              ))}
-                            </Box>
+                          <Paper
+                            elevation={0}
+                            sx={{
+                              px: 2,
+                              py: 1.5,
+                              borderRadius: 2,
+                              minWidth: 0,
+                              maxWidth: '100%',
+                              whiteSpace: 'pre-wrap',
+                              wordBreak: 'break-word',
+                              fontSize: 15.5,
+                              lineHeight: 1.8,
+                              bgcolor: isUser ? 'primary.main' : 'action.hover',
+                              color: isUser ? 'primary.contrastText' : 'text.primary',
+                            }}
+                          >
+                            {item.content}
+                            {Array.isArray(item.toolCalls) && item.toolCalls.length > 0 ? (
+                              <Box sx={{ mt: 1, pt: 1, borderTop: '1px dashed', borderColor: 'divider' }}>
+                                {item.toolCalls.map((call, callIndex) => (
+                                  <Typography
+                                    key={`${call?.tool || 'tool'}-${callIndex}`}
+                                    sx={{ fontSize: 11.5, color: call?.ok === false ? 'warning.main' : 'text.secondary' }}
+                                  >
+                                    {toolCallLabel(call)}
+                                  </Typography>
+                                ))}
+                              </Box>
+                            ) : null}
+                          </Paper>
+                          {!isUser && item.proposedAction ? (
+                            <CopilotActionCard proposal={item.proposedAction} />
                           ) : null}
-                        </Paper>
+                        </Box>
                       </ListItem>
                     )
                   })}

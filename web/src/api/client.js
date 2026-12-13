@@ -1123,6 +1123,29 @@ export async function copilotChat(payload) {
 }
 
 /**
+ * POST /ai/copilot/actions/{proposalId}/confirm — 用户点「确认执行」。
+ *
+ * 执行的是服务端在提案时冻结的参数，不是本次请求里的任何内容；重复确认由服务端返回 409。
+ *
+ * @param {string} proposalId 提案 id（来自 /chat 的 proposedAction，不来自模型）
+ * @returns {Promise<{executed: boolean, targetCount: number, results: Array}>}
+ */
+export async function confirmCopilotAction(proposalId) {
+  return request(`/ai/copilot/actions/${encodeURIComponent(proposalId)}/confirm`, { method: 'POST' })
+}
+
+/**
+ * POST /ai/copilot/actions/{proposalId}/cancel — 用户点「取消」（204）。
+ *
+ * 只撤回一次尚未执行的授权；已执行 / 已取消由服务端返回 409。
+ *
+ * @param {string} proposalId 提案 id
+ */
+export async function cancelCopilotAction(proposalId) {
+  return request(`/ai/copilot/actions/${encodeURIComponent(proposalId)}/cancel`, { method: 'POST' })
+}
+
+/**
  * 续聊时只提交 conversationId，**不上传对话内容**。
  *
  * 对话历史以服务端存储为真相源：客户端若能上传历史，就可以伪造 assistant 消息
