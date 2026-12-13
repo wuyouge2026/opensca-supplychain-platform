@@ -5,7 +5,7 @@ import AgentPage from '../pages/capability/AgentPage'
 import KnowledgePage from '../pages/capability/KnowledgePage'
 import SkillsPage from '../pages/capability/SkillsPage'
 import {
-  collectIntel, collectIntelStatus,
+  collectIntel, collectIntelStatus, getIntelSources,
   getCopilotKnowledge, updateCopilotKnowledge, restoreCopilotKnowledge,
 } from '../api/client'
 
@@ -15,6 +15,7 @@ vi.mock('../api/client', () => ({
     knowledge: { copilotKnowledgeVersion: '2026-11-05b', copilotKnowledgeSource: 'packaged', intelLastCollect: '2026-12-12T08:00:00Z', intelVulnCount: 1200, licensePolicyCount: 15, checklistTemplateCount: 1 },
     skills: { copilotToolCount: 1, copilotTools: ['findings.stats'] },
   }),
+  getIntelSources: vi.fn().mockResolvedValue({ sources: [] }),
   collectIntel: vi.fn(),
   collectIntelStatus: vi.fn(),
   getCopilotKnowledge: vi.fn().mockResolvedValue({
@@ -204,6 +205,41 @@ describe('知识资产 · 情报库手动采集', () => {
     await waitFor(() => expect(screen.getByText(/已有情报采集任务在进行中/)).toBeTruthy())
     // 失败后不进入采集态
     expect(screen.getByText('立即采集')).toBeTruthy()
+  })
+
+
+})
+describe('知识资产 · 情报源清单', () => {
+  beforeEach(() => { localStorage.clear(); vi.clearAllMocks() })
+  afterEach(() => { cleanup(); localStorage.clear() })
+
+  it('展示全部源并把未启用的国内源标注出来', async () => {
+    getIntelSources.mockResolvedValue({
+      sources: [
+        { id: 'nvd', name: 'NVD', enabled: true, configured: false, base_url: 'https://nvd', note: '' },
+        { id: 'github', name: 'GitHub Advisory', enabled: true, configured: false, base_url: 'https://gh', note: '' },
+        { id: 'cnnvd', name: 'CNNVD（中国国家信息安全漏洞库）', enabled: false, configured: false,
+          url_env: 'CNNVD_API_URL', base_url: 'https://www.cnnvd.org.cn/',
+          note: '官网未开放免费公开 API；配置 CNNVD_API_URL 后启用' },
+      ],
+    })
+
+    renderAt('/capabilities/knowledge', <KnowledgePage />)
+
+    await waitFor(() => expect(screen.getByTestId('intel-source-nvd')).toBeTruthy())
+    // 在用的源显示名字
+    expect(screen.getByTestId('intel-source-nvd').textContent).toContain('NVD')
+    // 未启用的国内源带提示后缀，用户能看懂「为什么没有国内情报」
+    expect(screen.getByTestId('intel-source-cnnvd').textContent).toContain('未启用')
+    // 计数只算启用的
+    expect(screen.getByText(/情报源（2\/3 个在用）/)).toBeTruthy()
+  })
+
+  it('非管理员拿不到源清单时不渲染该区块且不报错', async () => {
+    getIntelSources.mockRejectedValue(new Error('403'))
+    renderAt('/capabilities/knowledge', <KnowledgePage />)
+    await waitFor(() => expect(screen.getByText('漏洞情报库')).toBeTruthy())
+    expect(screen.queryByTestId('intel-source-nvd')).toBeNull()
   })
 })
 

@@ -1268,6 +1268,15 @@ export async function collectIntel() {
 }
 
 /** GET /system/intel/collect-status — 采集进度与最近一次结果（仅管理员）。 */
+/**
+ * GET /system/intel/sources — 情报源清单（仅管理员）。
+ * 每项含 { id, name, enabled, configured, url_env, base_url, note }；
+ * 国内源（CNNVD/CNVD）默认 enabled=false，配置数据接口后才启用。
+ */
+export async function getIntelSources() {
+  return request('/system/intel/sources')
+}
+
 export async function collectIntelStatus() {
   return request('/system/intel/collect-status')
 }

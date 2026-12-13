@@ -9,6 +9,7 @@ import datetime
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -51,7 +52,109 @@ VULN_SOURCES = {
         "base_url": "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
         "enabled": True,
     },
+    # ── 国内源（2026-12-13）────────────────────────────────────────────
+    # 为什么默认关闭：CNNVD / CNVD 官网都只有前端页面，数据来自未公开的内部接口，
+    # 没有免费公开授权的 API。直接爬取既违反站点使用条款、接口也随时变更。
+    # 因此做成**可配置适配器**：拿到授权数据服务或内部镜像后填 URL 即启用。
+    "cnnvd": {
+        "name": "CNNVD（中国国家信息安全漏洞库）",
+        "base_url": "https://www.cnnvd.org.cn/",
+        "enabled": False,
+        "url_env": "CNNVD_API_URL",
+        "token_env": "CNNVD_API_TOKEN",
+        "note": "官网未开放免费公开 API；向 CNNVD 申请数据服务或配置内部镜像后填 "
+                "CNNVD_API_URL（可选 CNNVD_API_TOKEN）即启用",
+    },
+    "cnvd": {
+        "name": "CNVD（国家信息安全漏洞共享平台）",
+        "base_url": "https://www.cnvd.org.cn/",
+        "enabled": False,
+        "url_env": "CNVD_API_URL",
+        "token_env": "CNVD_API_TOKEN",
+        "note": "官网有反爬保护且无公开 API；申请授权或配置内部镜像后填 "
+                "CNVD_API_URL（可选 CNVD_API_TOKEN）即启用",
+    },
 }
+
+# 国内漏洞库的等级用中文表述，需要映射到内部四级
+# （未知/无法识别一律按 medium，与 _normalize_vuln 的既有兜底一致）
+_CN_SEVERITY = {
+    "超危": "critical", "严重": "critical", "极危": "critical", "致命": "critical",
+    "critical": "critical",
+    "高危": "high", "高": "high", "high": "high",
+    "中危": "medium", "中": "medium", "中风险": "medium", "medium": "medium",
+    "moderate": "medium",
+    "低危": "low", "低": "low", "低风险": "low", "low": "low",
+    "信息": "info", "提示": "info", "info": "info", "none": "info",
+}
+
+# 国内源的漏洞编号字段五花八门，按优先级逐个尝试
+_ID_KEYS = ("cve_id", "cveId", "cve", "vuln_id", "vulnId", "id",
+            "漏洞编号", "cnnvd_id", "cnnvdId", "cnvd_id", "cnvdId")
+_TITLE_KEYS = ("name", "title", "vuln_name", "vulnName", "漏洞名称", "summary")
+_DESC_KEYS = ("description", "desc", "detail", "漏洞描述", "summary", "content")
+_SEVERITY_KEYS = ("severity", "level", "risk_level", "riskLevel", "危害等级", "等级")
+_CVSS_KEYS = ("cvss", "cvss_score", "cvssScore", "score", "base_score")
+_PUBLISHED_KEYS = ("published", "publish_time", "publishTime", "create_time",
+                   "createTime", "发布时间", "date")
+_PRODUCT_KEYS = ("affected_products", "affectedProducts", "products", "affected",
+                 "受影响产品", "受影响组件")
+_PACKAGES_KEYS = ("affected_packages", "affectedPackages", "packages")
+
+
+def _first_value(item: dict[str, Any], keys: tuple[str, ...]) -> Any:
+    """按优先级取第一个非空字段（国内源字段名不统一，靠多候选键兼容）。"""
+    for key in keys:
+        value = item.get(key)
+        if value not in (None, "", [], {}):
+            return value
+    return ""
+
+
+def _to_severity(raw: Any) -> str:
+    """把中英文等级表述统一成内部四级。"""
+    if raw is None:
+        return "medium"
+    text = str(raw).strip().lower()
+    return _CN_SEVERITY.get(text, _CN_SEVERITY.get(text.replace("危", ""), "medium"))
+
+
+def _to_float(raw: Any) -> float:
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def source_enabled(source_key: str) -> bool:
+    """运行期判定源是否启用：静态开关为真，或配置了数据接口 URL。
+
+    为什么不直接把国内源写成 enabled=True：没有 URL 时请求必然失败，每轮采集
+    都刷一条错误日志，还会让「采集成功但 0 条」难以排查。
+    """
+    source = VULN_SOURCES.get(source_key) or {}
+    if source.get("enabled"):
+        return True
+    url_env = source.get("url_env")
+    return bool(url_env and os.getenv(url_env, "").strip())
+
+
+def sources_status() -> list[dict[str, Any]]:
+    """各情报源的启用状态（供界面展示「哪些源在跑、哪些还没配」）。"""
+    status = []
+    for key, source in VULN_SOURCES.items():
+        url_env = source.get("url_env", "")
+        configured = bool(url_env and os.getenv(url_env, "").strip())
+        status.append({
+            "id": key,
+            "name": source.get("name", key),
+            "enabled": source_enabled(key),
+            "configured": configured,
+            "url_env": url_env,
+            "base_url": source.get("base_url", ""),
+            "note": source.get("note", ""),
+        })
+    return status
 
 
 class IntelCollector:
@@ -73,7 +176,7 @@ class IntelCollector:
         """
         all_vulns: list[dict[str, Any]] = []
 
-        if VULN_SOURCES.get("nvd", {}).get("enabled", False):
+        if source_enabled("nvd"):
             try:
                 vulns = self._fetch_nvd(since)
                 all_vulns.extend(vulns)
@@ -81,13 +184,26 @@ class IntelCollector:
             except Exception as e:
                 logger.error("NVD 采集失败: %s", e)
 
-        if VULN_SOURCES.get("github", {}).get("enabled", False):
+        if source_enabled("github"):
             try:
                 vulns = self._fetch_github_advisory(since)
                 all_vulns.extend(vulns)
                 logger.info("GitHub Advisory 采集到 %d 条漏洞", len(vulns))
             except Exception as e:
                 logger.error("GitHub Advisory 采集失败: %s", e)
+
+        # 国内源（默认关闭，配置 CNNVD_API_URL / CNVD_API_URL 后启用）
+        for domestic_key in ("cnnvd", "cnvd"):
+            if not source_enabled(domestic_key):
+                continue
+            try:
+                vulns = self._fetch_domestic(domestic_key, since)
+                all_vulns.extend(vulns)
+                logger.info("%s 采集到 %d 条漏洞",
+                            VULN_SOURCES[domestic_key]["name"], len(vulns))
+            except Exception as e:
+                logger.error("%s 采集失败: %s",
+                             VULN_SOURCES[domestic_key]["name"], e)
 
         # 去重
         seen: set[str] = set()
@@ -337,6 +453,155 @@ class IntelCollector:
     def cleanup(self):
         """清理资源。"""
         self._http_client.close()
+
+    # ── 国内源采集（CNNVD / CNVD，可配置）────────────────
+
+    def _fetch_domestic(
+        self, source_key: str, since: datetime.datetime | None = None
+    ) -> list[dict[str, Any]]:
+        """从配置好的国内源接口采集漏洞。
+
+        接口形态约定：返回 JSON 数组，或 `{data|items|results|vulns: [...]}` 之一。
+        之所以不硬编码分页参数：不同授权服务的入参不同（有的 page/pageSize、有的
+        offset/limit），把过滤交给用户配置的地址（通常已是内部网关）。
+
+        **失败不静默**：抛给 collect_all 的 try/except 记 log，避免"看起来跑了
+        但一条没采到"。
+        """
+        source = VULN_SOURCES.get(source_key) or {}
+        url = os.getenv(source.get("url_env", ""), "").strip()
+        if not url:
+            return []
+        token_env = source.get("token_env", "")
+        token = os.getenv(token_env, "").strip() if token_env else ""
+
+        headers = {"User-Agent": "OpenSCA-Intel/1.0", "Accept": "application/json"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+
+        resp = self._http_client.get(url, headers=headers)
+        if resp.status_code != 200:
+            logger.warning("%s 接口返回 %d", source.get("name", source_key), resp.status_code)
+            return []
+
+        payload = resp.json()
+        items = self._as_items(payload)
+        results = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            normalized = self._normalize_domestic(item, source_key)
+            if normalized.get("id"):
+                results.append(normalized)
+        return results
+
+    @staticmethod
+    def _as_items(payload: Any) -> list[Any]:
+        """兼容多种响应外形：裸数组 / 常见包裹字段。"""
+        if isinstance(payload, list):
+            return payload
+        if isinstance(payload, dict):
+            for key in ("data", "items", "results", "vulns", "list", "records"):
+                value = payload.get(key)
+                if isinstance(value, list):
+                    return value
+                # 有些服务把数组再包一层：{data: {list: [...]}}
+                if isinstance(value, dict):
+                    for inner in ("list", "items", "records"):
+                        if isinstance(value.get(inner), list):
+                            return value[inner]
+        return []
+
+    def _normalize_domestic(self, item: dict[str, Any], source_key: str) -> dict[str, Any]:
+        """把国内源的一行映射成内部漏洞结构。
+
+        **受影响组件缺失时 affected_packages 为空** —— 这样该漏洞只进情报库用于
+        展示与计数，不会参与组件匹配、也就不会生成风险发现。宁可少报，不造假阳性。
+        """
+        raw_id = str(_first_value(item, _ID_KEYS)).strip()
+        # 编号前缀化：CNNVD/CNVD 自己的编号（如 CNNVD-202601-1234）不与 CVE 冲突，
+        # 但纯数字 id 必须加前缀，否则不同源之间会互相覆盖（去重按 id 做）
+        vuln_id = raw_id
+        if raw_id and not raw_id.upper().startswith(("CVE-", "CNNVD-", "CNVD-", "GHSA-")):
+            vuln_id = f"{source_key.upper()}-{raw_id}"
+
+        description = str(_first_value(item, _DESC_KEYS))
+        title = str(_first_value(item, _TITLE_KEYS)) or description[:100]
+
+        packages = _first_value(item, _PACKAGES_KEYS)
+        affected_packages = packages if isinstance(packages, list) else []
+        if not affected_packages:
+            affected_packages = self._products_to_packages(
+                _first_value(item, _PRODUCT_KEYS)
+            )
+
+        return self._normalize_vuln({
+            "id": vuln_id,
+            "source": source_key,
+            "summary": title,
+            "description": description,
+            "severity": _to_severity(_first_value(item, _SEVERITY_KEYS)),
+            "cvss": _to_float(_first_value(item, _CVSS_KEYS)),
+            "published": str(_first_value(item, _PUBLISHED_KEYS)),
+            "last_modified": str(_first_value(item, _PUBLISHED_KEYS)),
+            "affected_packages": affected_packages,
+        })
+
+    @staticmethod
+    def _looks_like_version(token: str) -> bool:
+        """判断一个 token 是不是单纯版本号（2.17.0 / 3.x / v2 / 2026.01）。
+
+        注意不能简单用「含数字」判断：log4j、http2、openssl3 这些**包名本身含数字**，
+        按含数字丢弃会把最常见的组件名全过滤掉。
+        """
+        cleaned = token.strip().lower().lstrip("v")
+        if not cleaned:
+            return False
+        # 至少三段式，或 x 通配，或纯数字
+        return bool(
+            re.fullmatch(r"\d+(\.\d+)*(\.?[x*])?", cleaned)
+            or re.fullmatch(r"\d{4}\.\d{2}", cleaned)
+        )
+
+    @staticmethod
+    def _products_to_packages(products: Any) -> list[dict[str, Any]]:
+        """把「受影响产品」字符串/列表转成包结构。
+
+        国内库常给「Apache Log4j 2.x」这类人类可读描述，没有版本范围。这里取
+        **最后一个不像版本号的词**作为组件名（"Apache Log4j" → log4j），
+        且 versions/ranges 留空——匹配逻辑对空版本范围返回 False，因此不会误报。
+        """
+        if not products:
+            return []
+        if isinstance(products, str):
+            tokens = [t.strip() for t in products.replace("、", ",").split(",")]
+        elif isinstance(products, list):
+            tokens = [str(p).strip() for p in products if str(p).strip()]
+        else:
+            return []
+
+        packages: list[dict[str, Any]] = []
+        for token in tokens:
+            words = [w for w in token.replace("/", " ").replace("(", " ").replace(")", " ").split() if w]
+            candidate = ""
+            for word in reversed(words):
+                cleaned = word.strip("()（）,、;；:")
+                if not cleaned or IntelCollector._looks_like_version(cleaned):
+                    continue
+                candidate = cleaned
+                break
+            if not candidate:
+                continue
+            # 去掉与版本号粘连的后缀（log4j-2.x → log4j）
+            candidate = re.split(r"[-_]\d", candidate)[0]
+            if len(candidate) < 2:
+                continue
+            packages.append({
+                "name": candidate.lower(),
+                "versions": [],
+                "ranges": [],
+            })
+        return packages
 
     # ── NVD 采集 ──────────────────────────────
 

@@ -187,6 +187,19 @@ services:
       MINIO_BUCKET: "opensca-artifacts"
       # R-07：ScanCode 许可证深度引擎（独立 venv；为空则禁用）
       SCANNER_SCANCODE_PATH: ${SCANNER_SCANCODE_PATH:-}
+
+      # 情报源凭据（2026-12-13）：
+      # 本服务用 os.getenv 读取这些值，但 compose 是显式 environment 白名单，
+      # 不在这里声明则宿主机 .env 里配了也不生效（此前 NVD_API_KEY/GITHUB_TOKEN
+      # 一直处于「配了没用」的状态）。留空即走匿名限速，功能不受影响。
+      NVD_API_KEY: ${NVD_API_KEY:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      # 国内源（CNNVD/CNVD）：填了数据接口地址即启用采集，未填则跳过
+      CNNVD_API_URL: ${CNNVD_API_URL:-}
+      CNNVD_API_TOKEN: ${CNNVD_API_TOKEN:-}
+      CNVD_API_URL: ${CNVD_API_URL:-}
+      CNVD_API_TOKEN: ${CNVD_API_TOKEN:-}
+
       OPENSCA_REQUIRE_AUTH: ${OPENSCA_REQUIRE_AUTH:-true}
       OPENSCA_ALLOW_DEFAULT_USERS: ${OPENSCA_ALLOW_DEFAULT_USERS:-false}
       OPENSCA_JWT_SECRET: "${OPENSCA_JWT_SECRET:?OPENSCA_JWT_SECRET is required (>=32 bytes random)}"

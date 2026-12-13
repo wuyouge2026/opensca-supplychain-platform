@@ -58,12 +58,29 @@ def get_intel_state_endpoint(
 
 
 @router.post("/sources")
-def list_sources(
+async def list_sources(
     user: dict[str, Any] | None = Depends(
         require_auth if is_auth_required() else lambda: None
     ),
 ) -> dict[str, Any]:
-    """获取支持的漏洞情报源列表。"""
-    from opensca_scanner.core.intel.intel_collector import VULN_SOURCES
+    """获取支持的漏洞情报源列表。
 
-    return {"sources": VULN_SOURCES}
+    返回每源的 `enabled`（运行期是否在采集）与 `configured`（是否填了数据接口 URL）
+    ——界面据此区分「在跑 / 未配置 / 内置关闭」三种状态，而不是只给静态配置。
+    同时用 GET 暴露（见下），便于健康检查与只读调用。
+    """
+    from opensca_scanner.core.intel.intel_collector import sources_status
+
+    return {"sources": sources_status()}
+
+
+@router.get("/sources")
+def get_sources(
+    user: dict[str, Any] | None = Depends(
+        require_auth if is_auth_required() else lambda: None
+    ),
+) -> dict[str, Any]:
+    """同上（GET 版本）：只读查询源状态。"""
+    from opensca_scanner.core.intel.intel_collector import sources_status
+
+    return {"sources": sources_status()}

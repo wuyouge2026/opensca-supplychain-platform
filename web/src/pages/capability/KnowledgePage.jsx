@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Box from '@mui/material/Box'
+import Chip from '@mui/material/Chip'
 import Button from '@mui/material/Button'
 import CircularProgress from '@mui/material/CircularProgress'
 import Typography from '@mui/material/Typography'
@@ -15,7 +16,7 @@ import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import { PageHeader, SectionCard, StatGrid, KeyValueList, ErrorBanner } from '../../components/ui'
 import useCapabilities from '../../hooks/useCapabilities'
 import {
-  collectIntel, collectIntelStatus,
+  collectIntel, collectIntelStatus, getIntelSources,
   getCopilotKnowledge, updateCopilotKnowledge, restoreCopilotKnowledge,
 } from '../../api/client'
 
@@ -30,6 +31,8 @@ export default function KnowledgePage() {
   const [collecting, setCollecting] = useState(false)
   const [collectError, setCollectError] = useState('')
   const [collectNotice, setCollectNotice] = useState('')
+  // 情报源清单（含国内源启用状态）：用户看不到清单就不知道"为什么没有国内情报"
+  const [sources, setSources] = useState([])
   const pollRef = useRef(null)
 
   const stopPolling = () => {
@@ -41,6 +44,17 @@ export default function KnowledgePage() {
 
   // 组件卸载时停掉轮询，避免定时器泄漏到已卸载页面
   useEffect(() => stopPolling, [])
+
+  useEffect(() => {
+    let cancelled = false
+    getIntelSources()
+      .then((data) => {
+        if (!cancelled) setSources(Array.isArray(data?.sources) ? data.sources : [])
+      })
+      // 非管理员会 403：源清单是管理信息，静默不展示即可
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [])
 
   const finishCollect = (message, isError) => {
     stopPolling()
@@ -192,6 +206,27 @@ export default function KnowledgePage() {
                 </Typography>
                 {collectError && <Alert severity="error" sx={{ mt: 1.5 }}>{collectError}</Alert>}
                 {collectNotice && <Alert severity="success" sx={{ mt: 1.5 }}>{collectNotice}</Alert>}
+                {sources.length > 0 && (
+                  <Box sx={{ mt: 2 }}>
+                    <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mb: 0.75 }}>
+                      情报源（{sources.filter((s) => s.enabled).length}/{sources.length} 个在用）
+                    </Typography>
+                    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
+                      {sources.map((source) => (
+                        <Chip
+                          key={source.id}
+                          size="small"
+                          data-testid={`intel-source-${source.id}`}
+                          label={source.enabled ? source.name : `${source.name}（未启用）`}
+                          title={source.enabled ? source.base_url : (source.note || '')}
+                          color={source.enabled ? 'default' : 'default'}
+                          variant={source.enabled ? 'filled' : 'outlined'}
+                          sx={{ fontSize: 11.5, height: 22 }}
+                        />
+                      ))}
+                    </Box>
+                  </Box>
+                )}
               </SectionCard>
             </Grid>
             <Grid item xs={12} md={6}>
