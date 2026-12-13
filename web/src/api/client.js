@@ -1321,6 +1321,31 @@ export async function triggerRulehubUpdate(channels, options = {}) {
   return request('/system/rulehub/update', { method: 'POST', body })
 }
 
+/**
+ * GET /system/permissions — 角色权限矩阵（仅管理员）。
+ *
+ * 返回 `{catalog, grants: {ADMIN, USER}, adminAlwaysAll}`。catalog 与 grants 刻意
+ * **不过滤** `enabled=false` 的权限：保存是覆盖式写入，若界面把停用项藏起来，
+ * 这些授权行会在保存时被静默删除（那是数据丢失，不是停用）。
+ */
+export async function getPermissions() {
+  return request('/system/permissions')
+}
+
+/**
+ * PUT /system/permissions/{roleCode} — 覆盖式保存某角色的权限（仅管理员）。
+ *
+ * @param {string} roleCode 角色（ADMIN / USER）
+ * @param {string[]} permissions 该角色保存后应拥有的**完整**权限数组（空数组=全部回收）；
+ *   不能只传增量，否则未列出的授权会被删掉
+ */
+export async function saveRolePermissions(roleCode, permissions) {
+  return request(`/system/permissions/${encodeURIComponent(roleCode)}`, {
+    method: 'PUT',
+    body: { permissions },
+  })
+}
+
 /** GET /system/users — 用户列表（仅管理员；不下发口令哈希） */
 export async function listUsers() {
   const data = await request('/system/users')

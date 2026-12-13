@@ -60,6 +60,9 @@ const ComplianceCenter = lazyPage(() => import('../pages/ComplianceCenter'))
 const ComplianceDetail = lazyPage(() => import('../pages/ComplianceDetail'))
 const AuditCenter = lazyPage(() => import('../pages/AuditCenter'))
 const SystemSetting = lazyPage(() => import('../pages/SystemSetting'))
+// 角色权限矩阵（ADMIN）：与 /settings 同一门禁口径——路由只要求登录，
+// 管理员专属由 navGroups 的平台管理分区（adminOnly）控制入口显隐。
+const RolePermissions = lazyPage(() => import('../pages/RolePermissions'))
 const AiDetection = lazyPage(() => import('../pages/AiDetection'))
 const BinaryCenter = lazyPage(() => import('../pages/BinaryCenter'))
 // 企业仪表盘已并入仪表盘（2026-11-04 合并方案 A）：/enterprise 重定向到 /
@@ -127,6 +130,7 @@ export const PAGE_ROUTES = [
       { path: '/capabilities/skills', Component: SkillsPage, gate: CUSTOMER },
   { path: '/tools/:toolKey', Component: ToolDetail, gate: CUSTOMER },
   { path: '/settings', Component: SystemSetting, gate: CUSTOMER },
+  { path: '/system/permissions', Component: RolePermissions, gate: CUSTOMER },
   { path: '/ai-config', Component: AiDetection, gate: CUSTOMER },
 ]
 

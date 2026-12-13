@@ -31,6 +31,7 @@ import FolderZipIcon from '@mui/icons-material/FolderZip'
 import VerifiedIcon from '@mui/icons-material/Verified'
 import SummarizeIcon from '@mui/icons-material/Summarize'
 import SettingsIcon from '@mui/icons-material/Settings'
+import LockIcon from '@mui/icons-material/Lock'
 import SmartToyIcon from '@mui/icons-material/SmartToy'
 import HistoryIcon from '@mui/icons-material/History'
 import { TOOL_INVENTORY } from '../constants/toolInventory'
@@ -124,6 +125,7 @@ export const navGroups = [
       { label: 'AI 大模型配置', path: '/ai-config', icon: <SmartToyIcon /> },
       { label: '审计中心', path: '/audit', icon: <HistoryIcon /> },
       { label: '系统设置', path: '/settings', icon: <SettingsIcon /> },
+      { label: '角色权限', path: '/system/permissions', icon: <LockIcon /> },
     ],
   },
 ]

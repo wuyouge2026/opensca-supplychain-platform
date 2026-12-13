@@ -1,7 +1,7 @@
 import React from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import Layout from '../components/Layout'
 import { TOOL_INVENTORY } from '../constants/toolInventory'
 
@@ -129,5 +129,28 @@ describe('左侧导航 · 4 大分区平铺', () => {
     renderAt('/scans/42')
     // 分区平铺下扫描中心一直可见；面包屑链渲染层级
     expect(screen.getAllByText('\u626b\u63cf\u4e2d\u5fc3').length).toBeGreaterThanOrEqual(1)
+  })
+})
+
+describe('平台管理 · 角色权限入口', () => {
+  function setUser(role) {
+    window.localStorage.setItem('user', JSON.stringify({ role, username: role.toLowerCase() }))
+    window.localStorage.setItem('token', 'test-token')
+  }
+
+  afterEach(() => {
+    window.localStorage.clear()
+  })
+
+  it('ADMIN 可见「角色权限」，普通用户不可见', () => {
+    setUser('ADMIN')
+    const { unmount } = renderAt('/')
+    expect(screen.getByText('角色权限')).toBeTruthy()
+    unmount()
+
+    window.localStorage.clear()
+    setUser('USER')
+    renderAt('/')
+    expect(screen.queryByText('角色权限')).toBeNull()
   })
 })
