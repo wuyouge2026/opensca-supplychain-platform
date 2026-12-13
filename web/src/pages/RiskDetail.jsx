@@ -39,6 +39,8 @@ import ReplayIcon from '@mui/icons-material/Replay'
 import AiSuggestionBadge from '../components/AiSuggestionBadge'
 // 误报判定是"是不是误报"，修复建议草稿是"该怎么修"：两个能力分开调用
 import { createRemediationDraft, getRemediationStatus, updateFindingVex } from '../api/client';
+import { usePermissions } from '../hooks/usePermissions';
+import { Permission } from '../access/permissions';
 import { RISK_COLORS, formatDateTime } from '../utils';
 import request from '../sdk/request'
 
@@ -107,6 +109,11 @@ export default function RiskDetail() {
   const [vexSaving, setVexSaving] = useState(false)
   const [vexNotice, setVexNotice] = useState(null)
   const [reviewNotice, setReviewNotice] = useState(null)
+  // 动作权限（fail-closed）：加载中或拉取失败时 has() 为 false，按钮不渲染。
+  // 复核 / 复测是两个独立开关，各自判定，不按角色推断。
+  const { has } = usePermissions()
+  const canReview = has(Permission.FINDING_REVIEW)
+  const canRetest = has(Permission.FINDING_RETEST)
   // 仅管理员可改 VEX（服务端同样只放 ADMIN；前端不给误导性的可点控件）
   const isAdmin = useMemo(() => {
     try {
@@ -292,16 +299,18 @@ export default function RiskDetail() {
                     <Typography variant="caption" sx={{ color: 'text.secondary' }}>组件: {f.componentName}@{f.componentVersion}</Typography>
                   </Box>
                 </Box>
-                <Box sx={{ display: 'flex', gap: 1 }}>
-                  <Button variant="contained" size="small"
-                    aria-label="confirm-finding"
-                    onClick={() => handleSubmit('CONFIRMED')}
-                    sx={{ textTransform: 'none', borderRadius: 6 }}>确认漏洞</Button>
-                  <Button variant="outlined" size="small" color="error"
-                    aria-label="mark-false-positive"
-                    onClick={() => handleSubmit('FALSE_POSITIVE')}
-                    sx={{ textTransform: 'none', borderRadius: 6 }}>标记误报</Button>
-                </Box>
+                {canReview && (
+                  <Box sx={{ display: 'flex', gap: 1 }}>
+                    <Button variant="contained" size="small"
+                      aria-label="confirm-finding"
+                      onClick={() => handleSubmit('CONFIRMED')}
+                      sx={{ textTransform: 'none', borderRadius: 6 }}>确认漏洞</Button>
+                    <Button variant="outlined" size="small" color="error"
+                      aria-label="mark-false-positive"
+                      onClick={() => handleSubmit('FALSE_POSITIVE')}
+                      sx={{ textTransform: 'none', borderRadius: 6 }}>标记误报</Button>
+                  </Box>
+                )}
               </Box>
               {reviewNotice && (
                 <Typography variant="caption"
@@ -406,35 +415,46 @@ export default function RiskDetail() {
             </CardContent>
           </Card>
 
-          {/* Review / Retest action */}
-          <Card sx={{ borderRadius: 2, mb: 2.5 }}>
-            <CardContent>
-              <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>执行操作</Typography>
-              <Grid container spacing={2} sx={{ mb: 2 }}>
-                <Grid item xs={4}>
-                  <TextField select fullWidth size="small" label="复核结果" value={reviewStatus}
-                    onChange={e => setReviewStatus(e.target.value)}>
-                    <MenuItem value="CONFIRMED">确认漏洞</MenuItem>
-                    <MenuItem value="FALSE_POSITIVE">标记误报</MenuItem>
-                    <MenuItem value="FIXED">已修复</MenuItem>
-                    <MenuItem value="WONT_FIX">不修复</MenuItem>
-                  </TextField>
-                </Grid>
-              </Grid>
-              <TextField fullWidth multiline rows={2} size="small" label="备注" value={reviewComment}
-                onChange={e => setReviewComment(e.target.value)} sx={{ mb: 2 }} />
-              <Box sx={{ display: 'flex', gap: 1 }}>
-                <Button variant="contained" disabled={submitting} onClick={handleReview}
-                  sx={{ textTransform: 'none', borderRadius: 6 }}>
-                  {submitting ? '提交中...' : '提交复核'}
-                </Button>
-                <Button variant="outlined" onClick={handleRetest}
-                  sx={{ textTransform: 'none', borderRadius: 6 }}>
-                  发起复测
-                </Button>
-              </Box>
-            </CardContent>
-          </Card>
+          {/* Review / Retest action：两个动作权限各自独立，没有对应权限就整块不展示
+              （隐藏而不是 disabled——置灰会让人以为功能坏了） */}
+          {(canReview || canRetest) && (
+            <Card sx={{ borderRadius: 2, mb: 2.5 }}>
+              <CardContent>
+                <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>执行操作</Typography>
+                {canReview && (
+                  <Grid container spacing={2} sx={{ mb: 2 }}>
+                    <Grid item xs={4}>
+                      <TextField select fullWidth size="small" label="复核结果" value={reviewStatus}
+                        onChange={e => setReviewStatus(e.target.value)}>
+                        <MenuItem value="CONFIRMED">确认漏洞</MenuItem>
+                        <MenuItem value="FALSE_POSITIVE">标记误报</MenuItem>
+                        <MenuItem value="FIXED">已修复</MenuItem>
+                        <MenuItem value="WONT_FIX">不修复</MenuItem>
+                      </TextField>
+                    </Grid>
+                  </Grid>
+                )}
+                {canReview && (
+                  <TextField fullWidth multiline rows={2} size="small" label="备注" value={reviewComment}
+                    onChange={e => setReviewComment(e.target.value)} sx={{ mb: 2 }} />
+                )}
+                <Box sx={{ display: 'flex', gap: 1 }}>
+                  {canReview && (
+                    <Button variant="contained" disabled={submitting} onClick={handleReview}
+                      sx={{ textTransform: 'none', borderRadius: 6 }}>
+                      {submitting ? '提交中...' : '提交复核'}
+                    </Button>
+                  )}
+                  {canRetest && (
+                    <Button variant="outlined" onClick={handleRetest}
+                      sx={{ textTransform: 'none', borderRadius: 6 }}>
+                      发起复测
+                    </Button>
+                  )}
+                </Box>
+              </CardContent>
+            </Card>
+          )}
         </Grid>
 
         {/* Right sidebar — Reviews timeline */}

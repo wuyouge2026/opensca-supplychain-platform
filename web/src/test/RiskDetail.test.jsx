@@ -19,6 +19,12 @@ vi.mock('../sdk/request', () => ({
 }))
 
 vi.mock('../api/client', () => ({
+  // 权限模型（Task 7）：页面通过 usePermissions() 拉 /auth/me 的动作权限，
+  // 未加载完成时按钮按 fail-closed 隐藏。本文件只验证按钮的行为契约，
+  // 因此这里直接给出复核/复测权限；权限对显隐的用例见 permissions.test.jsx。
+  fetchCurrentUser: vi.fn(() => Promise.resolve({
+    permissions: ['finding:review', 'finding:retest'],
+  })),
   createRemediationDraft: vi.fn(),
   getRemediationStatus: vi.fn(() => Promise.resolve({ available: false, checked: true })),
   updateFindingVex: vi.fn(),
