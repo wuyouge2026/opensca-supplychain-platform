@@ -146,8 +146,13 @@ public class CopilotActionService {
     }
 
     // 3. 状态白名单。原样传入：requireValidReviewStatus 不做 trim，服务层也不做。
-    String status = text(args.get("status"));
-    CopilotActionRegistry.requireValidReviewStatus(status);
+    //    仅复核动作有「复核状态」；复测没有状态可言，对它传 status 属于参数错误，直接跳过。
+    String status = CopilotActionRegistry.FINDING_REVIEW.equals(actionId)
+        ? text(args.get("status"))
+        : null;  // 复测没有状态；后续引用都在 FINDING_REVIEW 分支内
+    if (CopilotActionRegistry.FINDING_REVIEW.equals(actionId)) {
+      CopilotActionRegistry.requireValidReviewStatus(status);
+    }
 
     // 4. 身份与租户：提案必须能独立校验「属于当前租户 / 当前用户」。
     AuthService.SessionUser actor = TenantContext.get();
@@ -213,7 +218,9 @@ public class CopilotActionService {
     // R8：校验对大小写不敏感，冻结值统一上浮。下游 submitReview 只把 finding.status 上浮成大写，
     // 却把原值写进 finding_review.status——不归一的话复核历史里会出现 fixed/FIXED 两种读法。
     // 只上浮、不 trim：带空白的状态在校验器那里已经被拒绝，这里 trim 会重新放行静默失败。
-    frozen.put("status", status.toUpperCase(Locale.ROOT));
+    if (CopilotActionRegistry.FINDING_REVIEW.equals(actionId)) {
+      frozen.put("status", status.toUpperCase(Locale.ROOT));
+    }
     frozen.put("comment", comment == null ? "" : comment);
 
     List<Map<String, Object>> preview =
@@ -252,7 +259,9 @@ public class CopilotActionService {
     result.put("targetCount", findingIds.size());
     // 确认卡片要能回答「改成什么状态、哪个项目、什么备注」；只加字段，不动前面的校验与冻结。
     result.put("projectName", projectName);
-    result.put("status", status.toUpperCase(Locale.ROOT));
+    if (CopilotActionRegistry.FINDING_REVIEW.equals(actionId)) {
+      result.put("status", status.toUpperCase(Locale.ROOT));
+    }
     result.put("comment", comment == null ? "" : comment);
     result.put("preview", preview);
     result.put("expiresAt", expiresAt.toString());
@@ -431,10 +440,10 @@ public class CopilotActionService {
 
     // 存量提案的动作可能已在 v2 被下架：确认时仍按注册表校验，
     // 否则「下架动作」只挡得住新提案，挡不住存量提案被执行
-    String proposalActionId = String.valueOf(proposal.get("actionId"));
-    if (CopilotActionRegistry.find(proposalActionId) == null) {
+    String actionId = String.valueOf(proposal.get("actionId"));
+    if (CopilotActionRegistry.find(actionId) == null) {
       throw new StateConflictException(
-          "该提案使用的动作（" + proposalActionId + "）已不再支持，无法执行；请重新发起提案");
+          "该提案使用的动作（" + actionId + "）已不再支持，无法执行；请重新发起提案");
     }
 
     String state = text(proposal.get("status"));
@@ -466,7 +475,12 @@ public class CopilotActionService {
 
     List<Map<String, Object>> results = new ArrayList<>(findingIds.size());
     for (Long findingId : findingIds) {
-      findingService.submitReview(findingId, reviewer, status, comment);
+      // 按 action 分派：v2 加动作时结构不变，只加一个 case
+      if (CopilotActionRegistry.FINDING_RETEST.equals(actionId)) {
+        findingService.submitRetest(findingId, null, comment);
+      } else {
+        findingService.submitReview(findingId, reviewer, status, comment);
+      }
       Map<String, Object> row = new LinkedHashMap<>();
       row.put("findingId", findingId);
       row.put("ok", true);

@@ -21,13 +21,16 @@ import org.junit.jupiter.api.Test;
 class CopilotActionRegistryTest {
 
   @Test
-  void 只有finding_review一个动作() {
+  void v2有两个动作_review与retest() {
     assertThat(CopilotActionRegistry.all())
-        .as("v1 的动作白名单只有 risk review 一条；多一条就意味着多一个改数据的入口")
+        .as("v2 的动作白名单：review（复核）与 retest（复测）")
         .extracting(ActionDef::id)
-        .containsExactly("finding.review");
+        .containsExactly("finding.review", "finding.retest");
     assertThat(CopilotActionRegistry.all().get(0).riskLevel())
         .as("finding.review 是低风险动作（只改复核状态，可再次复核覆盖）")
+        .isEqualTo("LOW");
+    assertThat(CopilotActionRegistry.all().get(1).riskLevel())
+        .as("finding.retest 同样是低风险（复测只是发起验证，可撤销重发）")
         .isEqualTo("LOW");
   }
 
@@ -45,6 +48,7 @@ class CopilotActionRegistryTest {
   @Test
   void 只有修复与跟踪助手可以提案复核() {
     assertThat(CopilotActionRegistry.belongsToAgent("remediation", "finding.review")).isTrue();
+      assertThat(CopilotActionRegistry.belongsToAgent("tracking", "finding.retest")).isTrue();
     assertThat(CopilotActionRegistry.belongsToAgent("tracking", "finding.review")).isTrue();
 
     // 其余八个角色只做只读问答：让它们提案复核会把「解释风险」误变成「改风险状态」。

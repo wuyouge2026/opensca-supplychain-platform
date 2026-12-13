@@ -31,6 +31,13 @@ public final class CopilotActionRegistry {
   /** v1 只允许这两个角色提案复核：修复助手给整改建议，跟踪助手看复核进度。 */
   private static final Set<String> FINDING_REVIEW_AGENTS = Set.of("remediation", "tracking");
 
+  /** 复测动作 id（v2）。 */
+  public static final String FINDING_RETEST = "finding.retest";
+
+  /** 允许提案复测的角色：修复与跟踪。 */
+  private static final Set<String> FINDING_RETEST_AGENTS =
+      Set.of("remediation", "tracking");
+
   /** 合法复核状态：与 FindingService.submitReview 的四个 case 严格对应。 */
   private static final Set<String> VALID_REVIEW_STATUSES =
       Set.of("CONFIRMED", "FALSE_POSITIVE", "FIXED", "WONT_FIX");
@@ -77,7 +84,15 @@ public final class CopilotActionRegistry {
               MAX_BATCH,
               "把符合筛选条件的一批风险复核为确认 / 误报 / 已修复 / 不修复，并附备注；"
                   + "单批最多 5 条，超出应缩小范围而不是自动截断。",
-              FINDING_REVIEW_ARGS_SCHEMA));
+              FINDING_REVIEW_ARGS_SCHEMA),
+          new ActionDef(
+              FINDING_RETEST,
+              "发起复测",
+              "LOW",
+              MAX_BATCH,
+              "对一批已处置的风险发起复测验证（复测中心跟踪进度）；单批最多 5 条。"
+                  + "只能对已处置（确认/已修复/不修复）的风险发起，未处置的会被跳过。",
+              "{projectId（必填）、severity（可选）、comment（可选：复测说明）}"));
 
   private CopilotActionRegistry() {}
 
@@ -128,10 +143,12 @@ public final class CopilotActionRegistry {
     if (agentId == null || actionId == null) {
       return false;
     }
-    if (!FINDING_REVIEW.equals(actionId.trim())) {
-      return false;
-    }
-    return FINDING_REVIEW_AGENTS.contains(agentId.trim().toLowerCase(Locale.ROOT));
+    String key = actionId.trim();
+    Set<String> allowed =
+        FINDING_REVIEW.equals(key) ? FINDING_REVIEW_AGENTS
+        : FINDING_RETEST.equals(key) ? FINDING_RETEST_AGENTS
+        : null;
+    return allowed != null && allowed.contains(agentId.trim().toLowerCase(Locale.ROOT));
   }
 
   /**
