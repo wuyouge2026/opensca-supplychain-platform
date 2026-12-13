@@ -67,6 +67,16 @@ public class CopilotService {
    */
   private static final String ACTION_PROTOCOL_HEADING = "## 可执行动作";
 
+  /**
+   * 动作载荷无法执行时的回答（未知动作 / 当前角色无权提案）。
+   *
+   * <p>它必须是自然语言：模型原始 JSON 既不能给用户看，也不能写进会话历史——下一轮模型会把
+   * 自己「提议过」的载荷当成「已经执行过」的事实继续推理。同时给出两条可行替代路径，
+   * 避免用户以为助手坏了。
+   */
+  private static final String ACTION_UNSUPPORTED_ANSWER =
+      "我没法执行这个操作：当前角色不支持该动作。你可以让我先查询数据，或到页面上直接操作。";
+
   /** 固定的系统提示（产品知识 + 行为边界）。 */
   private static final String SYSTEM_PROMPT = """
       你是 OpenSCA 供应链安全评估平台的 AI 助手，帮助用户理解评估数据并引导平台操作。
@@ -317,6 +327,8 @@ public class CopilotService {
     status.put("historyEnabled", conversationService.historyEnabled());
     status.put("retentionDays", conversationService.retentionDays());
     status.put("maxMessagesPerConversation", conversationService.maxMessagesPerConversation());
+    // 写动作开关：关闭时前端不渲染动作入口；三个动作端点也统一 404（见 CopilotController）
+    status.put("actionsEnabled", actionsEnabled);
     status.put("knowledgeVersion", knowledge.version());
     // 智能体清单（前端选择器）：id/名称/说明/分组/可用工具
     status.put("agents", CopilotAgents.all());
@@ -444,19 +456,23 @@ public class CopilotService {
       Map<String, Object> actionCall = actionsEnabled ? parseActionCall(answer) : null;
       if (actionCall != null) {
         String actionId = String.valueOf(actionCall.get("action"));
-        // 角色收敛：与执行侧共用 registry 的同一份判断。无权 / 未知动作 → 当作普通回答，
-        // 既不提案也不回灌工具（同一载荷不能既当动作又当工具）。
+        // 角色收敛：与执行侧共用 registry 的同一份判断。无权 / 未知动作时**不提案**，
+        // 也不能把原始 JSON 当回答：那是内部协议 blob，且会被写进历史污染下一轮模型。
         if (CopilotActionRegistry.belongsToAgent(agent.id(), actionId)) {
           Map<String, Object> args = asArgs(actionCall.get("args"));
           try {
             proposedAction = actionService.propose(agent.id(), active, actionId, args);
             // 答句与历史都只放服务端文案：原始 JSON 会让模型把「提议过」当成「已执行」
             answer = proposalAnswer(proposedAction, args);
-          } catch (IllegalArgumentException ex) {
-            // 拒绝文案（超限 / 命中 0 条 / 项目歧义）本来就是写给用户看的：作为回答返回，不 500
+          } catch (IllegalArgumentException | IllegalStateException ex) {
+            // 拒绝文案（超限 / 命中 0 条 / 项目歧义）本来就是写给用户看的：作为回答返回，不 500。
+            // IllegalStateException 同理（无登录态 / 无租户归属）：那是服务端能说清的原因，
+            // 把聊天气泡变成 500 只会让用户看到一个无法排障的错误。
             answer =
                 ex.getMessage() == null ? "无法创建动作提案，请调整条件后重试" : ex.getMessage();
           }
+        } else {
+          answer = ACTION_UNSUPPORTED_ANSWER;
         }
         // 动作是终态：成功则等用户确认，失败则文案已就绪。都不再进入工具回灌轮。
         break;

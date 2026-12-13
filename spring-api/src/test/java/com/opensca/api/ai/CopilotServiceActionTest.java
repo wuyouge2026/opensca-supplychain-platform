@@ -198,7 +198,8 @@ class CopilotServiceActionTest {
   }
 
   @Test
-  void 角色无该动作时按普通回答处理() {
+  void 角色无该动作时不提案且用自然语言拒绝而不是回显JSON() {
+    when(conversationService.createConversation(any(), any(), any(), any())).thenReturn(5L);
     when(scanner.postMap(anyString(), any())).thenReturn(Map.of("answer", ACTION_JSON));
     CopilotService service = service(true);
 
@@ -206,12 +207,81 @@ class CopilotServiceActionTest {
         service.chat("/", "none", "", null, "把所有风险标记为已修复", "risk");
 
     assertFalse(response.containsKey("proposedAction"), "无权角色不得产出提案");
-    assertEquals(ACTION_JSON, String.valueOf(response.get("answer")),
-        "无权角色的动作 JSON 按普通回答处理，原样返回");
+    String answer = String.valueOf(response.get("answer"));
+    assertFalse(answer.contains("{"), "无权角色的动作 JSON 不得回显给用户");
+    assertFalse(answer.contains("finding.review"), "回答是给人看的自然语言，不暴露动作 id");
+    assertTrue(answer.contains("没法执行"), "必须明确告诉用户这个操作做不了");
+    assertTrue(answer.contains("查询数据") || answer.contains("页面"), "要给出可行的替代路径");
     verify(actionService, never()).propose(any(), any(), any(), any());
+
+    // 历史是下一轮模型的上下文：存进 JSON 会让模型把自己「提议过」当成「已执行」
+    ArgumentCaptor<String> persisted = ArgumentCaptor.forClass(String.class);
+    verify(conversationService).appendMessage(eq(5L), eq("assistant"), persisted.capture());
+    assertEquals(answer, persisted.getValue());
+    assertFalse(persisted.getValue().contains("{"), "历史里同样不得写入原始动作 JSON");
+
     assertTrue(service.actionsEnabled());
     assertFalse(systemContent().contains("## 可执行动作"),
         "该角色没有授权动作时不得注入动作清单");
+  }
+
+  /** 未知动作与越权动作走同一条兜底：一句话拒绝，不回显模型原始载荷。 */
+  @Test
+  void 未知动作id不提案且用自然语言拒绝() {
+    String unknownAction =
+        "{\"action\":\"finding.delete\",\"args\":{\"projectId\":3}}";
+    when(json.readMap(unknownAction))
+        .thenReturn(Map.of("action", "finding.delete", "args", Map.of("projectId", 3)));
+    when(conversationService.createConversation(any(), any(), any(), any())).thenReturn(5L);
+    when(scanner.postMap(anyString(), any())).thenReturn(Map.of("answer", unknownAction));
+    CopilotService service = service(true);
+
+    Map<String, Object> response =
+        service.chat("/", "none", "", null, "把这些风险删掉", "remediation");
+
+    assertFalse(response.containsKey("proposedAction"), "未登记的动作绝不能变成提案");
+    String answer = String.valueOf(response.get("answer"));
+    assertFalse(answer.contains("{"), "未知动作的原始 JSON 不得回显给用户");
+    assertFalse(answer.contains("finding.delete"), "回答不暴露内部动作 id");
+    assertTrue(answer.contains("没法执行"), "必须明确告诉用户这个操作做不了");
+    verify(actionService, never()).propose(any(), any(), any(), any());
+
+    ArgumentCaptor<String> persisted = ArgumentCaptor.forClass(String.class);
+    verify(conversationService).appendMessage(eq(5L), eq("assistant"), persisted.capture());
+    assertFalse(persisted.getValue().contains("{"), "历史里同样不得写入原始动作 JSON");
+  }
+
+  /**
+   * R9：无租户的会话（已登录但 {@code tenantId == null}）命中动作载荷时，
+   * {@code propose} 抛 {@link IllegalStateException}。不接住就是 500 + 气泡报错；
+   * 接住后与 IllegalArgumentException 同样变成可读答案。
+   */
+  @Test
+  void 无租户时提案异常变成可读答案而不是500() {
+    when(conversationService.createConversation(any(), any(), any(), any())).thenReturn(5L);
+    String reason = "当前账号没有租户归属，无法创建动作提案";
+    when(actionService.propose(any(), any(), any(), any()))
+        .thenThrow(new IllegalStateException(reason));
+    when(scanner.postMap(anyString(), any())).thenReturn(Map.of("answer", ACTION_JSON));
+    CopilotService service = service(true);
+
+    Map<String, Object> response =
+        service.chat("/", "none", "", null, "把高危标记为已修复", "remediation");
+
+    assertEquals(reason, response.get("answer"), "服务端能说清的原因要原样交给用户，不 500");
+    assertFalse(response.containsKey("proposedAction"), "提案失败时不得返回半成品 proposedAction");
+
+    ArgumentCaptor<String> persisted = ArgumentCaptor.forClass(String.class);
+    verify(conversationService).appendMessage(eq(5L), eq("assistant"), persisted.capture());
+    assertEquals(reason, persisted.getValue());
+    assertFalse(persisted.getValue().contains("{"), "历史里不得出现原始 JSON");
+  }
+
+  /** Task 6：{@code /status} 必须把动作开关透出给前端（关闭时前端不渲染动作入口）。 */
+  @Test
+  void status透出动作开关() {
+    assertEquals(false, service(false).status().get("actionsEnabled"));
+    assertEquals(true, service(true).status().get("actionsEnabled"));
   }
 
   /** 超限 / 命中 0 条 / 项目歧义的文案是给用户看的：直接作为回答，不 500，也不落 JSON。 */

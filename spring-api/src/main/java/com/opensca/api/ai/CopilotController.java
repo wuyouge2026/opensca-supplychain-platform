@@ -1,5 +1,8 @@
 package com.opensca.api.ai;
 
+import com.opensca.api.ai.action.CopilotActionService;
+import com.opensca.api.permission.NoPermissionRequired;
+import com.opensca.api.permission.RequirePermission;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -13,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
 /**
  * AI Copilot 接口（单一前门）。
@@ -31,18 +35,22 @@ public class CopilotController {
 
   private final CopilotService copilotService;
   private final CopilotConversationService conversationService;
+  private final CopilotActionService actionService;
 
   public CopilotController(
-      CopilotService copilotService, CopilotConversationService conversationService) {
+      CopilotService copilotService,
+      CopilotConversationService conversationService,
+      CopilotActionService actionService) {
     this.copilotService = copilotService;
     this.conversationService = conversationService;
+    this.actionService = actionService;
   }
 
   /**
    * Copilot 可用性（前端据此决定入口是否可用，以及是否渲染「历史」入口）。
    *
    * @return {@code available|enabled|endpointConfigured|apiKeyConfigured|model|
-   *     historyEnabled|retentionDays|maxMessagesPerConversation}
+   *     historyEnabled|retentionDays|maxMessagesPerConversation|actionsEnabled}
    */
   @GetMapping("/status")
   public Map<String, Object> status() {
@@ -52,10 +60,14 @@ public class CopilotController {
   /**
    * 对话一次（解释问答 + 平台操作引导）。
    *
+   * <p>{@code @NoPermissionRequired}：只调用模型并写一条审计（不记录对话内容），不修改任何
+   * 业务数据，因此不属于 7 个动作权限；登录要求仍由 {@code AuthInterceptor} 的前缀规则保证。
+   *
    * @param request 页面、资源类型/id、续聊会话 id 与问题
    * @return 含 answer / model / contextSummary / conversationId
    */
   @PostMapping("/chat")
+  @NoPermissionRequired
   public Map<String, Object> chat(@RequestBody ChatRequest request) {
     return copilotService.chat(
         request.page(),
@@ -98,9 +110,13 @@ public class CopilotController {
   /**
    * 删除单个会话（级联删除消息；写审计但不记内容）。
    *
+   * <p>{@code @NoPermissionRequired}：删除的是本人会话，不属于 7 个业务动作（归属隔离由
+   * {@link CopilotConversationService} 保证，他人的会话一律 404）。
+   *
    * @throws com.opensca.api.common.NotFoundException 会话不存在或不属于当前用户（统一 404）
    */
   @DeleteMapping("/conversations/{id}")
+  @NoPermissionRequired
   @ResponseStatus(HttpStatus.NO_CONTENT)
   public void deleteConversation(@PathVariable("id") long id) {
     conversationService.deleteConversation(id);
@@ -109,11 +125,80 @@ public class CopilotController {
   /**
    * 清空我的全部会话。
    *
+   * <p>{@code @NoPermissionRequired}：同 {@link #deleteConversation}，删除本人会话不是业务动作。
+   *
    * @return {@code {deleted: n}}
    */
   @DeleteMapping("/conversations")
+  @NoPermissionRequired
   public Map<String, Object> clearConversations() {
     return Map.of("deleted", conversationService.clearConversations());
+  }
+
+  /**
+   * 确认执行一份待确认提案（执行的是提案行里冻结的参数，不是模型再给的参数）。
+   *
+   * <p>与页面复核共用 {@code finding:review}：动作最终落到的就是同一条复核写入路径，权限模型
+   * 不应因为「入口是 AI」而放宽。执行时重新校验当前用户权限（由拦截器读注解完成），因此
+   * 权限被降级后，旧提案也不能再被确认执行。
+   *
+   * @param proposalId 提案 id（来自用户点击的卡片，不来自模型）
+   * @return {@code {executed: true, targetCount, results}}
+   * @throws ResponseStatusException 动作开关关闭时 404（看起来不存在，而不是 403）
+   * @throws com.opensca.api.common.NotFoundException 提案不存在或不属于当前用户（统一 404）
+   * @throws com.opensca.api.common.StateConflictException 已执行 / 已取消 / 已过期
+   */
+  @PostMapping("/actions/{proposalId}/confirm")
+  @RequirePermission("finding:review")
+  public Map<String, Object> confirmAction(@PathVariable("proposalId") String proposalId) {
+    requireActionsEnabled();
+    return actionService.confirm(proposalId);
+  }
+
+  /**
+   * 取消一份待确认提案（仅改提案状态，不动业务数据）。
+   *
+   * @param proposalId 提案 id
+   * @throws ResponseStatusException 动作开关关闭时 404
+   * @throws com.opensca.api.common.NotFoundException 提案不存在或不属于当前用户（统一 404）
+   * @throws com.opensca.api.common.StateConflictException 已不是 PENDING
+   */
+  @PostMapping("/actions/{proposalId}/cancel")
+  @RequirePermission("finding:review")
+  @ResponseStatus(HttpStatus.NO_CONTENT)
+  public void cancelAction(@PathVariable("proposalId") String proposalId) {
+    requireActionsEnabled();
+    actionService.cancel(proposalId);
+  }
+
+  /**
+   * 当前用户待确认的提案（刷新页面后重绘确认卡片）。
+   *
+   * <p>虽是 GET，权限与两个写端点一致：列表会暴露「将要改哪些风险」，能看就等于能改的前一步。
+   *
+   * @return {@code {items: [...]}}；没有待确认提案时 items 为空
+   * @throws ResponseStatusException 动作开关关闭时 404
+   */
+  @GetMapping("/actions")
+  @RequirePermission("finding:review")
+  public Map<String, Object> pendingActions() {
+    requireActionsEnabled();
+    return Map.of("items", actionService.pending());
+  }
+
+  /**
+   * 动作端点开关守卫。
+   *
+   * <p>关闭态一律 404 而不是 403：403 等于承认「这个功能存在，只是你不能用」，与「默认关闭、
+   * 按需开启」的发布策略相悖；404 让未开启的写动作能力在外部看起来根本不存在。守卫在委托之前
+   * 返回，关闭态不会读库。
+   *
+   * @throws ResponseStatusException 开关关闭（{@link CopilotService#actionsEnabled()} 为 false）
+   */
+  private void requireActionsEnabled() {
+    if (!copilotService.actionsEnabled()) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Copilot 写动作能力未开启");
+    }
   }
 
   /**

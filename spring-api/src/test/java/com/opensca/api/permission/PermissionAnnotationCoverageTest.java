@@ -3,6 +3,7 @@ package com.opensca.api.permission;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.opensca.api.ai.AiController;
+import com.opensca.api.ai.CopilotController;
 import com.opensca.api.ai.RemediationDraftController;
 import com.opensca.api.asset.AssetController;
 import com.opensca.api.finding.FindingController;
@@ -28,7 +29,7 @@ import org.springframework.web.bind.annotation.PutMapping;
  * 静态事实，不需要容器。真正跑一遍拦截器由 {@code AuthInterceptorPermissionTest} 覆盖，
  * 这里守的是另一件事——<b>本轮的这几个控制器里，有没有人新加写接口却忘了标注</b>。
  *
- * <p>范围要说清楚：{@code CONTROLLERS} 是一份**硬编码清单**，只含 v1 纳入动作权限的 6 个
+ * <p>范围要说清楚：{@code CONTROLLERS} 是一份**硬编码清单**，只含 v1 纳入动作权限的 7 个
  * 控制器。新增一个控制器类不会自动进入这里——那种漏网要靠在评审/后续扩展清单时补类名，
  * 本测试不声称能发现它。清单内"新加写方法"，以及把写方法上的注解搬走，都会被这里拦住。
  *
@@ -45,7 +46,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 class PermissionAnnotationCoverageTest {
 
   /**
-   * 本轮纳入动作权限的 6 个控制器（v1 范围）；其它控制器由 {@code AuthInterceptor.ADMIN_ENDPOINTS}
+   * 本轮纳入动作权限的 7 个控制器（v1 范围）；其它控制器由 {@code AuthInterceptor.ADMIN_ENDPOINTS}
    * 等既有规则管。新增类要进这里才受本测试保护。
    */
   private static final List<Class<?>> CONTROLLERS =
@@ -55,7 +56,8 @@ class PermissionAnnotationCoverageTest {
           ProjectController.class,
           AssetController.class,
           RemediationDraftController.class,
-          AiController.class);
+          AiController.class,
+          CopilotController.class);
 
   /**
    * 本轮 7 个动作权限码，与 {@code V23__role_permission.sql} 的种子逐字一致。
@@ -73,8 +75,8 @@ class PermissionAnnotationCoverageTest {
           "project:edit",
           "asset:edit");
 
-  /** 写端点总数：6 个控制器 × 各自的 POST/PUT/DELETE/PATCH。见下方基线用例。 */
-  private static final int WRITE_ENDPOINT_COUNT = 20;
+  /** 写端点总数：7 个控制器 × 各自的 POST/PUT/DELETE/PATCH。见下方基线用例。 */
+  private static final int WRITE_ENDPOINT_COUNT = 25;
 
   /** "本端点显式不需要动作权限"在期望表里的取值（Map 不允许 null 值）。 */
   private static final String NO_PERMISSION = "NO_PERMISSION_REQUIRED";
@@ -107,7 +109,14 @@ class PermissionAnnotationCoverageTest {
           Map.entry("RemediationDraftController#review", "remediation:draft"),
           Map.entry("RemediationDraftController#delete", "remediation:draft"),
           Map.entry("AiController#suggestion", NO_PERMISSION),
-          Map.entry("AiController#createRemediationDraft", "remediation:draft"));
+          Map.entry("AiController#createRemediationDraft", "remediation:draft"),
+          // CopilotController：对话只调模型 + 写审计（不改业务数据），删除自己的会话也不属于
+          // 7 个业务动作；两个动作确认端点会改风险状态，与页面复核复用 finding:review。
+          Map.entry("CopilotController#chat", NO_PERMISSION),
+          Map.entry("CopilotController#deleteConversation", NO_PERMISSION),
+          Map.entry("CopilotController#clearConversations", NO_PERMISSION),
+          Map.entry("CopilotController#confirmAction", "finding:review"),
+          Map.entry("CopilotController#cancelAction", "finding:review"));
 
   @Test
   void 写端点基线数量发生变化时必须在清单里显式同步() {
@@ -195,7 +204,7 @@ class PermissionAnnotationCoverageTest {
         .isEmpty();
   }
 
-  /** 6 个控制器里所有的写方法（POST/PUT/DELETE/PATCH）。 */
+  /** 7 个控制器里所有的写方法（POST/PUT/DELETE/PATCH）。 */
   private static List<Method> writeMethods() {
     List<Method> writes = new ArrayList<>();
     for (Class<?> controller : CONTROLLERS) {
