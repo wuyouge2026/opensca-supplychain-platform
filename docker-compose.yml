@@ -255,6 +255,9 @@ services:
       # 离线库包（规则库/特征库）只读挂载：/api/system/libpack 与系统设置页靠它读「生效版本 + 数据日期」
       - libpack:/opt/opensca/libpack:ro
     environment:
+      # Copilot 写动作开关（默认 false）。权限模型与提案/确认链路已就绪；
+      # 打开后模型才可能产出「动作提案」，且必须经用户在卡片上确认才会改数据。
+      OPENSCA_COPILOT_ACTIONS_ENABLED: ${OPENSCA_COPILOT_ACTIONS_ENABLED:-false}
       SERVER_PORT: 8080
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-opensca}?useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
       SPRING_DATASOURCE_USERNAME: ${MYSQL_USER:-opensca}
