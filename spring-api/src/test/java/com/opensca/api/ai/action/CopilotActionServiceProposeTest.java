@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.opensca.api.audit.AuditService;
 import com.opensca.api.auth.AuthService;
 import com.opensca.api.config.JsonSupport;
 import com.opensca.api.finding.FindingDto;
@@ -71,7 +72,8 @@ class CopilotActionServiceProposeTest {
     // 真实 JsonSupport（真实序列化），只 mock 数据访问：断言要落在最终写进 args_json 的文本上。
     json = new JsonSupport(new ObjectMapper());
     TenantContext.set(new AuthService.SessionUser(1L, "alice", "Alice", "USER", 0L, 7L));
-    service = new CopilotActionService(jdbcTemplate, findingService, projectService, json);
+    service = new CopilotActionService(
+        jdbcTemplate, findingService, projectService, json, mock(AuditService.class));
   }
 
   @AfterEach
@@ -224,6 +226,22 @@ class CopilotActionServiceProposeTest {
 
     verifyNoInteractions(jdbcTemplate);
     verifyNoInteractions(findingService, projectService);
+  }
+
+  @Test
+  void 冻结状态统一为大写() {
+    // 注册表大小写不敏感（"fixed" 合法），但下游 submitReview 只把 finding.status 上浮成 FIXED，
+    // 却把原值写进 finding_review.status。冻结时归一，历史里才不会出现 fixed/FIXED 两种读法。
+    when(findingService.listFindings(9L, null, null))
+        .thenReturn(List.of(finding(101L, "log4j 反序列化", "critical", "log4j-core")));
+
+    service.propose(
+        "remediation", 55L, "finding.review", Map.of("projectId", 9, "status", "fixed"));
+
+    Map<String, Object> frozen = json.readMap((String) capturedInsertArgs()[COL_ARGS_JSON]);
+    assertThat(frozen)
+        .as("小写输入也要冻结成大写，且不得 trim 后放行带空白的值")
+        .containsEntry("status", "FIXED");
   }
 
   @Test

@@ -1,22 +1,32 @@
 package com.opensca.api.ai.action;
 
+import com.opensca.api.audit.AuditService;
 import com.opensca.api.auth.AuthService;
+import com.opensca.api.common.NotFoundException;
+import com.opensca.api.common.StateConflictException;
 import com.opensca.api.config.JsonSupport;
 import com.opensca.api.finding.FindingDto;
 import com.opensca.api.finding.FindingService;
 import com.opensca.api.project.ProjectDto;
 import com.opensca.api.project.ProjectService;
 import com.opensca.api.security.TenantContext;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Copilot 写动作的提案服务：把模型输出的「意图」解析成具体目标并冻结成一行提案。
@@ -32,7 +42,8 @@ import org.springframework.stereotype.Service;
  * <p><b>为什么先校验角色再碰数据库：</b>角色收敛失败属于「这个请求根本不该发生」，在读取
  * 任何业务数据之前就拒绝，避免越权意图顺带触发查询（也避免在日志里留下"查了但没写"的歧义）。
  *
- * <p>本类只负责 {@code propose}；{@code confirm / cancel / pending} 由 Task 4 加入。
+ * <p>本类负责提案的三段生命周期：{@code propose}（把意图解析并冻结成行）、
+ * {@code confirm / cancel}（用户确认后执行或撤回）、{@code pending}（刷新后重取待确认卡片）。
  */
 @Service
 public class CopilotActionService {
@@ -56,16 +67,19 @@ public class CopilotActionService {
   private final FindingService findingService;
   private final ProjectService projectService;
   private final JsonSupport json;
+  private final AuditService auditService;
 
   public CopilotActionService(
       JdbcTemplate jdbcTemplate,
       FindingService findingService,
       ProjectService projectService,
-      JsonSupport json) {
+      JsonSupport json,
+      AuditService auditService) {
     this.jdbcTemplate = jdbcTemplate;
     this.findingService = findingService;
     this.projectService = projectService;
     this.json = json;
+    this.auditService = auditService;
   }
 
   /**
@@ -162,7 +176,10 @@ public class CopilotActionService {
     Map<String, Object> frozen = new LinkedHashMap<>();
     frozen.put("projectId", projectId);
     frozen.put("findingIds", findingIds);
-    frozen.put("status", status);
+    // R8：校验对大小写不敏感，冻结值统一上浮。下游 submitReview 只把 finding.status 上浮成大写，
+    // 却把原值写进 finding_review.status——不归一的话复核历史里会出现 fixed/FIXED 两种读法。
+    // 只上浮、不 trim：带空白的状态在校验器那里已经被拒绝，这里 trim 会重新放行静默失败。
+    frozen.put("status", status.toUpperCase(Locale.ROOT));
     frozen.put("comment", comment == null ? "" : comment);
 
     List<Map<String, Object>> preview =
@@ -265,5 +282,287 @@ public class CopilotActionService {
     } catch (NumberFormatException e) {
       return null;
     }
+  }
+
+  // ── 确认执行 / 取消 / 待确认列表（Task 4）──────────────────────
+
+  private static final String STATUS_PENDING = "PENDING";
+  private static final String PROPOSAL_TARGET_TYPE = "copilot_action_proposal";
+
+  /** 审计动作名：一次确认执行一条审计，能独立回答「谁确认了哪份提案、实际改了哪些 id」。 */
+  private static final String AUDIT_ACTION_EXECUTE = "COPILOT_ACTION_EXECUTE";
+
+  /**
+   * 读一行提案。
+   *
+   * <p>归属校验写在 SQL 里（{@code tenant_id + user_id}），不是取回后再判断：他人的提案与不存在
+   * 的提案都返回 0 行，调用方统一抛 404。若先按 id 取出再比对 user_id，一旦某处忘了比对就会
+   * 变成「先查到、后拒绝」——响应体、日志、耗时都会泄露这个 id 存在。
+   */
+  private static final String SELECT_PROPOSAL =
+      """
+      SELECT id, action_id, args_json, preview_json, target_count, status, expires_at, created_at
+      FROM copilot_action_proposal
+      WHERE id = ? AND tenant_id = ? AND user_id = ?
+      """;
+
+  /**
+   * 待确认列表：只取本人、PENDING、未过期的。
+   *
+   * <p>过期行留在库里等后台清理，但不回到 UI：用户对着已经点不动的卡片点确认只会得到 409。
+   */
+  private static final String SELECT_PENDING =
+      """
+      SELECT id, action_id, args_json, preview_json, target_count, status, expires_at, created_at
+      FROM copilot_action_proposal
+      WHERE tenant_id = ? AND user_id = ? AND status = 'PENDING' AND expires_at > ?
+      ORDER BY created_at DESC
+      LIMIT 20
+      """;
+
+  /** 执行完成的状态回写：条件里带 {@code status = 'PENDING'}，并发下的第二次确认改不动（幂等兜底）。 */
+  private static final String MARK_EXECUTED =
+      """
+      UPDATE copilot_action_proposal
+         SET status = 'EXECUTED', executed_at = ?
+       WHERE id = ? AND tenant_id = ? AND user_id = ? AND status = 'PENDING'
+      """;
+
+  /** 取消：同样只对 PENDING 生效，已终态的提案不会被改回 CANCELLED。 */
+  private static final String MARK_CANCELLED =
+      """
+      UPDATE copilot_action_proposal
+         SET status = 'CANCELLED'
+       WHERE id = ? AND tenant_id = ? AND user_id = ? AND status = 'PENDING'
+      """;
+
+  /**
+   * 确认并执行一份提案（用户点「确认执行」）。
+   *
+   * <p>执行的是提案行里冻结的 {@code args_json}，不是模型在这次请求里给出的任何参数：用户看过
+   * 预览之后，模型（或提示注入）没有机会换掉目标。
+   *
+   * <p><b>顺序即安全契约，写操作必须排在校验之后：</b>
+   * <ol>
+   *   <li>取当前登录用户（未登录 / 无租户归属 → 拒绝，不碰库）；</li>
+   *   <li>按 {@code id + tenant_id + user_id} 读提案；0 行 → 404。他人的提案与不存在的提案是
+   *       同一种响应，不能用 403 泄露存在性；</li>
+   *   <li>状态必须是 PENDING：已 EXECUTED / CANCELLED → 409（幂等：重复确认不会执行第二次）。
+   *       终态先于过期判断——已执行的提案过了 10 分钟仍然是「已执行」，报「过期」会误导排障；</li>
+   *   <li>{@code expires_at} 已过 → 409，陈旧快照不执行；</li>
+   *   <li>冻结参数自检：状态仍在白名单内（下游 {@code submitReview} 的 switch 对未知状态会
+   *       静默保留旧状态）、目标 id 非空且是数字——坏数据不能变成「标记已执行但什么也没改」；</li>
+   *   <li>逐条 {@code submitReview}，{@code reviewer} 一律取登录用户名，不用冻结参数里的任何值；</li>
+   *   <li>全部成功后才把状态改成 EXECUTED 并记 {@code executed_at}；审计动作
+   *       {@code COPILOT_ACTION_EXECUTE}，detail 带 {@code source=copilot}、提案 id 与实际生效的 id。</li>
+   * </ol>
+   *
+   * <p><b>{@code @Transactional}：</b>整批 {@code submitReview} 与状态回写在同一个事务里。任何一条
+   * 抛错都会整体回滚，提案保持 PENDING（可重试），而不是留下「改了一半 + 标成已执行」。
+   *
+   * @param proposalId 提案 id（来自用户点击的卡片，不来自模型）
+   * @return {@code {executed: true, targetCount, results: [{findingId, ok}]}}
+   * @throws NotFoundException 提案不存在或不属于当前用户
+   * @throws StateConflictException 已执行 / 已取消 / 已过期 / 冻结参数不可执行 / 并发下已被处理
+   */
+  @Transactional
+  public Map<String, Object> confirm(String proposalId) {
+    AuthService.SessionUser actor = requireActor();
+    Map<String, Object> proposal = requireOwned(proposalId, actor);
+
+    String state = text(proposal.get("status"));
+    if (!STATUS_PENDING.equals(state)) {
+      throw new StateConflictException("提案当前状态为 " + state + "，不能重复执行；请重新发起提案");
+    }
+
+    Instant expiresAt = instantOf(proposal.get("expiresAt"));
+    if (expiresAt != null && expiresAt.isBefore(Instant.now())) {
+      throw new StateConflictException("提案已过期（有效期 10 分钟），不会执行；请重新发起提案");
+    }
+
+    Map<String, Object> frozen = json.readMap(text(proposal.get("argsJson")));
+    String status = text(frozen.get("status"));
+    try {
+      CopilotActionRegistry.requireValidReviewStatus(status);
+    } catch (IllegalArgumentException ex) {
+      throw new StateConflictException(
+          "提案冻结的复核状态非法（" + status + "），不会执行；请重新发起提案");
+    }
+
+    List<Long> findingIds = frozenFindingIds(frozen);
+    if (findingIds.isEmpty()) {
+      throw new StateConflictException("提案没有冻结任何目标风险，不会执行；请重新发起提案");
+    }
+    String comment = text(frozen.get("comment"));
+    // reviewer 只能来自登录态：模型给的值（哪怕被冻结进 args_json）都不能决定「谁复核的」。
+    String reviewer = actor.username();
+
+    List<Map<String, Object>> results = new ArrayList<>(findingIds.size());
+    for (Long findingId : findingIds) {
+      findingService.submitReview(findingId, reviewer, status, comment);
+      Map<String, Object> row = new LinkedHashMap<>();
+      row.put("findingId", findingId);
+      row.put("ok", true);
+      results.add(row);
+    }
+
+    int updated =
+        jdbcTemplate.update(
+            MARK_EXECUTED, Timestamp.from(Instant.now()), proposalId, actor.tenantId(), actor.id());
+    if (updated == 0) {
+      // 读的时候还是 PENDING，写的时候不是了：另一个请求先确认成功。明确失败，不静默当成功。
+      throw new StateConflictException("提案在确认期间已被处理，请刷新后重试");
+    }
+
+    Map<String, Object> detail = new LinkedHashMap<>();
+    detail.put("source", "copilot");
+    detail.put("proposalId", proposalId);
+    detail.put("actionId", text(proposal.get("actionId")));
+    detail.put("findingIds", findingIds);
+    detail.put("targetCount", findingIds.size());
+    auditService.record(
+        reviewer, AUDIT_ACTION_EXECUTE, PROPOSAL_TARGET_TYPE, proposalId, detail);
+
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("executed", true);
+    result.put("targetCount", findingIds.size());
+    result.put("results", results);
+    return result;
+  }
+
+  /**
+   * 取消一份待确认提案（用户点「取消」）。
+   *
+   * <p>只允许本人、只允许 PENDING：已执行 / 已取消 → 409；取不到 → 404（与 {@link #confirm} 走
+   * 同一条按 {@code tenant_id + user_id} 收窄的取数路径，所以他人的提案同样是 404）。
+   *
+   * <p>这里**不**校验 {@code expires_at}：过期的提案本来就不会被执行，取消只是撤回一次尚未发生的
+   * 授权，拒绝取消没有任何安全收益。取消也不写审计：它没有改动任何业务数据。
+   *
+   * @param proposalId 提案 id
+   * @throws NotFoundException 提案不存在或不属于当前用户
+   * @throws StateConflictException 提案已不是 PENDING / 并发下已被处理
+   */
+  public void cancel(String proposalId) {
+    AuthService.SessionUser actor = requireActor();
+    Map<String, Object> proposal = requireOwned(proposalId, actor);
+
+    String state = text(proposal.get("status"));
+    if (!STATUS_PENDING.equals(state)) {
+      throw new StateConflictException(
+          "提案当前状态为 " + state + "，不能取消；请刷新后重试");
+    }
+
+    int updated =
+        jdbcTemplate.update(MARK_CANCELLED, proposalId, actor.tenantId(), actor.id());
+    if (updated == 0) {
+      throw new StateConflictException("提案在取消期间已被处理，请刷新后重试");
+    }
+  }
+
+  /**
+   * 当前用户待确认的提案（PENDING 且未过期），按创建时间倒序，最多 20 条。
+   *
+   * <p>供页面刷新后重绘卡片；字段与 {@link #propose} 的返回对齐（{@code proposalId / actionId /
+   * actionName / targetCount / preview / expiresAt / createdAt}），前端可以复用同一个卡片组件。
+   *
+   * @return 待确认提案列表；没有时为空列表
+   */
+  public List<Map<String, Object>> pending() {
+    AuthService.SessionUser actor = requireActor();
+    List<Map<String, Object>> rows =
+        jdbcTemplate.query(
+            SELECT_PENDING,
+            proposalMapper(),
+            new Object[] {actor.tenantId(), actor.id(), Timestamp.from(Instant.now())});
+
+    List<Map<String, Object>> items = new ArrayList<>(rows.size());
+    for (Map<String, Object> row : rows) {
+      String actionId = text(row.get("actionId"));
+      CopilotActionRegistry.ActionDef action = CopilotActionRegistry.find(actionId);
+      Map<String, Object> item = new LinkedHashMap<>();
+      item.put("proposalId", row.get("id"));
+      item.put("actionId", actionId);
+      item.put("actionName", action == null ? actionId : action.name());
+      item.put("targetCount", row.get("targetCount"));
+      item.put("preview", json.readList(text(row.get("previewJson"))));
+      item.put("expiresAt", String.valueOf(row.get("expiresAt")));
+      item.put("createdAt", String.valueOf(row.get("createdAt")));
+      items.add(item);
+    }
+    return items;
+  }
+
+  /**
+   * 当前登录用户，未登录或没有租户归属即拒绝——没有身份就无法做「仅本人」的归属校验。
+   *
+   * <p>用 {@link IllegalStateException} 而不是 404：这不是客户端给错了 id，而是请求根本不该到达
+   * 这里（正常由认证拦截器挡住），属于服务端/部署问题。
+   */
+  private static AuthService.SessionUser requireActor() {
+    AuthService.SessionUser actor = TenantContext.get();
+    if (actor == null) {
+      throw new IllegalStateException("未登录，无法操作动作提案");
+    }
+    if (actor.tenantId() == null) {
+      throw new IllegalStateException("当前账号没有租户归属，无法操作动作提案");
+    }
+    return actor;
+  }
+
+  /** 取出属于当前用户与租户的提案；否则 404（不区分「不存在」与「不是你的」）。 */
+  private Map<String, Object> requireOwned(String proposalId, AuthService.SessionUser actor) {
+    try {
+      return jdbcTemplate.queryForObject(
+          SELECT_PROPOSAL, proposalMapper(), proposalId, actor.tenantId(), actor.id());
+    } catch (EmptyResultDataAccessException ex) {
+      throw new NotFoundException("动作提案不存在: " + proposalId);
+    }
+  }
+
+  /**
+   * 冻结的目标 id。
+   *
+   * <p>只接受 JSON 数字数组：{@code propose} 只写这一种形态，其余形态（缺字段、字符串、对象）都
+   * 意味着行数据被改坏，直接拒绝而不是「尽力挑出能认的几条」——少执行一条也是静默的部分成功。
+   */
+  private static List<Long> frozenFindingIds(Map<String, Object> frozen) {
+    Object raw = frozen.get("findingIds");
+    if (!(raw instanceof List<?> items)) {
+      throw new StateConflictException("提案冻结的目标格式非法，不会执行；请重新发起提案");
+    }
+    List<Long> ids = new ArrayList<>(items.size());
+    for (Object item : items) {
+      if (!(item instanceof Number number)) {
+        throw new StateConflictException("提案冻结的目标格式非法，不会执行；请重新发起提案");
+      }
+      ids.add(number.longValue());
+    }
+    return ids;
+  }
+
+  /** 提案行映射（{@code confirm/cancel} 与 {@code pending} 共用同一份列）。 */
+  private static RowMapper<Map<String, Object>> proposalMapper() {
+    return (rs, rowNum) -> {
+      Map<String, Object> row = new LinkedHashMap<>();
+      row.put("id", rs.getString("id"));
+      row.put("actionId", rs.getString("action_id"));
+      row.put("argsJson", rs.getString("args_json"));
+      row.put("previewJson", rs.getString("preview_json"));
+      row.put("targetCount", rs.getInt("target_count"));
+      row.put("status", rs.getString("status"));
+      row.put("expiresAt", instant(rs, "expires_at"));
+      row.put("createdAt", instant(rs, "created_at"));
+      return row;
+    };
+  }
+
+  private static Instant instant(ResultSet rs, String column) throws SQLException {
+    Timestamp value = rs.getTimestamp(column);
+    return value == null ? null : value.toInstant();
+  }
+
+  private static Instant instantOf(Object value) {
+    return value instanceof Instant instant ? instant : null;
   }
 }

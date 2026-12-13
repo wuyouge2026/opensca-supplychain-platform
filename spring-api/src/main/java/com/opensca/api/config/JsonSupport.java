@@ -9,6 +9,8 @@ import java.util.Map;
 public class JsonSupport {
   private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
   private static final TypeReference<List<String>> STRING_LIST_TYPE = new TypeReference<>() {};
+  private static final TypeReference<List<Map<String, Object>>> MAP_LIST_TYPE =
+      new TypeReference<>() {};
 
   private final ObjectMapper objectMapper;
 
@@ -41,6 +43,18 @@ public class JsonSupport {
     }
     try {
       return objectMapper.readValue(json, STRING_LIST_TYPE);
+    } catch (Exception e) {
+      return List.of();
+    }
+  }
+
+  /** 读对象数组（如提案的 {@code preview_json}）；解析失败返回空列表，与其它读方法一致。 */
+  public List<Map<String, Object>> readList(String json) {
+    if (json == null || json.isBlank()) {
+      return List.of();
+    }
+    try {
+      return objectMapper.readValue(json, MAP_LIST_TYPE);
     } catch (Exception e) {
       return List.of();
     }
