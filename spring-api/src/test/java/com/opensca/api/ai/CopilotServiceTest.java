@@ -14,6 +14,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.opensca.api.ai.action.CopilotActionService;
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.auth.AuthService;
 import com.opensca.api.common.NotFoundException;
@@ -68,7 +69,8 @@ class CopilotServiceTest {
     service = new CopilotService(scanner, findingService, projectService, scanService,
         auditService, aiConfigService, json, conversationService,
         new CopilotKnowledge(mock(org.springframework.jdbc.core.JdbcTemplate.class),
-            mock(com.opensca.api.audit.AuditService.class)), tools);
+            mock(com.opensca.api.audit.AuditService.class)), tools,
+        mock(CopilotActionService.class), false);
     TenantContext.set(new AuthService.SessionUser(1L, "admin", "Administrator", "ADMIN", 0L, 1L));
   }
 

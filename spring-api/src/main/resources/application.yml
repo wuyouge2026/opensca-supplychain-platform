@@ -40,6 +40,8 @@ opensca:
     max-size: ${OPENSCA_BINARY_MAX_SIZE:500MB}
   # AI Copilot 对话历史（仅本人可见；只存消息文本，不存上下文快照）
   copilot:
+    # 写动作提案总开关（默认关闭：写穿业务数据的能力由部署方显式打开；关闭时提示词不含动作清单）
+    actions-enabled: ${OPENSCA_COPILOT_ACTIONS_ENABLED:false}
     # 留存天数：0 = 关闭历史（关闭即清，等价于旧行为）
     retention-days: ${OPENSCA_COPILOT_RETENTION_DAYS:30}
     # 单个会话的消息条数上限（达到后需新建对话，避免单会话无限增长）

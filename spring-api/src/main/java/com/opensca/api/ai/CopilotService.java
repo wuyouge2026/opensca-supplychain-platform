@@ -1,5 +1,7 @@
 package com.opensca.api.ai;
 
+import com.opensca.api.ai.action.CopilotActionRegistry;
+import com.opensca.api.ai.action.CopilotActionService;
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.auth.AuthService;
 import com.opensca.api.config.JsonSupport;
@@ -22,6 +24,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -56,6 +59,14 @@ public class CopilotService {
   /** 单次提问最多允许的工具调用轮数（超过即要求出最终答案，避免无限循环烧额度）。 */
   private static final int MAX_TOOL_ROUNDS = 3;
 
+  /**
+   * 动作清单在系统提示里的固定标题。
+   *
+   * <p>它是「开关关闭」断言的专属标记（R4）：不要用 {@code finding.review} 之类的动作 id 做断言，
+   * 知识库正文可能本来就有同名字样。
+   */
+  private static final String ACTION_PROTOCOL_HEADING = "## 可执行动作";
+
   /** 固定的系统提示（产品知识 + 行为边界）。 */
   private static final String SYSTEM_PROMPT = """
       你是 OpenSCA 供应链安全评估平台的 AI 助手，帮助用户理解评估数据并引导平台操作。
@@ -85,18 +96,30 @@ public class CopilotService {
   private final CopilotConversationService conversationService;
   private final CopilotKnowledge knowledge;
   private final CopilotTools tools;
+  private final CopilotActionService actionService;
+  /**
+   * 写动作总开关（{@code OPENSCA_COPILOT_ACTIONS_ENABLED}，默认关闭）。
+   *
+   * <p>为什么是 {@code @Value} 构造参数、而不是再注入一份 {@code AppProperties}：本类已有
+   * 10 个 Bean 依赖，动作服务是第 11 个；开关是**配置**不是依赖，用 {@code @Value} 让 Spring
+   * 直接解析，既保持单一构造器（多构造器会让 Spring 6.1 回落到无参实例化），也不把依赖数继续推高。
+   */
+  private final boolean actionsEnabled;
   /** 每用户的滑动窗口计数（单实例内存；多副本场景需换集中式限流）。 */
   private final Map<String, Deque<Long>> rateWindows = new ConcurrentHashMap<>();
 
   /**
-   * 角色提示 + 知识库 + 工具协议：与通用系统提示一并作为 system 消息发出。
+   * 角色提示 + 知识库 + 工具协议（+ 开关开启时的动作协议）：与通用系统提示一并作为 system 消息发出。
    *
-   * @param agent 当前智能体（决定角色提示与可用工具清单）
+   * @param agent 当前智能体（决定角色提示、可用工具与可用动作清单）
    */
   private String systemContent(CopilotAgents.Definition agent) {
     String focus = agent == null ? "" : agent.focus();
-    return SYSTEM_PROMPT + "\n\n" + focus + "\n\n" + knowledge.text()
+    String content = SYSTEM_PROMPT + "\n\n" + focus + "\n\n" + knowledge.text()
         + "\n\n" + toolProtocol(agent);
+    // 关闭态 / 角色无授权动作时 actionProtocol 返回空串：system 内容与改造前逐字节一致
+    String actions = actionProtocol(agent);
+    return actions.isEmpty() ? content : content + "\n\n" + actions;
   }
 
   /**
@@ -106,6 +129,21 @@ public class CopilotService {
    * （例如举例说明）不应被误当成调用。
    */
   private Map<String, Object> parseToolCall(String text) {
+    return parseJsonCall(text, "tool");
+  }
+
+  /**
+   * 解析模型输出里的动作调用：与 {@link #parseToolCall} 同构，只认 {@code action} 键。
+   *
+   * <p>两种协议**互斥**：调用方先试动作、再试工具，因此同一段文本不可能既产生提案又触发工具
+   * 回灌——同时含 {@code action} 与 {@code tool} 的载荷会按动作处理（动作是更"重"的意图，
+   * 交给用户确认比悄悄查一次数更安全）。
+   */
+  private Map<String, Object> parseActionCall(String text) {
+    return parseJsonCall(text, "action");
+  }
+
+  private Map<String, Object> parseJsonCall(String text, String key) {
     String raw = text == null ? "" : text.trim();
     if (raw.startsWith("```")) {
       int firstBreak = raw.indexOf('\n');
@@ -114,11 +152,11 @@ public class CopilotService {
         raw = raw.substring(firstBreak + 1, lastFence).trim();
       }
     }
-    if (!raw.startsWith("{") || !raw.endsWith("}") || !raw.contains("\"tool\"")) {
+    if (!raw.startsWith("{") || !raw.endsWith("}") || !raw.contains("\"" + key + "\"")) {
       return null;
     }
     Map<String, Object> parsed = json.readMap(raw);
-    return parsed != null && parsed.get("tool") != null ? parsed : null;
+    return parsed != null && parsed.get(key) != null ? parsed : null;
   }
 
   @SuppressWarnings("unchecked")
@@ -173,6 +211,54 @@ public class CopilotService {
     return builder.toString();
   }
 
+  /**
+   * 动作协议（写操作，写进系统提示）。
+   *
+   * <p><b>为什么动作与工具是两段协议而不是一段：</b>只读工具执行完会回灌结果、模型继续作答；
+   * 动作**到此为止**——提案生成后必须由用户确认才执行。混在一段协议里，模型容易把「已提案」
+   * 说成「已执行」，而这正是本功能最不能出的错。
+   *
+   * <p><b>为什么清单现算而不是写死在角色里（R2）：</b>角色 → 动作的唯一真相是
+   * {@link CopilotActionRegistry}。这里只做投影（{@code all()} 过滤 {@code belongsToAgent}），
+   * 因此不会出现「提示词说能做、服务端拒绝」的分叉。
+   *
+   * @param agent 当前智能体
+   * @return 动作清单段落；开关关闭或该角色没有授权动作时返回空串（调用方据此不追加）
+   */
+  private String actionProtocol(CopilotAgents.Definition agent) {
+    if (!actionsEnabled || agent == null) {
+      return "";
+    }
+    List<CopilotActionRegistry.ActionDef> permitted = permittedActions(agent.id());
+    if (permitted.isEmpty()) {
+      return "";
+    }
+    StringBuilder builder = new StringBuilder();
+    builder.append(ACTION_PROTOCOL_HEADING)
+        .append("（写操作，**用户确认后才会执行**；本角色可用动作如下）\n");
+    for (CopilotActionRegistry.ActionDef action : permitted) {
+      builder.append("- ").append(action.id())
+          .append("：").append(action.name())
+          .append("（风险等级 ").append(action.riskLevel())
+          .append("，单批最多 ").append(action.maxBatch()).append(" 条）")
+          .append("；").append(action.description())
+          .append("；参数：").append(action.argsSchema()).append('\n');
+    }
+    builder.append("调用方式：**只输出一个动作 JSON**，形如 {\"action\":\"")
+        .append(permitted.get(0).id())
+        .append("\",\"args\":{...}}，前后不要有任何其它文字。")
+        .append("**在用户确认之前，任何事情都还没发生**：不要声称动作已执行、已完成或已生效，")
+        .append("只说明你已准备好提案并请用户确认。");
+    return builder.toString();
+  }
+
+  /** 本角色可提案的动作（由注册表现算，过滤条件即执行侧的同一份 {@code belongsToAgent}）。 */
+  private static List<CopilotActionRegistry.ActionDef> permittedActions(String agentId) {
+    return CopilotActionRegistry.all().stream()
+        .filter(action -> CopilotActionRegistry.belongsToAgent(agentId, action.id()))
+        .toList();
+  }
+
   public CopilotService(
       ScannerBusinessClient scanner,
       FindingService findingService,
@@ -183,7 +269,9 @@ public class CopilotService {
       JsonSupport json,
       CopilotConversationService conversationService,
       CopilotKnowledge knowledge,
-      CopilotTools tools) {
+      CopilotTools tools,
+      CopilotActionService actionService,
+      @Value("${opensca.copilot.actions-enabled:false}") boolean actionsEnabled) {
     this.scanner = scanner;
     this.findingService = findingService;
     this.projectService = projectService;
@@ -194,6 +282,19 @@ public class CopilotService {
     this.conversationService = conversationService;
     this.knowledge = knowledge;
     this.tools = tools;
+    this.actionService = actionService;
+    this.actionsEnabled = actionsEnabled;
+  }
+
+  /**
+   * 是否开启 Copilot 写动作提案（供 {@code /status} 暴露给前端）。
+   *
+   * <p>关闭时动作清单不注入提示词、{@code /chat} 不产出 {@code proposedAction}，行为与改造前一致。
+   *
+   * @return 开关状态；默认 false
+   */
+  public boolean actionsEnabled() {
+    return actionsEnabled;
   }
 
   /**
@@ -233,7 +334,8 @@ public class CopilotService {
    * @param resourceId 资源 id（数字；由服务端按 id 取数并做租户过滤）
    * @param question 用户问题
    * @param conversationId 续聊的会话 id（可选）；不属于本人或不存在时按新对话处理，不报错
-   * @return 含 answer / model / contextSummary / conversationId
+   * @return 含 answer / model / contextSummary / conversationId；生成了动作提案时另含
+   *     proposedAction（开关关闭、角色无权或提案被拒绝时不出现该字段）
    */
   public Map<String, Object> chat(
       String page,
@@ -327,6 +429,7 @@ public class CopilotService {
     // 上限 MAX_TOOL_ROUNDS 轮，最后一轮明确要求出最终答案，保证一定有答复。
     List<Map<String, Object>> toolCalls = new ArrayList<>();
     Map<String, Object> result = null;
+    Map<String, Object> proposedAction = null;
     String answer = "";
     for (int round = 0; round <= MAX_TOOL_ROUNDS; round++) {
       if (round == MAX_TOOL_ROUNDS) {
@@ -335,6 +438,30 @@ public class CopilotService {
       }
       result = scanner.postMap("/internal/copilot/chat", Map.of("messages", messages));
       answer = result == null ? "" : String.valueOf(result.getOrDefault("answer", ""));
+
+      // 动作协议优先，且与工具协议互斥：同一段文本只可能是其中一种。
+      // 开关关闭时**完全不解析**动作——关闭态因此与改造前逐字节一致（包括同时含 tool 的载荷）。
+      Map<String, Object> actionCall = actionsEnabled ? parseActionCall(answer) : null;
+      if (actionCall != null) {
+        String actionId = String.valueOf(actionCall.get("action"));
+        // 角色收敛：与执行侧共用 registry 的同一份判断。无权 / 未知动作 → 当作普通回答，
+        // 既不提案也不回灌工具（同一载荷不能既当动作又当工具）。
+        if (CopilotActionRegistry.belongsToAgent(agent.id(), actionId)) {
+          Map<String, Object> args = asArgs(actionCall.get("args"));
+          try {
+            proposedAction = actionService.propose(agent.id(), active, actionId, args);
+            // 答句与历史都只放服务端文案：原始 JSON 会让模型把「提议过」当成「已执行」
+            answer = proposalAnswer(proposedAction, args);
+          } catch (IllegalArgumentException ex) {
+            // 拒绝文案（超限 / 命中 0 条 / 项目歧义）本来就是写给用户看的：作为回答返回，不 500
+            answer =
+                ex.getMessage() == null ? "无法创建动作提案，请调整条件后重试" : ex.getMessage();
+          }
+        }
+        // 动作是终态：成功则等用户确认，失败则文案已就绪。都不再进入工具回灌轮。
+        break;
+      }
+
       Map<String, Object> call = round < MAX_TOOL_ROUNDS ? parseToolCall(answer) : null;
       if (call == null) {
         break;
@@ -373,7 +500,38 @@ public class CopilotService {
     response.put("contextSummary", summariseContext(context));
     response.put("toolCalls", toolCalls);
     response.put("conversationId", active);
+    // 可选字段：只有本轮真的生成了提案才出现（开关关闭 / 角色无权 / 提案被拒绝时都不出现）
+    if (proposedAction != null) {
+      response.put("proposedAction", proposedAction);
+    }
     return response;
+  }
+
+  /**
+   * 提案成功后写进会话历史、回给前端的服务端文案。
+   *
+   * <p><b>为什么不用模型原始 JSON：</b>会话历史是下一轮模型的上下文。把 {@code {"action":...}}
+   * 存回去，模型下一轮会把自己「提议过」当成「已经执行过」的事实继续推理；历史里也不该出现
+   * JSON blob（用户回看时看到的是给人读的句子）。
+   *
+   * <p><b>为什么用模型给的关键字而不是项目全名：</b>{@code propose} 只返回
+   * {@code proposalId / actionName / targetCount / preview / expiresAt}，项目名在服务端内部解析完
+   * 就丢了；为了文案再查一次库，等于把「项目唯一解析」的逻辑复制到本类。关键字至少是用户
+   * 原话的一部分，回显它不会误导；没有关键字时退回「你」。
+   *
+   * @param proposal {@code CopilotActionService.propose} 的返回
+   * @param args 模型给出的动作参数（只取 {@code projectKeyword} 做指代）
+   * @return 形如「已为「ft-01」准备 3 条风险的「风险复核」提案，请确认后执行。」
+   */
+  private static String proposalAnswer(Map<String, Object> proposal, Map<String, Object> args) {
+    int count = proposal.get("targetCount") instanceof Number number ? number.intValue() : 0;
+    String actionName = String.valueOf(proposal.getOrDefault("actionName", "动作"));
+    Object keyword = args.get("projectKeyword");
+    String subject =
+        keyword == null || String.valueOf(keyword).isBlank()
+            ? "你"
+            : "「" + String.valueOf(keyword).trim() + "」";
+    return "已为" + subject + "准备 " + count + " 条风险的「" + actionName + "」提案，请确认后执行。";
   }
 
   /**
