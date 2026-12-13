@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react'
+import { usePermissions } from '../hooks/usePermissions'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import Box from '@mui/material/Box'
 import MenuItem from '@mui/material/MenuItem'
@@ -60,6 +61,9 @@ export default function ProjectCenter() {
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState('')
   const [notice, setNotice] = useState('')
+  const { has, loading: permissionsLoading } = usePermissions()
+  // project:edit：新建项目入口（fail-closed：未加载/无权限都不渲染）
+  const canEditProject = !permissionsLoading && has('project:edit')
 
   const customerId = useActiveCustomer()
   const [customers, setCustomers] = useState([])
@@ -151,6 +155,7 @@ export default function ProjectCenter() {
     <Box>
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2.5 }}>
         <Typography variant="h4" sx={{ fontWeight: 600 }}>项目中心</Typography>
+        {canEditProject && (
         <Button
           variant="contained"
           startIcon={<AddIcon />}
@@ -160,6 +165,7 @@ export default function ProjectCenter() {
         >
           新建项目
         </Button>
+        )}
       </Box>
 
       {notice && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNotice('')}>{notice}</Alert>}

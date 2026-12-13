@@ -138,9 +138,17 @@ export function formatExpiresIn(expiresAt, now = Date.now()) {
   if (Number.isNaN(time)) return ''
   const remaining = time - now
   if (remaining <= 0) return '已过期'
+  // 分钟位向上取整：8 分 30 秒说成"9 分钟"最多多报不到 1 分钟，不会让人错过时限。
+  // 但按小时展示时必须拆出余数：61 分钟原来说成"2 小时后失效"是把时限说过头了，
+  // 现在显示"1 小时 1 分钟"——多报几个小时才会真的让人以为还来得及。
   const minutes = Math.ceil(remaining / 60000)
+  if (minutes < 1) return '不到 1 分钟后失效'
   if (minutes < 60) return `${minutes} 分钟后失效`
-  return `${Math.ceil(minutes / 60)} 小时后失效`
+  const hours = Math.floor(minutes / 60)
+  const rest = minutes % 60
+  return rest > 0
+    ? `${hours} 小时 ${rest} 分钟后失效`
+    : `${hours} 小时后失效`
 }
 
 /** 卡片已进入终态：结果行替代了按钮，不再属于「待确认」。清空由下一次服务端列表完成。 */

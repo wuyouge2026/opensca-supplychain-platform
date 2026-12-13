@@ -11,6 +11,9 @@ import {
   reviewRemediationDraft,
 } from '../api/client'
 
+vi.mock('../hooks/usePermissions', () => ({
+  usePermissions: () => ({ permissions: [], loading: false, has: () => true }),
+}))
 vi.mock('../api/client', () => ({
   getRemediationStatus: vi.fn(),
   listRemediationDrafts: vi.fn(),

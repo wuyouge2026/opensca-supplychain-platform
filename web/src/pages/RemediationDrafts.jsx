@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react'
+import { usePermissions } from '../hooks/usePermissions'
 import { useSearchParams } from 'react-router-dom'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
@@ -83,6 +84,9 @@ export async function resolveStaleWarning(draft) {
 export default function RemediationDrafts() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [status, setStatus] = useState({ checked: false, enabled: true, available: true })
+  const { has, loading: permissionsLoading } = usePermissions()
+  // remediation:draft：草稿的编辑/保存/批准/驳回（fail-closed）
+  const canManageDraft = !permissionsLoading && has('remediation:draft')
   const [filter, setFilter] = useState('DRAFT')
   const [items, setItems] = useState([])
   const [loading, setLoading] = useState(true)
@@ -388,19 +392,27 @@ export default function RemediationDrafts() {
               {editing ? (
                 <>
                   <Button onClick={() => { setEditing(false); setDraftText(detail.content || '') }} disabled={busy}>取消</Button>
-                  <Button aria-label="remediation-save" variant="contained" onClick={handleSaveContent} disabled={busy}>
+                  {canManageDraft && (
+<Button aria-label="remediation-save" variant="contained" onClick={handleSaveContent} disabled={busy}>
                     保存修改
                   </Button>
+)}
                 </>
               ) : (
                 <>
-                  <Button aria-label="remediation-edit" onClick={() => setEditing(true)} disabled={busy}>修改正文</Button>
-                  <Button aria-label="remediation-reject" color="error" onClick={() => handleReview('REJECT')} disabled={busy}>
+                  {canManageDraft && (
+<Button aria-label="remediation-edit" onClick={() => setEditing(true)} disabled={busy}>修改正文</Button>
+)}
+                  {canManageDraft && (
+<Button aria-label="remediation-reject" color="error" onClick={() => handleReview('REJECT')} disabled={busy}>
                     驳回
                   </Button>
-                  <Button aria-label="remediation-approve" variant="contained" onClick={() => handleReview('APPROVE')} disabled={busy}>
+)}
+                  {canManageDraft && (
+<Button aria-label="remediation-approve" variant="contained" onClick={() => handleReview('APPROVE')} disabled={busy}>
                     认可
                   </Button>
+)}
                 </>
               )}
             </>

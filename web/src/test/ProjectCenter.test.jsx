@@ -5,6 +5,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import ProjectCenter from '../pages/ProjectCenter'
 import { fetchProjects, upsertProject } from '../api/client'
 
+vi.mock('../hooks/usePermissions', () => ({
+  usePermissions: () => ({ permissions: [], loading: false, has: () => true }),
+}))
 vi.mock('../api/client', () => ({
   getActiveCustomerId: () => '',
   setActiveCustomerId: vi.fn(),
