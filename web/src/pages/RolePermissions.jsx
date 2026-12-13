@@ -156,6 +156,10 @@ export default function RolePermissions() {
           ADMIN 列恒为全选且不可编辑；标记「停用」的权限已全局停用，但仍列出并保留其授权，
           以免覆盖保存时被静默删除。
         </Typography>
+        <Typography variant="caption" sx={{ color: 'var(--os-text-2)', display: 'block', mt: 1 }}>
+          前端按钮隐藏目前只覆盖：风险复核 / 复测、发起扫描、整改草稿。其它动作被回收后，
+          界面仍会显示入口，点击时由服务端返回 403。
+        </Typography>
       </SectionCard>
 
       <ErrorBanner error={loadError} onRetry={load} />

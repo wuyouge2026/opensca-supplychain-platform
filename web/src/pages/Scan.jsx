@@ -1,7 +1,9 @@
-﻿import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { submitScan, buildScanRequest, checkBackendStatus, uploadFileDirect, createObjectScan, fetchProjects } from '../api/client'
 import { useActiveCustomer } from '../hooks/useActiveCustomer'
+import { usePermissions } from '../hooks/usePermissions'
+import { Permission } from '../access/permissions'
 import Grid from '@mui/material/Grid'
 import Card from '@mui/material/Card'
 import CardContent from '@mui/material/CardContent'
@@ -80,6 +82,10 @@ export default function Scan() {
   const fileInputRef = useRef(null)
   // R1：客户上下文——当前激活客户下的项目列表，供"关联项目"下拉选择
   const customerId = useActiveCustomer()
+  // 发起扫描的入口显隐（fail-closed）：服务端 POST /api/scans 要 scan:create，
+  // 没权限时直接不渲染提交按钮，而不是让人填完表单再吃 403。
+  const { has, loading: permissionsLoading } = usePermissions()
+  const canCreateScan = has(Permission.SCAN_CREATE)
   useEffect(() => {
     let mounted = true
     fetchProjects({ customerId })
@@ -521,6 +527,13 @@ export default function Scan() {
               {submitError}
             </Alert>
           )}
+          {/* 没有 scan:create：不渲染提交按钮，并说明原因（加载中不报"无权限"，避免误提示） */}
+          {!permissionsLoading && !canCreateScan && (
+            <Alert severity="info" sx={{ mt: 2 }} data-testid="scan-create-forbidden">
+              当前账号没有「发起扫描」权限（scan:create），无法提交扫描任务。
+              如需使用，请联系管理员在「角色权限」中为你的角色授予该项。
+            </Alert>
+          )}
           <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 2, mt: 2 }}>
             <Button
               variant="outlined"
@@ -533,15 +546,17 @@ export default function Scan() {
             >
               重置
             </Button>
-            <Button
-              variant="contained"
-              startIcon={scanning ? null : <PlayArrowIcon />}
-              onClick={handleStartScan}
-              disabled={scanning || (!selectedFile && !projectPath)}
-              sx={{ bgcolor: '#2563eb', px: 4 }}
-            >
-              {scanning ? '扫描中...' : '开始扫描'}
-            </Button>
+            {canCreateScan && (
+              <Button
+                variant="contained"
+                startIcon={scanning ? null : <PlayArrowIcon />}
+                onClick={handleStartScan}
+                disabled={scanning || (!selectedFile && !projectPath)}
+                sx={{ bgcolor: '#2563eb', px: 4 }}
+              >
+                {scanning ? '扫描中...' : '开始扫描'}
+              </Button>
+            )}
           </Box>
           {scanning && uploadProgress > 0 && uploadProgress < 100 && (
             <Box sx={{ mt: 2 }}>

@@ -114,6 +114,9 @@ export default function RiskDetail() {
   const { has } = usePermissions()
   const canReview = has(Permission.FINDING_REVIEW)
   const canRetest = has(Permission.FINDING_RETEST)
+  // 草稿生成会落库（POST /api/ai/findings/{id}/remediation-drafts），服务端按
+  // remediation:draft 判定；前端必须用同一个码隐藏入口，否则点下去就是 403
+  const canDraftRemediation = has(Permission.REMEDIATION_DRAFT)
   // 仅管理员可改 VEX（服务端同样只放 ADMIN；前端不给误导性的可点控件）
   const isAdmin = useMemo(() => {
     try {
@@ -281,21 +284,25 @@ export default function RiskDetail() {
                     <Chip label={sevLabel} size="small"
                       sx={{ bgcolor: rc.bg || '#FFF1F0', color: rc.text || '#CF1322', fontWeight: 600, fontSize: 12 }} />
                     <AiSuggestionBadge findingId={f.id} />
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      aria-label="generate-remediation-draft"
-                      title={draftDisabledReason || '由 AI 生成修复建议草稿，需人工审核；不会改变本风险的状态'}
-                      disabled={generatingDraft || (remediation.checked && !remediation.available)}
-                      onClick={handleGenerateDraft}
-                      startIcon={<AutoFixHighIcon sx={{ fontSize: 16 }} />}
-                      sx={{ textTransform: 'none', borderRadius: 6, fontSize: 12, py: 0.25 }}
-                    >
-                      {generatingDraft ? '生成中...' : '生成修复建议草稿'}
-                    </Button>
-                    {draftNotice ? (
-                      <Typography variant="caption" sx={{ color: 'error.main' }}>{draftNotice}</Typography>
-                    ) : null}
+                    {canDraftRemediation && (
+                      <>
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          aria-label="generate-remediation-draft"
+                          title={draftDisabledReason || '由 AI 生成修复建议草稿，需人工审核；不会改变本风险的状态'}
+                          disabled={generatingDraft || (remediation.checked && !remediation.available)}
+                          onClick={handleGenerateDraft}
+                          startIcon={<AutoFixHighIcon sx={{ fontSize: 16 }} />}
+                          sx={{ textTransform: 'none', borderRadius: 6, fontSize: 12, py: 0.25 }}
+                        >
+                          {generatingDraft ? '生成中...' : '生成修复建议草稿'}
+                        </Button>
+                        {draftNotice ? (
+                          <Typography variant="caption" sx={{ color: 'error.main' }}>{draftNotice}</Typography>
+                        ) : null}
+                      </>
+                    )}
                     <Typography variant="caption" sx={{ color: 'text.secondary' }}>组件: {f.componentName}@{f.componentVersion}</Typography>
                   </Box>
                 </Box>

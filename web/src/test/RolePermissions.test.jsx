@@ -79,6 +79,14 @@ describe('角色权限矩阵 · 渲染', () => {
     expect(note.textContent).toContain('非管理员角色')
   })
 
+  it('说明前端按钮隐藏的覆盖范围，不让人误以为全站都按权限隐藏', async () => {
+    renderPage()
+
+    const note = await screen.findByText(/按钮隐藏目前只覆盖/)
+    expect(note.textContent).toContain('发起扫描')
+    expect(note.textContent).toContain('403')
+  })
+
   it('停用权限仍然渲染、标记停用，勾选状态反映既有授权', async () => {
     renderPage()
 
