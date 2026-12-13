@@ -36,7 +36,8 @@ public final class PermissionGuard {
    *
    * @param role 当前角色（{@code sys_user.role}），可为 null
    * @param permission 所需权限串；null 表示无权限要求（无注解），直接放行
-   * @param granted 角色已授予的权限串集合，非 null
+   * @param granted 角色已授予的权限串集合；null 按未授予处理（fail-closed：拿不到授权就拒绝，
+   *     不能让安全路径里的 NPE 变成 500）
    * @return 放行返回 true，否则 false
    */
   public static boolean allows(String role, String permission, Set<String> granted) {
@@ -45,6 +46,9 @@ public final class PermissionGuard {
     }
     if (permission == null) {
       return true;
+    }
+    if (granted == null) {
+      return false;
     }
     return granted.contains(permission);
   }

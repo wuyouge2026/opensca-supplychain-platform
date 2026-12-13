@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -78,6 +79,32 @@ class PermissionServiceTest {
     assertThat(service.grantedTo(" USER ")).containsExactly("finding:review");
 
     verify(jdbcTemplate).queryForList(anyString(), eq(String.class), eq("USER"));
+  }
+
+  @Test
+  void 小写角色与大写角色查到的授权一致() {
+    // 库里 role_code 由 UserAdminService 以大写入库；但 AdminGuard 大小写不敏感，
+    // 意味着 sys_user.role 里可能出现 'admin'/'user'。若不归一化，这类用户过得了管理员判定，
+    // 却会拿到空授权集——每个带注解的动作都失败。这里只给大写入参打桩：
+    // 小写能查到，就证明查库前确实做了归一化。
+    when(jdbcTemplate.queryForList(anyString(), eq(String.class), eq("USER")))
+        .thenReturn(List.of("finding:review"));
+
+    assertThat(service.grantedTo("user")).isEqualTo(service.grantedTo("USER"));
+    assertThat(service.grantedTo("User")).containsExactly("finding:review");
+
+    // 三次查询都必须落在同一个大写入参上（不是"至少一次"，而是"无一例外"）
+    ArgumentCaptor<String> bound = ArgumentCaptor.forClass(String.class);
+    verify(jdbcTemplate, atLeastOnce()).queryForList(anyString(), eq(String.class), bound.capture());
+    assertThat(bound.getAllValues()).containsOnly("USER");
+  }
+
+  @Test
+  void 小写管理员角色也能查到授权() {
+    when(jdbcTemplate.queryForList(anyString(), eq(String.class), eq("ADMIN")))
+        .thenReturn(List.of("permission:manage"));
+
+    assertThat(service.grantedTo("admin")).containsExactly("permission:manage");
   }
 
   @Test

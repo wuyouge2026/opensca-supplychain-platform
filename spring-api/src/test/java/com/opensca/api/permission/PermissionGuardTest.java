@@ -36,6 +36,16 @@ class PermissionGuardTest {
   }
 
   @Test
+  void 授权集合缺失时按拒绝处理() {
+    // 查询失败或调用方没给集合时不能 NPE：安全路径里的 NPE 会变成 500，
+    // 而"拿不到授权"的正确结果是拒绝（403），不是崩掉。
+    assertThat(PermissionGuard.allows("USER", "finding:review", null)).isFalse();
+    // 其它输入的口径不变：管理员与"无权限要求"都不看集合
+    assertThat(PermissionGuard.allows("ADMIN", "finding:review", null)).isTrue();
+    assertThat(PermissionGuard.allows("USER", null, null)).isTrue();
+  }
+
+  @Test
   void 注解的方法返回权限串() throws Exception {
     Method m = PermissionGuardTest.class.getDeclaredMethod("decorated");
     assertThat(PermissionGuard.requiredPermission(m)).isEqualTo("finding:review");

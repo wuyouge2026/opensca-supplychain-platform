@@ -1,17 +1,23 @@
 package com.opensca.api.config;
 
 import com.opensca.api.auth.AuthService;
+import com.opensca.api.permission.NoPermissionRequired;
+import com.opensca.api.permission.PermissionGuard;
+import com.opensca.api.permission.PermissionService;
 import com.opensca.api.security.TenantContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 /**
@@ -58,14 +64,21 @@ public class AuthInterceptor implements HandlerInterceptor {
   private final AuthService authService;
   private final AppProperties properties;
   private final ObjectMapper objectMapper;
+  private final PermissionService permissionService;
   private static final Logger log = LoggerFactory.getLogger(AuthInterceptor.class);
   /** 扫描服务（内部调用方）携带共享凭据的请求头名称。 */
   public static final String INTERNAL_TOKEN_HEADER = "X-Internal-Token";
 
-  public AuthInterceptor(AuthService authService, AppProperties properties, ObjectMapper objectMapper) {
+  /** 单一构造器：Spring 6.1 在多个构造器时会回落到无参构造，启动即崩。 */
+  public AuthInterceptor(
+      AuthService authService,
+      AppProperties properties,
+      ObjectMapper objectMapper,
+      PermissionService permissionService) {
     this.authService = authService;
     this.properties = properties;
     this.objectMapper = objectMapper;
+    this.permissionService = permissionService;
   }
 
   @Override
@@ -134,6 +147,25 @@ public class AuthInterceptor implements HandlerInterceptor {
       return false;
     }
 
+    // 动作权限：注解长在控制器方法上，因此只有 HandlerMethod 有得看。静态资源等其它处理器
+    // 直接跳过而不是拒绝——它们本就不在这套权限模型里，拒绝会把前端静态文件一并锁死。
+    if (handler instanceof HandlerMethod handlerMethod) {
+      Method actionMethod = handlerMethod.getMethod();
+      // 先看有没有要求、再查库：绝大多数端点没有 @RequirePermission，逐请求查一次
+      // role_permission 是把一次白查挂在全站上。
+      String permission = PermissionGuard.requiredPermission(actionMethod);
+      if (permission != null) {
+        Set<String> granted = permissionService.grantedTo(role);
+        if (!resolvePermission(actionMethod, role, granted)) {
+          // 记 WARN：普通用户尝试无权限动作属安全事件，不能只回 403 而不留痕
+          log.warn("动作权限不足: method={} path={} role={} permission={}",
+              request.getMethod(), path, role, permission);
+          writeError(response, 403, "权限不足：需要 " + permission);
+          return false;
+        }
+      }
+    }
+
     // Store user info for downstream use
     request.setAttribute("currentUser", user);
     // 写入租户上下文：服务层据此做资源归属过滤
@@ -166,6 +198,29 @@ public class AuthInterceptor implements HandlerInterceptor {
     return ADMIN_ACTIONS.stream()
         .anyMatch(action -> action.method().equalsIgnoreCase(method)
             && path.startsWith(action.pathPrefix()));
+  }
+
+  /**
+   * 动作权限的最终判定：{@code (方法, 角色, 该角色已授予的权限) -> 是否放行}。
+   *
+   * <p>抽成静态包级方法是为了能单测：构造本拦截器要 AuthService/AppProperties/ObjectMapper/
+   * PermissionService 四个依赖，而"什么算放行"与它们无关——沿用 {@link #isAdminAction} 的做法。
+   * 语义等价于 {@code preHandle} 里实际执行的那一步，所以这里写错等于线上判权写错。
+   *
+   * <p>没有方法可看、显式 {@link NoPermissionRequired}、或没有 {@link
+   * com.opensca.api.permission.RequirePermission} 都表示"本端点不参与动作权限判定"：
+   * 前两个是声明，第三个是绝大多数只读端点。
+   *
+   * @param method 控制器方法，可为 null（无方法可看则不参与判定）
+   * @param role 当前角色
+   * @param granted 该角色已授予的权限串；null 按未授予处理（见 {@link PermissionGuard#allows}）
+   * @return 放行返回 true，否则 false
+   */
+  static boolean resolvePermission(Method method, String role, Set<String> granted) {
+    if (method == null || method.isAnnotationPresent(NoPermissionRequired.class)) {
+      return true;
+    }
+    return PermissionGuard.allows(role, PermissionGuard.requiredPermission(method), granted);
   }
 
   private boolean constantTimeEquals(String a, String b) {

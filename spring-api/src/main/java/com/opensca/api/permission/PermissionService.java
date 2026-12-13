@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -65,7 +66,11 @@ public class PermissionService {
     if (role == null || role.isBlank()) {
       return Set.of();
     }
-    List<String> granted = jdbcTemplate.queryForList(GRANTED_SQL, String.class, role.trim());
+    // 统一大写再查：role_code 由 UserAdminService 以大写入库，而管理员判定的大小写不敏感，
+    // 意味着 sys_user.role 里可能出现 'admin'/'user'——不归一化的话这类用户过得了管理员判定，
+    // 却拿到空授权集，每个带注解的动作都会失败。
+    List<String> granted =
+        jdbcTemplate.queryForList(GRANTED_SQL, String.class, role.trim().toUpperCase(Locale.ROOT));
     return Collections.unmodifiableSet(new LinkedHashSet<>(granted));
   }
 
