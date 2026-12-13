@@ -78,6 +78,8 @@ class CapabilityCenterControllerTest {
 
     Map<?, ?> knowledge = (Map<?, ?>) result.get("knowledge");
     assertThat(knowledge.get("intelLastCollect")).isNull();
-    assertThat(knowledge.get("intelVulnCount")).isEqualTo(0);
+    // 按数值比较而非 isEqualTo(0)：该字段是 long（count），直接与 Integer 0 比
+    // 会因 Integer.equals(Long) 恒为 false 而误报
+    assertThat(((Number) knowledge.get("intelVulnCount")).longValue()).isZero();
   }
 }
