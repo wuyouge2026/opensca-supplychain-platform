@@ -161,12 +161,15 @@ export function CopilotActionCard({ proposal }) {
   // 请求进行中的同步锁：setState 要等下一次渲染，双击的第二下可能在按钮禁用前就进来。
   const inFlightRef = useRef(false)
 
-  if (!proposal) return null
+  // 没有 id 的提案无法确认/取消，宁可不渲染也不能给出一张点了必然 404 的卡片。
+  if (!proposal || !proposal.proposalId) return null
   const { proposalId, actionName, targetCount, preview, expiresAt } = proposal
 
   const busy = phase === 'confirming' || phase === 'cancelling'
   const expired = isProposalExpired(expiresAt)
   const locked = busy || expired || CARD_LOCKED_PHASES.has(phase)
+  // 409 后提案已失效：剩余有效期不再有意义，直接标明「已失效」。
+  const expiryHint = expired ? '已过期' : phase === 'conflict' ? '已失效' : formatExpiresIn(expiresAt)
 
   /** 错误归类：只有服务端明确给出的 409/403 才是「终态」，其余保留可重试。 */
   const applyError = (err) => {
@@ -291,7 +294,7 @@ export function CopilotActionCard({ proposal }) {
 
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 1.25 }}>
         <Typography sx={{ fontSize: 11.5, color: expired ? 'warning.main' : 'text.secondary', mr: 'auto' }}>
-          {formatExpiresIn(expiresAt)}
+          {expiryHint}
         </Typography>
         <Button
           size="small"
