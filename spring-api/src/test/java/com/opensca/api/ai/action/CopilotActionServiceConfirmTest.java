@@ -1,5 +1,7 @@
 package com.opensca.api.ai.action;
 
+import com.opensca.api.ai.CopilotConversationService;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -72,6 +74,7 @@ class CopilotActionServiceConfirmTest {
   private ProjectService projectService;
   private AuditService auditService;
   private PermissionService permissionService;
+  private CopilotConversationService conversationService;
   private JsonSupport json;
   private CopilotActionService service;
 
@@ -82,6 +85,7 @@ class CopilotActionServiceConfirmTest {
     projectService = mock(ProjectService.class);
     auditService = mock(AuditService.class);
     permissionService = mock(PermissionService.class);
+    conversationService = mock(CopilotConversationService.class);
     // 提案路径（本类里的「提案把项目名一并冻结」用例）要求当前用户被授予 finding:review。
     when(permissionService.grantedTo(anyString())).thenReturn(java.util.Set.of("finding:review"));
     // 真实 JsonSupport：断言要落在 args_json / preview_json 的真实序列化结果上。
@@ -89,7 +93,8 @@ class CopilotActionServiceConfirmTest {
     TenantContext.set(new AuthService.SessionUser(1L, "alice", "Alice", "USER", 0L, 7L));
     service =
         new CopilotActionService(
-            jdbcTemplate, findingService, projectService, json, auditService, permissionService);
+            jdbcTemplate, findingService, projectService, json, auditService, permissionService,
+        conversationService);
   }
 
   @AfterEach
@@ -464,6 +469,7 @@ class CopilotActionServiceConfirmTest {
   private Map<String, Object> proposalRow(String status, Instant expiresAt, String argsJson) {
     Map<String, Object> row = new LinkedHashMap<>();
     row.put("id", PROPOSAL_ID);
+    row.put("conversationId", null);
     row.put("actionId", "finding.review");
     row.put("argsJson", argsJson);
     row.put("previewJson", json.write(preview()));
@@ -518,5 +524,61 @@ class CopilotActionServiceConfirmTest {
           .isInstanceOf(StateConflictException.class)
           .hasMessageContaining("已不再支持");
     }
+  }
+
+  // ── C3：执行后往会话补一条记录 ─────────────────────────────
+
+  @Test
+  void 执行成功后往提案所属会话补一条记录() {
+    Map<String, Object> frozen = frozen(List.of(202L, 101L), "FIXED", "升级到 2.17.1");
+    frozen.put("projectName", "支付平台");
+    Map<String, Object> row = proposalRow("PENDING", Instant.now().plusSeconds(600), json.write(frozen));
+    row.put("conversationId", 5L);
+    givenProposal(row);
+    when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
+
+    service.confirm(PROPOSAL_ID);
+
+    ArgumentCaptor<Long> conversation = ArgumentCaptor.forClass(Long.class);
+    ArgumentCaptor<String> role = ArgumentCaptor.forClass(String.class);
+    ArgumentCaptor<String> content = ArgumentCaptor.forClass(String.class);
+    verify(conversationService).appendMessage(conversation.capture(), role.capture(), content.capture());
+
+    assertThat(conversation.getValue()).as("写到发起提案的那个会话").isEqualTo(5L);
+    assertThat(role.getValue()).as("执行结果是助手侧记录").isEqualTo("assistant");
+    assertThat(content.getValue())
+        .as("历史里要说清改了什么：项目、条数、动作、目标状态")
+        .contains("支付平台")
+        .contains("2 条")
+        .contains("风险复核")
+        .contains("已修复")
+        .doesNotContain("{");  // 不得把原始 JSON 写进历史
+  }
+
+  @Test
+  void 提案没有会话时不去写历史() {
+    Map<String, Object> row =
+        proposalRow("PENDING", Instant.now().plusSeconds(600), json.write(frozen(List.of(202L), "FIXED", "x")));
+    givenProposal(row);  // conversationId 默认 null
+    when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
+
+    service.confirm(PROPOSAL_ID);
+
+    verify(conversationService, never()).appendMessage(any(), anyString(), anyString());
+  }
+
+  @Test
+  void 写历史失败不影响已执行的业务数据() {
+    Map<String, Object> row =
+        proposalRow("PENDING", Instant.now().plusSeconds(600), json.write(frozen(List.of(202L), "FIXED", "x")));
+    row.put("conversationId", 5L);
+    givenProposal(row);
+    when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
+    when(conversationService.appendMessage(any(), anyString(), anyString()))
+        .thenThrow(new IllegalStateException("历史库挂了"));
+
+    // 关键：不抛出，且风险复核照常执行
+    assertThatCode(() -> service.confirm(PROPOSAL_ID)).doesNotThrowAnyException();
+    verify(findingService).submitReview(202L, "alice", "FIXED", "x");
   }
 }

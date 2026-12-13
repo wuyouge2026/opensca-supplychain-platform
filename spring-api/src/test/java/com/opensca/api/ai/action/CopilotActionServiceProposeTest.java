@@ -1,5 +1,6 @@
 package com.opensca.api.ai.action;
 
+import com.opensca.api.ai.CopilotConversationService;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -66,6 +67,7 @@ class CopilotActionServiceProposeTest {
   private FindingService findingService;
   private ProjectService projectService;
   private PermissionService permissionService;
+  private CopilotConversationService conversationService;
   private JsonSupport json;
   private CopilotActionService service;
 
@@ -80,8 +82,15 @@ class CopilotActionServiceProposeTest {
     // 真实 JsonSupport（真实序列化），只 mock 数据访问：断言要落在最终写进 args_json 的文本上。
     json = new JsonSupport(new ObjectMapper());
     TenantContext.set(new AuthService.SessionUser(1L, "alice", "Alice", "USER", 0L, 7L));
+    conversationService = mock(CopilotConversationService.class);
     service = new CopilotActionService(
-        jdbcTemplate, findingService, projectService, json, mock(AuditService.class), permissionService);
+        jdbcTemplate,
+        findingService,
+        projectService,
+        json,
+        mock(AuditService.class),
+        permissionService,
+        conversationService);
   }
 
   @AfterEach

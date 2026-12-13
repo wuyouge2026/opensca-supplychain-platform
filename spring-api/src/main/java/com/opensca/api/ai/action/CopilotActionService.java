@@ -1,5 +1,8 @@
 package com.opensca.api.ai.action;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import com.opensca.api.ai.CopilotConversationService;
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.auth.AuthService;
 import com.opensca.api.common.NotFoundException;
@@ -50,6 +53,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class CopilotActionService {
 
+  private static final Logger log =
+      LoggerFactory.getLogger(CopilotActionService.class);
+
   /** 提案有效期：10 分钟。过期后确认接口拒绝，避免陈旧快照被执行。 */
   private static final Duration PROPOSAL_TTL = Duration.ofMinutes(10);
 
@@ -81,19 +87,30 @@ public class CopilotActionService {
   private final AuditService auditService;
   private final PermissionService permissionService;
 
+  /**
+   * 执行后往会话历史补一条记录。
+   *
+   * <p>要不要写（历史关闭 / 无会话 id / 消息数达上限）全部由 {@link
+   * CopilotConversationService#appendMessage} 内部判断并返回 boolean——这里不再重复判断，
+   * 两处判断会漂移。
+   */
+  private final CopilotConversationService conversationService;
+
   public CopilotActionService(
       JdbcTemplate jdbcTemplate,
       FindingService findingService,
       ProjectService projectService,
       JsonSupport json,
       AuditService auditService,
-      PermissionService permissionService) {
+      PermissionService permissionService,
+      CopilotConversationService conversationService) {
     this.jdbcTemplate = jdbcTemplate;
     this.findingService = findingService;
     this.projectService = projectService;
     this.json = json;
     this.auditService = auditService;
     this.permissionService = permissionService;
+    this.conversationService = conversationService;
   }
 
   /**
@@ -369,7 +386,8 @@ public class CopilotActionService {
    */
   private static final String SELECT_PROPOSAL =
       """
-      SELECT id, action_id, args_json, preview_json, target_count, status, expires_at, created_at
+      SELECT id, conversation_id, action_id, args_json, preview_json, target_count, status,
+             expires_at, created_at
       FROM copilot_action_proposal
       WHERE id = ? AND tenant_id = ? AND user_id = ?
       """;
@@ -504,6 +522,11 @@ public class CopilotActionService {
     auditService.record(
         reviewer, AUDIT_ACTION_EXECUTE, PROPOSAL_TARGET_TYPE, proposalId, detail);
 
+    // 往发起提案的那个会话补一条记录，让「我批准过什么」在聊天历史里留痕（设计已定结论 #4）。
+    // 写历史**不能影响执行结果**：数据已经改了、审计已经落了，历史只是便利性记录——
+    // 让它抛异常回滚掉一次成功的写操作是本末倒置。所以这里吞异常 + WARN。
+    appendExecutionNote(proposal, actionId, findingIds);
+
     Map<String, Object> result = new LinkedHashMap<>();
     result.put("executed", true);
     result.put("targetCount", findingIds.size());
@@ -616,6 +639,63 @@ public class CopilotActionService {
    * <p>只接受 JSON 数字数组：{@code propose} 只写这一种形态，其余形态（缺字段、字符串、对象）都
    * 意味着行数据被改坏，直接拒绝而不是「尽力挑出能认的几条」——少执行一条也是静默的部分成功。
    */
+  /**
+   * 往提案所属会话补一条「已执行」记录。
+   *
+   * <p>文案只写人话（动作、条数、目标状态、项目），<b>不写原始 JSON</b>——历史是给人看的，
+   * 也是模型下一轮的输入，塞 JSON 等于把协议泄漏给它。
+   *
+   * <p>所有「要不要写」的分支（会话 id 为空、历史关闭、消息数达上限）由
+   * {@link CopilotConversationService#appendMessage} 判断并返回 false；此处只兜异常。
+   *
+   * @param proposal 提案行（含 conversationId / args_json）
+   * @param actionId 动作 id
+   * @param findingIds 本次实际执行的目标 id（已冻结，不重新解析）
+   */
+  private void appendExecutionNote(
+      Map<String, Object> proposal, String actionId, List<Long> findingIds) {
+    Object conversationId = proposal.get("conversationId");
+    if (conversationId == null) {
+      return; // 无会话入口（批量/脚本）发起的提案，没有历史可写
+    }
+    try {
+      Map<String, Object> frozen = json.readMap(text(proposal.get("argsJson")));
+      CopilotActionRegistry.ActionDef action = CopilotActionRegistry.find(actionId);
+      String actionName = action == null ? actionId : action.name();
+      String projectName = orEmpty(text(frozen.get("projectName")));
+      String subject = projectName.isBlank() ? "" : "「" + projectName + "」";
+      StringBuilder note =
+          new StringBuilder("已执行：")
+              .append(subject)
+              .append(findingIds.size())
+              .append(" 条风险已按「")
+              .append(actionName)
+              .append("」处理");
+      if (CopilotActionRegistry.FINDING_REVIEW.equals(actionId)) {
+        note.append("，目标状态「").append(reviewStatusLabel(text(frozen.get("status")))).append("」");
+      }
+      note.append("。");
+      conversationService.appendMessage(
+          ((Number) conversationId).longValue(), "assistant", note.toString());
+    } catch (RuntimeException ex) {
+      log.warn("执行记录写入会话失败（不影响已执行的数据变更）：proposalId={}", proposal.get("id"), ex);
+    }
+  }
+
+  /** 复核状态码 → 中文（历史文案用；未知码原样返回，不吞信息）。 */
+  private static String reviewStatusLabel(String status) {
+    if (status == null) {
+      return "";
+    }
+    return switch (status) {
+      case "CONFIRMED" -> "已确认";
+      case "FALSE_POSITIVE" -> "误报";
+      case "FIXED" -> "已修复";
+      case "WONT_FIX" -> "不修复";
+      default -> status;
+    };
+  }
+
   private static List<Long> frozenFindingIds(Map<String, Object> frozen) {
     Object raw = frozen.get("findingIds");
     if (!(raw instanceof List<?> items)) {
@@ -636,6 +716,11 @@ public class CopilotActionService {
     return (rs, rowNum) -> {
       Map<String, Object> row = new LinkedHashMap<>();
       row.put("id", rs.getString("id"));
+    // conversation_id 可空（无会话入口发起的提案）；getObject 才能保住 null
+    Object conversationId = rs.getObject("conversation_id");
+    row.put(
+        "conversationId",
+        conversationId == null ? null : ((Number) conversationId).longValue());
       row.put("actionId", rs.getString("action_id"));
       row.put("argsJson", rs.getString("args_json"));
       row.put("previewJson", rs.getString("preview_json"));

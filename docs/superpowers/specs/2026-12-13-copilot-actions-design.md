@@ -25,11 +25,15 @@
 >    `copilot_action_proposal.args_json`，历史回放不会把 JSON 灌回模型
 > 2. 选择器命中超 `maxBatch` → **拒绝**并提示缩小范围，**不截断**（截断会让用户误以为全部改完）
 > 3. 权限基准：走权限模型项目的 `@RequirePermission("finding:review")`
-> 4. 卡片不绑 message_id（v1）。**实施时修正**：原定「执行后服务端追加一条 assistant 消息记录结果」
->    **未实现**——`confirm` 没有会话依赖。v1 的执行记录落在 `audit_log`
->    （`COPILOT_ACTION_EXECUTE` + `proposalId`/`findingIds`/`source=copilot`），卡片靠
->    `pending` 的 `PENDING` 过滤消失。代价：聊天记录里没有「我批准过什么」的痕迹，只能去审计中心查；
->    恢复那条 assistant 记录是一个独立小改动（需处理历史关闭与会话消息上限两种分支）。
+> 4. 卡片不绑 message_id（v1）。执行后服务端往**提案所属会话**追加一条 assistant 记录，
+>    让「我批准过什么」在聊天历史里留痕。三条实现约束：
+>    - 文案只写人话（项目、条数、动作、目标状态），**不写原始 JSON**——历史既是给人看的，
+>      也是模型下一轮的输入，塞 JSON 等于把协议泄漏给它。
+>    - 写历史**不得影响执行结果**：数据已改、审计已落，历史失败只 WARN 不回滚
+>      （`appendExecutionNote` 吞 RuntimeException）。
+>    - 「要不要写」全部由 `CopilotConversationService.appendMessage` 判断并返回 boolean
+>      （无会话 id / 历史关闭 / 消息数达上限），调用方不重复判断——两处判断会漂移。
+>    权威追溯仍在 `audit_log`（`COPILOT_ACTION_EXECUTE` + `proposalId`/`findingIds`/`source=copilot`）。
 > 5. 开关：`OPENSCA_COPILOT_ACTIONS_ENABLED` **默认 false**；关闭时动作清单不注入提示词、
 >    确认接口直接 404
 > 6. 执行失败：**单事务全成或全败**；失败时提案保持 PENDING 可重试，不引入 PARTIAL 状态
