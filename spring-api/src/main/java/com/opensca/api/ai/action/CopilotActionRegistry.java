@@ -138,22 +138,28 @@ public final class CopilotActionRegistry {
    * 校验复核状态是否合法，非法即抛 {@link IllegalArgumentException}。
    *
    * <p>白名单与 {@code FindingService.submitReview} 的四个 case 严格一致。之所以要在提案阶段
-   * 拦截：下游 switch 对未知值走 default、静默保留旧状态，用户会以为复核成功。首尾空白与
-   * 大小写做归一化（与下游 {@code toUpperCase()} 的行为一致），"confirmed" 不算非法值。
+   * 拦截：下游 switch 对未知值走 default、静默保留旧状态，用户会以为复核成功。
    *
-   * @param status 模型给出的复核状态
-   * @throws IllegalArgumentException 状态为 null / 空白 / 不在白名单内
+   * <p>大小写不敏感（"confirmed" 合法）：下游自己会 {@code toUpperCase()}，这里对齐的是
+   * 「大小写不构成非法值」。但本方法**比下游更严格**——不做 {@code trim}，任何首尾空白一律
+   * 拒绝。原因是下游 {@code toUpperCase()} 不 trim："CONFIRMED " 会错过全部 case、落到 default
+   * 分支，finding 状态不变，而原始带空格的值照旧写进 finding_review 与审计。校验层若先把
+   * 空白规范化掉，就等于放行一次「用户看到已提交、数据却没变」的静默失败；且本方法返回 void，
+   * 无法把规范化后的值交还调用方。宁可在这里拒绝并让用户去掉空白。
+   *
+   * @param status 模型给出的复核状态（原样校验，不做空白规范化）
+   * @throws IllegalArgumentException 状态为 null / 仅空白 / 不在白名单内（含首尾空白）
    */
   public static void requireValidReviewStatus(String status) {
     if (status == null || status.isBlank()) {
       throw new IllegalArgumentException(
           "复核状态不能为空，必须是 CONFIRMED / FALSE_POSITIVE / FIXED / WONT_FIX 之一");
     }
-    String normalized = status.trim().toUpperCase(Locale.ROOT);
+    String normalized = status.toUpperCase(Locale.ROOT);
     if (!VALID_REVIEW_STATUSES.contains(normalized)) {
       throw new IllegalArgumentException(
           "不支持的复核状态：\""
-              + status.trim()
+              + status
               + "\"，必须是 CONFIRMED / FALSE_POSITIVE / FIXED / WONT_FIX 之一");
     }
   }

@@ -66,12 +66,25 @@ class CopilotActionRegistryTest {
           .doesNotThrowAnyException();
     }
 
+    assertThatCode(() -> CopilotActionRegistry.requireValidReviewStatus("confirmed"))
+        .as("大小写不敏感：下游 submitReview 会 toUpperCase，小写是用户真实会写的形式")
+        .doesNotThrowAnyException();
+
     // FindingService.submitReview 的 switch 对未知状态走 default -> 保留旧状态：
     // 不在这里拦住，用户会拿到「已提交」但状态没变的静默失败。
     assertThatThrownBy(() -> CopilotActionRegistry.requireValidReviewStatus("DELETED"))
         .as("未知复核状态必须在校验层就抛异常，而不是留给下游静默吞掉")
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("DELETED");
+    assertThatThrownBy(() -> CopilotActionRegistry.requireValidReviewStatus("CONFIRMED "))
+        .as("尾随空格必须拒绝：下游 toUpperCase() 不 trim，\"CONFIRMED \" 会落到 default 静默不改状态")
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> CopilotActionRegistry.requireValidReviewStatus(" CONFIRMED"))
+        .as("前导空格同理：规范化吞掉空白就等于放行一次静默 no-op")
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> CopilotActionRegistry.requireValidReviewStatus("   "))
+        .as("纯空白不是合法状态，不能被 trim 成空串后绕过白名单")
+        .isInstanceOf(IllegalArgumentException.class);
     assertThatThrownBy(() -> CopilotActionRegistry.requireValidReviewStatus(null))
         .as("null 状态同样非法，不能被当成「不修改」")
         .isInstanceOf(IllegalArgumentException.class);
