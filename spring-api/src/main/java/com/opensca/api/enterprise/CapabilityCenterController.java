@@ -76,7 +76,11 @@ public class CapabilityCenterController {
     // 情报库：scanner /intel/state 转发（内部凭据；不可用时置空，页面显示 —）
     Map<String, Object> intelState = safeIntelState();
     knowledge.put("intelLastCollect", intelState.get("last_collect_time"));
-    knowledge.put("intelVulnCount", intelState.get("last_vuln_ids") instanceof List<?> l ? l.size() : 0);
+    // 已知漏洞去重条数：扫描服务已改为只回 count（不再回传整份 id 列表，
+    // 5 万条 id 会让每 60 秒一次的刷新白白拉近 1MB）
+    Object knownCount = intelState.get("known_ids_count");
+    knowledge.put("intelVulnCount", knownCount instanceof Number n ? n.longValue() : 0L);
+    knowledge.put("intelKnownIdsLimit", intelState.get("known_ids_limit"));
     knowledge.put("licensePolicyCount", getCount("SELECT COUNT(*) FROM license_policy"));
     knowledge.put("checklistTemplateCount",
         getCount("SELECT COUNT(*) FROM checklist_template"));

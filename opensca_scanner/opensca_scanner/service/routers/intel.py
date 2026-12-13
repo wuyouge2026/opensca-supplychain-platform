@@ -6,7 +6,7 @@ from typing import Any
 from fastapi import APIRouter, Depends
 
 from opensca_scanner.core.intel.intel_collector import (
-    get_intel_state,
+    intel_state_view,
     run_intel_cycle,
 )
 from opensca_scanner.service.auth import is_auth_required, require_auth
@@ -53,8 +53,8 @@ def get_intel_state_endpoint(
         require_auth if is_auth_required() else lambda: None
     ),
 ) -> dict[str, Any]:
-    """获取情报采集状态。"""
-    return get_intel_state()
+    """获取情报采集状态（不含完整已知 id 列表，见 intel_state_view）。"""
+    return intel_state_view()
 
 
 @router.post("/sources")

@@ -187,7 +187,14 @@ export default function KnowledgePage() {
       ) : (
         <>
           <StatGrid columns={4} metrics={[
-            { id: 'intel', label: '情报库漏洞条目', value: k?.intelVulnCount ?? '—' },
+            {
+              id: 'intel',
+              label: '已知漏洞（去重）',
+              // 显示上限，让人知道这个数字是"已记录的去重数"而不是漏洞库总量
+              value: k?.intelVulnCount == null
+                ? '—'
+                : `${k.intelVulnCount}${k?.intelKnownIdsLimit ? ` / ${k.intelKnownIdsLimit}` : ''}`,
+            },
             { id: 'license', label: '许可策略', value: k?.licensePolicyCount ?? '—' },
             { id: 'template', label: '检查表模板', value: k?.checklistTemplateCount ?? '—' },
             { id: 'kbver', label: '助手知识库版本', value: k?.copilotKnowledgeVersion || '—' },

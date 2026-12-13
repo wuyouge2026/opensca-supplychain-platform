@@ -22,6 +22,25 @@ logger = logging.getLogger(__name__)
 INTEL_STATE_DIR = Path("data/intel")
 INTEL_STATE_DIR.mkdir(parents=True, exist_ok=True)
 
+# 已知漏洞 id 集合的容量上限（用于增量判断，不是"漏洞库大小"）。
+# 默认 5 万：按每 6 小时一轮、每轮几十条估算，够用数年；可用环境变量调整。
+KNOWN_IDS_LIMIT_DEFAULT = 50_000
+KNOWN_IDS_LIMIT_MIN = 1_000
+# 状态接口里回传的 id 条数（仅供排查，不参与业务判断）
+STATE_IDS_PREVIEW = 100
+
+
+def known_ids_limit() -> int:
+    """读取已知集合容量（环境变量可调；非法值回落默认）。"""
+    raw = os.getenv("OPENSCA_INTEL_KNOWN_IDS_LIMIT", "").strip()
+    if raw:
+        try:
+            return max(KNOWN_IDS_LIMIT_MIN, int(raw))
+        except ValueError:
+            logger.warning("OPENSCA_INTEL_KNOWN_IDS_LIMIT 非法（%s），使用默认 %d",
+                           raw, KNOWN_IDS_LIMIT_DEFAULT)
+    return KNOWN_IDS_LIMIT_DEFAULT
+
 # ── 支持的漏洞源 ─────────────────────────────
 
 VULN_SOURCES = {
@@ -1046,12 +1065,35 @@ def get_intel_state() -> dict[str, Any]:
 
 
 def save_intel_state(state: dict[str, Any]) -> None:
-    """保存情报采集状态。"""
+    """保存情报采集状态。
+
+    紧凑序列化（不带 indent）：已知集合放大到 5 万条后，缩进会多占约 30% 空间，
+    而这个文件每 6 小时整份重写一次——纯浪费 IO。
+    """
     state_file = INTEL_STATE_DIR / "state.json"
-    state_file.write_text(json.dumps(state, ensure_ascii=False, indent=2, default=str))
+    state_file.write_text(
+        json.dumps(state, ensure_ascii=False, separators=(",", ":"), default=str)
+    )
 
 
 # ── 定时任务入口 ─────────────────────────────
+
+
+def intel_state_view() -> dict[str, Any]:
+    """对外暴露的情报状态：**不回传整份已知 id 列表**。
+
+    为什么：spring 每 60 秒拉一次该接口（能力中心自动刷新），5 万条 id 会让响应
+    接近 1MB，纯属浪费带宽与解析开销。业务只需要「最后采集时间」与「已知条数」；
+    最近 100 个 id 留给排查用。
+    """
+    state = get_intel_state()
+    ids = state.get("last_vuln_ids") or []
+    return {
+        "last_collect_time": state.get("last_collect_time"),
+        "known_ids_count": len(ids),
+        "known_ids_limit": known_ids_limit(),
+        "last_vuln_ids": ids[-STATE_IDS_PREVIEW:],
+    }
 
 
 def run_intel_cycle(scanned_components: list[dict[str, Any]] | None = None) -> dict[str, Any]:
@@ -1109,8 +1151,10 @@ def run_intel_cycle(scanned_components: list[dict[str, Any]] | None = None) -> d
         # 实际只记录了不到 2000 个不同漏洞
         new_ids = [v["id"] for v in new_vulns if v.get("id")]
         merged_ids = list(dict.fromkeys(known_ids + new_ids))
-        state["last_vuln_ids"] = merged_ids[-2000:]
-        logger.info("已知漏洞累计 %d 条（上限 2000）", len(state["last_vuln_ids"]))
+        limit = known_ids_limit()
+        state["last_vuln_ids"] = merged_ids[-limit:]
+        logger.info("已知漏洞累计 %d 条（上限 %d，可用 OPENSCA_INTEL_KNOWN_IDS_LIMIT 调整）",
+                    len(state["last_vuln_ids"]), limit)
         save_intel_state(state)
 
         return {
