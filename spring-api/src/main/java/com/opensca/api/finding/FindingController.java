@@ -1,5 +1,6 @@
 package com.opensca.api.finding;
 
+import com.opensca.api.permission.RequirePermission;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import java.nio.charset.StandardCharsets;
@@ -44,6 +45,7 @@ public class FindingController {
   }
 
   @PostMapping("/{id}/review")
+  @RequirePermission("finding:review")
   public FindingDto review(
       @PathVariable long id,
       @Valid @RequestBody ReviewRequest request) {
@@ -51,6 +53,7 @@ public class FindingController {
   }
 
   @PostMapping("/{id}/retest")
+  @RequirePermission("finding:retest")
   public FindingDto retest(
       @PathVariable long id,
       @Valid @RequestBody RetestRequest request) {
@@ -64,6 +67,7 @@ public class FindingController {
    * 非管理员 403，取值或组合不合法 400；每次写入都落审计。
    */
   @PutMapping("/{id}/vex")
+  @RequirePermission("finding:review")
   public FindingDto updateVex(@PathVariable long id, @Valid @RequestBody VexRequest request) {
     return findingService.submitVex(id, request.status(), request.justification());
   }
@@ -84,6 +88,7 @@ public class FindingController {
    * <p>逐条容错：坏语句只计入返回值的 errors，不影响其余语句。
    */
   @PostMapping("/vex/import")
+  @RequirePermission("finding:review")
   public Map<String, Object> importVex(@RequestBody Map<String, Object> document) {
     return vexService.importOpenVex(document);
   }

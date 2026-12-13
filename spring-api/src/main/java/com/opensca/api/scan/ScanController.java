@@ -1,5 +1,7 @@
 package com.opensca.api.scan;
 
+import com.opensca.api.permission.NoPermissionRequired;
+import com.opensca.api.permission.RequirePermission;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import java.util.List;
@@ -42,8 +44,12 @@ public class ScanController {
    *
    * <p>用于把修复前入库不完整的任务按 report.json 重新入一次（同一段入库代码），
    * 返回本次写入/改挂的风险条数。
+   *
+   * <p>{@code @NoPermissionRequired}：本轮范围外——重放属运维入口，待 Copilot actions 项目
+   * Task 2 一并评估权限。
    */
   @PostMapping("/{id}/reingest")
+  @NoPermissionRequired
   public java.util.Map<String, Object> reingest(@PathVariable long id) {
     int ingested = scanService.reingestFindings(id);
     return java.util.Map.of("id", id, "ingested", ingested);
@@ -55,6 +61,7 @@ public class ScanController {
   }
 
   @PostMapping("/{id}/cancel")
+  @RequirePermission("scan:cancel")
   public ScanTaskDto cancel(@PathVariable long id) {
     return scanService.cancelTask(id);
   }
@@ -64,8 +71,12 @@ public class ScanController {
    *
    * <p>用于修复历史数据（扫描创建不带 projectId 的缺陷遗留）；已关联项目的任务
    * 会收到 409。返回补挂的 finding 条数与同步的资产条数。
+   *
+   * <p>{@code @NoPermissionRequired}：本轮范围外——事后归档是数据修复辅助入口，待
+   * Copilot actions 项目 Task 2 一并评估权限。
    */
   @PostMapping("/{id}/attach-project")
+  @NoPermissionRequired
   public java.util.Map<String, Object> attachProject(
       @PathVariable long id,
       @RequestParam("projectId") long projectId) {
@@ -75,14 +86,19 @@ public class ScanController {
   /**
    * 删除扫描任务（仅终态：COMPLETED/FAILED/CANCELLED）。
    * 运行中/排队中任务会收到 409，请先取消；子记录（findings/reports/sbom 等）随主记录一起删除。
+   *
+   * <p>权限复用 {@code scan:cancel}：7 个权限码里没有删除专用项，删除是取消的加重形态，
+   * 映射到既有的更窄语义开关是保守方向；目前不存在「能取消但不能删除」的调用方。
    */
   @org.springframework.web.bind.annotation.DeleteMapping("/{id}")
+  @RequirePermission("scan:cancel")
   public java.util.Map<String, Object> delete(@PathVariable long id) {
     scanService.deleteTask(id);
     return java.util.Map.of("deleted", true, "id", id);
   }
 
   @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+  @RequirePermission("scan:create")
   public ScanTaskDto create(
       @RequestParam(required = false) Long projectId,
       @RequestParam(required = false) String projectName,
@@ -127,6 +143,7 @@ public class ScanController {
   }
 
   @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
+  @RequirePermission("scan:create")
   public ScanTaskDto createFromObject(@Valid @org.springframework.web.bind.annotation.RequestBody CreateObjectScanRequest request) {
     return scanService.createObjectTask(request);
   }
@@ -135,8 +152,12 @@ public class ScanController {
    * A-04：大文件直传第一步——签发 MinIO 预签名 PUT URL。
    * 浏览器拿到 URL 后 PUT 直传对象存储（不经过 nginx/Spring），
    * 完成后调 {@code POST /api/scans}（JSON 体，inputObjectKey）登记任务。
+   *
+   * <p>{@code @NoPermissionRequired}：本轮范围外——预签名签发是上传通道的辅助步骤，待
+   * Copilot actions 项目 Task 2 一并评估权限。
    */
   @PostMapping("/upload-url")
+  @NoPermissionRequired
   public java.util.Map<String, String> presignUploadUrl(
       @org.springframework.web.bind.annotation.RequestParam String fileName) {
     return scanService.presignUploadUrl(fileName);

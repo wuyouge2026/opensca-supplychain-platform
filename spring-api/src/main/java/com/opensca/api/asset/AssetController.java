@@ -1,5 +1,6 @@
 package com.opensca.api.asset;
 
+import com.opensca.api.permission.RequirePermission;
 import java.util.List;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -33,16 +34,19 @@ public class AssetController {
   }
 
   @PostMapping
+  @RequirePermission("asset:edit")
   public AssetDto create(@Valid @RequestBody UpsertAssetRequest request) {
     return assetService.createAsset(request);
   }
 
   @PutMapping("/{id}")
+  @RequirePermission("asset:edit")
   public AssetDto update(@PathVariable long id, @Valid @RequestBody UpsertAssetRequest request) {
     return assetService.updateAsset(id, request);
   }
 
   @DeleteMapping("/{id}")
+  @RequirePermission("asset:edit")
   public void delete(@PathVariable long id) {
     assetService.deleteAsset(id);
   }

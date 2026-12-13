@@ -1,5 +1,6 @@
 package com.opensca.api.project;
 
+import com.opensca.api.permission.RequirePermission;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import java.util.List;
@@ -31,6 +32,7 @@ public class ProjectController {
   }
 
   @PostMapping
+  @RequirePermission("project:edit")
   public ProjectDto create(@Valid @RequestBody CreateProjectRequest request) {
     return projectService.createProject(request);
   }

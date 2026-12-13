@@ -1,5 +1,6 @@
 package com.opensca.api.ai;
 
+import com.opensca.api.permission.RequirePermission;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -76,6 +77,7 @@ public class RemediationDraftController {
    * 人工修正草稿正文（只有 DRAFT 状态可改；改后标记为已人工修改）。
    */
   @PutMapping("/{id}")
+  @RequirePermission("remediation:draft")
   public Map<String, Object> update(
       @PathVariable("id") long id, @RequestBody UpdateDraftRequest request) {
     return draftService.updateContent(id, request.content());
@@ -85,6 +87,7 @@ public class RemediationDraftController {
    * 人工审核（认可/驳回）。**只改草稿自身状态，不回写任何业务数据。**
    */
   @PostMapping("/{id}/review")
+  @RequirePermission("remediation:draft")
   public Map<String, Object> review(
       @PathVariable("id") long id, @RequestBody ReviewDraftRequest request) {
     return draftService.review(id, request.decision(), request.comment());
@@ -93,6 +96,7 @@ public class RemediationDraftController {
   /** 删除草稿（仅本人；任何状态都可删）。 */
   @DeleteMapping("/{id}")
   @ResponseStatus(HttpStatus.NO_CONTENT)
+  @RequirePermission("remediation:draft")
   public void delete(@PathVariable("id") long id) {
     draftService.deleteDraft(id);
   }
