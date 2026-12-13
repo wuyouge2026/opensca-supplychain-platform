@@ -224,6 +224,20 @@ class AuthInterceptorPermissionTest {
     assertThat(interceptor.preHandle(request, response, handlerFor("plain"))).isTrue();
   }
 
+  @Test
+  void 权限矩阵的写入子路径同样只对管理员开放() throws Exception {
+    // 写入路径（PUT /api/system/permissions/{roleCode}）靠 startsWith 前缀命中。若有人把规则改成
+    // 精确相等、或把前缀写成带尾斜杠，写入子路径就会绕过 ADMIN 准入；没有这条用例时不会变红。
+    when(request.getRequestURI()).thenReturn("/api/system/permissions/USER");
+    when(request.getMethod()).thenReturn("PUT");
+    givenSession("USER");
+
+    assertThat(interceptor.preHandle(request, response, handlerFor("plain"))).isFalse();
+    verify(response).setStatus(403);
+    // 该端点没有动作权限码，拒绝必须先于（且不依赖）授权表查询
+    verifyNoInteractions(permissionService);
+  }
+
   private void givenSession(String role) {
     when(authService.requireSession(TOKEN))
         .thenReturn(new AuthService.SessionUser(7L, "u", "用户", role, 0L, null));

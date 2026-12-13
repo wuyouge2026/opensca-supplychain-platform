@@ -16,6 +16,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.opensca.api.audit.AuditService;
+import java.lang.reflect.Method;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,14 +25,20 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 权限矩阵接口（{@code GET/PUT /api/system/permissions}）的口径测试。
  *
  * <p>为什么不起 Spring 上下文：本仓库的测试全部是纯 JUnit + Mockito，没有
  * {@code @SpringBootTest}/{@code MockMvc} 基建；而这里要守的每条规则（拒绝哪些输入、覆盖写先删后插、
- * 审计里 added/removed 分别是什么）都是控制器的分支行为，与容器装配无关。真正的前缀限权由
+ * 审计里 added/removed 分别是什么、事务边界在哪）都是控制器的分支行为，与容器装配无关。真正的前缀限权由
  * {@code AuthInterceptorTest}/{@code AuthInterceptorPermissionTest} 覆盖。
+ *
+ * <p>控制器把写入委托给 {@code PermissionAdminService}，本测试仍从控制器入口进去、真实走一遍服务，
+ * 只 mock {@code JdbcTemplate}/{@code AuditService}——这样断言的是端到端行为，而不是"控制器是否
+ * 记得调某个方法"。
  *
  * <p>为什么断言 SQL 片段而不是只断言返回值：覆盖式保存的**危险**在于"保存把停用权限的授权行
  * 一起删掉"以及"先插后删导致重复主键"。返回值看不出这两件事，只有 DELETE/INSERT 的调用形态
@@ -61,7 +68,9 @@ class PermissionControllerTest {
     permissionService = mock(PermissionService.class);
     jdbcTemplate = mock(JdbcTemplate.class);
     auditService = mock(AuditService.class);
-    controller = new PermissionController(permissionService, jdbcTemplate, auditService);
+    PermissionAdminService permissionAdminService =
+        new PermissionAdminService(jdbcTemplate, auditService);
+    controller = new PermissionController(permissionService, permissionAdminService);
 
     // 权限字典按 V23 种子给出；某角色当前没有授权（各用例按需覆盖）
     when(jdbcTemplate.queryForList(anyString(), eq(String.class))).thenReturn(KNOWN_CODES);
@@ -271,6 +280,24 @@ class PermissionControllerTest {
     Map<String, Object> detail = capturedAuditDetail("USER");
     assertThat(detail.get("added")).isEqualTo(List.of());
     assertThat(detail.get("removed")).isEqualTo(List.of());
+  }
+
+  @Test
+  void 整次保存的删插与审计同属一个事务() throws Exception {
+    // 并发读窗口是真的：覆盖写先 DELETE 后 INSERT，若两条语句各自提交，任何一次
+    // PermissionService.grantedTo 都可能落在中间态、看到"该角色无授权"并 403——不需要任何故障。
+    // 同理，审计写在提交之后时，审计失败会留下一条没留痕的权限变更。
+    // 廉价证明（不搭并发夹具，事务语义交给 Spring）：删/插/审计所在的唯一入口方法必须带
+    // @Transactional，且三者都在它体内（由本类其它用例证明）——因此三者同属一次事务。
+    Method save = PermissionAdminService.class.getMethod("save", String.class, List.class);
+
+    Transactional transactional = save.getAnnotation(Transactional.class);
+    assertThat(transactional)
+        .as("DELETE/INSERT/审计必须在同一个事务里，否则并发请求会观察到空授权窗口")
+        .isNotNull();
+    assertThat(transactional.propagation())
+        .as("REQUIRED：加入调用方事务或新开一个，都满足'一次保存一个事务'")
+        .isEqualTo(Propagation.REQUIRED);
   }
 
   // --- helpers ---
