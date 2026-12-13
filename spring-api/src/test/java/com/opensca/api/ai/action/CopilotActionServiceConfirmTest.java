@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -87,7 +88,8 @@ class CopilotActionServiceConfirmTest {
     permissionService = mock(PermissionService.class);
     conversationService = mock(CopilotConversationService.class);
     // 提案路径（本类里的「提案把项目名一并冻结」用例）要求当前用户被授予 finding:review。
-    when(permissionService.grantedTo(anyString())).thenReturn(java.util.Set.of("finding:review"));
+    // 授权按角色集合取并集（多角色），所以桩打在 Set 重载上。
+    when(permissionService.grantedTo(anySet())).thenReturn(java.util.Set.of("finding:review"));
     // 真实 JsonSupport：断言要落在 args_json / preview_json 的真实序列化结果上。
     json = new JsonSupport(new ObjectMapper());
     TenantContext.set(new AuthService.SessionUser(1L, "alice", "Alice", "USER", 0L, 7L));

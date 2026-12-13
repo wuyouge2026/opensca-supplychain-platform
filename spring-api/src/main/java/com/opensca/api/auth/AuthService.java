@@ -3,15 +3,22 @@ package com.opensca.api.auth;
 import com.opensca.api.common.ForbiddenException;
 import com.opensca.api.common.InvalidCredentialsException;
 import com.opensca.api.config.AppProperties;
+import com.opensca.api.permission.RoleService;
 import com.opensca.api.system.SystemSettingsService;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import javax.crypto.SecretKey;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -25,6 +32,7 @@ public class AuthService {
   private final AppProperties properties;
   private final SystemSettingsService settingsService;
   private final LoginThrottle loginThrottle;
+  private final RoleService roleService;
   private final SecretKey signingKey;
 
   public AuthService(
@@ -32,12 +40,14 @@ public class AuthService {
       PasswordEncoder passwordEncoder,
       AppProperties properties,
       SystemSettingsService settingsService,
-      LoginThrottle loginThrottle) {
+      LoginThrottle loginThrottle,
+      RoleService roleService) {
     this.jdbcTemplate = jdbcTemplate;
     this.passwordEncoder = passwordEncoder;
     this.properties = properties;
     this.settingsService = settingsService;
     this.loginThrottle = loginThrottle;
+    this.roleService = roleService;
     String secret = properties.getAuth().getJwtSecret();
     if (secret == null || secret.isBlank() || secret.getBytes().length < 32) {
       // 安全要求：JWT 签名密钥必须由部署方注入（OPENSCA_JWT_SECRET）且不小于 32 字节；
@@ -80,17 +90,21 @@ public class AuthService {
     long userId = ((Number) user.get("id")).longValue();
     String displayName = String.valueOf(user.get("display_name"));
     String role = String.valueOf(user.get("role"));
+    Set<String> roles = resolveRoles(userId, role);
     Object tenantValue = user.get("tenant_id");
     Long tenantId = tenantValue instanceof Number number ? number.longValue() : null;
     // Token 有效期取自系统配置（未配置时回落环境变量），使「系统设置」里的修改真正生效
     long expiresAt = Instant.now().plusSeconds(settingsService.tokenHours() * 3600L).getEpochSecond();
 
     // Build JWT with user claims（含租户：服务层据此做资源归属判定）
+    // roles 与 role 同时下发：新代码读 roles（多角色），存量客户端与网关只认 role（主角色），
+    // 两个声明都由同一份集合派生，不会互相矛盾。
     var tokenBuilder = Jwts.builder()
         .subject(String.valueOf(userId))
         .claim("username", username)
         .claim("displayName", displayName)
         .claim("role", role)
+        .claim("roles", List.copyOf(roles))
         .issuedAt(new Date())
         .expiration(new Date(expiresAt * 1000L));
     if (tenantId != null) {
@@ -104,10 +118,34 @@ public class AuthService {
     userMap.put("username", username);
     userMap.put("displayName", displayName);
     userMap.put("role", role);
+    userMap.put("roles", roles);
     userMap.put("expiresAt", expiresAt);
     userMap.put("tenantId", tenantId);
 
     return new AuthController.LoginResponse(token, "Bearer", expiresAt, userMap);
+  }
+
+  /**
+   * 登录时解析角色集合：以 {@code sys_user_role} 为准，关联表空时回退 {@code sys_user.role}（R20）。
+   *
+   * <p>为什么保留这个兜底：关联表在迁移前从未同步（实测只有 1 行），而用户可能由管理界面新建、
+   * 尚未写入关联行。没有兜底的话，这类账号登录后角色集合为空，每个带动作权限的端点都 403——
+   * 界面上却是"用户存在、能登录"。兜底只覆盖"关联表一行都没有"这一种情况，一旦有行，
+   * {@code sys_user.role} 就不再参与（它是展示字段）。
+   *
+   * <p>注意 {@code String.valueOf(null)} 会得到字面量 {@code "null"}：这是既有行为
+   * （令牌里的 role 声明一直是这么写的），这里沿用同一来源，不额外"纠正"，以免同一账号
+   * 在 role 与 roles 上给出不同答案。
+   */
+  private Set<String> resolveRoles(long userId, String legacyRole) {
+    Set<String> roles = roleService.rolesOf(userId);
+    if (!roles.isEmpty()) {
+      return roles;
+    }
+    if (legacyRole == null || legacyRole.isBlank()) {
+      return Set.of();
+    }
+    return Set.of(legacyRole);
   }
 
   private boolean isEnabled(Object value) {
@@ -147,11 +185,20 @@ public class AuthService {
           .getPayload();
       Object tenantClaim = claims.get("tenantId");
       Long tenantId = tenantClaim instanceof Number number ? number.longValue() : null;
+      Set<String> roles = rolesFromClaim(claims.get("roles"));
+      if (roles.isEmpty()) {
+        // 硬性约束（R20）：线上存量令牌里**没有** roles 声明，只有单值 role。缺了它就会
+        // 把全部在线用户踢下线——这里把 role 包成单元素集合，语义与签发时一致。
+        String legacyRole = claims.get("role", String.class);
+        if (legacyRole != null && !legacyRole.isBlank()) {
+          roles = Set.of(legacyRole);
+        }
+      }
       return new SessionUser(
           Long.parseLong(claims.getSubject()),
           claims.get("username", String.class),
           claims.get("displayName", String.class),
-          claims.get("role", String.class),
+          roles,
           claims.getExpiration().getTime() / 1000L,
           tenantId);
     } catch (JwtException | NumberFormatException ex) {
@@ -159,18 +206,128 @@ public class AuthService {
     }
   }
 
+  /**
+   * 把 {@code roles} 声明读成集合。
+   *
+   * <p>JSON 数组经 Jackson 反序列化成 {@link java.util.Collection}；为兼容手写/第三方令牌里
+   * 出现的单个字符串，也接受 String。其它类型（含缺失）一律按空集处理，交给调用方走
+   * {@code role} 兜底——不要在这里抛异常，否则一个畸形声明会变成"登录态无效"。
+   *
+   * <p>不做大写归一化：令牌由本服务签名，写入时已是大写（{@link RoleService}）；对令牌内容
+   * 再做改写只会让"签发时是什么、运行时是什么"难以追踪。
+   */
+  private static Set<String> rolesFromClaim(Object claim) {
+    if (claim instanceof Collection<?> values) {
+      Set<String> roles = new LinkedHashSet<>();
+      for (Object value : values) {
+        if (value == null) {
+          continue;
+        }
+        String role = String.valueOf(value).trim();
+        if (!role.isEmpty()) {
+          roles.add(role);
+        }
+      }
+      return roles.isEmpty() ? Set.of() : Collections.unmodifiableSet(roles);
+    }
+    if (claim instanceof String role && !role.isBlank()) {
+      return Set.of(role.trim());
+    }
+    return Set.of();
+  }
+
+  /**
+   * 会话用户。
+   *
+   * <p>为什么同时保留角色集合与主角色（R20）：
+   * <ul>
+   *   <li>{@link #roles()} 是判权依据（多角色取并集；任一 ADMIN 即管理员）；</li>
+   *   <li>{@link #role()} 是展示/日志用的"主角色"，派生规则唯一，避免各处各判。</li>
+   * </ul>
+   * 31 个后端文件仍读 {@code role()}（审计、日志、上报归属），保留它才能让它们零改动；
+   * 真正判权的 {@code PermissionGuard} / {@code AdminGuard} / {@code AuthInterceptor} 已改读集合。
+   *
+   * <p>规范构造器只接受集合：不可能再出现"集合说 USER、单值说 ADMIN"的不一致对象。
+   * 单值 String 构造器是旧调用点的简写，二者由同一份集合派生，所以永远自洽。
+   */
   public record SessionUser(
-      long id, String username, String displayName, String role, long expiresAt, Long tenantId) {
+      long id, String username, String displayName, Set<String> roles, long expiresAt, Long tenantId) {
+
+    public SessionUser {
+      roles = immutableSorted(roles);
+    }
+
+    /** 旧调用点的简写：单值角色等价于单元素集合（null/空白等价于空集）。 */
+    public SessionUser(
+        long id, String username, String displayName, String role, long expiresAt, Long tenantId) {
+      this(
+          id,
+          username,
+          displayName,
+          role == null || role.isBlank() ? Set.of() : Set.of(role),
+          expiresAt,
+          tenantId);
+    }
+
+    /**
+     * 主角色派生（R20）：集合含 {@code ADMIN} → {@code ADMIN}；否则字典序第一个；集合空 → null。
+     *
+     * <p>抽成静态纯函数是为了让启动一致性校验复用同一份规则（{@code RoleConsistencyChecker}）：
+     * 派生规则若有两份实现，检查就会与运行时给不同答案，"WARN 说一致但用户被拒"最难排查。
+     *
+     * <p>ADMIN 用精确匹配：与 {@code PermissionGuard} 同口径，不把小写 {@code admin} 悄悄提权。
+     * 管理员判权（{@code AdminGuard}）仍是大小写不敏感，那是既有行为，不在此改写。
+     */
+    public static String primaryRole(Set<String> roles) {
+      if (roles == null || roles.isEmpty()) {
+        return null;
+      }
+      if (roles.contains("ADMIN")) {
+        return "ADMIN";
+      }
+      return roles.stream()
+          .filter(role -> role != null && !role.isBlank())
+          .min(String::compareTo)
+          .orElse(null);
+    }
+
+    /** 主角色（展示/日志用）；判权请读 {@link #roles()}。 */
+    public String role() {
+      return primaryRole(roles);
+    }
+
     public Map<String, Object> toMap() {
       // HashMap：tenantId 可能为 null（Map.of 不允许 null 值）
       Map<String, Object> values = new HashMap<>();
       values.put("id", id);
       values.put("username", username);
       values.put("displayName", displayName);
-      values.put("role", role);
+      values.put("role", role());
+      values.put("roles", roles);
       values.put("expiresAt", expiresAt);
       values.put("tenantId", tenantId);
       return values;
+    }
+
+    /**
+     * 防御性复制：会话对象在一次请求里被多处读取，可变集合会让调用方顺手改到判权依据；
+     * 排序则让 {@code /me} 的数组与日志顺序稳定。
+     *
+     * <p>只过滤 null/空白、不 trim、不改大小写：构造函数不该"纠正"输入——把 {@code " ADMIN "}
+     * 变成 {@code ADMIN} 就等于悄悄扩大权限面。
+     */
+    private static Set<String> immutableSorted(Set<String> roles) {
+      if (roles == null || roles.isEmpty()) {
+        return Set.of();
+      }
+      TreeSet<String> sorted = new TreeSet<>();
+      for (String role : roles) {
+        if (role == null || role.isBlank()) {
+          continue;
+        }
+        sorted.add(role);
+      }
+      return sorted.isEmpty() ? Set.of() : Collections.unmodifiableSet(sorted);
     }
   }
 }

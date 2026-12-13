@@ -82,48 +82,65 @@ class AuthInterceptorPermissionTest {
 
   @Test
   void 有注解但未授予时拒绝() throws Exception {
-    assertThat(AuthInterceptor.resolvePermission(method("review"), "USER", Set.of())).isFalse();
-    assertThat(AuthInterceptor.resolvePermission(method("review"), "USER", Set.of("scan:create")))
+    assertThat(AuthInterceptor.resolvePermission(method("review"), Set.of("USER"), Set.of())).isFalse();
+    assertThat(AuthInterceptor.resolvePermission(method("review"), Set.of("USER"), Set.of("scan:create")))
         .isFalse();
   }
 
   @Test
   void 有注解且已授予时放行() throws Exception {
-    assertThat(AuthInterceptor.resolvePermission(method("review"), "USER", Set.of(PERMISSION)))
+    assertThat(AuthInterceptor.resolvePermission(method("review"), Set.of("USER"), Set.of(PERMISSION)))
         .isTrue();
   }
 
   @Test
   void 有注解但管理员时放行() throws Exception {
     // 权限表配错时管理员仍要能进界面改回来（死锁兜底），这里不看授予集合
-    assertThat(AuthInterceptor.resolvePermission(method("review"), "ADMIN", Set.of())).isTrue();
+    assertThat(AuthInterceptor.resolvePermission(method("review"), Set.of("ADMIN"), Set.of())).isTrue();
+  }
+
+  @Test
+  void 双角色用户在动作权限上按管理员放行() throws Exception {
+    // USER+ADMIN 的集合里只要含 ADMIN 就能过：多角色不能因为"主角色是 USER"而丢掉管理员能力
+    assertThat(AuthInterceptor.resolvePermission(method("review"), Set.of("USER", "ADMIN"), Set.of()))
+        .isTrue();
+  }
+
+  @Test
+  void 多角色按授权并集判定() throws Exception {
+    // 拦截器把集合交给 PermissionGuard；授权集合由 PermissionService 并集而来（另有其单测），
+    // 这里锁住"判定不吃单角色"：AUDITOR 有权限、USER 没有，双角色仍应放行。
+    assertThat(
+            AuthInterceptor.resolvePermission(
+                method("review"), Set.of("USER", "AUDITOR"), Set.of(PERMISSION)))
+        .isTrue();
   }
 
   @Test
   void 无注解时不需要授予集合即放行() throws Exception {
     // 传 null 而不是空集：证明"无注解"分支根本没碰集合。若碰了，fail-closed 口径会返回 false，
     // 全部没加注解的只读端点都会被锁死。
-    assertThat(AuthInterceptor.resolvePermission(method("plain"), "USER", null)).isTrue();
+    assertThat(AuthInterceptor.resolvePermission(method("plain"), Set.of("USER"), null)).isTrue();
   }
 
   @Test
   void 显式声明不需要权限的方法放行() throws Exception {
-    assertThat(AuthInterceptor.resolvePermission(method("free"), "USER", null)).isTrue();
+    assertThat(AuthInterceptor.resolvePermission(method("free"), Set.of("USER"), null)).isTrue();
   }
 
   @Test
   void 两个注解同时出现时按拒绝处理() throws Exception {
     // 声明自相矛盾不属于"管理员恒定放行"那种有名字的故意失败开放：那条只为权限表配错时留后门，
     // 注解冲突是代码里的声明错误，必须失败关闭——否则歧义声明会静默变成"不需要权限"。
-    assertThat(AuthInterceptor.resolvePermission(method("conflicting"), "USER", Set.of(PERMISSION)))
+    assertThat(AuthInterceptor.resolvePermission(method("conflicting"), Set.of("USER"), Set.of(PERMISSION)))
         .isFalse();
-    assertThat(AuthInterceptor.resolvePermission(method("conflicting"), "ADMIN", Set.of())).isFalse();
+    assertThat(AuthInterceptor.resolvePermission(method("conflicting"), Set.of("ADMIN"), Set.of())).isFalse();
   }
 
   @Test
   void 没有方法可看时不过问权限() {
     // 与"非 HandlerMethod 处理器跳过"同口径：没有注解可读，就不参与动作权限判定
-    assertThat(AuthInterceptor.resolvePermission(null, "USER", null)).isTrue();
+    assertThat(AuthInterceptor.resolvePermission(null, Set.of("USER"), null)).isTrue();
   }
 
   // --- preHandle 真实链路 ---
@@ -131,7 +148,7 @@ class AuthInterceptorPermissionTest {
   @Test
   void 普通用户写动作被拒为403并留下警告日志() throws Exception {
     givenSession("USER");
-    when(permissionService.grantedTo("USER")).thenReturn(Set.of());
+    when(permissionService.grantedTo(Set.of("USER"))).thenReturn(Set.of());
 
     boolean allowed = interceptor.preHandle(request, response, handlerFor("review"));
 
@@ -139,7 +156,7 @@ class AuthInterceptorPermissionTest {
     verify(response).setStatus(403);
     // 错误信息要点名所需权限，否则前端只能显示"权限不足"而不知道该找谁开哪一项
     assertThat(body.toString()).contains("403").contains(PERMISSION);
-    verify(permissionService).grantedTo("USER");
+    verify(permissionService).grantedTo(Set.of("USER"));
     assertThat(logs.list)
         .anySatisfy(
             event -> {
@@ -170,7 +187,7 @@ class AuthInterceptorPermissionTest {
   @Test
   void 已授予用户通过并写入当前用户() throws Exception {
     givenSession("USER");
-    when(permissionService.grantedTo("USER")).thenReturn(Set.of(PERMISSION));
+    when(permissionService.grantedTo(Set.of("USER"))).thenReturn(Set.of(PERMISSION));
 
     assertThat(interceptor.preHandle(request, response, handlerFor("review"))).isTrue();
     verify(request).setAttribute(eq("currentUser"), any());
@@ -181,9 +198,32 @@ class AuthInterceptorPermissionTest {
   void 管理员写动作不被权限表拦下() throws Exception {
     givenSession("ADMIN");
     // 显式给空集：即使授权表里什么都没给管理员，也要放行——否则权限配错时没人能进界面改回来
-    when(permissionService.grantedTo("ADMIN")).thenReturn(Set.of());
+    when(permissionService.grantedTo(Set.of("ADMIN"))).thenReturn(Set.of());
 
     assertThat(interceptor.preHandle(request, response, handlerFor("review"))).isTrue();
+    verify(response, never()).setStatus(403);
+  }
+
+  @Test
+  void 双角色用户通过管理员前缀端点() throws Exception {
+    // 验收标准：双角色用户（USER+ADMIN）必须能进 /api/audit 这类整前缀限管理员的端点。
+    // 若实现仍按主角色/单值判定，这条会 403。
+    when(request.getRequestURI()).thenReturn("/api/audit");
+    when(request.getMethod()).thenReturn("GET");
+    givenSession(Set.of("USER", "ADMIN"));
+
+    assertThat(interceptor.preHandle(request, response, handlerFor("plain"))).isTrue();
+
+    verify(response, never()).setStatus(403);
+    verifyNoInteractions(permissionService);
+  }
+
+  @Test
+  void 双角色用户通过逐动作管理员规则() throws Exception {
+    when(request.getRequestURI()).thenReturn("/api/checklist/templates/import/commit");
+    givenSession(Set.of("USER", "ADMIN"));
+
+    assertThat(interceptor.preHandle(request, response, handlerFor("plain"))).isTrue();
     verify(response, never()).setStatus(403);
   }
 
@@ -283,8 +323,12 @@ class AuthInterceptorPermissionTest {
   }
 
   private void givenSession(String role) {
+    givenSession(role == null ? Set.of() : Set.of(role));
+  }
+
+  private void givenSession(Set<String> roles) {
     when(authService.requireSession(TOKEN))
-        .thenReturn(new AuthService.SessionUser(7L, "u", "用户", role, 0L, null));
+        .thenReturn(new AuthService.SessionUser(7L, "u", "用户", roles, 0L, null));
   }
 
   private HandlerMethod handlerFor(String methodName) throws Exception {

@@ -27,6 +27,8 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>不允许修改自己的角色/启用状态，且必须至少保留一个启用的管理员，
  *       防止一次误操作把系统锁死；</li>
  *   <li>删除语义为"停用"（{@code enabled=false}）而不是物理删除：审计与历史数据仍需要引用用户。</li>
+ *   <li>角色身份源是 {@code sys_user_role}（V25 起）：新建用户与显式改角色时同步写关联表，
+ *       {@code sys_user.role} 同时保留，但只作为展示字段（R20）。</li>
  * </ul>
  */
 @Service
@@ -97,6 +99,9 @@ public class UserAdminService {
 
     Long id = jdbcTemplate.queryForObject(
         "SELECT id FROM sys_user WHERE username = ?", Long.class, login);
+    // 身份源是 sys_user_role（V25 起）：新用户必须同时有一行关联。缺了它，登录后角色集合为空，
+    // 只能靠 R20 的迁移期兜底去读 sys_user.role——那是保险，不是正常路径。
+    insertUserRole(id, normalizedRole);
     return getById(id);
   }
 
@@ -151,7 +156,27 @@ public class UserAdminService {
 
     params.add(id);
     jdbcTemplate.update("UPDATE sys_user SET " + String.join(", ", assignments) + " WHERE id = ?", params.toArray());
+    if (role != null) {
+      // 显式改角色 = 把这个用户的角色设为这一个（列表页是单选语义）：先清旧关联再写新的。
+      // 只写 sys_user.role 的话，权限判定仍按旧关联走——"撤销管理员"会静默失效，
+      // 而界面已经显示 USER；这类"看起来生效、实际没生效"的降权比报错危险得多。
+      replaceUserRole(id, normalizeRole(role));
+    }
     return getById(id);
+  }
+
+  /** 追加一行用户-角色关联；角色码不在 sys_role 里时插不进任何行（登录仍会走 R20 兜底）。 */
+  private void insertUserRole(long userId, String roleCode) {
+    jdbcTemplate.update(
+        "INSERT IGNORE INTO sys_user_role (user_id, role_id) SELECT ?, id FROM sys_role WHERE code = ?",
+        userId,
+        roleCode);
+  }
+
+  /** 把用户的角色关联整体替换为指定角色（与列表页的单选语义一致）。 */
+  private void replaceUserRole(long userId, String roleCode) {
+    jdbcTemplate.update("DELETE FROM sys_user_role WHERE user_id = ?", userId);
+    insertUserRole(userId, roleCode);
   }
 
   private Map<String, Object> getById(long id) {
@@ -163,9 +188,14 @@ public class UserAdminService {
   }
 
   private int countOtherEnabledAdmins(long excludeId) {
+    // 数"启用中的管理员"也属于判权，必须与登录后的真实身份源一致：读 sys_user_role + sys_role
+    // （V25 起身份源已在关联表）。读旧列会在两者不一致时把"最后一个管理员"数错。
     Integer count = jdbcTemplate.queryForObject("""
-        SELECT COUNT(*) FROM sys_user
-        WHERE enabled = 1 AND UPPER(role) = 'ADMIN' AND id <> ?
+        SELECT COUNT(*)
+        FROM sys_user u
+        JOIN sys_user_role ur ON ur.user_id = u.id
+        JOIN sys_role r ON r.id = ur.role_id
+        WHERE u.enabled = 1 AND r.code = 'ADMIN' AND u.id <> ?
         """, Integer.class, excludeId);
     return count == null ? 0 : count;
   }

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -78,7 +79,7 @@ class CopilotActionServiceProposeTest {
     projectService = mock(ProjectService.class);
     permissionService = mock(PermissionService.class);
     // 默认：当前用户（USER）被授予 finding:review。没有授权的用例自己覆盖这个桩。
-    when(permissionService.grantedTo(anyString())).thenReturn(Set.of("finding:review"));
+    when(permissionService.grantedTo(anySet())).thenReturn(Set.of("finding:review"));
     // 真实 JsonSupport（真实序列化），只 mock 数据访问：断言要落在最终写进 args_json 的文本上。
     json = new JsonSupport(new ObjectMapper());
     TenantContext.set(new AuthService.SessionUser(1L, "alice", "Alice", "USER", 0L, 7L));
@@ -253,7 +254,7 @@ class CopilotActionServiceProposeTest {
   void 当前用户没有复核权限时拒绝且不落库() {
     // /chat 本身不需要权限，但「确认执行」需要 finding:review。若提案阶段不查，用户会拿到一张
     // 点下去必然 403 的卡片——死路必须在发卡之前断掉，而不是在点击之后。
-    when(permissionService.grantedTo("USER")).thenReturn(Set.of("scan:create"));
+    when(permissionService.grantedTo(Set.of("USER"))).thenReturn(Set.of("scan:create"));
 
     assertThatThrownBy(
             () -> service.propose(
@@ -271,7 +272,7 @@ class CopilotActionServiceProposeTest {
     // 与确认端点同口径：AuthInterceptor 对 ADMIN 恒定放行（权限表配错时不能把管理员锁死在门外）。
     // 提案侧若严格要求「授权集合必须包含 finding:review」，就会出现「管理员能确认、却不能提案」。
     TenantContext.set(new AuthService.SessionUser(2L, "root", "Root", "ADMIN", 0L, 7L));
-    when(permissionService.grantedTo("ADMIN")).thenReturn(Set.of());
+    when(permissionService.grantedTo(Set.of("ADMIN"))).thenReturn(Set.of());
     when(findingService.listFindings(9L, null, null))
         .thenReturn(List.of(finding(101L, "log4j 反序列化", "critical", "log4j-core")));
     when(projectService.getProject(9L)).thenReturn(project(9L, "支付平台", "PAY-1"));

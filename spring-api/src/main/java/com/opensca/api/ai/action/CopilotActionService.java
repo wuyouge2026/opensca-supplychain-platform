@@ -185,8 +185,9 @@ public class CopilotActionService {
     //    点下去必然 403 的卡片。用 PermissionGuard 而不是直接 contains：确认端点的拦截器就是
     //    PermissionGuard.allows（ADMIN 恒定放行），提案与确认必须同一口径，否则管理员会出现
     //    「能确认、不能提案」的不对称。仍在任何业务数据查询之前，越权意图不触发查库。
+    //    迁移后按**角色集合**判定：多角色用户的授权是并集，只取主角色会漏掉第二个角色给的权限。
     if (!PermissionGuard.allows(
-        actor.role(), REQUIRED_PERMISSION, permissionService.grantedTo(actor.role()))) {
+        actor.roles(), REQUIRED_PERMISSION, permissionService.grantedTo(actor.roles()))) {
       throw new IllegalArgumentException(
           "当前账号没有风险复核权限（"
               + REQUIRED_PERMISSION

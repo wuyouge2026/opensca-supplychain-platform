@@ -56,22 +56,60 @@ public class PermissionService {
   }
 
   /**
-   * 角色已授予且权限未停用的权限串集合。
+   * 单一角色已授予且权限未停用的权限串集合。
    *
-   * @param role 角色串（{@code sys_user.role}，如 {@code ADMIN} / {@code USER}）；null 或空白
-   *     直接返回空集，不查库
+   * <p>单值入口保持原样存在，只是为了不逼所有既有调用点改签名；实现委托给集合版本，
+   * 保证"单值"与"多角色"永远同一套口径（两边各写一份判定迟早漂移）。
+   *
+   * @param role 角色串（如 {@code ADMIN} / {@code USER}）；null 或空白直接返回空集，不查库
    * @return 权限串集合；角色无授权时为空集
    */
   public Set<String> grantedTo(String role) {
     if (role == null || role.isBlank()) {
       return Set.of();
     }
+    return grantedTo(Set.of(role));
+  }
+
+  /**
+   * 多角色下的有效授权：集合里每个角色授权的**并集**（R21）。
+   *
+   * <p>为什么是并集：标准 RBAC 下用户的权限是其全部角色授权的和；取交集会让"多加一个角色"
+   * 反而更没权限，取第一个角色则等于退化成单角色、多角色白做。
+   *
+   * <p>为什么逐角色查而不是一条 {@code IN (?, ?, …)}：角色数是个位数（最多几个），逐角色复用
+   * 同一个 SQL 与同一处 {@code enabled = 1} 过滤，判定口径只有一条路径；拼占位符会多出一段
+   * 动态 SQL，而"停用位在联表处过滤"这条约束已经由 {@link #GRANTED_SQL} 守住。
+   *
+   * <p>ADMIN 在这里**不特殊化**：管理员"恒有全部"是判定侧的口径（{@link PermissionGuard}、
+   * {@code AuthController} 的 catalog 展开），本方法只回答"这些角色被授了什么"。
+   *
+   * @param roles 角色集合；null 或空集直接返回空集，不查库
+   * @return 并集；无授权时为空集（不是 null）
+   */
+  public Set<String> grantedTo(Set<String> roles) {
+    if (roles == null || roles.isEmpty()) {
+      return Set.of();
+    }
+    Set<String> union = new LinkedHashSet<>();
+    for (String role : roles) {
+      if (role == null || role.isBlank()) {
+        continue;
+      }
+      union.addAll(grantedForRole(role));
+    }
+    // 空集返回不可变常量；非空保持 LinkedHashSet 的插入序（角色按迭代顺序，结果稳定）
+    return union.isEmpty() ? Set.of() : Collections.unmodifiableSet(union);
+  }
+
+  /** 单个角色的一次查询：归一化大小写后联表取"启用中"的授权。 */
+  private Set<String> grantedForRole(String role) {
     // 统一大写再查：role_code 由 UserAdminService 以大写入库，而管理员判定的大小写不敏感，
     // 意味着 sys_user.role 里可能出现 'admin'/'user'——不归一化的话这类用户过得了管理员判定，
     // 却拿到空授权集，每个带注解的动作都会失败。
     List<String> granted =
         jdbcTemplate.queryForList(GRANTED_SQL, String.class, role.trim().toUpperCase(Locale.ROOT));
-    return Collections.unmodifiableSet(new LinkedHashSet<>(granted));
+    return new LinkedHashSet<>(granted);
   }
 
   /**

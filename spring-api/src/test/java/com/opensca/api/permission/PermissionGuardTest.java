@@ -32,7 +32,45 @@ class PermissionGuardTest {
     // 只认 ADMIN 这一种管理员写法；'admin'、'ROLE_ADMIN' 都不算管理员，避免误放行
     assertThat(PermissionGuard.allows("admin", "finding:review", Set.of())).isFalse();
     assertThat(PermissionGuard.allows("ROLE_ADMIN", "finding:review", Set.of())).isFalse();
-    assertThat(PermissionGuard.allows(null, "finding:review", Set.of())).isFalse();
+    assertThat(PermissionGuard.allows((String) null, "finding:review", Set.of())).isFalse();
+  }
+
+  @Test
+  void 集合里任一ADMIN即管理员全权() {
+    // R21 的关键回归点：双角色用户（USER+ADMIN）必须与纯 ADMIN 行为一致。
+    assertThat(PermissionGuard.allows(Set.of("USER", "ADMIN"), "finding:review", Set.of())).isTrue();
+    assertThat(PermissionGuard.allows(Set.of("ADMIN", "AUDITOR"), "scan:create", null)).isTrue();
+    // 管理员且无权限要求：仍然放行（不看集合）
+    assertThat(PermissionGuard.allows(Set.of("ADMIN"), null, null)).isTrue();
+  }
+
+  @Test
+  void 集合不含ADMIN时按授予集合判定() {
+    assertThat(PermissionGuard.allows(Set.of("USER", "AUDITOR"), "finding:review", Set.of("finding:review")))
+        .isTrue();
+    assertThat(PermissionGuard.allows(Set.of("USER", "AUDITOR"), "finding:review", Set.of("scan:create")))
+        .isFalse();
+  }
+
+  @Test
+  void 空集合与null集合不改变授权集合的判定() {
+    // 非 ADMIN 的结论只由 granted 决定（granted 本身就是按角色集合算出的并集，集合空时它也为空），
+    // 这里锁住"空集合不是额外拒绝条件"，也锁住 fail-closed：granted 为 null 时拒绝。
+    assertThat(PermissionGuard.allows(Set.of(), "finding:review", Set.of())).isFalse();
+    assertThat(PermissionGuard.allows((Set<String>) null, "finding:review", null)).isFalse();
+    assertThat(PermissionGuard.allows(Set.of(), "finding:review", Set.of("finding:review")))
+        .isTrue();
+    // 无权限要求时与集合无关：绝大多数只读端点走这条
+    assertThat(PermissionGuard.allows(Set.of(), null, null)).isTrue();
+  }
+
+  @Test
+  void 集合里的小写admin也不提权() {
+    // 与单值重载同口径：大小写不同就不是管理员。集合里混进 'admin' 时，
+    // 只要没有精确的 ADMIN，就按普通角色走授予集合。
+    assertThat(PermissionGuard.allows(Set.of("admin"), "finding:review", Set.of())).isFalse();
+    assertThat(PermissionGuard.allows(Set.of("admin", "USER"), "finding:review", Set.of()))
+        .isFalse();
   }
 
   @Test

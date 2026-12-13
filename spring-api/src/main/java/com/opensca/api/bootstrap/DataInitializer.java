@@ -11,17 +11,26 @@ public class DataInitializer implements CommandLineRunner {
   private final JdbcTemplate jdbcTemplate;
   private final PasswordEncoder passwordEncoder;
   private final AppProperties properties;
+  private final RoleConsistencyChecker roleConsistencyChecker;
 
-  public DataInitializer(JdbcTemplate jdbcTemplate, PasswordEncoder passwordEncoder, AppProperties properties) {
+  public DataInitializer(
+      JdbcTemplate jdbcTemplate,
+      PasswordEncoder passwordEncoder,
+      AppProperties properties,
+      RoleConsistencyChecker roleConsistencyChecker) {
     this.jdbcTemplate = jdbcTemplate;
     this.passwordEncoder = passwordEncoder;
     this.properties = properties;
+    this.roleConsistencyChecker = roleConsistencyChecker;
   }
 
   @Override
   public void run(String... args) {
     seedAdmin();
     seedDefaultTenantAndWorkspace();
+    // 放在播种之后：默认管理员的关联行刚由 seedUserRole 写入，先校验会把它误报成"缺关联行"。
+    // 只告警、不修数据（R23）：差异可能是运维有意为之，静默改写会掩盖真实配置问题。
+    roleConsistencyChecker.checkAndWarn();
   }
 
   private void seedAdmin() {

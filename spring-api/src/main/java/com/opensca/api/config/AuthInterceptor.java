@@ -30,6 +30,11 @@ import org.springframework.web.servlet.HandlerInterceptor;
  *   - All authenticated users: basic access
  *
  * Only ADMIN role can access sensitive admin endpoints defined in ENDPOINT_ROLE_MAP.
+ *
+ * <p>迁移后的口径：判定读会话里的**角色集合**（{@code SessionUser.roles()}），集合里含
+ * {@code "ADMIN"} 即为管理员——与迁移前的 {@code "ADMIN".equals(role)} 结论一致（命中时集合里
+ * 一定有 ADMIN），双角色用户（USER+ADMIN）因此与纯 ADMIN 行为相同（R21）。
+ * {@code SessionUser.role()} 仍然保留，但只用于日志与错误信息里的可读展示，不参与判定。
  */
 @Component
 public class AuthInterceptor implements HandlerInterceptor {
@@ -142,9 +147,9 @@ public class AuthInterceptor implements HandlerInterceptor {
     }
 
     // Check role-based access (ADMIN only routes)
-    String role = user.role();
+    Set<String> roles = user.roles();
     for (Map.Entry<String, String> entry : ADMIN_ENDPOINTS.entrySet()) {
-      if (path.startsWith(entry.getKey()) && !"ADMIN".equals(role)) {
+      if (path.startsWith(entry.getKey()) && !isAdmin(roles)) {
         writeError(response, 403, "权限不足，需要 ADMIN 角色");
         return false;
       }
@@ -152,8 +157,8 @@ public class AuthInterceptor implements HandlerInterceptor {
 
     // 逐动作管理员限权：与上面的整前缀规则效果相同，但粒度更细（同前缀下按方法/子路径区分）。
     // 被拒时记 WARN：普通用户尝试管理员动作属安全事件，不能只回 403 而不留痕。
-    if (isAdminAction(request.getMethod(), path) && !"ADMIN".equals(role)) {
-      log.warn("管理员动作被拒: method={} path={} role={}", request.getMethod(), path, role);
+    if (isAdminAction(request.getMethod(), path) && !isAdmin(roles)) {
+      log.warn("管理员动作被拒: method={} path={} roles={}", request.getMethod(), path, roles);
       writeError(response, 403, "权限不足，需要 ADMIN 角色");
       return false;
     }
@@ -174,11 +179,12 @@ public class AuthInterceptor implements HandlerInterceptor {
       // role_permission 是把一次白查挂在全站上。
       String permission = PermissionGuard.requiredPermission(actionMethod);
       if (permission != null) {
-        Set<String> granted = permissionService.grantedTo(role);
-        if (!resolvePermission(actionMethod, role, granted)) {
+        // 授权按角色集合取并集（R21）：多角色用户的权限是其全部角色授权之和
+        Set<String> granted = permissionService.grantedTo(roles);
+        if (!resolvePermission(actionMethod, roles, granted)) {
           // 记 WARN：普通用户尝试无权限动作属安全事件，不能只回 403 而不留痕
-          log.warn("动作权限不足: method={} path={} role={} permission={}",
-              request.getMethod(), path, role, permission);
+          log.warn("动作权限不足: method={} path={} roles={} permission={}",
+              request.getMethod(), path, roles, permission);
           writeError(response, 403, "权限不足：需要 " + permission);
           return false;
         }
@@ -220,7 +226,21 @@ public class AuthInterceptor implements HandlerInterceptor {
   }
 
   /**
-   * 动作权限的最终判定：{@code (方法, 角色, 该角色已授予的权限) -> 是否放行}。
+   * 角色集合里是否含管理员。
+   *
+   * <p>精确匹配 {@code "ADMIN"}：与迁移前的 {@code "ADMIN".equals(role)} 逐字同口径——
+   * 这是**准入**判定，宁可拒绝也不能把小写笔误放成管理员（{@code AdminGuard} 的大小写不敏感
+   * 是服务层的既有行为，两者分工不同）。
+   *
+   * @param roles 角色集合，可为 null
+   * @return 集合含 {@code "ADMIN"} 时为 true
+   */
+  static boolean isAdmin(Set<String> roles) {
+    return roles != null && roles.contains("ADMIN");
+  }
+
+  /**
+   * 动作权限的最终判定：{@code (方法, 角色集合, 已授予的权限并集) -> 是否放行}。
    *
    * <p>抽成静态包级方法是为了能单测：构造本拦截器要 AuthService/AppProperties/ObjectMapper/
    * PermissionService 四个依赖，而"什么算放行"与它们无关——沿用 {@link #isAdminAction} 的做法。
@@ -235,11 +255,11 @@ public class AuthInterceptor implements HandlerInterceptor {
    * 没有这种理由。
    *
    * @param method 控制器方法，可为 null（无方法可看则不参与判定）
-   * @param role 当前角色
-   * @param granted 该角色已授予的权限串；null 按未授予处理（见 {@link PermissionGuard#allows}）
+   * @param roles 当前用户的角色集合（判权用它，不用单值主角色）
+   * @param granted 该用户全部角色已授予的权限并集；null 按未授予处理（见 {@link PermissionGuard#allows}）
    * @return 放行返回 true，否则 false
    */
-  static boolean resolvePermission(Method method, String role, Set<String> granted) {
+  static boolean resolvePermission(Method method, Set<String> roles, Set<String> granted) {
     if (method == null) {
       return true;
     }
@@ -249,7 +269,7 @@ public class AuthInterceptor implements HandlerInterceptor {
     if (method.isAnnotationPresent(NoPermissionRequired.class)) {
       return true;
     }
-    return PermissionGuard.allows(role, PermissionGuard.requiredPermission(method), granted);
+    return PermissionGuard.allows(roles, PermissionGuard.requiredPermission(method), granted);
   }
 
   /** 同一方法既标注「需要权限」又标注「不需要权限」：声明自相矛盾。 */

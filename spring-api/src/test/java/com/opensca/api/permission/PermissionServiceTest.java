@@ -64,11 +64,52 @@ class PermissionServiceTest {
 
   @Test
   void 空角色返回空集不抛异常() {
-    assertThat(service.grantedTo(null)).isEmpty();
+    assertThat(service.grantedTo((String) null)).isEmpty();
     assertThat(service.grantedTo("  ")).isEmpty();
 
     // 空白角色直接短路，不得查库（拦截器每个请求都会调到这里，空角色不该产生查询）
     verifyNoInteractions(jdbcTemplate);
+  }
+
+  @Test
+  void 多角色授权取并集() {
+    // R21：权限 = 集合里每个角色授权之和，不是"取第一个角色"也不是"取交集"。
+    // 交集会让 USER+AUDITOR 的双角色用户比单角色更没权限，明显不对。
+    when(jdbcTemplate.queryForList(anyString(), eq(String.class), eq("USER")))
+        .thenReturn(List.of("finding:review", "scan:create"));
+    when(jdbcTemplate.queryForList(anyString(), eq(String.class), eq("AUDITOR")))
+        .thenReturn(List.of("scan:create", "asset:edit"));
+
+    assertThat(service.grantedTo(java.util.Set.of("USER", "AUDITOR")))
+        .containsExactlyInAnyOrder("finding:review", "scan:create", "asset:edit");
+  }
+
+  @Test
+  void 空角色集合不查库且返回空集() {
+    assertThat(service.grantedTo(java.util.Set.of())).isEmpty();
+    assertThat(service.grantedTo((java.util.Set<String>) null)).isEmpty();
+
+    verifyNoInteractions(jdbcTemplate);
+  }
+
+  @Test
+  void 单元素集合与单值重载给出相同结果() {
+    when(jdbcTemplate.queryForList(anyString(), eq(String.class), eq("USER")))
+        .thenReturn(List.of("finding:review"));
+
+    assertThat(service.grantedTo(java.util.Set.of("USER")))
+        .isEqualTo(service.grantedTo("USER"));
+  }
+
+  @Test
+  void 集合里混入空白角色被忽略() {
+    // 集合来自令牌/关联表，理论上干净；但空白项会让 grantedTo(String) 短路返回空集，
+    // 这里锁住"坏元素不影响其它角色"。
+    when(jdbcTemplate.queryForList(anyString(), eq(String.class), eq("USER")))
+        .thenReturn(List.of("finding:review"));
+
+    assertThat(service.grantedTo(new java.util.LinkedHashSet<>(java.util.Arrays.asList("USER", " ", null))))
+        .containsExactly("finding:review");
   }
 
   @Test

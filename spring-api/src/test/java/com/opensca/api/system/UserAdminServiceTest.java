@@ -117,6 +117,59 @@ class UserAdminServiceTest {
   }
 
   @Test
+  void update_改角色同步写关联表() {
+    // 身份源已迁到 sys_user_role（V25 起）：只写 sys_user.role 的话，降权/提权都只是改了展示字段，
+    // 权限判定仍按旧关联走——"撤销管理员"会静默失效。这里锁住关联表的写入。
+    stubUserRow(2L, "USER", true);
+
+    service.update(2L, null, "ADMIN", null, null);
+
+    verify(jdbcTemplate).update("DELETE FROM sys_user_role WHERE user_id = ?", 2L);
+    verify(jdbcTemplate)
+        .update(
+            org.mockito.ArgumentMatchers.contains("INSERT IGNORE INTO sys_user_role"),
+            eq(2L),
+            eq("ADMIN"));
+  }
+
+  @Test
+  void create_新用户同时写入关联表() {
+    // 新用户若没有关联行，登录后角色集合为空，只能靠 R20 兜底读旧列——那是迁移期保险，不是正常路径。
+    when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), eq("newuser"))).thenReturn(0);
+    when(jdbcTemplate.queryForObject(anyString(), eq(Long.class), eq("newuser"))).thenReturn(9L);
+    stubUserRow(9L, "USER", true);
+
+    service.create("newuser", "password123", "新用户", "USER", true);
+
+    verify(jdbcTemplate)
+        .update(
+            org.mockito.ArgumentMatchers.contains("INSERT IGNORE INTO sys_user_role"),
+            eq(9L),
+            eq("USER"));
+  }
+
+  @Test
+  void 最后管理员判定读关联表而不是旧的role列() {
+    // 不变式 5：sys_user.role 不再是权限来源。"会不会失去最后一个管理员"也是判权，
+    // 必须与登录后的真实身份源一致（读 sys_user_role）；读旧列会在数据不一致时误判。
+    stubUserRow(2L, "ADMIN", true);
+    when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), eq(2L))).thenReturn(0);
+
+    assertThatThrownBy(() -> service.update(2L, null, "USER", null, null))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("至少保留一个启用状态的管理员");
+
+    org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);
+    verify(jdbcTemplate).queryForObject(sql.capture(), eq(Integer.class), eq(2L));
+    assertThat(sql.getValue())
+        .as("数管理员必须联 sys_user_role + sys_role，不能读 sys_user.role")
+        .contains("sys_user_role")
+        .contains("sys_role")
+        .doesNotContain("UPPER(role)")
+        .doesNotContain("sys_user.role");
+  }
+
+  @Test
   void update_改显示名与重置口令_允许() {
     stubUserRow(2L, "ADMIN", true);
 
