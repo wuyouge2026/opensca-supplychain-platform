@@ -143,6 +143,11 @@ export function formatExpiresIn(expiresAt, now = Date.now()) {
   return `${Math.ceil(minutes / 60)} 小时后失效`
 }
 
+/** 卡片已进入终态：结果行替代了按钮，不再属于「待确认」。清空由下一次服务端列表完成。 */
+function isSettledOutcome(outcome) {
+  return outcome?.phase === 'done' || outcome?.phase === 'cancelled'
+}
+
 /** 卡片已不可再操作的状态：按钮一律禁用。 */
 const CARD_LOCKED_PHASES = new Set(['done', 'cancelled', 'expired', 'conflict', 'forbidden'])
 
@@ -443,15 +448,24 @@ export default function CopilotDrawer() {
     })
   }, [pendingProposals, inlineProposalIds])
 
+  // 「待确认」只数还没到终态的：已执行/已取消的卡片留在列表里显示结果行（不删），
+  // 否则点了确认与点了取消都只看到卡片消失。
+  const pendingRestoredCount = outstandingProposals.filter(
+    (item) => !isSettledOutcome(item.outcome),
+  ).length
+
   /**
-   * 抽屉每次打开取一次待确认提案。
+   * 抽屉每次打开取一次待确认提案（只在写动作开启时）。
    *
    * 失败时**不改变已有列表、也不弹错误**：AI 被关闭/无权限/网络异常时抽屉本身仍要能提问，
-   * 拉列表只是补充信息。确认成功的卡片由 {@link dropSettledProposal} 立即移除，
-   * 下次打开时以服务端返回为准。
+   * 拉列表只是补充信息。已到终态的卡片由 {@link recordProposalOutcome} 保留在列表里显示结果，
+   * 下次打开时以服务端返回为准：服务端不再返回已执行/已取消的提案，本地结果行随之清空。
    */
   useEffect(() => {
     if (!open) return undefined
+    // 写动作关闭时服务端没有这三个动作端点（统一 404）：默认部署不该每次开抽屉都发一次
+    // 注定失败的请求。status 还没回来时也先不发，到达后由依赖变化再触发一次。
+    if (!status.actionsEnabled) return undefined
     let cancelled = false
     Promise.resolve()
       .then(() => listCopilotActions())
@@ -464,7 +478,7 @@ export default function CopilotDrawer() {
     return () => {
       cancelled = true
     }
-  }, [open])
+  }, [open, status.actionsEnabled])
 
   useEffect(() => {
     if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight
@@ -506,15 +520,18 @@ export default function CopilotDrawer() {
   }, [])
 
   /**
-   * 确认/取消成功后把提案从「待确认」列表里立即移除。
+   * 把刷新恢复的卡片的终态写回列表项，而不是把它从列表里删掉。
    *
-   * 服务端此后也不会再返回它，但等下次打开才消失会让用户以为操作没生效（卡片还挂着可点的按钮）。
-   * 409/403 等终态不移除：卡片本身要留着展示服务端给的原文。
+   * 删掉会让「确认执行」和「取消」变得无法区分：写终态与移出列表在同一次 React 批处理里生效，
+   * 组件在渲染结果行之前就卸载了，用户只看到卡片消失。留着列表项、把 outcome 挂上去，卡片
+   * 就地渲染结果行（「已执行：N 条」/「已取消，不会执行此动作」）；清空交给下一次
+   * {@link listCopilotActions}——服务端此后不再返回该提案。
    */
-  const dropSettledProposal = useCallback((proposalId, outcome) => {
+  const recordProposalOutcome = useCallback((proposalId, outcome) => {
     if (!proposalId || !outcome) return
-    if (outcome.phase !== 'done' && outcome.phase !== 'cancelled') return
-    setPendingProposals((current) => current.filter((item) => item?.proposalId !== proposalId))
+    setPendingProposals((current) => current.map((item) => (
+      item?.proposalId === proposalId ? { ...item, outcome } : item
+    )))
   }, [])
 
   /**
@@ -933,18 +950,18 @@ export default function CopilotDrawer() {
                           {!isUser && item.proposedAction ? (
                             <CopilotActionCard
                               proposal={item.proposedAction}
-                              onOutcome={(outcome) => {
-                                recordActionOutcome(index, outcome)
-                                // 同一条提案可能也在恢复列表里：内联卡片确认后同样要移除
-                                dropSettledProposal(item.proposedAction.proposalId, outcome)
-                              }}
+                              // 终态只写回消息：同一条提案若也在恢复列表里，会被 inlineProposalIds
+                              // 过滤掉（只渲染内联这张），不需要再从恢复列表里删一次。
+                              onOutcome={(outcome) => recordActionOutcome(index, outcome)}
                             />
                           ) : null}
                         </Box>
                       </ListItem>
                     )
                   })}
-                  {/* 刷新恢复的待确认提案：追加在消息流尾部，并明确是「之前发起、尚未执行」的遗留项 */}
+                  {/* 刷新恢复的待确认提案：追加在消息流尾部，并明确是「之前发起、尚未执行」的遗留项。
+                      已到终态的不从列表里删除（那会让卡片在渲染结果行前卸载），只是不再计入
+                      「待确认」数量——结果行留在原地，下次打开抽屉由服务端列表清空。 */}
                   {outstandingProposals.length > 0 ? (
                     <ListItem
                       disableGutters
@@ -958,19 +975,21 @@ export default function CopilotDrawer() {
                         gap: 1,
                       }}
                     >
-                      <Box>
-                        <Typography sx={{ fontSize: 12.5, fontWeight: 600, color: 'text.secondary', mb: 0.25 }}>
-                          待确认的动作提案（{outstandingProposals.length}）
-                        </Typography>
-                        <Typography sx={{ fontSize: 12, color: 'text.secondary', lineHeight: 1.6 }}>
-                          这些是之前发起、还没有确认执行的动作；刷新后仍可确认或取消。
-                        </Typography>
-                      </Box>
+                      {pendingRestoredCount > 0 ? (
+                        <Box>
+                          <Typography sx={{ fontSize: 12.5, fontWeight: 600, color: 'text.secondary', mb: 0.25 }}>
+                            待确认的动作提案（{pendingRestoredCount}）
+                          </Typography>
+                          <Typography sx={{ fontSize: 12, color: 'text.secondary', lineHeight: 1.6 }}>
+                            这些是之前发起、还没有确认执行的动作；刷新后仍可确认或取消。
+                          </Typography>
+                        </Box>
+                      ) : null}
                       {outstandingProposals.map((item) => (
                         <CopilotActionCard
                           key={item.proposalId}
                           proposal={item}
-                          onOutcome={(outcome) => dropSettledProposal(item.proposalId, outcome)}
+                          onOutcome={(outcome) => recordProposalOutcome(item.proposalId, outcome)}
                         />
                       ))}
                     </ListItem>

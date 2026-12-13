@@ -282,7 +282,7 @@ describe('Copilot 动作确认卡片', () => {
   // 仍未确认的提案必须单独从服务端取回，否则用户再也确认不了也取消不了。
 
   it('刷新后打开抽屉，服务端返回的待确认提案追加在消息流尾部', async () => {
-    getCopilotStatus.mockResolvedValue({ available: true })
+    getCopilotStatus.mockResolvedValue({ available: true, actionsEnabled: true })
     listCopilotActions.mockResolvedValue([proposal({ proposalId: 'p-restored' })])
 
     render(<CopilotDrawer />)
@@ -301,7 +301,7 @@ describe('Copilot 动作确认卡片', () => {
   })
 
   it('待确认提案已在对话里内联展示时不重复渲染', async () => {
-    getCopilotStatus.mockResolvedValue({ available: true })
+    getCopilotStatus.mockResolvedValue({ available: true, actionsEnabled: true })
     listCopilotActions.mockResolvedValue([proposal()])
     copilotChat.mockResolvedValue({ answer: '已为你准备提案，请确认后执行。', proposedAction: proposal() })
 
@@ -320,8 +320,11 @@ describe('Copilot 动作确认卡片', () => {
     expect(screen.queryByText(/待确认的动作提案/)).toBeNull()
   })
 
-  it('确认成功后待确认卡片立即消失，重开抽屉也不再出现', async () => {
-    getCopilotStatus.mockResolvedValue({ available: true })
+  // 恢复的卡片与内联卡片一样，终态要「看得见」。以前它在同一批 setState 里既写终态又被移出
+  // 列表，组件在渲染结果行之前就卸载了——点「确认执行」和点「取消」都只看到卡片消失，
+  // 用户无法判断到底哪一个发生了。
+  it('刷新恢复的卡片确认后显示结果行，重开抽屉由服务端列表清空', async () => {
+    getCopilotStatus.mockResolvedValue({ available: true, actionsEnabled: true })
     listCopilotActions.mockResolvedValueOnce([proposal()]).mockResolvedValue([])
     confirmCopilotAction.mockResolvedValue({ executed: true, targetCount: 3, results: [] })
 
@@ -331,20 +334,24 @@ describe('Copilot 动作确认卡片', () => {
 
     fireEvent.click(screen.getByLabelText('copilot-action-confirm'))
     await waitFor(() => expect(confirmCopilotAction).toHaveBeenCalledWith('p-1'))
-    // 服务端已把它改成 EXECUTED，本地列表必须同步移除，不能等到下次打开才消失
-    await waitFor(() => expect(screen.queryByTestId('copilot-action-card')).toBeNull())
-    expect(screen.queryByText(/待确认的动作提案/)).toBeNull()
+
+    // 结果行留在原地，按钮消失：用户必须能看到「这次点击生效了」
+    await waitFor(() => expect(screen.getByTestId('copilot-action-result')).toBeTruthy())
+    expect(screen.getByText('已执行：3 条风险已标记为该状态')).toBeTruthy()
+    expect(screen.queryByLabelText('copilot-action-confirm')).toBeNull()
+    expect(screen.queryByLabelText('copilot-action-cancel')).toBeNull()
 
     fireEvent.click(screen.getByLabelText('copilot-close'))
     fireEvent.click(screen.getByLabelText('copilot-open'))
-    // 重开重新取一次；服务端不再返回该提案
+    // 重开抽屉重新取一次；服务端不再返回该提案，本地结果行随之消失
     await waitFor(() => expect(listCopilotActions).toHaveBeenCalledTimes(2))
-    expect(screen.queryByTestId('copilot-action-card')).toBeNull()
+    await waitFor(() => expect(screen.queryByTestId('copilot-action-result')).toBeNull())
+    expect(confirmCopilotAction).toHaveBeenCalledTimes(1)
   })
 
-  it('取消成功后待确认卡片立即消失', async () => {
-    getCopilotStatus.mockResolvedValue({ available: true })
-    listCopilotActions.mockResolvedValue([proposal()])
+  it('刷新恢复的卡片取消后显示已取消，重开抽屉后清空', async () => {
+    getCopilotStatus.mockResolvedValue({ available: true, actionsEnabled: true })
+    listCopilotActions.mockResolvedValueOnce([proposal()]).mockResolvedValue([])
     cancelCopilotAction.mockResolvedValue(undefined)
 
     render(<CopilotDrawer />)
@@ -353,11 +360,19 @@ describe('Copilot 动作确认卡片', () => {
 
     fireEvent.click(screen.getByLabelText('copilot-action-cancel'))
     await waitFor(() => expect(cancelCopilotAction).toHaveBeenCalledWith('p-1'))
-    await waitFor(() => expect(screen.queryByTestId('copilot-action-card')).toBeNull())
+
+    await waitFor(() => expect(screen.getByText('已取消，不会执行此动作。')).toBeTruthy())
+    expect(screen.queryByLabelText('copilot-action-confirm')).toBeNull()
+    expect(confirmCopilotAction).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByLabelText('copilot-close'))
+    fireEvent.click(screen.getByLabelText('copilot-open'))
+    await waitFor(() => expect(listCopilotActions).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.queryByText('已取消，不会执行此动作。')).toBeNull())
   })
 
   it('拉取待确认提案失败时抽屉照常可用', async () => {
-    getCopilotStatus.mockResolvedValue({ available: true })
+    getCopilotStatus.mockResolvedValue({ available: true, actionsEnabled: true })
     listCopilotActions.mockRejectedValue(new Error('网络错误'))
     copilotChat.mockResolvedValue({ answer: '仍然可以提问' })
 
@@ -373,15 +388,29 @@ describe('Copilot 动作确认卡片', () => {
     await waitFor(() => expect(screen.getByText('仍然可以提问')).toBeTruthy())
   })
 
-  it('没有待确认提案时不渲染附加区块', async () => {
-    getCopilotStatus.mockResolvedValue({ available: true })
+  // 写动作默认关闭（OPENSCA_COPILOT_ACTIONS_ENABLED=false）：此时三个动作端点统一 404，
+  // 每次打开抽屉都去拉 /actions 等于默认部署固定发一次注定失败的请求。
+  it('写动作关闭时不去取待确认提案（默认部署不会每次开抽屉都 404）', async () => {
+    getCopilotStatus.mockResolvedValue({ available: true, actionsEnabled: false })
 
     render(<CopilotDrawer />)
     fireEvent.click(screen.getByLabelText('copilot-open'))
-    await waitFor(() => expect(listCopilotActions).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(getCopilotStatus).toHaveBeenCalled())
 
+    // 状态已到达（空态已渲染）且开关为关闭：不得再发请求
+    await waitFor(() => expect(screen.getByText('可以帮你解答')).toBeTruthy())
+    expect(listCopilotActions).not.toHaveBeenCalled()
+  })
+
+  it('写动作开启时才取待确认提案', async () => {
+    getCopilotStatus.mockResolvedValue({ available: true, actionsEnabled: true })
+
+    render(<CopilotDrawer />)
+    fireEvent.click(screen.getByLabelText('copilot-open'))
+
+    await waitFor(() => expect(listCopilotActions).toHaveBeenCalledTimes(1))
+    // 列表为空时不渲染附加区块，空态布局不受影响
     expect(screen.queryByText(/待确认的动作提案/)).toBeNull()
-    // 空态布局不受影响
     expect(screen.getByText('可以帮你解答')).toBeTruthy()
   })
 })
