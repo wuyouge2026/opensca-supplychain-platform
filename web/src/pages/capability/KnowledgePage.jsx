@@ -105,6 +105,19 @@ export default function KnowledgePage() {
   const [saveError, setSaveError] = useState('')
   const [saveNotice, setSaveNotice] = useState('')
 
+  // 采集型源才会让情报条目增长；query/enrich 型（OSV/EPSS/KEV）不产生新增，
+  // 不区分会让用户误以为"采集没生效"
+  const collectingCount = sources.filter(
+    (s) => s.enabled && (s.role ?? 'collect') === 'collect').length
+
+  const sourceChipLabel = (source) => {
+    const base = source.name || source.id
+    if (!source.enabled) return `${base}（未启用）`
+    if (source.role === 'query') return `${base}（按需查询）`
+    if (source.role === 'enrich') return `${base}（仅富化）`
+    return base
+  }
+
   const knowledgeSourceLabel = (source) => {
     if (source === 'db') return '在线编辑版'
     if (source === 'packaged') return '内置默认版'
@@ -209,7 +222,7 @@ export default function KnowledgePage() {
                 {sources.length > 0 && (
                   <Box sx={{ mt: 2 }}>
                     <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mb: 0.75 }}>
-                      情报源（{sources.filter((s) => s.enabled).length}/{sources.length} 个在用）
+                      情报源（采集型 {collectingCount} 个 / 共 {sources.length} 个）
                     </Typography>
                     <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
                       {sources.map((source) => (
@@ -217,9 +230,9 @@ export default function KnowledgePage() {
                           key={source.id}
                           size="small"
                           data-testid={`intel-source-${source.id}`}
-                          label={source.enabled ? source.name : `${source.name}（未启用）`}
+                          label={sourceChipLabel(source)}
                           title={source.enabled ? source.base_url : (source.note || '')}
-                          color={source.enabled ? 'default' : 'default'}
+                          color="default"
                           variant={source.enabled ? 'filled' : 'outlined'}
                           sx={{ fontSize: 11.5, height: 22 }}
                         />

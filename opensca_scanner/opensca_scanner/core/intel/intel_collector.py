@@ -39,18 +39,24 @@ VULN_SOURCES = {
         "name": "OSV",
         "base_url": "https://api.osv.dev/v1/query",
         "enabled": True,
+        # 按「组件名+版本」查询，不是批量采集
+        "role": "query",
     },
     "epss": {
         "name": "EPSS (FIRST)",
         # 公开接口；**再分发与使用条款需自行确认**（参见 docs/decisions 与差距评估）
         "base_url": "https://api.first.org/data/v1/epss",
         "enabled": True,
+        # 给已有风险补利用概率分值，不产生新的情报条目
+        "role": "enrich",
     },
     "kev": {
         "name": "CISA KEV",
         # 已知在野利用目录；公开数据，条款同样需确认
         "base_url": "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
         "enabled": True,
+        # 给已有风险打「在野利用」标记，不产生新的情报条目
+        "role": "enrich",
     },
     # ── 国内源（2026-12-13）────────────────────────────────────────────
     # 为什么默认关闭：CNNVD / CNVD 官网都只有前端页面，数据来自未公开的内部接口，
@@ -126,6 +132,70 @@ def _to_float(raw: Any) -> float:
         return 0.0
 
 
+def parse_version_range(range_text: Any) -> tuple[str, str]:
+    """把 GitHub 的 ``">= 1.41.0, < 1.48.0"`` 解析成 (introduced, fixed)。
+
+    为什么必须解析：``_check_version_in_range`` 以 ``introduced`` 是否为空作为
+    跳过条件，原先把整段范围字符串塞进 ``type`` 字段、``introduced`` 留空，
+    导致 GitHub advisory **永远匹配不上**任何组件（等于白采）。
+
+    解析失败时返回 ("", "")，匹配逻辑自然跳过——不猜。
+    """
+    if not isinstance(range_text, str) or not range_text.strip():
+        return "", ""
+    introduced = ""
+    fixed = ""
+    for part in range_text.split(","):
+        token = part.strip()
+        if not token:
+            continue
+        for op in (">=", ">", "<=", "<", "="):
+            if token.startswith(op):
+                value = token[len(op):].strip()
+                if not value:
+                    break
+                if op in (">=", ">"):
+                    introduced = introduced or value
+                else:
+                    fixed = fixed or value
+                break
+    return introduced, fixed
+
+
+def _get_with_retry(
+    client: Any, url: str, *, params: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None, attempts: int = 2,
+    backoff_seconds: float = 0.5,
+) -> Any:
+    """GET 一次，网络层异常时重试 ``attempts`` 次。
+
+    只重试网络异常（超时/连接重置/TLS 握手失败）——实测 NVD 出现过
+    ``_ssl.c: handshake operation timed out``，重试一次通常就过。HTTP 状态码
+    不做重试：4xx/5xx（含限流 429）重试只会更糟，交给调用方按状态码处理。
+    """
+    import time as _time
+
+    last_error: Exception | None = None
+    for attempt in range(1, max(1, attempts) + 1):
+        try:
+            return client.get(url, params=params, headers=headers)
+        except Exception as exc:  # noqa: BLE001 - 网络异常类型因 httpx 版本而异
+            last_error = exc
+            if attempt >= attempts:
+                break
+            _time.sleep(backoff_seconds)
+    raise last_error  # type: ignore[misc]
+
+
+def _string_or_dict_identifier(value: Any) -> str:
+    """GitHub 的 ``first_patched_version`` 有两种外形：字符串或 {identifier: ...}。"""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, dict):
+        return str(value.get("identifier") or "").strip()
+    return ""
+
+
 def source_enabled(source_key: str) -> bool:
     """运行期判定源是否启用：静态开关为真，或配置了数据接口 URL。
 
@@ -150,6 +220,10 @@ def sources_status() -> list[dict[str, Any]]:
             "name": source.get("name", key),
             "enabled": source_enabled(key),
             "configured": configured,
+            # role 说明「这个源怎么参与」：collect=采集入库（会增加情报条目）；
+            # query=按组件查询；enrich=给已有风险补 EPSS/KEV 字段。
+            # 界面上不区分会让用户误以为 osv/epss/kev 也该产生"新增"。
+            "role": source.get("role", "collect"),
             "url_env": url_env,
             "base_url": source.get("base_url", ""),
             "note": source.get("note", ""),
@@ -479,7 +553,7 @@ class IntelCollector:
         if token:
             headers["Authorization"] = f"Bearer {token}"
 
-        resp = self._http_client.get(url, headers=headers)
+        resp = _get_with_retry(self._http_client, url, headers=headers)
         if resp.status_code != 200:
             logger.warning("%s 接口返回 %d", source.get("name", source_key), resp.status_code)
             return []
@@ -619,7 +693,8 @@ class IntelCollector:
         if api_key:
             headers["apiKey"] = api_key
 
-        resp = self._http_client.get(
+        resp = _get_with_retry(
+            self._http_client,
             VULN_SOURCES["nvd"]["base_url"],
             params=params,
             headers=headers,
@@ -668,7 +743,8 @@ class IntelCollector:
         if since:
             params["since"] = since.strftime("%Y-%m-%dT%H:%M:%SZ")
 
-        resp = self._http_client.get(
+        resp = _get_with_retry(
+            self._http_client,
             VULN_SOURCES["github"]["base_url"],
             params=params,
             headers=headers,
@@ -677,22 +753,48 @@ class IntelCollector:
             logger.warning("GitHub Advisory API 返回 %d", resp.status_code)
             return []
 
-        advisories = resp.json() if isinstance(resp.json(), list) else []
+        raw = resp.json()
+        # 限流/错误时 GitHub 返回的是 {"message": "..."} 而不是数组
+        advisories = raw if isinstance(raw, list) else []
+        if not advisories and isinstance(raw, dict) and raw.get("message"):
+            logger.warning("GitHub Advisory 返回非数组响应: %s", str(raw.get("message"))[:120])
+
         results = []
         for adv in advisories:
+            if not isinstance(adv, dict):
+                continue
             vuln_pkgs = []
-            for vp in adv.get("vulnerabilities", []):
-                pkg = vp.get("package", {})
+            for vp in adv.get("vulnerabilities") or []:
+                if not isinstance(vp, dict):
+                    continue
+                pkg = vp.get("package") or {}
+                # 关键修复：把 ">= 1.41.0, < 1.48.0" 解析成 introduced/fixed，
+                # 否则 introduced 为空会让匹配逻辑直接跳过（等于白采）
+                introduced, fixed = parse_version_range(vp.get("vulnerable_version_range"))
+                first_patched = _string_or_dict_identifier(vp.get("first_patched_version"))
                 vuln_pkgs.append({
                     "name": pkg.get("name", ""),
                     "ecosystem": pkg.get("ecosystem", ""),
                     "versions": [],
                     "ranges": [{
-                        "type": vp.get("vulnerable_version_range", ""),
-                        "introduced": "",
-                        "fixed": (vp.get("first_patched_version") or {}).get("identifier", ""),
+                        "type": "ECOSYSTEM",
+                        "range": vp.get("vulnerable_version_range", ""),
+                        "introduced": introduced,
+                        # 优先用解析出的 fixed，缺失时退回 first_patched_version
+                        "fixed": fixed or first_patched,
                     }],
                 })
+
+            cwe_id = ""
+            cwes = adv.get("cwes")
+            if isinstance(cwes, list) and cwes:
+                first_cwe = cwes[0]
+                if isinstance(first_cwe, dict):
+                    cwe_id = str(first_cwe.get("cwe_id") or "")
+                elif isinstance(first_cwe, str):
+                    cwe_id = first_cwe
+
+            cvss_obj = adv.get("cvss") if isinstance(adv.get("cvss"), dict) else {}
 
             results.append(self._normalize_vuln({
                 "id": adv.get("ghsa_id", ""),
@@ -700,8 +802,8 @@ class IntelCollector:
                 "summary": adv.get("summary", ""),
                 "description": adv.get("description", ""),
                 "severity": (adv.get("severity") or "").lower(),
-                "cvss": (adv.get("cvss", {}) or {}).get("score", 0),
-                "cwe_id": ((adv.get("cwes") or [{}])[0]).get("cwe_id", "") if adv.get("cwes") else "",
+                "cvss": cvss_obj.get("score") or 0,
+                "cwe_id": cwe_id,
                 "published": adv.get("published_at", ""),
                 "last_modified": adv.get("updated_at", ""),
                 "affected_packages": vuln_pkgs,

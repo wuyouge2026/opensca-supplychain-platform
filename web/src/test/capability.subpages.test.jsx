@@ -216,9 +216,9 @@ describe('知识资产 · 情报源清单', () => {
   it('展示全部源并把未启用的国内源标注出来', async () => {
     getIntelSources.mockResolvedValue({
       sources: [
-        { id: 'nvd', name: 'NVD', enabled: true, configured: false, base_url: 'https://nvd', note: '' },
-        { id: 'github', name: 'GitHub Advisory', enabled: true, configured: false, base_url: 'https://gh', note: '' },
-        { id: 'cnnvd', name: 'CNNVD（中国国家信息安全漏洞库）', enabled: false, configured: false,
+        { id: 'nvd', name: 'NVD', enabled: true, role: 'collect', configured: false, base_url: 'https://nvd', note: '' },
+        { id: 'epss', name: 'EPSS (FIRST)', enabled: true, role: 'enrich', configured: false, base_url: 'https://epss', note: '' },
+        { id: 'cnnvd', name: 'CNNVD（中国国家信息安全漏洞库）', enabled: false, role: 'collect', configured: false,
           url_env: 'CNNVD_API_URL', base_url: 'https://www.cnnvd.org.cn/',
           note: '官网未开放免费公开 API；配置 CNNVD_API_URL 后启用' },
       ],
@@ -227,12 +227,14 @@ describe('知识资产 · 情报源清单', () => {
     renderAt('/capabilities/knowledge', <KnowledgePage />)
 
     await waitFor(() => expect(screen.getByTestId('intel-source-nvd')).toBeTruthy())
-    // 在用的源显示名字
+    // 采集型源直接显示名字
     expect(screen.getByTestId('intel-source-nvd').textContent).toContain('NVD')
+    // 富化型源标注「仅富化」——解释它为什么不产生新增
+    expect(screen.getByTestId('intel-source-epss').textContent).toContain('仅富化')
     // 未启用的国内源带提示后缀，用户能看懂「为什么没有国内情报」
     expect(screen.getByTestId('intel-source-cnnvd').textContent).toContain('未启用')
-    // 计数只算启用的
-    expect(screen.getByText(/情报源（2\/3 个在用）/)).toBeTruthy()
+    // 计数只算「启用的采集型」源
+    expect(screen.getByText(/采集型 1 个 \/ 共 3 个/)).toBeTruthy()
   })
 
   it('非管理员拿不到源清单时不渲染该区块且不报错', async () => {
