@@ -216,9 +216,29 @@ public class CopilotActionService {
     result.put("actionId", action.id());
     result.put("actionName", action.name());
     result.put("targetCount", findingIds.size());
+    // 确认卡片要能回答「改成什么状态、哪个项目、什么备注」；只加字段，不动前面的校验与冻结。
+    result.put("projectName", resolveProjectName(projectId));
+    result.put("status", status.toUpperCase(Locale.ROOT));
+    result.put("comment", comment == null ? "" : comment);
     result.put("preview", preview);
     result.put("expiresAt", expiresAt.toString());
     return result;
+  }
+
+  /**
+   * 提案卡片的项目名：仅用于展示，取不到时返回空串。
+   *
+   * <p>提案的权威校验（角色、状态、目标、上限）已经完成；项目名只是说明性字段，
+   * 不能在最后一步把「可提案」变成「不可提案」。
+   */
+  private String resolveProjectName(long projectId) {
+    try {
+      ProjectDto project = projectService.getProject(projectId);
+      return project == null || project.name() == null ? "" : project.name();
+    } catch (NotFoundException ex) {
+      // 项目名只是说明性字段；取不到不改变「能不能提案」的结论，也不掩盖其它数据访问异常。
+      return "";
+    }
   }
 
   /**

@@ -145,19 +145,37 @@ export function formatExpiresIn(expiresAt, now = Date.now()) {
 /** 卡片已不可再操作的状态：按钮一律禁用。 */
 const CARD_LOCKED_PHASES = new Set(['done', 'cancelled', 'expired', 'conflict', 'forbidden'])
 
+/** 复核状态码 → 卡片上的中文：用户必须看清这批风险会被改成什么。 */
+const REVIEW_STATUS_LABELS = {
+  CONFIRMED: '已确认',
+  FALSE_POSITIVE: '误报',
+  FIXED: '已修复',
+  WONT_FIX: '不修复',
+}
+
+function reviewStatusLabel(status) {
+  if (!status) return ''
+  return REVIEW_STATUS_LABELS[String(status).toUpperCase()] || String(status)
+}
+
 /**
  * 动作确认卡片：把 /chat 返回的 proposedAction 变成「看得到影响面、再点确认」的一步。
  *
  * 措辞必须是「将要执行」而不是「已执行」：卡片出现时数据还没有变化，让用户误以为
  * 已经生效是写操作里最危险的误导。真正的结果行只在 confirm 成功后显示。
  *
+ * 终态（已执行 / 已取消 / 409 / 403）通过 `onOutcome` 写回消息对象，而不是只留在本组件：
+ * 抽屉关闭会卸载卡片，只存在组件内的话重新打开会把「已执行」退回「将要执行」，
+ * 用户还能再点一次确认。父级持久化后，重开抽屉（或后续追加消息）仍显示真实终态。
+ *
  * 409（过期 / 已执行）与 403（无 finding:review）都由服务端判定，前端只负责把
  * 原文展示出来并锁定卡片——不猜测、不重试、不把失败说成成功。
  */
-export function CopilotActionCard({ proposal }) {
-  const [phase, setPhase] = useState('idle')
-  const [message, setMessage] = useState('')
-  const [executedCount, setExecutedCount] = useState(null)
+export function CopilotActionCard({ proposal, onOutcome }) {
+  // 终态优先取父级（消息对象）持久化的 outcome；busyPhase 只是本次请求的临时状态。
+  const [busyPhase, setBusyPhase] = useState(null)
+  const [localOutcome, setLocalOutcome] = useState(proposal?.outcome || null)
+  const [localError, setLocalError] = useState('')
   // 请求进行中的同步锁：setState 要等下一次渲染，双击的第二下可能在按钮禁用前就进来。
   const inFlightRef = useRef(false)
 
@@ -165,35 +183,52 @@ export function CopilotActionCard({ proposal }) {
   if (!proposal || !proposal.proposalId) return null
   const { proposalId, actionName, targetCount, preview, expiresAt } = proposal
 
+  const outcome = proposal.outcome || localOutcome
+  const phase = busyPhase || outcome?.phase || 'idle'
   const busy = phase === 'confirming' || phase === 'cancelling'
+  const message = busy ? '' : (outcome?.message || localError)
+  const executedCount = outcome?.executedCount ?? null
   const expired = isProposalExpired(expiresAt)
   const locked = busy || expired || CARD_LOCKED_PHASES.has(phase)
   // 409 后提案已失效：剩余有效期不再有意义，直接标明「已失效」。
   const expiryHint = expired ? '已过期' : phase === 'conflict' ? '已失效' : formatExpiresIn(expiresAt)
+  const statusLabel = reviewStatusLabel(proposal.status)
+
+  /** 把终态同时留在本地（单独渲染卡片时可用）和消息对象上（关闭/重开后仍在）。 */
+  const finish = (next) => {
+    setBusyPhase(null)
+    setLocalOutcome(next)
+    if (onOutcome) onOutcome(next)
+  }
 
   /** 错误归类：只有服务端明确给出的 409/403 才是「终态」，其余保留可重试。 */
   const applyError = (err) => {
     const status = err?.status
-    if (status === 409) setPhase('conflict')
-    else if (status === 403) setPhase('forbidden')
-    else setPhase('idle')
-    setMessage(err?.message || '操作失败，请稍后重试')
+    const text = err?.message || '操作失败，请稍后重试'
+    if (status === 409) finish({ phase: 'conflict', message: text })
+    else if (status === 403) finish({ phase: 'forbidden', message: text })
+    else {
+      setBusyPhase(null)
+      setLocalError(text)
+    }
   }
 
   const handleConfirm = async () => {
     if (inFlightRef.current) return
     if (isProposalExpired(expiresAt)) {
-      setPhase('expired')
+      finish({ phase: 'expired' })
       return
     }
     if (CARD_LOCKED_PHASES.has(phase)) return
     inFlightRef.current = true
-    setPhase('confirming')
-    setMessage('')
+    setBusyPhase('confirming')
+    setLocalError('')
     try {
       const data = await confirmCopilotAction(proposalId)
-      setExecutedCount(typeof data?.targetCount === 'number' ? data.targetCount : null)
-      setPhase('done')
+      finish({
+        phase: 'done',
+        executedCount: typeof data?.targetCount === 'number' ? data.targetCount : null,
+      })
     } catch (err) {
       applyError(err)
     } finally {
@@ -204,16 +239,16 @@ export function CopilotActionCard({ proposal }) {
   const handleCancel = async () => {
     if (inFlightRef.current) return
     if (isProposalExpired(expiresAt)) {
-      setPhase('expired')
+      finish({ phase: 'expired' })
       return
     }
     if (CARD_LOCKED_PHASES.has(phase)) return
     inFlightRef.current = true
-    setPhase('cancelling')
-    setMessage('')
+    setBusyPhase('cancelling')
+    setLocalError('')
     try {
       await cancelCopilotAction(proposalId)
-      setPhase('cancelled')
+      finish({ phase: 'cancelled' })
     } catch (err) {
       applyError(err)
     } finally {
@@ -261,6 +296,21 @@ export function CopilotActionCard({ proposal }) {
       <Typography sx={{ fontSize: 12.5, color: 'text.secondary', mt: 0.5 }}>
         影响 {targetCount} 条（上限 5）
       </Typography>
+      {statusLabel ? (
+        <Typography sx={{ fontSize: 12.5, color: 'text.secondary', mt: 0.25 }}>
+          动作：标记为「{statusLabel}」
+        </Typography>
+      ) : null}
+      {proposal.projectName ? (
+        <Typography sx={{ fontSize: 12.5, color: 'text.secondary', mt: 0.25 }}>
+          项目：{proposal.projectName}
+        </Typography>
+      ) : null}
+      {proposal.comment ? (
+        <Typography sx={{ fontSize: 12.5, color: 'text.secondary', mt: 0.25, wordBreak: 'break-word' }}>
+          备注：{proposal.comment}
+        </Typography>
+      ) : null}
       <Box component="ul" sx={{ m: 0, mt: 0.75, pl: 2.25, color: 'text.secondary' }}>
         {(Array.isArray(preview) ? preview : []).map((item, index) => (
           <Typography
@@ -392,6 +442,20 @@ export default function CopilotDrawer() {
     setInput('')
     setError('')
     setView('chat')
+  }, [])
+
+  /**
+   * 把动作卡片的终态写回所属消息（父级 state）。
+   *
+   * 抽屉关闭会卸载卡片组件，终态若只存在卡片内部，重新打开就会把「已执行」退回
+   * 「将要执行」并重新允许点击——这正是本任务要防的「已做 / 未做」误导。
+   */
+  const recordActionOutcome = useCallback((index, outcome) => {
+    setMessages((current) => current.map((item, messageIndex) => (
+      messageIndex === index && item.proposedAction
+        ? { ...item, proposedAction: { ...item.proposedAction, outcome } }
+        : item
+    )))
   }, [])
 
   /**
@@ -808,7 +872,10 @@ export default function CopilotDrawer() {
                             ) : null}
                           </Paper>
                           {!isUser && item.proposedAction ? (
-                            <CopilotActionCard proposal={item.proposedAction} />
+                            <CopilotActionCard
+                              proposal={item.proposedAction}
+                              onOutcome={(outcome) => recordActionOutcome(index, outcome)}
+                            />
                           ) : null}
                         </Box>
                       </ListItem>

@@ -191,6 +191,39 @@ class CopilotActionServiceProposeTest {
   }
 
   @Test
+  void 提案返回卡片需要的目标状态项目名与备注() {
+    when(findingService.listFindings(9L, null, null))
+        .thenReturn(List.of(finding(101L, "log4j 反序列化", "critical", "log4j-core")));
+    when(projectService.getProject(9L)).thenReturn(project(9L, "支付平台", "PAY-1"));
+
+    Map<String, Object> result =
+        service.propose(
+            "remediation",
+            55L,
+            "finding.review",
+            Map.of("projectId", 9, "status", "fixed", "comment", "升级到 2.17.1"));
+
+    assertThat(result)
+        .as("确认卡片必须能写明「改成什么状态 / 哪个项目 / 什么备注」")
+        .containsEntry("projectName", "支付平台")
+        .containsEntry("status", "FIXED")
+        .containsEntry("comment", "升级到 2.17.1");
+  }
+
+  @Test
+  void 备注为空时提案返回空串而不是null() {
+    when(findingService.listFindings(9L, null, null))
+        .thenReturn(List.of(finding(101L, "log4j 反序列化", "critical", "log4j-core")));
+
+    Map<String, Object> result =
+        service.propose(
+            "remediation", 55L, "finding.review", Map.of("projectId", 9, "status", "CONFIRMED"));
+
+    // 前端按空串省略「备注」行；返回 null 会让契约多一种形态
+    assertThat(result).containsEntry("comment", "");
+  }
+
+  @Test
   void 角色无权时不落库() {
     assertThatThrownBy(
             () -> service.propose(

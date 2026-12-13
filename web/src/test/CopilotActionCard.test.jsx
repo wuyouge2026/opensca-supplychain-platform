@@ -30,6 +30,9 @@ function proposal(overrides = {}) {
     actionId: 'finding.review',
     actionName: '风险复核',
     targetCount: 3,
+    projectName: '支付平台',
+    status: 'FIXED',
+    comment: '升级到 2.17.1',
     preview: [
       { findingId: 11, title: '原型污染漏洞', severity: 'high', componentName: 'lodash' },
       { findingId: 12, title: 'SSRF 漏洞', severity: 'medium', componentName: 'axios' },
@@ -69,6 +72,36 @@ describe('Copilot 动作确认卡片', () => {
     expect(screen.queryByText(/已执行/)).toBeNull()
     // 有效期只用轻量相对提示，不做倒计时
     expect(screen.getByText('9 分钟后失效')).toBeTruthy()
+  })
+
+  it('卡片写明目标状态、项目名与备注（否则用户不知道改成什么）', () => {
+    render(<CopilotActionCard proposal={proposal()} />)
+
+    expect(screen.getByText('动作：标记为「已修复」')).toBeTruthy()
+    expect(screen.getByText('项目：支付平台')).toBeTruthy()
+    expect(screen.getByText('备注：升级到 2.17.1')).toBeTruthy()
+    // 目标状态只是补充说明，标题仍然是「将要执行」
+    expect(screen.getByText('⚠ 将要执行：风险复核')).toBeTruthy()
+  })
+
+  it('复核状态码映射为中文文案', () => {
+    const cases = [
+      ['CONFIRMED', '已确认'],
+      ['FALSE_POSITIVE', '误报'],
+      ['FIXED', '已修复'],
+      ['WONT_FIX', '不修复'],
+    ]
+    for (const [code, label] of cases) {
+      const view = render(<CopilotActionCard proposal={proposal({ status: code })} />)
+      expect(screen.getByText(`动作：标记为「${label}」`)).toBeTruthy()
+      view.unmount()
+    }
+  })
+
+  it('备注为空时不渲染备注行', () => {
+    render(<CopilotActionCard proposal={proposal({ comment: '' })} />)
+
+    expect(screen.queryByText(/^备注：/)).toBeNull()
   })
 
   it('点确认调用接口并显示结果', async () => {
@@ -184,5 +217,59 @@ describe('Copilot 动作确认卡片', () => {
     await waitFor(() => expect(screen.getByText('⚠ 将要执行：风险复核')).toBeTruthy())
     expect(screen.getByText('影响 3 条（上限 5）')).toBeTruthy()
     expect(screen.getByText('high lodash 原型污染漏洞')).toBeTruthy()
+  })
+
+  // 抽屉关闭会卸载卡片（MUI 不 keepMounted），终态若只存在卡片内部就会丢：
+  // 重新打开后“已执行”会退回“将要执行”，用户还能再点一次确认。
+  it('确认成功后关闭再打开抽屉，仍显示结果行且不能再次确认', async () => {
+    getCopilotStatus.mockResolvedValue({ available: true })
+    copilotChat.mockResolvedValue({ answer: '已为你准备提案，请确认后执行。', proposedAction: proposal() })
+    confirmCopilotAction.mockResolvedValue({ executed: true, targetCount: 3, results: [] })
+
+    render(<CopilotDrawer />)
+    fireEvent.click(screen.getByLabelText('copilot-open'))
+    await waitFor(() => expect(getCopilotStatus).toHaveBeenCalled())
+    fireEvent.change(screen.getByPlaceholderText(/输入问题/), { target: { value: '标记为已修复' } })
+    fireEvent.click(screen.getByLabelText('copilot-send'))
+    await waitFor(() => expect(screen.getByLabelText('copilot-action-confirm')).toBeTruthy())
+
+    fireEvent.click(screen.getByLabelText('copilot-action-confirm'))
+    await waitFor(() => expect(screen.getByText('已执行：3 条风险已标记为该状态')).toBeTruthy())
+
+    fireEvent.click(screen.getByLabelText('copilot-close'))
+    // 用助手气泡判断抽屉内容确实被卸载（此时卡片标题早已被结果行替换，不能拿它当证据）
+    await waitFor(() => expect(screen.queryByText('已为你准备提案，请确认后执行。')).toBeNull())
+    expect(screen.queryByText('已执行：3 条风险已标记为该状态')).toBeNull()
+    fireEvent.click(screen.getByLabelText('copilot-open'))
+
+    await waitFor(() => expect(screen.getByText('已执行：3 条风险已标记为该状态')).toBeTruthy())
+    expect(screen.queryByLabelText('copilot-action-confirm')).toBeNull()
+    expect(confirmCopilotAction).toHaveBeenCalledTimes(1)
+  })
+
+  it('409 后关闭再打开抽屉，卡片仍不可操作', async () => {
+    const error = new Error('提案当前状态为 EXECUTED，不能重复执行；请重新发起提案')
+    error.status = 409
+    getCopilotStatus.mockResolvedValue({ available: true })
+    copilotChat.mockResolvedValue({ answer: '已为你准备提案，请确认后执行。', proposedAction: proposal() })
+    confirmCopilotAction.mockRejectedValue(error)
+
+    render(<CopilotDrawer />)
+    fireEvent.click(screen.getByLabelText('copilot-open'))
+    await waitFor(() => expect(getCopilotStatus).toHaveBeenCalled())
+    fireEvent.change(screen.getByPlaceholderText(/输入问题/), { target: { value: '标记为已修复' } })
+    fireEvent.click(screen.getByLabelText('copilot-send'))
+    await waitFor(() => expect(screen.getByLabelText('copilot-action-confirm')).toBeTruthy())
+    fireEvent.click(screen.getByLabelText('copilot-action-confirm'))
+    await waitFor(() => expect(screen.getByText(/提案当前状态为 EXECUTED/)).toBeTruthy())
+
+    fireEvent.click(screen.getByLabelText('copilot-close'))
+    await waitFor(() => expect(screen.queryByText(/提案当前状态为 EXECUTED/)).toBeNull())
+    fireEvent.click(screen.getByLabelText('copilot-open'))
+
+    await waitFor(() => expect(screen.getByText(/提案当前状态为 EXECUTED/)).toBeTruthy())
+    expect(screen.getByLabelText('copilot-action-confirm')).toBeDisabled()
+    expect(screen.getByLabelText('copilot-action-cancel')).toBeDisabled()
+    expect(confirmCopilotAction).toHaveBeenCalledTimes(1)
   })
 })
