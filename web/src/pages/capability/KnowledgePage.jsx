@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
@@ -14,13 +14,74 @@ import TextField from '@mui/material/TextField'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import { PageHeader, SectionCard, StatGrid, KeyValueList, ErrorBanner } from '../../components/ui'
 import useCapabilities from '../../hooks/useCapabilities'
-import { getCopilotKnowledge, updateCopilotKnowledge, restoreCopilotKnowledge } from '../../api/client'
+import {
+  collectIntel, collectIntelStatus,
+  getCopilotKnowledge, updateCopilotKnowledge, restoreCopilotKnowledge,
+} from '../../api/client'
 
 /** 知识资产页：漏洞情报 / 许可策略 / 检查表模板 / Copilot 知识库（知识域）。 */
 export default function KnowledgePage() {
   const navigate = useNavigate()
   const { caps, loading, error, reload } = useCapabilities()
   const k = caps?.knowledge
+
+  // ── 情报库手动采集（2026-12-13）──
+  // 采集在扫描服务侧同步执行、耗时不可控，因此接口只「触发」，这里轮询状态。
+  const [collecting, setCollecting] = useState(false)
+  const [collectError, setCollectError] = useState('')
+  const [collectNotice, setCollectNotice] = useState('')
+  const pollRef = useRef(null)
+
+  const stopPolling = () => {
+    if (pollRef.current) {
+      window.clearInterval(pollRef.current)
+      pollRef.current = null
+    }
+  }
+
+  // 组件卸载时停掉轮询，避免定时器泄漏到已卸载页面
+  useEffect(() => stopPolling, [])
+
+  const finishCollect = (message, isError) => {
+    stopPolling()
+    setCollecting(false)
+    if (isError) setCollectError(message)
+    else setCollectNotice(message)
+    reload()
+  }
+
+  const triggerCollect = async () => {
+    setCollectError('')
+    setCollectNotice('')
+    try {
+      await collectIntel()
+      setCollecting(true)
+      setCollectNotice('已触发采集，正在等待扫描服务返回结果…')
+      let rounds = 0
+      pollRef.current = window.setInterval(async () => {
+        rounds += 1
+        try {
+          const status = await collectIntelStatus()
+          if (!status?.running) {
+            const ok = status?.ok !== false
+            const result = status?.result || {}
+            const detail = ok
+              ? `新增漏洞 ${result.new_vulns ?? 0} 个，生成风险 ${result.findings_created ?? 0} 条`
+              : `采集失败：${status?.error || '未知原因'}`
+            finishCollect(ok ? `采集完成（${detail}）` : detail, !ok)
+          } else if (rounds >= 100) {
+            // 5 分钟仍未结束：停止轮询但保留提示（后台可能仍在跑）
+            finishCollect('采集仍在进行，可稍后刷新查看最后采集时间', false)
+          }
+        } catch (err) {
+          finishCollect(err.message || '查询采集状态失败', true)
+        }
+      }, 3000)
+    } catch (err) {
+      // 409：已有采集在跑；其他错误原样展示
+      setCollectError(err.message || '触发采集失败（需管理员权限）')
+    }
+  }
 
   // ── 知识库在线编辑（2026-12-13）──
   const [knowledge, setKnowledge] = useState(null)
@@ -107,14 +168,30 @@ export default function KnowledgePage() {
 
           <Grid container spacing={2} sx={{ mt: 1 }}>
             <Grid item xs={12} md={6}>
-              <SectionCard title="漏洞情报库" description="每日自动采集 CVE 预警，扫描时用于风险匹配">
+              <SectionCard
+                title="漏洞情报库"
+                description="每日自动采集 CVE 预警，扫描时用于风险匹配"
+                extra={(
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    disabled={collecting}
+                    onClick={triggerCollect}
+                    sx={{ textTransform: 'none' }}
+                  >
+                    {collecting ? '采集中…' : '立即采集'}
+                  </Button>
+                )}
+              >
                 <KeyValueList items={[
                   { label: '最后采集时间', value: (k?.intelLastCollect || '—').slice(0, 19).replace('T', ' ') },
                   { label: '漏洞条目', value: k?.intelVulnCount ?? '—' },
                 ]} />
                 <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mt: 1 }}>
-                  状态由扫描服务每日报送；采集失败时联系运维检查网络。
+                  状态由扫描服务每日报送；也可手动触发现采（管理员）。
                 </Typography>
+                {collectError && <Alert severity="error" sx={{ mt: 1.5 }}>{collectError}</Alert>}
+                {collectNotice && <Alert severity="success" sx={{ mt: 1.5 }}>{collectNotice}</Alert>}
               </SectionCard>
             </Grid>
             <Grid item xs={12} md={6}>

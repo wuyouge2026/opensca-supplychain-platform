@@ -4,7 +4,10 @@ import { MemoryRouter } from 'react-router-dom'
 import AgentPage from '../pages/capability/AgentPage'
 import KnowledgePage from '../pages/capability/KnowledgePage'
 import SkillsPage from '../pages/capability/SkillsPage'
-import { getCopilotKnowledge, updateCopilotKnowledge, restoreCopilotKnowledge } from '../api/client'
+import {
+  collectIntel, collectIntelStatus,
+  getCopilotKnowledge, updateCopilotKnowledge, restoreCopilotKnowledge,
+} from '../api/client'
 
 vi.mock('../api/client', () => ({
   getCapabilities: vi.fn().mockResolvedValue({
@@ -12,6 +15,8 @@ vi.mock('../api/client', () => ({
     knowledge: { copilotKnowledgeVersion: '2026-11-05b', copilotKnowledgeSource: 'packaged', intelLastCollect: '2026-12-12T08:00:00Z', intelVulnCount: 1200, licensePolicyCount: 15, checklistTemplateCount: 1 },
     skills: { copilotToolCount: 1, copilotTools: ['findings.stats'] },
   }),
+  collectIntel: vi.fn(),
+  collectIntelStatus: vi.fn(),
   getCopilotKnowledge: vi.fn().mockResolvedValue({
     content: 'version: 2026-12-13a\n\n# 平台口径\n- 规则',
     version: '2026-12-13a',
@@ -166,4 +171,39 @@ describe('知识资产 · 知识库在线编辑', () => {
     const area = screen.getByLabelText('knowledge-content')
     expect(area.value).toContain('内置默认')
   })
+
+
 })
+describe('知识资产 · 情报库手动采集', () => {
+  beforeEach(() => { localStorage.clear(); vi.clearAllMocks() })
+  afterEach(() => { cleanup(); localStorage.clear() })
+
+  it('情报库卡片有「立即采集」入口', async () => {
+    renderAt('/capabilities/knowledge', <KnowledgePage />)
+    await waitFor(() => expect(screen.getByText('漏洞情报库')).toBeTruthy())
+    expect(screen.getByText('立即采集')).toBeTruthy()
+  })
+
+  it('点立即采集触发接口并显示等待提示', async () => {
+    collectIntel.mockResolvedValue({ triggered: true, startedAt: '2026-12-13T08:00:00Z' })
+    collectIntelStatus.mockResolvedValue({ running: true })
+    renderAt('/capabilities/knowledge', <KnowledgePage />)
+    await waitFor(() => expect(screen.getByText('立即采集')).toBeTruthy())
+    fireEvent.click(screen.getByText('立即采集'))
+    await waitFor(() => expect(collectIntel).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.getByText(/已触发采集/)).toBeTruthy())
+    // 采集中按钮变文案且禁用
+    expect(screen.getByText('采集中…')).toBeTruthy()
+  })
+
+  it('已在采集时触发返回 409 原因原样展示', async () => {
+    collectIntel.mockRejectedValue(new Error('已有情报采集任务在进行中，请等待本次完成后再触发'))
+    renderAt('/capabilities/knowledge', <KnowledgePage />)
+    await waitFor(() => expect(screen.getByText('立即采集')).toBeTruthy())
+    fireEvent.click(screen.getByText('立即采集'))
+    await waitFor(() => expect(screen.getByText(/已有情报采集任务在进行中/)).toBeTruthy())
+    // 失败后不进入采集态
+    expect(screen.getByText('立即采集')).toBeTruthy()
+  })
+})
+

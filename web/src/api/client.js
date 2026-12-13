@@ -1259,6 +1259,19 @@ export async function getLibpackInfo() {
  * GET /system/copilot-knowledge — Copilot 知识库正文（仅管理员）。
  * 返回 { content, version, source: 'db'|'packaged', updatedAt, maxChars }。
  */
+/**
+ * POST /system/intel/collect — 手动触发一次情报采集（仅管理员，异步触发）。
+ * 扫描服务侧耗时不可控，接口只表示「已触发」，进度查 collectIntelStatus。
+ */
+export async function collectIntel() {
+  return request('/system/intel/collect', { method: 'POST' })
+}
+
+/** GET /system/intel/collect-status — 采集进度与最近一次结果（仅管理员）。 */
+export async function collectIntelStatus() {
+  return request('/system/intel/collect-status')
+}
+
 export async function getCopilotKnowledge() {
   return request('/system/copilot-knowledge')
 }
