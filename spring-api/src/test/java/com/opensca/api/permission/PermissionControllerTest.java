@@ -16,10 +16,14 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.opensca.api.audit.AuditService;
+import com.opensca.api.auth.AuthService;
+import com.opensca.api.common.ForbiddenException;
+import com.opensca.api.security.TenantContext;
 import java.lang.reflect.Method;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -65,6 +69,9 @@ class PermissionControllerTest {
 
   @BeforeEach
   void setUp() {
+    // 控制器层自己也要判管理员（AdminGuard，纵深防御），因此这里提供"已认证的管理员"。
+    // 拦截器层面的前缀规则由 AuthInterceptor*Test 覆盖，本测试只证明控制器自身不会放行非管理员。
+    TenantContext.set(session("ADMIN"));
     permissionService = mock(PermissionService.class);
     jdbcTemplate = mock(JdbcTemplate.class);
     auditService = mock(AuditService.class);
@@ -77,7 +84,33 @@ class PermissionControllerTest {
     when(jdbcTemplate.queryForList(anyString(), eq(String.class), anyString())).thenReturn(List.of());
   }
 
+  @AfterEach
+  void tearDown() {
+    // ThreadLocal 必须清：容器线程复用，测试线程同样会被 JUnit 复用
+    TenantContext.clear();
+  }
+
   // --- GET：矩阵读取 ---
+
+  @Test
+  void 非管理员读写矩阵都抛403() {
+    // 纵深防御：拦截器的前缀规则是第一道门；但路由与规则一旦不同步（例如未解码路径，
+    // 见 AuthInterceptorPermissionTest），控制器自身必须仍然拒绝非管理员，而不是把
+    // "拦截器已拦"当成唯一保证。
+    TenantContext.set(session("USER"));
+
+    assertThatThrownBy(() -> controller.matrix())
+        .as("读取整个权限目录同样是管理员信息")
+        .isInstanceOf(ForbiddenException.class);
+    assertThatThrownBy(
+            () ->
+                controller.save(
+                    "USER", new PermissionController.PermissionsRequest(List.of("finding:review"))))
+        .isInstanceOf(ForbiddenException.class);
+
+    // 拒绝必须先于任何读库/写库/审计：否则"被拒"的请求也已经读到了权限目录
+    verifyNoInteractions(jdbcTemplate, auditService, permissionService);
+  }
 
   @Test
   void 矩阵原样返回含停用项的清单与授权并声明管理员恒有全部() {
@@ -301,6 +334,11 @@ class PermissionControllerTest {
   }
 
   // --- helpers ---
+
+  /** 当前请求的登录用户；role 决定 {@code AdminGuard} 放行与否。 */
+  private static AuthService.SessionUser session(String role) {
+    return new AuthService.SessionUser(1L, "tester", "测试用户", role, 0L, 1L);
+  }
 
   /** 断言没有任何写库动作（DELETE 与 INSERT 的参数个数不同，分开锁）。 */
   private void verifyNoWrites() {

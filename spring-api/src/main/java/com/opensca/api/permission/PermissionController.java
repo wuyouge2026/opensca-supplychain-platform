@@ -1,5 +1,6 @@
 package com.opensca.api.permission;
 
+import com.opensca.api.security.AdminGuard;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -11,7 +12,17 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 角色 → 动作权限矩阵接口（仅 ADMIN，准入由 {@code AuthInterceptor.ADMIN_ENDPOINTS} 的前缀规则负责）。
+ * 角色 → 动作权限矩阵接口（仅 ADMIN）。
+ *
+ * <p>准入是两道门，不是一道：{@code AuthInterceptor.ADMIN_ENDPOINTS} 的前缀规则是**第一道**
+ * （请求进入控制器之前就拒绝），本类两个处理器各自再调 {@link AdminGuard#requireAdmin()} 是
+ * **第二道**（沿用设计 §5.6「沿用 AdminGuard」，与本仓库其它管理接口一致）。为什么两道都要：
+ * 前缀规则依赖拦截器把"路径"和"路由"对齐，历史上有过未解码路径（{@code /api/system/%70ermissions}）
+ * 绕过前缀匹配却被 Spring 路由到本控制器的实例；只靠第一道时，这类不一致直接等于越权。
+ * 加一道在方法里的判定，使拦截器规则失效时这里仍然 403。
+ *
+ * <p>写方法标注 {@link NoPermissionRequired}：本接口不参与「动作权限码」判定（7 个码里没有
+ * "管理权限矩阵"这一项），它的准入门是上面的管理员判定，而不是 role_permission 表。
  *
  * <p>读：直接透传 {@link PermissionService} 的两次查询（catalog / grantsByRole），刻意不过滤
  * 停用项——矩阵页要能看到它们，否则保存覆盖时停用权限的授权行会被静默删掉。
@@ -47,9 +58,11 @@ public class PermissionController {
    * {@code adminAlwaysAll} 是给界面说明"管理员列恒为全选、不可编辑"用的字面量。
    *
    * @return {@code {catalog, grants, adminAlwaysAll}}
+   * @throws com.opensca.api.common.ForbiddenException 非管理员（由 {@link AdminGuard} 判定）
    */
   @GetMapping
   public Map<String, Object> matrix() {
+    AdminGuard.requireAdmin();
     Map<String, Object> state = new LinkedHashMap<>();
     state.put("catalog", permissionService.catalog());
     state.put("grants", permissionService.grantsByRole());
@@ -68,11 +81,13 @@ public class PermissionController {
    * @return 该角色的新状态 {@code {roleCode, permissions}}
    * @throws IllegalArgumentException 角色不在 ADMIN/USER、权限串为空/空白、或权限码在
    *     permission 表中不存在时（由全局异常处理器转成 400）
+   * @throws com.opensca.api.common.ForbiddenException 非管理员（由 {@link AdminGuard} 判定）
    */
   @PutMapping("/{roleCode}")
   @NoPermissionRequired
   public Map<String, Object> save(
       @PathVariable String roleCode, @RequestBody PermissionsRequest request) {
+    AdminGuard.requireAdmin();
     return permissionAdminService.save(roleCode, request == null ? null : request.permissions());
   }
 

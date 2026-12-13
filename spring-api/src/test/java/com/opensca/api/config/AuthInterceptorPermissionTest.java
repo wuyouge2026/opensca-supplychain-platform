@@ -238,6 +238,50 @@ class AuthInterceptorPermissionTest {
     verifyNoInteractions(permissionService);
   }
 
+  @Test
+  void 编码过的前缀与原文前缀对管理员规则判定一致() throws Exception {
+    // 根因回归：request.getRequestURI() 是**未解码**且攻击者可控的原始串，而 Spring 按解码后的
+    // 路径路由。前缀规则若读原始 URI，`/api/system/%70ermissions` 既匹配不上 `startsWith`
+    // （403 落空），又会被路由到真正的处理器——等于非管理员拿到管理员接口的完全访问权。
+    // 这条用同一条规则分别跑「原文」与「%70 编码」，要求判定完全一致。
+    assertThat(preHandleFor("/api/system/permissions", "/api/system/permissions", "GET", "USER"))
+        .isFalse();
+    assertThat(preHandleFor("/api/system/%70ermissions", "/api/system/permissions", "GET", "USER"))
+        .isFalse();
+    assertThat(
+            preHandleFor(
+                "/api/system/%70ermissions/USER", "/api/system/permissions/USER", "PUT", "USER"))
+        .isFalse();
+    // 管理员两条写法都要放行：修根因不能把合法调用一起挡掉
+    assertThat(preHandleFor("/api/system/permissions", "/api/system/permissions", "GET", "ADMIN"))
+        .isTrue();
+    assertThat(preHandleFor("/api/system/%70ermissions", "/api/system/permissions", "GET", "ADMIN"))
+        .isTrue();
+  }
+
+  @Test
+  void 解码路径为空时回退到原始请求URI() throws Exception {
+    // 某些容器/映射下 getServletPath() 可能为空（如非 DispatcherServlet 的映射）；
+    // 回退到 getRequestURI() 保证规则不会因为拿不到解码路径而整条失效（失效 = 全放行）。
+    assertThat(preHandleFor("/api/system/permissions", null, "GET", "USER")).isFalse();
+    assertThat(preHandleFor("/api/system/permissions", "", "GET", "USER")).isFalse();
+    assertThat(preHandleFor("/api/system/permissions", null, "GET", "ADMIN")).isTrue();
+  }
+
+  /** 用全新的请求/响应跑一次 preHandle：同一次拒绝会重复写响应，复用 mock 会互相污染。 */
+  private boolean preHandleFor(String uri, String servletPath, String httpMethod, String role)
+      throws Exception {
+    HttpServletRequest req = mock(HttpServletRequest.class);
+    HttpServletResponse res = mock(HttpServletResponse.class);
+    when(res.getWriter()).thenReturn(new PrintWriter(new StringWriter()));
+    when(req.getRequestURI()).thenReturn(uri);
+    when(req.getServletPath()).thenReturn(servletPath);
+    when(req.getMethod()).thenReturn(httpMethod);
+    when(req.getHeader("Authorization")).thenReturn("Bearer " + TOKEN);
+    givenSession(role);
+    return interceptor.preHandle(req, res, handlerFor("plain"));
+  }
+
   private void givenSession(String role) {
     when(authService.requireSession(TOKEN))
         .thenReturn(new AuthService.SessionUser(7L, "u", "用户", role, 0L, null));

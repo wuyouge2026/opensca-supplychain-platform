@@ -85,7 +85,16 @@ public class AuthInterceptor implements HandlerInterceptor {
 
   @Override
   public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
-    String path = request.getRequestURI();
+    // 路径规则必须匹配**解码后**的路径。request.getRequestURI() 是未解码、攻击者可控的原始串，
+    // 而 Spring 按解码后的路径路由：读原始 URI 时 `/api/system/%70ermissions` 既匹配不上
+    // startsWith 前缀规则（规则落空、403 不会发生），又会被路由到真正的处理器——等于把
+    // ADMIN 前缀规则变成可绕过的装饰（实测曾可越权读写 /api/system/permissions）。
+    // getServletPath() 是 servlet 映射内的解码路径；容器拿不到时（null/空）才回退原始 URI，
+    // 此时规则仍然生效（只是退化成未解码匹配），不会变成放行。
+    String path = request.getServletPath();
+    if (path == null || path.isEmpty()) {
+      path = request.getRequestURI();
+    }
 
     // 内部接口（/api/internal/**）：只接受服务间共享凭据。
     // 不接受匿名访问，也不接受用户 token（避免用普通账号伪造扫描结论）。
