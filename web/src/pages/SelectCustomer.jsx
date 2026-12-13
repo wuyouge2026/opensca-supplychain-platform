@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Box from '@mui/material/Box'
 import Card from '@mui/material/Card'
@@ -20,6 +20,7 @@ import SearchIcon from '@mui/icons-material/Search'
 import PublicIcon from '@mui/icons-material/Public'
 import LoginIcon from '@mui/icons-material/Login'
 import { fetchCustomers, createCustomer, setActiveCustomerId } from '../api/client'
+import { isAdminFromStoredIdentity } from '../access/identity'
 
 /**
  * 客户选择门页（2026-11-04 多客户隔离强制门）：
@@ -44,14 +45,9 @@ export default function SelectCustomer() {
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState('')
 
-  // 与 Layout 的角色判定一致：未知/空角色按最小权限处理（看不到全租户入口）
-  const isAdmin = useMemo(() => {
-    try {
-      return String(JSON.parse(localStorage.getItem('user') || '{}').role || '').toLowerCase() === 'admin'
-    } catch {
-      return false
-    }
-  }, [])
+  // 与 Layout 的角色判定同源（access/identity）：只读角色集合，集合缺失才回退单值 role；
+  // 未知/空角色按最小权限处理（看不到全租户入口）。这是**客户范围**入口，不是权限码能覆盖的。
+  const isAdmin = isAdminFromStoredIdentity()
 
   useEffect(() => {
     fetchCustomers()

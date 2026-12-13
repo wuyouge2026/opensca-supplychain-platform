@@ -5,6 +5,7 @@ import TextField from '@mui/material/TextField'
 import Tooltip from '@mui/material/Tooltip'
 import BusinessIcon from '@mui/icons-material/Business'
 import { fetchCustomers, setActiveCustomerId } from '../api/client'
+import { isAdminFromStoredIdentity } from '../access/identity'
 
 /**
  * 顶栏全局客户切换器（"数据随客户走"的交互入口）。
@@ -16,14 +17,9 @@ import { fetchCustomers, setActiveCustomerId } from '../api/client'
 export default function CustomerSwitcher() {
   const [customers, setCustomers] = useState([])
   const [value, setValue] = useState('')
-  // 角色分支：仅 ADMIN 可切"全部客户"总览；业务用户锁定单客户会话（与 CustomerGate 一致）
-  const isAdmin = (() => {
-    try {
-      return String(JSON.parse(localStorage.getItem('user') || '{}').role || '').toLowerCase() === 'admin'
-    } catch {
-      return false
-    }
-  })()
+  // 角色分支：仅 ADMIN 可切"全部客户"总览；业务用户锁定单客户会话（与 CustomerGate 一致）。
+  // C5 / R24：判定读角色集合（access/identity），单值 role 仅在集合缺失时兜底。
+  const isAdmin = isAdminFromStoredIdentity()
 
   useEffect(() => {
     let mounted = true

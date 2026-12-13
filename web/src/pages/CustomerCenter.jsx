@@ -22,6 +22,7 @@ import Grid from '@mui/material/Grid'
 import Alert from '@mui/material/Alert'
 import AddIcon from '@mui/icons-material/Add'
 import { fetchCustomers, createCustomer, deleteCustomer, setActiveCustomerId } from '../api/client';
+import { isAdminFromStoredIdentity } from '../access/identity';
 import { formatDateTime } from '../utils';
 
 /**
@@ -38,14 +39,9 @@ export default function CustomerCenter() {
   const [formError, setFormError] = useState('')
   const [deleteError, setDeleteError] = useState('')
   const [notice, setNotice] = useState('')
-  // 删除客户（R4）：仅 ADMIN 可见——删除不可逆，且需清理激活上下文
-  const isAdmin = (() => {
-    try {
-      return String(JSON.parse(localStorage.getItem('user') || '{}').role || '').toLowerCase() === 'admin'
-    } catch {
-      return false
-    }
-  })()
+  // 删除客户（R4）：仅 ADMIN 可见——删除不可逆，且需清理激活上下文。
+  // C5 / R24：判定读角色集合（access/identity），单值 role 仅在集合缺失时兜底。
+  const isAdmin = isAdminFromStoredIdentity()
   const [deleteTarget, setDeleteTarget] = useState(null)
   const [deleting, setDeleting] = useState(false)
   const EMPTY_CUSTOMER_FORM = {

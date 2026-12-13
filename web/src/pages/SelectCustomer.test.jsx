@@ -38,8 +38,8 @@ function renderPage() {
   )
 }
 
-function setUser(role) {
-  localStorage.setItem('user', JSON.stringify({ username: 'tester', role }))
+function setUser(user) {
+  localStorage.setItem('user', JSON.stringify(user))
 }
 
 beforeEach(() => {
@@ -52,7 +52,7 @@ beforeEach(() => {
 
 describe('SelectCustomer · 客户选择门页', () => {
   it('渲染客户卡片（名称/编号/行业）', async () => {
-    setUser('USER')
+    setUser({ username: 'tester', role: 'USER', roles: ['USER'] })
     renderPage()
     await waitFor(() => expect(screen.getByText('某科技有限公司')).toBeTruthy())
     expect(screen.getByText(/TECH-001/)).toBeTruthy()
@@ -60,18 +60,31 @@ describe('SelectCustomer · 客户选择门页', () => {
   })
 
   it('USER 不显示"全部客户视角"入口；ADMIN 显示', async () => {
-    setUser('USER')
+    setUser({ username: 'tester', role: 'USER', roles: ['USER'] })
     renderPage()
     await waitFor(() => expect(screen.getByText('某科技有限公司')).toBeTruthy())
     expect(screen.queryByTestId('select-customer-all')).toBeNull()
 
-    setUser('ADMIN')
+    setUser({ username: 'admin', role: 'ADMIN' })
     renderPage()
     await waitFor(() => expect(screen.getAllByTestId('select-customer-all').length).toBeGreaterThan(0))
   })
 
+  it('双角色 USER+ADMIN：显示"全部客户视角"（迁移新增的能力）', async () => {
+    setUser({ username: 'admin', roles: ['USER', 'ADMIN'] })
+    renderPage()
+    await waitFor(() => expect(screen.getByTestId('select-customer-all')).toBeTruthy())
+  })
+
+  it('集合只有 USER、单值 role=ADMIN：不显示"全部客户视角"（不裸判 role）', async () => {
+    setUser({ username: 'demoted', role: 'ADMIN', roles: ['USER'] })
+    renderPage()
+    await waitFor(() => expect(screen.getByText('某科技有限公司')).toBeTruthy())
+    expect(screen.queryByTestId('select-customer-all')).toBeNull()
+  })
+
   it('搜索过滤：按名称命中卡片，无命中显示空态', async () => {
-    setUser('USER')
+    setUser({ username: 'tester', role: 'USER', roles: ['USER'] })
     renderPage()
     await waitFor(() => expect(screen.getByText('某科技有限公司')).toBeTruthy())
     const searchBox = screen.getByPlaceholderText('搜索客户名称 / 编号')
@@ -83,14 +96,14 @@ describe('SelectCustomer · 客户选择门页', () => {
   })
 
   it('点击客户卡片：写入激活客户（由页面负责跳转 /）', async () => {
-    setUser('USER')
+    setUser({ username: 'tester', role: 'USER', roles: ['USER'] })
     renderPage()
     fireEvent.click(await screen.findByText('某科技有限公司'))
     await waitFor(() => expect(setActiveSpy).toHaveBeenCalledWith('1'))
   })
 
   it('新建客户：提交后调用接口并自动进入新客户', async () => {
-    setUser('USER')
+    setUser({ username: 'tester', role: 'USER', roles: ['USER'] })
     renderPage()
     await waitFor(() => expect(screen.getByTestId('select-customer-create')).toBeTruthy())
     fireEvent.click(screen.getByTestId('select-customer-create'))
@@ -107,7 +120,7 @@ describe('SelectCustomer · 客户选择门页', () => {
   })
 
   it('新建客户名称为空：前端拦下不发请求', async () => {
-    setUser('USER')
+    setUser({ username: 'tester', role: 'USER', roles: ['USER'] })
     renderPage()
     fireEvent.click(await screen.findByTestId('select-customer-create'))
     fireEvent.click(screen.getByTestId('select-customer-create-submit'))

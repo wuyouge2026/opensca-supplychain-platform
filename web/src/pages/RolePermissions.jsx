@@ -31,7 +31,11 @@ import SaveIcon from '@mui/icons-material/Save'
 import { getPermissions, saveRolePermissions } from '../api/client'
 import { PageHeader, SectionCard, ErrorBanner } from '../components/ui'
 
-/** 后端 sys_user.role 的两个取值；只有 USER 可编辑。 */
+/**
+ * 角色码（`sys_role.code`，C5 后由 `sys_user_role` 关联出集合）；本页维护「角色 → 权限」，
+ * 只有 USER 可编辑。这里的 `role` 是**被编辑的角色**，不是当前登录用户的身份——
+ * 当前用户是不是管理员由路由/导航层用 `access/identity` 判定。
+ */
 const ROLE_ADMIN = 'ADMIN'
 const ROLE_USER = 'USER'
 

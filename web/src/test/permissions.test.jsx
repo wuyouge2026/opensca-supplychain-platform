@@ -217,3 +217,43 @@ describe('RiskDetail · 动作按钮按权限隐藏（不是 disabled）', () =>
     expect(await screen.findByLabelText('generate-remediation-draft')).toBeTruthy()
   })
 })
+
+/**
+ * VEX 声明是**管理员专属**写入口（后端只有 AdminGuard，没有对应的动作权限码），
+ * 所以它只能按角色集合判定（C5 / R24），不能按权限码，也不能裸判单值 role。
+ */
+describe('RiskDetail · VEX 声明按角色集合判管理员', () => {
+  beforeEach(() => {
+    request.get.mockResolvedValue({ data: FINDING })
+    request.post.mockResolvedValue({ data: FINDING })
+  })
+
+  it('双角色 USER+ADMIN：VEX 可编辑', async () => {
+    // 只有集合、没有单值 role：迁移后前端不该再依赖主角色字段
+    fetchCurrentUser.mockResolvedValue({ roles: ['USER', 'ADMIN'], permissions: [] })
+    renderRiskDetail()
+    expect(await screen.findByText(/当前生效/)).toBeTruthy()
+    expect(screen.getByLabelText('vex-save')).toBeEnabled()
+  })
+
+  it('仅 USER 角色：VEX 只读并说明原因', async () => {
+    fetchCurrentUser.mockResolvedValue({ role: 'USER', roles: ['USER'], permissions: [] })
+    renderRiskDetail()
+    expect(await screen.findByText('仅管理员可修改')).toBeTruthy()
+    expect(screen.getByLabelText('vex-save')).toBeDisabled()
+  })
+
+  it('旧后端只回单值 role=ADMIN：VEX 仍可编辑（降级契约）', async () => {
+    fetchCurrentUser.mockResolvedValue({ role: 'ADMIN', permissions: [] })
+    renderRiskDetail()
+    expect(await screen.findByText(/当前生效/)).toBeTruthy()
+    expect(screen.getByLabelText('vex-save')).toBeEnabled()
+  })
+
+  it('集合只有 USER、单值 role=ADMIN：VEX 只读（不裸判 role）', async () => {
+    fetchCurrentUser.mockResolvedValue({ role: 'ADMIN', roles: ['USER'], permissions: [] })
+    renderRiskDetail()
+    expect(await screen.findByText('仅管理员可修改')).toBeTruthy()
+    expect(screen.getByLabelText('vex-save')).toBeDisabled()
+  })
+})

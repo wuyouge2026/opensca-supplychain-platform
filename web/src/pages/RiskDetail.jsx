@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
@@ -111,20 +111,14 @@ export default function RiskDetail() {
   const [reviewNotice, setReviewNotice] = useState(null)
   // 动作权限（fail-closed）：加载中或拉取失败时 has() 为 false，按钮不渲染。
   // 复核 / 复测是两个独立开关，各自判定，不按角色推断。
-  const { has } = usePermissions()
+  // `isAdmin` 同样来自这里：VEX 是**管理员专属**写入口，后端只有 AdminGuard、没有动作权限码，
+  // 所以只能按角色集合判（C5 / R24 的 `roles.includes('ADMIN')`），不再裸判单值 role。
+  const { has, isAdmin } = usePermissions()
   const canReview = has(Permission.FINDING_REVIEW)
   const canRetest = has(Permission.FINDING_RETEST)
   // 草稿生成会落库（POST /api/ai/findings/{id}/remediation-drafts），服务端按
   // remediation:draft 判定；前端必须用同一个码隐藏入口，否则点下去就是 403
   const canDraftRemediation = has(Permission.REMEDIATION_DRAFT)
-  // 仅管理员可改 VEX（服务端同样只放 ADMIN；前端不给误导性的可点控件）
-  const isAdmin = useMemo(() => {
-    try {
-      return JSON.parse(localStorage.getItem('user') || 'null')?.role === 'ADMIN'
-    } catch {
-      return false
-    }
-  }, [])
 
   useEffect(() => {
     let mounted = true

@@ -138,10 +138,30 @@ describe('客户中心（客户维度 P1）', () => {
   })
 
   it('删除按钮（USER）：不可见（删除仅 ADMIN）', async () => {
-    localStorage.setItem('user', JSON.stringify({ username: 'tester', role: 'USER' }))
+    localStorage.setItem('user', JSON.stringify({ username: 'tester', role: 'USER', roles: ['USER'] }))
     renderCenter()
     await waitFor(() => expect(screen.getByText('某科技有限公司')).toBeTruthy())
     expect(screen.queryByTestId('customer-delete-1')).toBeNull()
+  })
+
+  it('删除按钮（双角色 USER+ADMIN）：可见（迁移新增的能力）', async () => {
+    localStorage.setItem('user', JSON.stringify({ username: 'admin', roles: ['USER', 'ADMIN'] }))
+    renderCenter()
+    expect(await screen.findByTestId('customer-delete-1')).toBeTruthy()
+  })
+
+  it('删除按钮（集合只有 USER、单值 role=ADMIN）：不可见（不裸判 role）', async () => {
+    localStorage.setItem('user', JSON.stringify({ username: 'demoted', role: 'ADMIN', roles: ['USER'] }))
+    renderCenter()
+    await waitFor(() => expect(screen.getByText('某科技有限公司')).toBeTruthy())
+    expect(screen.queryByTestId('customer-delete-1')).toBeNull()
+  })
+
+  it('管理评估入口（集合只有 USER、单值 role=ADMIN）：不可见（不裸判 role）', async () => {
+    localStorage.setItem('user', JSON.stringify({ username: 'demoted', role: 'ADMIN', roles: ['USER'] }))
+    renderDetail()
+    expect(await screen.findByText('订座系统')).toBeTruthy()
+    expect(screen.queryByText('发起管理评估')).toBeNull()
   })
 
   it('生成整体报告：调用 generateCustomerReport', async () => {

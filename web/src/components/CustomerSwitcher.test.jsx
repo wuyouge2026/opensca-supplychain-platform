@@ -58,3 +58,39 @@ describe('CustomerSwitcher', () => {
     await waitFor(() => expect(screen.getByTestId('customer-switcher')).toBeTruthy())
   })
 })
+
+/**
+ * C5 / R24：「全部客户」= 租户全量视角，仅管理员可切。判定只读角色集合，
+ * `roles: ['USER']` + `role: 'ADMIN'` 必须收敛成普通用户（单值 role 只是展示字段）。
+ */
+describe('CustomerSwitcher · 「全部客户」入口按角色集合显隐', () => {
+  function renderSwitcherWith(user) {
+    if (user) window.localStorage.setItem('user', JSON.stringify(user))
+    fetchCustomersMock.mockResolvedValue([{ id: 1, name: '某科技有限公司' }])
+    return render(<MemoryRouter><CustomerSwitcher /></MemoryRouter>)
+  }
+
+  it('无会话缓存：不渲染「全部客户」（最小权限）', async () => {
+    renderSwitcherWith(null)
+    await waitFor(() => expect(fetchCustomersMock).toHaveBeenCalled())
+    expect(screen.queryAllByText('全部客户')).toHaveLength(0)
+  })
+
+  it('旧后端响应只有单值 role=ADMIN：渲染「全部客户」', async () => {
+    renderSwitcherWith({ username: 'admin', role: 'ADMIN' })
+    await waitFor(() => expect(fetchCustomersMock).toHaveBeenCalled())
+    expect(screen.queryAllByText('全部客户').length).toBeGreaterThan(0)
+  })
+
+  it('双角色 USER+ADMIN：渲染「全部客户」', async () => {
+    renderSwitcherWith({ username: 'admin', roles: ['USER', 'ADMIN'] })
+    await waitFor(() => expect(fetchCustomersMock).toHaveBeenCalled())
+    expect(screen.queryAllByText('全部客户').length).toBeGreaterThan(0)
+  })
+
+  it('集合只有 USER、单值 role=ADMIN：不渲染（不裸判 role）', async () => {
+    renderSwitcherWith({ username: 'demoted', role: 'ADMIN', roles: ['USER'] })
+    await waitFor(() => expect(fetchCustomersMock).toHaveBeenCalled())
+    expect(screen.queryAllByText('全部客户')).toHaveLength(0)
+  })
+})

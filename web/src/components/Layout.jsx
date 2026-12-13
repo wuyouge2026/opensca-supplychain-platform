@@ -4,6 +4,7 @@ import { recordNavClick } from '../utils/navTelemetry';
 import LanguageIcon from '@mui/icons-material/Language'
 import { useI18n } from '../lib/i18n';
 import { navGroups } from './navGroups';
+import { isAdminFromStoredIdentity, storedIdentity } from '../access/identity';
 import AppBar from '@mui/material/AppBar'
 import Toolbar from '@mui/material/Toolbar'
 import Avatar from '@mui/material/Avatar'
@@ -133,17 +134,13 @@ export default function Layout({ children, mode, onToggleTheme }) {
     return () => document.body.removeAttribute('theme-mode')
   }, [effectiveTheme])
 
-  // ── 角色权限过滤（R4）：系统组仅 ADMIN 可见；未知/空角色按最小权限处理
-  const currentUser = (() => {
-    try {
-      return JSON.parse(localStorage.getItem('user') || '{}')
-    } catch {
-      return {}
-    }
-  })()
+  // ── 角色权限过滤（R4 / C5 R24）：系统组仅 ADMIN 可见
+  // 判定只读角色集合（access/identity）：`roles.includes('ADMIN')`，集合缺失才回退单值 role；
+  // 未知/空角色按最小权限处理。这里刻意不走 usePermissions：导航是每页都渲染的壳，
+  // 身份来自登录时的 JWT roles 声明（同步可得），多一次 /me 往返只会让管理入口晚出现。
+  const currentUser = storedIdentity()
   const accent = effectiveTheme === 'dark' ? ACCENT_DARK : ACCENT_LIGHT
-  const roleKey = String(currentUser.role || '').toLowerCase()
-  const isAdmin = roleKey === 'admin'
+  const isAdmin = isAdminFromStoredIdentity()
   const visibleGroups = navGroups.filter((g) => !g.adminOnly || isAdmin)
 
   // 导航项渲染（2026-12-08 扁平化：navGroups 无 section 节点，直接渲染叶子/带子级项）

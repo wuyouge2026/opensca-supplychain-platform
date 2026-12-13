@@ -10,6 +10,7 @@ import Alert from '@mui/material/Alert'
 import Avatar from '@mui/material/Avatar'
 import SecurityIcon from '@mui/icons-material/Security'
 import { login as loginApi } from '../api/client'
+import { rolesOf } from '../access/identity'
 
 export default function Login({ onLoginSuccess }) {
   const navigate = useNavigate()
@@ -29,11 +30,17 @@ export default function Login({ onLoginSuccess }) {
     try {
       const data = await loginApi(username, password)
       const user = data.user || data
-      localStorage.setItem('user', JSON.stringify({
+      // C5 / R20-R24：登录响应同时带 `role`（主角色，仅展示）与 `roles`（角色集合，判权用）。
+      // 缓存必须把集合一起写下：刷新后导航栏/客户门据此判管理员，不再靠主角色猜。
+      // 旧后端只回单值 `role` 时由 rolesOf 落成集合——写空集合会让「集合优先」的回退规则失效。
+      const roles = rolesOf(user)
+      const stored = {
         username: user.username || username,
         role: user.role || '',
         displayName: user.displayName || user.username || username,
-      }))
+      }
+      if (roles.length > 0) stored.roles = roles
+      localStorage.setItem('user', JSON.stringify(stored))
       onLoginSuccess?.(data.token || '')
       navigate('/', { replace: true })
     } catch (err) {

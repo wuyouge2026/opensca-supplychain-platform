@@ -29,6 +29,7 @@ import MenuItem from '@mui/material/MenuItem'
 import { fetchReports, fetchScanTask, cancelScan, getReportDownloadUrl, downloadWithAuth, attachScanProject, fetchProjects } from '../api/client'
 import { formatDateTime } from '../utils'
 import { useActiveCustomer } from '../hooks/useActiveCustomer'
+import { isAdminFromStoredIdentity } from '../access/identity'
 
 const statusMeta = {
   CREATED: { label: '已创建', bg: '#f5f5f5', color: '#8c8c8c' },
@@ -55,14 +56,9 @@ export default function ScanDetail() {
   const [reports, setReports] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  // R4 事后归档：ADMIN 专属（与后端 AdminGuard 对应）；归档弹窗选择目标项目
-  const isAdmin = (() => {
-    try {
-      return String(JSON.parse(localStorage.getItem('user') || '{}').role || '').toLowerCase() === 'admin'
-    } catch {
-      return false
-    }
-  })()
+  // R4 事后归档：ADMIN 专属（与后端 AdminGuard 对应，没有对应的动作权限码）；归档弹窗选择目标项目。
+  // C5 / R24：判定读角色集合（access/identity），单值 role 仅在集合缺失时兜底。
+  const isAdmin = isAdminFromStoredIdentity()
   const [archiving, setArchiving] = useState(false)
   const [archiveProjects, setArchiveProjects] = useState([])
   const [archiveOpen, setArchiveOpen] = useState(false)

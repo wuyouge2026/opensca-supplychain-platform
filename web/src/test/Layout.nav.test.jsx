@@ -133,8 +133,8 @@ describe('左侧导航 · 4 大分区平铺', () => {
 })
 
 describe('平台管理 · 角色权限入口', () => {
-  function setUser(role) {
-    window.localStorage.setItem('user', JSON.stringify({ role, username: role.toLowerCase() }))
+  function setUser(user) {
+    window.localStorage.setItem('user', JSON.stringify(user))
     window.localStorage.setItem('token', 'test-token')
   }
 
@@ -143,13 +143,13 @@ describe('平台管理 · 角色权限入口', () => {
   })
 
   it('ADMIN 可见「角色权限」，普通用户不可见', () => {
-    setUser('ADMIN')
+    setUser({ username: 'admin', role: 'ADMIN', roles: ['ADMIN'] })
     const { unmount } = renderAt('/')
     expect(screen.getByText('角色权限')).toBeTruthy()
     unmount()
 
     window.localStorage.clear()
-    setUser('USER')
+    setUser({ username: 'viewer', role: 'USER', roles: ['USER'] })
     renderAt('/')
     expect(screen.queryByText('角色权限')).toBeNull()
   })

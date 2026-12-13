@@ -28,6 +28,7 @@ import AddIcon from '@mui/icons-material/Add'
 import { fetchCustomer, createChecklistAssessment, fetchChecklistTemplates, fetchProjects, linkSoftwareToCustomer, generateCustomerReport, setActiveCustomerId, getActiveCustomerId } from '../api/client'
 import LoginIcon from '@mui/icons-material/Login'
 import { formatDateTime } from '../utils'
+import { isAdminFromStoredIdentity } from '../access/identity'
 
 /**
  * 客户详情（客户维度重构 P1）：
@@ -39,14 +40,9 @@ import { formatDateTime } from '../utils'
 export default function CustomerDetail() {
   const { customerId: id } = useParams()
 
-  // R4 角色 gate：管理评估为管理侧写入口，仅 ADMIN 可见（后端另有判权）
-  const isAdmin = (() => {
-    try {
-      return String(JSON.parse(localStorage.getItem('user') || '{}').role || '').toLowerCase() === 'admin'
-    } catch {
-      return false
-    }
-  })()   // 路由参数名 :customerId（修复：解构名不一致导致 id 恒 undefined）
+  // R4 角色 gate：管理评估为管理侧写入口，仅 ADMIN 可见（后端另有判权）。
+  // C5 / R24：判定读角色集合（access/identity），单值 role 仅在集合缺失时兜底。
+  const isAdmin = isAdminFromStoredIdentity()   // 路由参数名 :customerId（修复：解构名不一致导致 id 恒 undefined）
   const navigate = useNavigate()
   const [customer, setCustomer] = useState(null)
   const [loading, setLoading] = useState(true)

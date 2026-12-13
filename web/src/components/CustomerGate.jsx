@@ -1,4 +1,5 @@
 import { Navigate } from 'react-router-dom'
+import { isAdminFromStoredIdentity } from '../access/identity'
 
 /**
  * 多客户隔离强制门（2026-11-04）：
@@ -10,18 +11,16 @@ import { Navigate } from 'react-router-dom'
  * - USER（含未知/空角色，按最小权限）：无 activeCustomerId → 重定向 /select-customer；
  * - ADMIN：保留"全部客户"总览视角（审计/数据治理需要全租户视野），不强制。
  *
+ * C5 / R24：这里保护的是**客户范围**（是否允许不选客户就看全租户），判定依据是角色
+ * **集合**里的 ADMIN（`isAdminFromStoredIdentity`），不是单值 role。集合缺失时才回退
+ * 单值（旧后端/旧缓存）。路由门必须同步出结论，因此读登录时写下的身份缓存，
+ * 不走 usePermissions——否则要么管理员在 /me 回来前被踢到选客户页，要么每页多一次往返。
+ *
  * 豁免页（客户档案管理 /select-customer / 改密码）在路由层不包此门。
  */
 export default function CustomerGate({ children }) {
-  const role = (() => {
-    try {
-      return String(JSON.parse(localStorage.getItem('user') || '{}').role || '').toLowerCase()
-    } catch {
-      return ''
-    }
-  })()
   const hasCustomer = Boolean(window.localStorage.getItem('activeCustomerId'))
-  if (role !== 'admin' && !hasCustomer) {
+  if (!isAdminFromStoredIdentity() && !hasCustomer) {
     return <Navigate to="/select-customer" replace />
   }
   return <>{children}</>
