@@ -862,14 +862,21 @@ export function getReportDownloadUrl(reportId) {
 // 等保合规 (Task 4)
 // ============================================================
 
-/** GET /compliance/controls — 获取等保控制项 */
-export async function fetchComplianceControls() {
-  return request('/compliance/controls')
+/** GET /compliance/baselines — 获取可选行业基线（id / 名称 / 描述） */
+export async function fetchComplianceBaselines() {
+  return request('/compliance/baselines')
 }
 
-/** GET /compliance/check/:scanId — 执行等保合规检查 */
-export async function checkCompliance(scanId) {
-  return request(`/compliance/check/${encodeURIComponent(scanId)}`)
+/** GET /compliance/controls?baseline= — 获取控制项；不传基线时保持历史默认行为 */
+export async function fetchComplianceControls(baseline = '') {
+  const qs = baseline ? `?baseline=${encodeURIComponent(baseline)}` : ''
+  return request(`/compliance/controls${qs}`)
+}
+
+/** GET /compliance/check/:scanId?baseline= — 执行合规检查；基线与控制项列表保持一致 */
+export async function checkCompliance(scanId, baseline = '') {
+  const qs = baseline ? `?baseline=${encodeURIComponent(baseline)}` : ''
+  return request(`/compliance/check/${encodeURIComponent(scanId)}${qs}`)
 }
 
 /** GET /system/ai-config — 读取 AI 大模型配置（仅管理员；密钥不回显，只返回 hasLlmApiKey） */

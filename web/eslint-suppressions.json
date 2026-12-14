@@ -14,11 +14,6 @@
       "count": 2
     }
   },
-  "src/pages/ComplianceCenter.jsx": {
-    "no-unused-vars": {
-      "count": 1
-    }
-  },
   "src/pages/ComplianceDetail.jsx": {
     "no-unused-vars": {
       "count": 1
