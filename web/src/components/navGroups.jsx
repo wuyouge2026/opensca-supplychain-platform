@@ -53,9 +53,9 @@ export const navGroups = [
     id: 'operations',
     label: '安全作业',
     items: [
-      // ── ① 客户与项目：建档。以客户为中心建项目，项目再挂资产 ──
+      // ── 客户与项目：建档。以客户为中心建项目，项目再挂资产 ──
       {
-        label: '① 客户与项目',
+        label: '客户与项目',
         icon: <PeopleIcon />,
         children: [
           { label: '客户中心', path: '/customers' },
@@ -65,9 +65,9 @@ export const navGroups = [
           { label: '供应商中心', path: '/suppliers' },
         ],
       },
-      // ── ② 资产梳理：项目关联的资产与其关系 ──
+      // ── 资产梳理：项目关联的资产与其关系 ──
       {
-        label: '② 资产梳理',
+        label: '资产梳理',
         icon: <Inventory2Icon />,
         children: [
           { label: '资产中心', path: '/assets' },
@@ -77,9 +77,9 @@ export const navGroups = [
           { label: '供应链拓扑', path: '/topology' },
         ],
       },
-      // ── ③ 技术评估：围绕资产做技术侧检查 ──
+      // ── 技术评估：围绕资产做技术侧检查 ──
       {
-        label: '③ 技术评估',
+        label: '技术评估',
         icon: <CloudUploadIcon />,
         children: [
           { label: '扫描中心', path: '/scans' },
@@ -94,9 +94,9 @@ export const navGroups = [
           })),
         ],
       },
-      // ── ④ 管理评估：制度与合规侧 ──
+      // ── 管理评估：制度与合规侧 ──
       {
-        label: '④ 管理评估',
+        label: '管理评估',
         icon: <ChecklistIcon />,
         children: [
           { label: '检查表评估', path: '/checklist' },
@@ -104,9 +104,9 @@ export const navGroups = [
           { label: '合规中心', path: '/compliance' },
         ],
       },
-      // ── ⑤ 整改与防护：评估完的结论落到处置 ──
+      // ── 整改与防护：评估完的结论落到处置 ──
       {
-        label: '⑤ 整改与防护',
+        label: '整改与防护',
         icon: <BugReportIcon />,
         children: [
           { label: '风险中心', path: '/risks' },
@@ -115,9 +115,9 @@ export const navGroups = [
           { label: '修复建议草稿', path: '/remediation-drafts' },
         ],
       },
-      // ── ⑥ 报告交付 ──
+      // ── 报告交付 ──
       {
-        label: '⑥ 报告交付',
+        label: '报告交付',
         icon: <SummarizeIcon />,
         children: [
           { label: '报告中心', path: '/reports' },

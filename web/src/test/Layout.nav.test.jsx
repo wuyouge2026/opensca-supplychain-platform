@@ -64,18 +64,18 @@ describe('左侧导航 · 4 大分区平铺', () => {
   it('安全作业按业务流分 6 个阶段，阶段名即流程步骤', () => {
     renderAt('/')
     // 业务流：客户 → 项目 → 资产 → 技术/管理评估 → 整改 → 报告
-    for (const stage of ['① 客户与项目', '② 资产梳理', '③ 技术评估', '④ 管理评估',
-                         '⑤ 整改与防护', '⑥ 报告交付']) {
+    for (const stage of ['客户与项目', '资产梳理', '技术评估', '管理评估',
+                         '整改与防护', '报告交付']) {
       expect(screen.getByText(stage), `缺少阶段：${stage}`).toBeTruthy()
     }
     // 分区级标题与平铺项仍在
     expect(screen.getByText('仪表板')).toBeTruthy()
   })
 
-  it('① 客户与项目：客户 / 项目 / 供应商三个入口（项目重新纳入导航）', async () => {
+  it('客户与项目：客户 / 项目 / 供应商三个入口（项目重新纳入导航）', async () => {
     renderAt('/')
     expect(screen.queryByText('客户中心')).toBeNull()   // 阶段头默认收起
-    fireEvent.click(screen.getByText('① 客户与项目'))
+    fireEvent.click(screen.getByText('客户与项目'))
     await waitFor(() => {
       expect(screen.getByText('客户中心')).toBeTruthy()
       // 2026-12-14：项目中心曾并入客户详情而不单列；按业务流「建立项目」是独立一步，重新纳入。
@@ -86,16 +86,16 @@ describe('左侧导航 · 4 大分区平铺', () => {
 
   it('分类头（无 path）点击不跳转：URL 保持不变', async () => {
     renderAt('/')
-    fireEvent.click(screen.getByText('① 客户与项目'))
+    fireEvent.click(screen.getByText('客户与项目'))
     // MemoryRouter 无 URL 断言 API，但无 path 项的防护在 renderNavItem 里
     // （不调 navigate 不埋点）——这里验证展开成功即可证明流程无异常
     await waitFor(() => expect(screen.getByText('客户中心')).toBeTruthy())
   })
 
-  it('③ 技术评估收纳扫描相关入口，子项一次展开可见', async () => {
+  it('技术评估收纳扫描相关入口，子项一次展开可见', async () => {
     renderAt('/')
     expect(screen.queryByText('扫描历史')).toBeNull()
-    fireEvent.click(screen.getByText('③ 技术评估'))
+    fireEvent.click(screen.getByText('技术评估'))
     await waitFor(() => {
       expect(screen.getByText('扫描中心')).toBeTruthy()
       expect(screen.getByText('批量扫描')).toBeTruthy()
@@ -106,11 +106,11 @@ describe('左侧导航 · 4 大分区平铺', () => {
     })
   })
 
-  it('工具与引擎的明细项挂在 ③ 技术评估下（数量与 TOOL_INVENTORY 对齐）', async () => {
+  it('工具与引擎的明细项挂在技术评估下（数量与 TOOL_INVENTORY 对齐）', async () => {
     renderAt('/')
     const navigable = TOOL_INVENTORY.filter((item) => (item.nav || '').startsWith('/tools/'))
     expect(navigable.length).toBe(12)
-    fireEvent.click(screen.getByText('③ 技术评估'))
+    fireEvent.click(screen.getByText('技术评估'))
     await waitFor(() => expect(screen.getByText('Trivy')).toBeTruthy())
   })
 
@@ -119,14 +119,14 @@ describe('左侧导航 · 4 大分区平铺', () => {
     // 默认全部收起：分区顶只有阶段头
     expect(screen.queryByText('风险中心')).toBeNull()
     expect(screen.queryByText('报告中心')).toBeNull()
-    fireEvent.click(screen.getByText('⑤ 整改与防护'))
+    fireEvent.click(screen.getByText('整改与防护'))
     await waitFor(() => {
       expect(screen.getByText('风险中心')).toBeTruthy()
       expect(screen.getByText('复核与复测')).toBeTruthy()
-      // 复测中心是 ⑤ 的直接子项（原来是「复核与复测」的子级）
+      // 复测中心是「整改与防护」的直接子项（原来是「复核与复测」的子级）
       expect(screen.getByText('复测中心')).toBeTruthy()
     })
-    fireEvent.click(screen.getByText('⑥ 报告交付'))
+    fireEvent.click(screen.getByText('报告交付'))
     await waitFor(() => expect(screen.getByText('报告中心')).toBeTruthy())
   })
 
