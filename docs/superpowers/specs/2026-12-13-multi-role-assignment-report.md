@@ -140,3 +140,32 @@ npm run build           # ✓ built
    `normalizeRoles`（已在 javadoc 标明）。
 6. **`role` 与 `roles` 同时提交**：`roles` 静默优先。旧客户端只发 `role` 时行为不变；
    新客户端不应同时发两者，接口文档已注明。
+
+## 控制器修复：P2 的并发竞态（`699bee01`）
+
+实现者自报的 concern 里有一条是真问题，评审后由控制器直接修掉：
+
+**问题**：`countOtherEnabledAdmins` 原本是 `SELECT COUNT(*)`。REPEATABLE READ 下普通读看不到
+并发事务未提交的删改，于是两个管理员**同时互相降权**时，各自都读到「除我以外还有 1 个」
+而双双通过——提交后启用管理员变成 **0**，系统从此没人能进管理面，只能改库救回来。
+
+**修法**：先 `SELECT ... FOR UPDATE` 锁住全部 ADMIN 关联行，再在内存里统计（不带 `enabled`
+条件的行也锁，避免并发停用让锁集合变化产生缝隙）。后到的事务必须等先到者提交，从而看到
+真实结果并拒绝。锁范围说明：管理员在几十人量级，整组加锁的代价可接受，换来的是不会锁死系统。
+
+**测试陷阱（值得一提）**：修完后既有用例先报「本该抛却没抛」。原因是 `getById` 内部走
+`list(...)`，而 `stubUserRow` 用的是宽匹配 `anyString()`，把 P2 那条加锁查询一起接管了；
+同时 `currentRoles` 走 `queryForList` 没有被 stub，导致 `losesAdmin` 根本不成立——**用例是假绿**。
+补齐 stub 后还发现 `verify` 默认要求恰好一次，而 `query(String, RowMapper)` 会被调用两次
+（list + 加锁查询）。最终改为：捕获全部 SQL、断言其中存在 `FOR UPDATE`，并在「允许」用例里
+`verify(atLeastOnce())` 加锁查询被调用——**证明用例真的走到了 P2 分支**。
+
+**端到端验证**（真实库、真实并发两线程）：
+```
+现有启用管理员数 = 2（admin + probe_admin2）
+admin 降 probe_admin2   -> 200
+probe_admin2 降 admin   -> 400      ← 被 FOR UPDATE 串行化挡住
+并发后启用管理员数 = 1（必须 ≥1）
+```
+若没有本次修复，两个请求都会 200，结果为 0。
+
