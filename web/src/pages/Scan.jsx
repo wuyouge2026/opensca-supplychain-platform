@@ -27,6 +27,38 @@ import BatchPredictionIcon from '@mui/icons-material/BatchPrediction'
 
 const reportFormats = ['HTML', 'JSON', 'PDF']
 
+/**
+ * 扫描引擎（per-engine selection）：决定这次「跑不跑」哪个引擎。
+ *
+ * <p>键名必须与 scanner 的 stage 注册表逐字一致
+ * （`core/engine_selection.py` 的 `SELECTABLE_ENGINES`，Spring 侧同名同序在 `ScanEngines`）；
+ * 拼错会被后端 400 拒绝并列合法值，不会静默忽略。
+ *
+ * <p>默认全勾：改造前 5 个核心引擎每次必跑，全勾 = 行为与改造前一致，
+ * 点了「提交」却少跑引擎才是欺骗。
+ *
+ * <p>刻意**不含** `guarddog`：它只在 `supported_engines` 里声明、没有 Stage，
+ * 未接入引擎编排，产出仍由下方「恶意包检测」开关控制。
+ * 也不含 `builtin-rules` / `sbom` / `auto-fix`——它们不是扫描引擎。
+ */
+const scanEngines = [
+  { key: 'trivy', label: 'Trivy（依赖/容器漏洞）', hint: '核心引擎，原来必跑' },
+  { key: 'semgrep', label: 'Semgrep（代码规则）', hint: '核心引擎，原来必跑' },
+  { key: 'depreach', label: '可达性分析（DepReach）', hint: '核心引擎，原来必跑' },
+  { key: 'osvscanner', label: 'OSV 漏洞库', hint: '核心引擎，原来必跑' },
+  { key: 'provenance', label: '构建溯源（SLSA/in-toto）', hint: '另需开启「来源证明检查」' },
+  { key: 'code_clone', label: '代码克隆检测（scancode/MinHash）', hint: '另需开启「代码克隆检测」' },
+  { key: 'dast', label: 'DAST 动态扫描', hint: '需目标地址，常无结果' },
+  { key: 'zizmor', label: 'zizmor（GitHub Actions 审计）', hint: '仅在含 workflow 文件时有结果' },
+]
+
+const ALL_ENGINE_KEYS = scanEngines.map((engine) => engine.key)
+
+/** 空选拦截的可读原因：前端先拦，不指望后端 400 当交互（契约验收项 9） */
+const EMPTY_ENGINE_SELECTION_ERROR =
+  '至少选择一个扫描引擎：全部取消勾选时不会启动任何引擎，也就不会有任何检测结果。'
+  + '请在上方「扫描引擎」卡片里至少保留一个（默认全选）。'
+
 const ruleSwitches = [
   { label: '国内漏洞库匹配', key: 'cnVulnDb', default: true },
   { label: '恶意包检测', key: 'malwareCheck', default: true },
@@ -64,6 +96,8 @@ export default function Scan() {
   const [rules, setRules] = useState(
     Object.fromEntries(ruleSwitches.map(r => [r.key, r.default]))
   )
+  // 引擎勾选：默认全选（8 个），保持改造前的「全跑」行为
+  const [selectedEngines, setSelectedEngines] = useState(ALL_ENGINE_KEYS)
   const [customRulesDir, setCustomRulesDir] = useState('')
   const [aiModelPath, setAiModelPath] = useState('')
   const [aiThreshold, setAiThreshold] = useState(0.8)
@@ -102,7 +136,26 @@ export default function Scan() {
     setRules(prev => ({ ...prev, [key]: !prev[key] }))
   }
 
+  /**
+   * 引擎勾选切换。结果始终按注册表顺序排列（不是点击顺序），
+   * 这样载荷与 scanner 的合法值串可逐项比对，排查"勾了没生效"时不用先对顺序。
+   */
+  const handleEngineToggle = (key) => {
+    const checked = selectedEngines.includes(key)
+    const next = checked
+      ? selectedEngines.filter((k) => k !== key)
+      : ALL_ENGINE_KEYS.filter((k) => k === key || selectedEngines.includes(k))
+    setSelectedEngines(next)
+    // 重新选上引擎后，"空选"的报错就该消失，否则用户会以为还拦着
+    if (next.length > 0 && submitError === EMPTY_ENGINE_SELECTION_ERROR) setSubmitError('')
+  }
+
   const handleStartScan = async () => {
+    // 空选在前端拦下：后端 `[]` 是 400，但让用户填完表单再吃 400 是不可接受的交互
+    if (selectedEngines.length === 0) {
+      setSubmitError(EMPTY_ENGINE_SELECTION_ERROR)
+      return
+    }
     setScanning(true)
     setSubmitError('')
     const formData = {
@@ -120,6 +173,8 @@ export default function Scan() {
       enableMisconfigCheck: Boolean(engineFlags.misconfigCheck),
       enableLlm,
       llmApiKey,
+      // 引擎勾选（8 项，缺省全选）：进旧版 snake_case 载荷时映射为 enabled_engines
+      enabledEngines: selectedEngines,
     }
 
     if (selectedFile) {
@@ -151,6 +206,9 @@ export default function Scan() {
           formats: Object.keys(formats).filter(f => formats[f]).map(f => f.toLowerCase()).join(','),
           reportTemplate,
           enableAi: Boolean(rules.aiMalwareCheck),
+          // JSON 入口（ScanController.CreateObjectScanRequest）里字段名是 enabledEngines 数组；
+          // Spring 再把它转成 scanner 的 `enabled_engines`。不传 = 全部引擎，这里始终显式传。
+          enabledEngines: selectedEngines,
           flags,
         })
         setScanning(false)
@@ -187,6 +245,9 @@ export default function Scan() {
         engineSwitches.forEach((s) => {
           upload.append(s.field, String(Boolean(engineFlags[s.key])))
         })
+        // 扫描引擎勾选：后端 multipart 入口的规范形态是**重复参数**
+        // （enabledEngines=trivy&enabledEngines=semgrep），不是逗号拼接。
+        selectedEngines.forEach((key) => upload.append('enabledEngines', key))
         const task = await submitScan(upload)
         setScanning(false)
         navigate(`/scans/${task.id}`)
@@ -314,9 +375,68 @@ export default function Scan() {
             </CardContent>
           </Card>
 
+          {/* 扫描引擎：回答"跑不跑"；下面的检测开关回答"跑多深"。放在最上面是因为
+              它决定这次扫描到底会启动哪些引擎，其余开关只是在已启动引擎里调口径。 */}
+          <Card sx={{ borderRadius: 2, mb: 2 }} data-testid="scan-engine-picker">
+            <CardHeader
+              title="扫描引擎"
+              subheader="决定这次启动哪些引擎（跑不跑）。下方「检测维度」开关只调检测口径/深度，不控制引擎启停；两组不是重复项。"
+              titleTypographyProps={{ variant: 'subtitle1', fontWeight: 600 }}
+              subheaderTypographyProps={{ variant: 'caption', component: 'p' }}
+              action={(
+                <Chip
+                  label={`已选 ${selectedEngines.length}/${scanEngines.length}`}
+                  size="small"
+                  data-testid="scan-engine-count"
+                  sx={{ bgcolor: '#eff6ff', color: '#2563eb', fontSize: 11, mt: 0.5 }}
+                />
+              )}
+            />
+            <CardContent sx={{ pt: 0 }}>
+              <FormGroup>
+                <Grid container spacing={1}>
+                  {scanEngines.map((engine) => (
+                    <Grid item xs={12} sm={6} key={engine.key}>
+                      <FormControlLabel
+                        control={(
+                          <Checkbox
+                            size="small"
+                            checked={selectedEngines.includes(engine.key)}
+                            onChange={() => handleEngineToggle(engine.key)}
+                          />
+                        )}
+                        label={(
+                          <Box>
+                            <Typography variant="body2">{engine.label}</Typography>
+                            <Typography
+                              variant="caption"
+                              sx={{ display: 'block', color: 'text.secondary', lineHeight: 1.2 }}
+                            >
+                              {engine.hint}
+                            </Typography>
+                          </Box>
+                        )}
+                      />
+                    </Grid>
+                  ))}
+                </Grid>
+              </FormGroup>
+              {selectedEngines.length === 0 && (
+                <Alert severity="warning" sx={{ mt: 1 }} data-testid="scan-engines-empty">
+                  已取消全部引擎：这样提交不会产生任何检测结果，请至少保留一个。
+                </Alert>
+              )}
+            </CardContent>
+          </Card>
+
           {/* Detection Rules */}
           <Card sx={{ borderRadius: 2, mb: 2 }}>
-            <CardHeader title="检测规则配置" titleTypographyProps={{ variant: 'subtitle1', fontWeight: 600 }} />
+            <CardHeader
+              title="检测规则配置（检测维度）"
+              subheader="这些开关决定检测口径与深度，不决定引擎是否启动——引擎请在上方「扫描引擎」里勾选。"
+              titleTypographyProps={{ variant: 'subtitle1', fontWeight: 600 }}
+              subheaderTypographyProps={{ variant: 'caption', component: 'p' }}
+            />
             <CardContent sx={{ pt: 0 }}>
               <Grid container spacing={1}>
                 {ruleSwitches.map((rule) => (
@@ -388,8 +508,11 @@ export default function Scan() {
               />
 
               <Divider sx={{ my: 2 }} />
-              <Typography variant="body2" sx={{ fontWeight: 500, mb: 1 }}>
-                扩展检测引擎
+              <Typography variant="body2" sx={{ fontWeight: 500 }}>
+                扩展检测能力
+              </Typography>
+              <Typography variant="caption" sx={{ display: 'block', color: 'text.secondary', mb: 1 }}>
+                以下为附加检查项：仍需在上方「扫描引擎」中勾选对应引擎（provenance / code_clone / zizmor）才会执行。
               </Typography>
               <Grid container spacing={1}>
                 {engineSwitches.map((s) => (
@@ -541,6 +664,8 @@ export default function Scan() {
                 setProjectName(''); setProjectPath('')
                 setFormats({ HTML: true, JSON: true, PDF: false })
                 setSelectedFile(null)
+                setSelectedEngines(ALL_ENGINE_KEYS)
+                setSubmitError('')
               }}
               sx={{ textTransform: 'none' }}
             >

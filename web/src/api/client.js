@@ -262,6 +262,10 @@ export function buildScanRequest(formData) {
     enable_secret_scan: formData.enableSecretScan || false,
     enable_provenance_check: formData.enableProvenanceCheck || false,
     enable_cicd_check: formData.enableCicdCheck || false,
+    // 扫描引擎勾选（per-engine selection）：键名与 scanner 请求模型一致（snake_case）。
+    // 缺省/undefined 时 JSON 序列化会丢掉该字段 = 「全部引擎跑」，与老调用方行为一致；
+    // 空数组是后端 400，前端在 Scan.jsx 已先拦下。
+    enabled_engines: formData.enabledEngines,
   }
 
   if (formData.trivyPath) payload['trivy_path'] = formData.trivyPath
