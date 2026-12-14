@@ -107,6 +107,8 @@ class ScannerRuntime:
             zizmor_path=req.zizmor_path,
             vex_document=req.vex_document,
             enable_misconfig_check=req.enable_misconfig_check,
+            # 引擎勾选透传：None（未传）→ ScanEngine 保持"全部引擎按现有逻辑跑"
+            enabled_engines=req.enabled_engines,
         )
 
     def _download_input(self, object_key: str, work_dir: Path) -> Path:

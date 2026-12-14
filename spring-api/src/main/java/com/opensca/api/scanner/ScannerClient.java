@@ -119,7 +119,10 @@ public class ScannerClient {
       boolean enable_lifecycle_check,
       boolean enable_activity_check,
       // IaC/镜像配置检查：默认关闭（历史上引擎已支持，但平台没这条通道，UI 无法开启）
-      boolean enable_misconfig_check) {}
+      boolean enable_misconfig_check,
+      // 扫描引擎可勾选：null = 不指定（scanner 侧全部引擎按现有逻辑跑，老行为不变）；
+      // 非空列表 = 只跑这些引擎（scanner 侧会再校验一次，未知名 → 400）
+      List<String> enabled_engines) {}
 
   /**
    * 计算供应链依赖拓扑（扫描服务内部图接口）。

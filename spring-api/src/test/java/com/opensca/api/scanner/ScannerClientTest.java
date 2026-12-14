@@ -22,6 +22,11 @@ class ScannerClientTest {
   private static final String BASE_URL = "http://scanner:8000/api/internal/scanner";
 
   private static ScannerClient.ScannerTaskRequest sampleRequest() {
+    return sampleRequest(null);
+  }
+
+  /** @param enabledEngines 引擎勾选；null = 不传该字段（老行为：全部引擎） */
+  private static ScannerClient.ScannerTaskRequest sampleRequest(List<String> enabledEngines) {
     return new ScannerClient.ScannerTaskRequest(
         "biz-1",
         "1",
@@ -55,7 +60,8 @@ class ScannerClientTest {
          false,
          false,
          false,
-         false);  }
+         false,
+         enabledEngines);  }
 
   @Test
   void createTaskShouldPostJsonWithInternalToken() {
@@ -90,5 +96,58 @@ class ScannerClientTest {
 
     // 未配置凭据时必须显式失败，绝不以无凭据方式调用内部接口（fail-closed）
     assertThrows(IllegalStateException.class, () -> client.createTask(sampleRequest()));
+  }
+
+  /**
+   * per-engine selection（2026-12-14）：引擎勾选必须以 {@code enabled_engines} 字段
+   * 出现在扫描 body 里——scanner 侧靠这个字段名区分"未传"（全跑）与"只跑这些"。
+   */
+  @Test
+  void createTaskShouldSerialiseEnabledEngines() {
+    RestClient.Builder builder = RestClient.builder();
+    MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+    server.expect(requestTo(BASE_URL + "/tasks"))
+        .andExpect(request -> assertThat(bodyOf(request))
+            .contains("\"enabled_engines\":[\"trivy\",\"semgrep\"]"))
+        .andRespond(withSuccess(
+            """
+            {"business_task_id":"biz-1","scanner_task_id":"scan-1","status":"queued","message":"任务已接收","queue_position":1}
+            """,
+            MediaType.APPLICATION_JSON));
+
+    new ScannerClient(builder.build(), propertiesWithToken())
+        .createTask(sampleRequest(List.of("trivy", "semgrep")));
+
+    server.verify();
+  }
+
+  /** 未指定引擎时字段为 null：不能伪装成"空数组"（那会被 scanner 按 400 拒绝）。 */
+  @Test
+  void createTaskShouldSendNullEnabledEnginesWhenAbsent() {
+    RestClient.Builder builder = RestClient.builder();
+    MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+    server.expect(requestTo(BASE_URL + "/tasks"))
+        .andExpect(request -> assertThat(bodyOf(request)).contains("\"enabled_engines\":null"))
+        .andRespond(withSuccess(
+            """
+            {"business_task_id":"biz-1","scanner_task_id":"scan-1","status":"queued","message":"任务已接收","queue_position":1}
+            """,
+            MediaType.APPLICATION_JSON));
+
+    new ScannerClient(builder.build(), propertiesWithToken()).createTask(sampleRequest(null));
+
+    server.verify();
+  }
+
+  private static AppProperties propertiesWithToken() {
+    AppProperties properties = new AppProperties();
+    properties.getScanner().setBaseUrl(BASE_URL);
+    properties.getScanner().setInternalToken(INTERNAL_TOKEN);
+    return properties;
+  }
+
+  /** 取实际发出的 JSON body（MockRestServiceServer 的请求对象自带缓存）。 */
+  private static String bodyOf(org.springframework.http.client.ClientHttpRequest request) {
+    return ((org.springframework.mock.http.client.MockClientHttpRequest) request).getBodyAsString();
   }
 }

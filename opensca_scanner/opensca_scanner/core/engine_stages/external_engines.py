@@ -20,7 +20,7 @@ class TrivyStage(EngineStage):
     name = "trivy"
 
     def should_run(self) -> bool:
-        return bool(self.engine.trivy_path)
+        return bool(self.engine.trivy_path) and self.engine.is_engine_enabled("trivy")
 
     def scan(self) -> Any:
         try:
@@ -71,7 +71,7 @@ class SemgrepStage(EngineStage):
     name = "semgrep"
 
     def should_run(self) -> bool:
-        return bool(self.engine.semgrep_path)
+        return bool(self.engine.semgrep_path) and self.engine.is_engine_enabled("semgrep")
 
     def scan(self) -> Any:
         try:
@@ -122,7 +122,7 @@ class DepreachStage(EngineStage):
     name = "depreach"
 
     def should_run(self) -> bool:
-        return bool(self.engine.depreach_path)
+        return bool(self.engine.depreach_path) and self.engine.is_engine_enabled("depreach")
 
     def scan(self) -> Any:
         try:
@@ -166,7 +166,9 @@ class OsvscannerStage(EngineStage):
     name = "osvscanner"
 
     def should_run(self) -> bool:
-        return bool(self.engine.osvscanner_path)
+        return bool(self.engine.osvscanner_path) and self.engine.is_engine_enabled(
+            "osvscanner"
+        )
 
     def scan(self) -> Any:
         try:
@@ -264,7 +266,7 @@ class DastStage(EngineStage):
     name = "dast"
 
     def should_run(self) -> bool:
-        return bool(self.engine.dast_url)
+        return bool(self.engine.dast_url) and self.engine.is_engine_enabled("dast")
 
     def scan(self) -> Any:
         try:
@@ -344,7 +346,9 @@ class ProvenanceStage(EngineStage):
     name = "provenance"
 
     def should_run(self) -> bool:
-        return bool(self.engine.enable_provenance_check)
+        return bool(self.engine.enable_provenance_check) and self.engine.is_engine_enabled(
+            "provenance"
+        )
 
     def scan(self) -> Any:
         try:
@@ -430,7 +434,7 @@ class ZizmorStage(EngineStage):
     name = "zizmor"
 
     def should_run(self) -> bool:
-        return bool(self.engine.enable_cicd_check)
+        return bool(self.engine.enable_cicd_check) and self.engine.is_engine_enabled("zizmor")
 
     def scan(self) -> Any:
         try:

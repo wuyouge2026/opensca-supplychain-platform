@@ -100,6 +100,17 @@ public class ScanController {
     return java.util.Map.of("deleted", true, "id", id);
   }
 
+  /**
+   * 创建扫描任务（multipart：上传制品）。
+   *
+   * <p><b>引擎勾选：{@code enabledEngines} 用重复参数传递</b>（
+   * {@code enabledEngines=trivy&enabledEngines=semgrep}）——这是本接口的规范形态；
+   * 单个值里带逗号（{@code enabledEngines=trivy,semgrep}）也会被拆开兼容，但不要依赖它。
+   * 不传 = 全部引擎按现有逻辑跑（老调用方零改动）。空列表或未知引擎名直接 400 并列出
+   * 合法值（见 {@link ScanEngines}），不静默忽略。
+   *
+   * @throws IllegalArgumentException 引擎勾选为空或含未知引擎名（由全局异常处理转 400）
+   */
   @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
   @RequirePermission("scan:create")
   public ScanTaskDto create(
@@ -121,6 +132,7 @@ public class ScanController {
       @RequestParam(required = false, defaultValue = "false") boolean enableLifecycleCheck,
       @RequestParam(required = false, defaultValue = "false") boolean enableActivityCheck,
       @RequestParam(required = false, defaultValue = "false") boolean enableMisconfigCheck,
+      @RequestParam(required = false) List<String> enabledEngines,
       @RequestPart("file") MultipartFile file) {
     return scanService.createTask(new CreateScanRequest(
         projectId,
@@ -128,6 +140,7 @@ public class ScanController {
         formats,
         reportTemplate,
         enableAi,
+        ScanEngines.normalize(enabledEngines),
         new ScanFlags(
             enableCnVuln,
             enableMalicious,
@@ -145,9 +158,18 @@ public class ScanController {
         file));
   }
 
+  /**
+   * 创建扫描任务（JSON：已直传对象存证）。
+   *
+   * <p>{@code enabledEngines} 在 JSON 体里是字符串数组；同样是"不传 = 全部引擎"。
+   * 非法值在进入 Service 前就抛 {@link IllegalArgumentException}（→ 400 可读文案），
+   * 避免带着坏参数落一条 FAILED 任务。
+   */
   @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
   @RequirePermission("scan:create")
   public ScanTaskDto createFromObject(@Valid @org.springframework.web.bind.annotation.RequestBody CreateObjectScanRequest request) {
+    // 只做校验：非法引擎名在这里就变成 400，规范化统一在 ScanService 做一次
+    ScanEngines.normalize(request.enabledEngines());
     return scanService.createObjectTask(request);
   }
 
@@ -172,6 +194,7 @@ public class ScanController {
       String formats,
       String reportTemplate,
       boolean enableAi,
+      List<String> enabledEngines,
       ScanFlags flags,
       MultipartFile file) {}
 
@@ -183,6 +206,7 @@ public class ScanController {
       String formats,
       String reportTemplate,
       boolean enableAi,
+      List<String> enabledEngines,
       ScanFlags flags) {}
 
   /**

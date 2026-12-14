@@ -161,6 +161,7 @@ public class ScanService {
         request.formats(),
         request.reportTemplate(),
         request.enableAi(),
+        request.enabledEngines(),
         request.flags());
   }
 
@@ -176,6 +177,7 @@ public class ScanService {
         request.formats(),
         request.reportTemplate(),
         request.enableAi(),
+        request.enabledEngines(),
         request.flags());
   }
 
@@ -592,10 +594,14 @@ public class ScanService {
       String formatsText,
       String reportTemplate,
       boolean enableAi,
+      List<String> enabledEngines,
       ScanController.ScanFlags flags) {
     // 空值兜底：调用方（尤其是直接打 JSON 接口的集成方）可能不带 flags。
     // 不兜底的话下面 flags.cnVuln() 会抛 NPE，并被外层 catch 转成一条 FAILED 任务。
     ScanController.ScanFlags effectiveFlags = flags == null ? DEFAULT_FLAGS : flags;
+    // 引擎勾选：null 原样透传（= 全部引擎，保持历史行为）；非法值在这里抛
+    // IllegalArgumentException（→ 400 可读文案），不带着坏参数去调 scanner。
+    List<String> effectiveEngines = ScanEngines.normalize(enabledEngines);
     List<String> formats = parseFormats(formatsText);
     // 项目归属校验（A-08 延伸，2026-12-08 补）：projectId 非空时必须属于当前租户
     // 且（若会话选定了客户）与该客户一致。JSON 直传入口此前缺这层，任何用户可把
@@ -658,7 +664,9 @@ public class ScanService {
               effectiveFlags.containerCheck(),
               effectiveFlags.lifecycleCheck(),
               effectiveFlags.activityCheck(),
-              effectiveFlags.misconfig()));
+              effectiveFlags.misconfig(),
+              // 引擎勾选透传：null = 不传该字段（scanner 按"全部引擎"处理）
+              effectiveEngines));
       jdbcTemplate.update(
           "UPDATE scan_task SET scanner_task_id = ?, status = 'QUEUED', progress = 5 WHERE id = ?",
           scannerResponse == null ? "" : scannerResponse.scanner_task_id(),

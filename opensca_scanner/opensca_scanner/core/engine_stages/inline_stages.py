@@ -25,7 +25,9 @@ class CodeCloneStage:
         return self.ctx.engine
 
     def should_run(self) -> bool:
-        return bool(self.engine.enable_code_clone)
+        return bool(self.engine.enable_code_clone) and self.engine.is_engine_enabled(
+            "code_clone"
+        )
 
     def scan(self) -> Any:
         try:

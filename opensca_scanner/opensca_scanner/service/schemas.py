@@ -2,7 +2,9 @@
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from opensca_scanner.core.engine_selection import validate_enabled_engines
 
 
 class ProjectMetadata(BaseModel):
@@ -79,6 +81,15 @@ class ScanRequest(BaseModel):
     vex_document: str = ""
     # IaC/镜像配置扫描（trivy config）；默认关闭，需 --trivy-path 配合
     enable_misconfig_check: bool = False
+    # 扫描引擎可勾选（2026-12-14）：缺省 None = 所有引擎按现有逻辑跑（零行为变化，
+    # 老调用方无需改）；非空列表 = 只跑列表内的引擎；[] 与未知引擎名在解析请求时拒绝。
+    enabled_engines: list[str] | None = None
+
+    @field_validator("enabled_engines")
+    @classmethod
+    def _validate_enabled_engines(cls, value: list[str] | None) -> list[str] | None:
+        """校验并规范化引擎勾选（未知名/空数组 → 请求校验错误，文案列合法值）。"""
+        return validate_enabled_engines(value)
 
 
 class ScanResponse(BaseModel):

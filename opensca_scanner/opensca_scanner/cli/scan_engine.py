@@ -16,6 +16,7 @@ from opensca_scanner.cli.opensca_wrapper import OpenSCAWrapper
 from opensca_scanner.cli.parser import OpenSCAResultParser
 from opensca_scanner.core import runtime_mode
 from opensca_scanner.core.aggregator.result_merger import normalize_severity
+from opensca_scanner.core.engine_selection import validate_enabled_engines
 from opensca_scanner.core.models import (
     Component,
     DimensionScores,
@@ -418,6 +419,7 @@ class ScanEngine:
         zizmor_path: str = "",
         vex_document: str = "",
         enable_misconfig_check: bool = False,
+        enabled_engines: set[str] | list[str] | None = None,
     ):
         """初始化扫描引擎。
 
@@ -439,6 +441,10 @@ class ScanEngine:
             cn_vuln_db: 国内漏洞库 SQLite 数据库路径（优先于 JSON 文件）
             enable_summary: 启用风险摘要生成
             enable_compliance: 启用等保合规检查
+            enabled_engines: 本次要跑的引擎名集合；``None``（缺省）= 全部引擎按
+                现有逻辑跑（零行为变化），非空集合 = 只跑集合内的引擎。合法值见
+                :mod:`opensca_scanner.core.engine_selection`；空集合/未知引擎名会在
+                构造时抛 ``InvalidEngineSelectionError``（不静默忽略）
         """
         self.cli_path = cli_path
         self.mock = mock
@@ -498,6 +504,28 @@ class ScanEngine:
         # 而引擎根本没有这个属性——于是该阶段永久不运行，合规映射里的 misconfig.*
         # 永远对不上。现在显式暴露成参数（CLI/服务端均可开）。
         self.enable_misconfig_check = enable_misconfig_check
+        # per-engine selection（2026-12-14）：None = 未指定，所有引擎按现有逻辑跑
+        # （向后兼容老调用方）；非 None = 只跑这些引擎。校验放在构造期：非法值必须
+        # 在扫描开始前就报出来，而不是跑到一半才发现某个引擎名写错了。
+        validated_engines = validate_enabled_engines(enabled_engines)
+        self.enabled_engines: set[str] | None = (
+            None if validated_engines is None else set(validated_engines)
+        )
+
+    def is_engine_enabled(self, name: str) -> bool:
+        """本次扫描是否允许运行名为 ``name`` 的引擎。
+
+        这是 ``EngineStage.should_run()`` 的新增维度：环境具备（路径/开关）只表示
+        "能跑"，这里才表示"这次要不要跑"。
+
+        Args:
+            name: Stage 的 ``name``（见 :data:`SELECTABLE_ENGINES`）
+
+        Returns:
+            ``enabled_engines`` 为 ``None``（未指定）时恒为 ``True``——既有
+            调用方与既有测试的行为逐字不变；否则只看集合是否包含该引擎。
+        """
+        return self.enabled_engines is None or name in self.enabled_engines
 
     def _collect_dependency_document(self, project_path: str) -> dict:
         """取项目的 CycloneDX 依赖文档（组件与依赖边的唯一取数口）。

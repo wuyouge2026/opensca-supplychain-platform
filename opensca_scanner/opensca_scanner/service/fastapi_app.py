@@ -21,7 +21,10 @@ from datetime import datetime
 from io import BytesIO
 from typing import Any
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Response
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 from opensca_scanner import setup_logging
 from opensca_scanner.cli.scan_engine import ScanEngine
@@ -130,6 +133,26 @@ app = FastAPI(
     version="2.0.0",
     lifespan=_lifespan,
 )
+
+
+@app.exception_handler(RequestValidationError)
+async def _engine_selection_validation_handler(
+    request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    """把 ``enabled_engines`` 的校验失败转成契约要求的 400。
+
+    为什么不能只靠 Pydantic 默认行为：FastAPI 对请求体校验失败统一返回 422，而
+    契约（docs/superpowers/specs/2026-12-14-per-engine-selection-design.md）要求
+    未知引擎名/空数组是 **400**——前端与调用方按 4xx 文案展示，422 会被当成"服务器
+    处理不了"。这里只接管 ``enabled_engines`` 这一个字段，其余校验错误仍走默认
+    422，避免顺带改变其它接口的状态码语义。
+    """
+    for error in exc.errors():
+        location = {str(part) for part in error.get("loc", ())}
+        if "enabled_engines" in location:
+            message = str(error.get("msg", "")).removeprefix("Value error, ")
+            return JSONResponse(status_code=400, content={"detail": message})
+    return await request_validation_exception_handler(request, exc)
 
 # 所有 API 路由统一加 /api 前缀
 _api_router = APIRouter(prefix="/api")
@@ -795,6 +818,8 @@ def _run_scan_task(
             zizmor_path=req.zizmor_path,
             vex_document=req.vex_document,
             enable_misconfig_check=req.enable_misconfig_check,
+            # 引擎勾选透传：None（未传）→ ScanEngine 保持"全部引擎按现有逻辑跑"
+            enabled_engines=req.enabled_engines,
         )
 
         report = engine.run(
