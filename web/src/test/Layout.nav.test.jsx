@@ -92,14 +92,15 @@ describe('左侧导航 · 4 大分区平铺', () => {
     await waitFor(() => expect(screen.getByText('客户中心')).toBeTruthy())
   })
 
-  it('技术评估收纳扫描相关入口，子项一次展开可见', async () => {
+  it('技术评估收纳扫描中心与工具入口（三兄弟已合并为页内 Tab）', async () => {
     renderAt('/')
-    expect(screen.queryByText('扫描历史')).toBeNull()
+    expect(screen.queryByText('批量扫描')).toBeNull()
     fireEvent.click(screen.getByText('技术评估'))
     await waitFor(() => {
       expect(screen.getByText('扫描中心')).toBeTruthy()
-      expect(screen.getByText('批量扫描')).toBeTruthy()
-      expect(screen.getByText('扫描历史')).toBeTruthy()
+      // 合并后不再单列：它们是扫描中心页内的 Tab，不在导航里
+      expect(screen.queryByText('批量扫描')).toBeNull()
+      expect(screen.queryByText('扫描历史')).toBeNull()
       expect(screen.getByText('工具与引擎')).toBeTruthy()
       // 许可证合规属技术侧，已从「管理评估」移入本阶段
       expect(screen.getByText('许可证策略')).toBeTruthy()

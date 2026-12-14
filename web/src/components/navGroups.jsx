@@ -82,9 +82,8 @@ export const navGroups = [
         label: '技术评估',
         icon: <CloudUploadIcon />,
         children: [
+          // 单项目扫描 / 批量扫描 / 扫描历史已合并为该页内的三个 Tab（原先并列在导航里）
           { label: '扫描中心', path: '/scans' },
-          { label: '批量扫描', path: '/scans/batch' },
-          { label: '扫描历史', path: '/scans/history' },
           { label: '工具与引擎', path: '/tools' },
           // 许可证合规看的是组件许可，属技术侧。
           { label: '许可证策略', path: '/license-policy' },

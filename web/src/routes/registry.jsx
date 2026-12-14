@@ -31,10 +31,10 @@ const SelectCustomer = lazyPage(() => import('../pages/SelectCustomer'))
 const ProjectDetail = lazyPage(() => import('../pages/ProjectDetail'))
 const Scan = lazyPage(() => import('../pages/Scan'))
 const BatchScan = lazyPage(() => import('../pages/BatchScan'))
+// 扫描中心：单项目扫描 / 批量扫描 / 扫描历史合并为一个带 Tab 的页面（2026-12-14）
+const ScanCenter = lazyPage(() => import('../pages/ScanCenter'))
 const ScanDetail = lazyPage(() => import('../pages/ScanDetail'))
 const ScanResult = lazyPage(() => import('../pages/ScanResult'))
-// 扫描历史（真实任务列表）：/scans 是新建扫描表单，历史另开一路由
-const ScanHistory = lazyPage(() => import('../pages/History'))
 const AssetCenter = lazyPage(() => import('../pages/AssetCenter'))
 const AssetDetail = lazyPage(() => import('../pages/AssetDetail'))
 const SupplierCenter = lazyPage(() => import('../pages/SupplierCenter'))
@@ -97,9 +97,10 @@ export const PAGE_ROUTES = [
   { path: '/checklist', Component: ChecklistTemplateCenter, gate: CUSTOMER },
   { path: '/checklist/assessments', Component: AssessmentCenter, gate: CUSTOMER },
   { path: '/checklist/assessments/:assessmentId', Component: AssessmentDetail, gate: CUSTOMER },
-  { path: '/scans', Component: Scan, gate: CUSTOMER },
-  { path: '/scans/batch', Component: BatchScan, gate: CUSTOMER },
-  { path: '/scans/history', Component: ScanHistory, gate: CUSTOMER },
+  // 三个路径共用 ScanCenter：URL 决定打开哪个 Tab（状态即 URL，刷新/分享都不丢）
+  { path: '/scans', Component: ScanCenter, gate: CUSTOMER },
+  { path: '/scans/batch', Component: ScanCenter, gate: CUSTOMER, nav: false },
+  { path: '/scans/history', Component: ScanCenter, gate: CUSTOMER, nav: false },
   { path: '/scans/:scanId', Component: ScanDetail, gate: CUSTOMER },
   { path: '/scans/:scanId/result', Component: ScanResult, gate: CUSTOMER },
   { path: '/assets', Component: AssetCenter, gate: CUSTOMER },

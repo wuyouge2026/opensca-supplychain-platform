@@ -1,0 +1,54 @@
+import { useLocation, useNavigate } from 'react-router-dom'
+import Box from '@mui/material/Box'
+import Tab from '@mui/material/Tab'
+import Tabs from '@mui/material/Tabs'
+import Scan from './Scan'
+import BatchScan from './BatchScan'
+import History from './History'
+
+/**
+ * 扫描中心（2026-12-14 合并）。
+ *
+ * 原来「扫描中心 / 批量扫描 / 扫描历史」是三个并列导航项，但它们其实是同一件事的三种形态：
+ * 发起单项目扫描、发起批量扫描、回看已发起的任务。并列在导航里会让人以为要分别进入不同功能，
+ * 实际上每次都要先判断「我现在该点哪个」。
+ *
+ * 这里合并成一个页面，用 Tab 切换形态；URL 仍按三种形态区分（/scans、/scans/batch、
+ * /scans/history），所以老链接、书签、以及从别处跳过来的深链都不会失效，
+ * 刷新后也保持当前 Tab（状态即 URL，不靠内存）。
+ */
+
+const TABS = [
+  { label: '单项目扫描', path: '/scans', Component: Scan },
+  { label: '批量扫描', path: '/scans/batch', Component: BatchScan },
+  { label: '扫描历史', path: '/scans/history', Component: History },
+]
+
+export default function ScanCenter() {
+  const { pathname } = useLocation()
+  const navigate = useNavigate()
+  // 未知路径（例如 /scan legacy）落到第一页，而不是渲染空白
+  const matched = TABS.findIndex((tab) => tab.path === pathname)
+  const index = matched >= 0 ? matched : 0
+  const { Component } = TABS[index]
+
+  return (
+    <Box>
+      <Box sx={{ borderBottom: 1, borderColor: 'divider', mb: 2 }}>
+        <Tabs
+          value={index}
+          onChange={(_, next) => navigate(TABS[next].path)}
+          variant="scrollable"
+          scrollButtons="auto"
+          sx={{ minHeight: 42, '& .MuiTab-root': { textTransform: 'none', minHeight: 42 } }}
+          aria-label="扫描中心视图切换"
+        >
+          {TABS.map((tab) => (
+            <Tab key={tab.path} label={tab.label} />
+          ))}
+        </Tabs>
+      </Box>
+      <Component />
+    </Box>
+  )
+}
