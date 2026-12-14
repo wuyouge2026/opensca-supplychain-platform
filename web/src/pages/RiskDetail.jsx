@@ -241,7 +241,7 @@ export default function RiskDetail() {
       // 草稿只在草稿域：跳到草稿箱查看与审核（不会改变本风险的任何状态）
       navigate(`/remediation-drafts?draft=${created.id}`)
     } catch (err) {
-      setDraftNotice(err.message || '生成修复建议草稿失败')
+      setDraftNotice(err.message || '生成修复建议失败')
     } finally {
       setGeneratingDraft(false)
     }
@@ -284,13 +284,13 @@ export default function RiskDetail() {
                           size="small"
                           variant="outlined"
                           aria-label="generate-remediation-draft"
-                          title={draftDisabledReason || '由 AI 生成修复建议草稿，需人工审核；不会改变本风险的状态'}
+                          title={draftDisabledReason || '由 AI 生成修复建议，需人工审核；不会改变本风险的状态'}
                           disabled={generatingDraft || (remediation.checked && !remediation.available)}
                           onClick={handleGenerateDraft}
                           startIcon={<AutoFixHighIcon sx={{ fontSize: 16 }} />}
                           sx={{ textTransform: 'none', borderRadius: 6, fontSize: 12, py: 0.25 }}
                         >
-                          {generatingDraft ? '生成中...' : '生成修复建议草稿'}
+                          {generatingDraft ? '生成中...' : '生成修复建议'}
                         </Button>
                         {draftNotice ? (
                           <Typography variant="caption" sx={{ color: 'error.main' }}>{draftNotice}</Typography>

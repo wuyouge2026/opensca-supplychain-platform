@@ -73,7 +73,7 @@ export async function resolveStaleWarning(draft) {
 }
 
 /**
- * AI 修复建议草稿箱（草稿域）。
+ * AI 修复建议箱（草稿域）。
  *
  * 设计要点：
  * - **审核不回写业务数据**：认可/驳回只改草稿自身状态，风险发现的状态不受影响（界面已明确提示）；
@@ -184,7 +184,7 @@ export default function RemediationDrafts() {
   const handleReview = async (decision) => {
     if (!detail) return
     const verb = decision === 'APPROVE' ? '认可' : '驳回'
-    if (!window.confirm(`确定${verb}这份修复建议草稿？该操作只改变草稿状态，不会改变风险发现的状态。`)) return
+    if (!window.confirm(`确定${verb}这份修复建议？该操作只改变草稿状态，不会改变风险发现的状态。`)) return
     setBusy(true)
     try {
       const updated = await reviewRemediationDraft(detail.id, decision, reviewComment)
@@ -219,7 +219,7 @@ export default function RemediationDrafts() {
     <Box>
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2 }}>
         <Box>
-          <Typography variant="h5" sx={{ fontWeight: 600 }}>修复建议草稿</Typography>
+          <Typography variant="h5" sx={{ fontWeight: 600 }}>修复建议</Typography>
           <Typography variant="body2" sx={{ color: 'text.secondary', mt: 0.5 }}>
             由 AI 生成、需人工审核的修复建议。草稿与业务数据相互隔离：审核不会改变风险发现的状态。
           </Typography>
@@ -267,7 +267,7 @@ export default function RemediationDrafts() {
             ) : items.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={7} align="center" sx={{ py: 4, color: 'text.secondary' }}>
-                  暂无草稿。到「风险中心 → 风险详情」点击「生成修复建议草稿」。
+                  暂无草稿。到「风险中心 → 风险详情」点击「生成修复建议」。
                 </TableCell>
               </TableRow>
             ) : items.map((item) => {
@@ -306,7 +306,7 @@ export default function RemediationDrafts() {
 
       <Dialog open={Boolean(detail) || detailLoading} onClose={closeDetail} maxWidth="md" fullWidth>
         <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <span>修复建议草稿 {detail ? `#${detail.id}` : ''}</span>
+          <span>修复建议 {detail ? `#${detail.id}` : ''}</span>
           {detail ? (
             <IconButton size="small" aria-label="remediation-delete" onClick={handleDelete} disabled={busy}>
               <DeleteOutlineIcon fontSize="small" />

@@ -55,7 +55,7 @@ function renderPage(entry = '/remediation-drafts') {
   )
 }
 
-describe('修复建议草稿箱', () => {
+describe('修复建议箱', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     getRemediationStatus.mockResolvedValue({ enabled: true, available: true, llmAvailable: true })

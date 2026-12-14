@@ -110,7 +110,7 @@ export const navGroups = [
           { label: '风险中心', path: '/risks' },
           { label: '复核与复测', path: '/reviews' },
           { label: '复测中心', path: '/retests' },
-          { label: '修复建议草稿', path: '/remediation-drafts' },
+          { label: '修复建议', path: '/remediation-drafts' },
         ],
       },
       // ── 报告交付 ──

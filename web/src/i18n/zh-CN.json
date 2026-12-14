@@ -16,7 +16,7 @@
     "topology": "供应链拓扑",
     "reviews": "复核与复测",
     "retests": "复测中心",
-    "remediationDrafts": "修复建议草稿",
+    "remediationDrafts": "修复建议",
     "reports": "报告中心",
     "evidence": "证据中心",
     "sbom": "SBOM",

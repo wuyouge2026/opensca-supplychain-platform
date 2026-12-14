@@ -20,7 +20,7 @@ import api from '../api/client'
  * `fp_probability` 渲染成"AI 误报分析结果"，而且 `error` 状态从未被渲染——
  * 用户看到的是**没有任何错误提示的假结论**，这与 `OPENSCA_ENABLE_MOCK_DATA=false`
  * （"避免把样例数据当作真实评估结论"）的既定原则直接冲突。
- * 需要"该怎么修"时，请使用「生成修复建议草稿」（服务端生成、需人工审核、不回写业务数据）。
+ * 需要"该怎么修"时，请使用「生成修复建议」（服务端生成、需人工审核、不回写业务数据）。
  */
 export default function AiSuggestionBadge({ findingId, onResult }) {
   const [loading, setLoading] = useState(false)

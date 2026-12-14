@@ -199,7 +199,7 @@ describe('RiskDetail · 动作按钮按权限隐藏（不是 disabled）', () =>
     expect(screen.queryByRole('button', { name: '发起复测' })).toBeNull()
   })
 
-  it('没有 remediation:draft 时不渲染「生成修复建议草稿」', async () => {
+  it('没有 remediation:draft 时不渲染「生成修复建议」', async () => {
     // 草稿生成会落库，服务端已按 remediation:draft 判定；前端若照旧显示按钮，
     // 用户点下去只会拿到 403 —— 正是"宁可少显示一个按钮"要避免的情形。
     fetchCurrentUser.mockResolvedValue({ permissions: ['finding:review', 'finding:retest'] })
@@ -210,7 +210,7 @@ describe('RiskDetail · 动作按钮按权限隐藏（不是 disabled）', () =>
     expect(screen.queryByLabelText('generate-remediation-draft')).toBeNull()
   })
 
-  it('有 remediation:draft 时渲染「生成修复建议草稿」', async () => {
+  it('有 remediation:draft 时渲染「生成修复建议」', async () => {
     fetchCurrentUser.mockResolvedValue({ permissions: ['remediation:draft'] })
 
     renderRiskDetail()

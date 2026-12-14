@@ -67,7 +67,7 @@ const RULES = [
   { prefix: '/reviews', trail: [G_OPERATIONS, node('复核与复测', '/reviews')], detail: '复核详情' },
   { prefix: '/retests', trail: [G_OPERATIONS, node('复测中心', '/retests')], detail: '复测详情' },
   { prefix: '/topology', trail: [G_OPERATIONS, node('供应链拓扑', '/topology')] },
-  { prefix: '/remediation-drafts', trail: [G_OPERATIONS, node('修复建议草稿', '/remediation-drafts')] },
+  { prefix: '/remediation-drafts', trail: [G_OPERATIONS, node('修复建议', '/remediation-drafts')] },
 
   // ── 安全作业：报告交付 ──
   { prefix: '/reports', trail: [G_OPERATIONS, node('报告中心', '/reports')], detail: '报告预览' },
