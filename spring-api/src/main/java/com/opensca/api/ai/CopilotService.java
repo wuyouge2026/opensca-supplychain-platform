@@ -464,6 +464,12 @@ public class CopilotService {
     StringBuilder builder = new StringBuilder();
     builder.append(ACTION_PROTOCOL_HEADING)
         .append("（写操作，**用户确认后才会执行**；本角色可用动作如下）\n");
+    // 消歧：前文的平台操作清单写着"仅作引导，不要声称已代为执行"，模型会据此只给指引、
+    // 从不提案。这里把"提案"与"执行"拆开讲清——提案是允许且被期望的，谎称已完成才禁止。
+    builder.append("说明：前文要求「不要声称已代为执行」指的是**不要谎称已经做完**，"
+            + "**不是禁止提案**。当用户明确要求做某个写操作（复核/复测等），且下方有你可用"
+            + "的动作时，你**应当直接输出动作提案**，而不是只让用户「请自行去界面点」。"
+            + "提案之后由用户点确认才真正执行。\n");
     for (CopilotActionRegistry.ActionDef action : permitted) {
       builder.append("- ").append(action.id())
           .append("：").append(action.name())
