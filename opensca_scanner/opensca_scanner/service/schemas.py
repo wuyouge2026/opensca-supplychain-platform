@@ -135,6 +135,14 @@ class HealthResponse(BaseModel):
 # 等保合规相关 Schema
 # ─────────────────────────────────────────────
 
+class ComplianceBaselineItem(BaseModel):
+    """行业合规基线（仅元信息，不含控制项）。"""
+
+    id: str
+    name: str
+    description: str = ""
+
+
 class ComplianceControlItem(BaseModel):
     """等保控制项。"""
 

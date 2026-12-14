@@ -78,6 +78,7 @@ from opensca_scanner.service.routers.webhooks import router as webhook_router
 from opensca_scanner.service.schemas import (
     AssetUpsertRequest,
     BulkFindingStatusUpdate,
+    ComplianceBaselineItem,
     ComplianceCheckResponse,
     ComplianceControlItem,
     FindingRetestRequest,
@@ -1594,14 +1595,82 @@ def export_project_evidence(
 # 等保合规检查端点（Task 4）
 # ─────────────────────────────────────────────
 
+# 基线 JSON 用英文严重度，旧 YAML 映射也是英文；对外统一输出中文标签。
+_COMPLIANCE_SEVERITY_LABELS = {
+    "critical": "严重",
+    "high": "高危",
+    "medium": "中危",
+    "low": "低危",
+}
+
+
+def _compliance_checker():
+    """构造合规检查器（延迟导入，避免服务启动时加载核心依赖）。"""
+    from opensca_scanner.core.compliance.checker import ComplianceChecker
+
+    return ComplianceChecker()
+
+
+def _require_known_baseline(checker, baseline: str) -> None:
+    """校验基线 id；未知 id 返回 400 并列出可用 id。
+
+    为什么要显式拒绝：`ComplianceChecker.check()` 对未知基线会静默回退到旧 YAML 映射，
+    若不校验，用户传错 id 会拿到一份「看起来正常」但不属于该基线的控制项。
+    """
+    legal_ids = [b["id"] for b in checker.list_baselines()]
+    if baseline not in legal_ids:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"未知的合规基线: {baseline}；可用基线: "
+                f"{', '.join(legal_ids) if legal_ids else '（无）'}"
+            ),
+        )
+
+
+@_api_router.get("/compliance/baselines", response_model=list[ComplianceBaselineItem])
+def list_compliance_baselines(
+    user: dict[str, Any] | None = Depends(_auth_when_enabled),
+) -> list[ComplianceBaselineItem]:
+    """获取可选的行业合规基线列表（id / 名称 / 描述）。"""
+    return [
+        ComplianceBaselineItem(**baseline)
+        for baseline in _compliance_checker().list_baselines()
+    ]
+
 
 @_api_router.get("/compliance/controls", response_model=list[ComplianceControlItem])
 def list_compliance_controls(
+    baseline: str = "",
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
 ) -> list[ComplianceControlItem]:
-    """获取等保合规控制项定义列表。"""
-    from opensca_scanner.core.compliance.checker import ComplianceChecker
-    checker = ComplianceChecker()
+    """获取合规控制项定义列表。
+
+    Args:
+        baseline: 可选基线 id（见 ``GET /compliance/baselines``）。缺省时沿用旧等保
+            YAML 映射，响应与历史版本一致。
+
+    Raises:
+        HTTPException: 基线 id 未知时返回 400 并列出可用 id。
+    """
+    checker = _compliance_checker()
+    if baseline:
+        _require_known_baseline(checker, baseline)
+        controls = checker.check([], baseline_id=baseline)
+        return [
+            ComplianceControlItem(
+                id=item["id"],
+                name=item["name"],
+                description=item.get("description", ""),
+                evaluation_items=item.get("evaluation_items", []),
+                status="未覆盖",
+                severity=_COMPLIANCE_SEVERITY_LABELS.get(
+                    item.get("severity", "medium"), "中危"
+                ),
+            )
+            for item in controls
+        ]
+
     mapping = checker.load_mapping()
     severity_map = {"critical": "严重", "high": "高危", "medium": "中危", "low": "低危"}
     return [
@@ -1620,18 +1689,18 @@ def list_compliance_controls(
 @_api_router.get("/compliance/check/{scan_id}", response_model=ComplianceCheckResponse)
 def check_compliance(
     scan_id: str,
+    baseline: str = "",
     user: dict[str, Any] | None = Depends(_auth_when_enabled),
 ) -> ComplianceCheckResponse:
-    """根据扫描结果执行等保合规检查。
+    """根据扫描结果执行合规检查。
 
     Args:
         scan_id: 扫描任务 ID
+        baseline: 可选基线 id；缺省时沿用历史默认（旧等保 YAML 映射）
 
     Returns:
-        等保合规检查结果
+        合规检查结果
     """
-    from opensca_scanner.core.compliance.checker import ComplianceChecker
-
     # 获取扫描结果
     result = _storage.get(scan_id)
     if not result:
@@ -1653,9 +1722,13 @@ def check_compliance(
         if f.get("scan_id") == scan_id
     ]
 
-    # 执行合规检查
-    checker = ComplianceChecker()
-    controls = checker.check(stored_findings)
+    # 执行合规检查（显式基线先校验，避免静默回退到旧映射）
+    checker = _compliance_checker()
+    if baseline:
+        _require_known_baseline(checker, baseline)
+        controls = checker.check(stored_findings, baseline_id=baseline)
+    else:
+        controls = checker.check(stored_findings)
 
     # 统计
     compliant = sum(1 for c in controls if c["status"] == "符合")
