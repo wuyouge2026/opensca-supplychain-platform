@@ -76,7 +76,7 @@ class CopilotToolsTest {
   }
 
   private static FindingDto finding(String severity, String status, String source) {
-    return new FindingDto(1L, 1L, 1L, "标题", severity, "lodash", "4.17.20", status,
+    return new FindingDto(1L, 1L, 1L, null, "标题", severity, "lodash", "4.17.20", status,
         null, null, null, null, null, Map.of("extra_data", Map.of("source", source)),
         List.of(), List.of(), null, null);
   }

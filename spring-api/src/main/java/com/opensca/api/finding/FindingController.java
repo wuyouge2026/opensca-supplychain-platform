@@ -29,14 +29,21 @@ public class FindingController {
     this.vexService = vexService;
   }
 
+  /**
+   * 风险列表。
+   *
+   * @param assetId 可选：只看某个资产的风险（资产详情页用）。NULL 语义见 {@link FindingDto#assetId()}
+   *     ——"不是组件级风险"的发现不会出现在任何 assetId 的结果里。
+   */
   @GetMapping
   public List<FindingDto> list(
       @RequestParam(required = false) Long projectId,
       @RequestParam(required = false) String severity,
       @RequestParam(required = false) String status,
       @RequestParam(required = false) Long scanTaskId,
-      @RequestParam(required = false) Long customerId) {
-    return findingService.listFindings(projectId, severity, status, scanTaskId, customerId);
+      @RequestParam(required = false) Long customerId,
+      @RequestParam(required = false) Long assetId) {
+    return findingService.listFindings(projectId, severity, status, scanTaskId, customerId, assetId);
   }
 
   @GetMapping("/{id}")

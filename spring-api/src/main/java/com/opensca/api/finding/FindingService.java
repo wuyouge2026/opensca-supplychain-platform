@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -62,6 +63,21 @@ public class FindingService {
 
   public List<FindingDto> listFindings(Long projectId, String severity, String status,
                                        Long scanTaskId, Long customerId) {
+    return listFindings(projectId, severity, status, scanTaskId, customerId, null);
+  }
+
+  /**
+   * 同上，并可按**资产**过滤（V26）。
+   *
+   * <p>为什么要这一维：资产详情页要回答"这个资产有哪些风险"。此前前端只能拉全量风险再按
+   * {@code componentName} 字符串比对——名字写法一变就漏，而且是把全库风险拉到浏览器里过滤。
+   * 现在按 {@code finding.asset_id} 精确取（由扫描入库/回填写入，规则见 V26 与
+   * {@link #resolveAssetId}）。
+   *
+   * @param assetId 资产 ID（可空；为空表示不按资产过滤）
+   */
+  public List<FindingDto> listFindings(Long projectId, String severity, String status,
+                                       Long scanTaskId, Long customerId, Long assetId) {
     customerScope.requireOwnedCustomer(customerId);
     // 鉴权锚点二选一：
     //   按任务查（扫描详情页）→ 以 scan_task.tenant_id 鉴权。此时不能再叠加
@@ -80,7 +96,7 @@ public class FindingService {
       params.addAll(filter.params());
     }
     var sql = new StringBuilder(("""
-        SELECT f.id, f.scan_task_id, f.project_id, f.title, f.severity, f.component_name,
+        SELECT f.id, f.scan_task_id, f.project_id, f.asset_id, f.title, f.severity, f.component_name,
                f.component_version, f.status,
                f.vex_status, f.vex_justification, f.vex_source, f.vex_updated_by, f.vex_updated_at,
                f.raw_json, f.created_at, f.updated_at
@@ -94,6 +110,13 @@ public class FindingService {
     if (scanTaskId != null) {
       sql.append(" AND f.scan_task_id = ?");
       params.add(scanTaskId);
+    }
+    if (assetId != null) {
+      // 不做 project 归属校验：asset_id 指到的资产本身已由 (project_id, ...) 取值决定，
+      // 而 whereClause 上面的项目/任务口径已经限定了可见范围；反过来，临时扫描（无项目）
+      // 的发现也可能关联到资产，凭 project 子句再筛一次会把它们挡掉。
+      sql.append(" AND f.asset_id = ?");
+      params.add(assetId);
     }
     if (severity != null && !severity.isBlank()) {
       sql.append(" AND f.severity = ?");
@@ -117,7 +140,7 @@ public class FindingService {
     try {
       FindingDto finding = jdbcTemplate.queryForObject(
           """
-          SELECT f.id, f.scan_task_id, f.project_id, f.title, f.severity, f.component_name,
+          SELECT f.id, f.scan_task_id, f.project_id, f.asset_id, f.title, f.severity, f.component_name,
                  f.component_version, f.status,
                  f.vex_status, f.vex_justification, f.vex_source, f.vex_updated_by, f.vex_updated_at,
                  f.raw_json, f.created_at, f.updated_at
@@ -153,7 +176,7 @@ public class FindingService {
         retestMapper(),
         finding.id());
     return new FindingDto(
-        finding.id(), finding.scanTaskId(), finding.projectId(), finding.title(),
+        finding.id(), finding.scanTaskId(), finding.projectId(), finding.assetId(), finding.title(),
         finding.severity(), finding.componentName(), finding.componentVersion(),
         finding.status(),
         finding.vexStatus(), finding.vexJustification(), finding.vexSource(),
@@ -363,10 +386,11 @@ public class FindingService {
 
       jdbcTemplate.update(
           """
-          INSERT INTO finding (scan_task_id, project_id, rule_id, title, severity, component_name, component_version, status, raw_json)
-          VALUES (?, ?, ?, ?, ?, ?, ?, 'OPEN', CAST(? AS JSON))
+          INSERT INTO finding (scan_task_id, project_id, asset_id, rule_id, title, severity, component_name, component_version, status, raw_json)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', CAST(? AS JSON))
           """,
-          scanTaskId, projectId, ruleIdCol.isBlank() ? null : ruleIdCol,
+          scanTaskId, projectId, resolveAssetId(projectId, compNameCol, compVersionCol),
+          ruleIdCol.isBlank() ? null : ruleIdCol,
           titleCol, severityCol, compNameCol, compVersionCol, raw);
       inserted++;
     }
@@ -377,6 +401,51 @@ public class FindingService {
           inserted, relinked, skipped, clamped, projectId);
     }
     return inserted + relinked;
+  }
+
+  /**
+   * 把一条风险解析到资产（V26；规则与迁移脚本的回填**逐条等价**，两处改动必须同步）。
+   *
+   * <p>规则（只在唯一命中时返回 id，其余一律 NULL）：
+   * <ol>
+   *   <li>finding 带 version：{@code asset(project_id, name, version)} 全等，且**恰好 1 条**；</li>
+   *   <li>finding 缺 version：同项目内同名资产**恰好 1 条**；</li>
+   *   <li>其余 → NULL（0 条 = 文件/配置级发现；多条 = 歧义）。</li>
+   * </ol>
+   *
+   * <p>为什么歧义必须返回 NULL：{@code (project_id, name, version)} 在库里没有唯一约束
+   * （当前数据干净，不代表永远干净）。按"取第一条"处理会把风险挂到一个可能不相干的资产上，
+   * 资产风险画像因此出现假数据，且用户无从分辨。留空至少是诚实的：它表示"说不清"。
+   *
+   * <p>为什么查询失败只 WARN：调用方是扫描回调的入库循环，异常上抛会把这个 {@code @Transactional}
+   * 批次标记为 rollback-only，整批发现一起回滚（历史事故见 {@link #TITLE_MAX} 的注释）。
+   * 关联是"附加信息"，绝不能因为它丢风险——写入 NULL 只是这条发现暂时没有资产归属，
+   * 回填脚本（V26 幂等）之后还能补上。
+   *
+   * <p>为什么 {@code LIMIT 2}：只需要区分"0 / 1 / 多条"，多出来的行拉回来也没用。
+   */
+  private Long resolveAssetId(Long projectId, String componentName, String componentVersion) {
+    if (projectId == null || componentName == null || componentName.isBlank()) {
+      // 临时扫描没有项目归属，资产无从圈定；没有组件名的发现是文件/配置级，同样不该猜。
+      return null;
+    }
+    try {
+      boolean hasVersion = componentVersion != null && !componentVersion.isBlank();
+      List<Long> matches = hasVersion
+          ? jdbcTemplate.queryForList(
+              "SELECT id FROM asset WHERE project_id = ? AND name = ? AND version = ?"
+                  + " ORDER BY id LIMIT 2",
+              Long.class, projectId, componentName, componentVersion)
+          : jdbcTemplate.queryForList(
+              "SELECT id FROM asset WHERE project_id = ? AND name = ? ORDER BY id LIMIT 2",
+              Long.class, projectId, componentName);
+      return matches.size() == 1 ? matches.get(0) : null;
+    } catch (DataAccessException ex) {
+      log.warn(
+          "资产关联解析失败，本条风险按 asset_id=NULL 入库（不丢发现）：projectId={}，component={}，version={}",
+          projectId, componentName, componentVersion, ex);
+      return null;
+    }
   }
 
   /**
@@ -443,6 +512,7 @@ public class FindingService {
           id,
           nullableLong(rs, "scan_task_id"),
           nullableLong(rs, "project_id"),
+          nullableLong(rs, "asset_id"),
           rs.getString("title"),
           rs.getString("severity"),
           rs.getString("component_name"),

@@ -416,6 +416,7 @@ class CopilotActionServiceConfirmTest {
             101L,
             100L,
             9L,
+            null,
             "log4j 反序列化",
             "critical",
             "log4j-core",

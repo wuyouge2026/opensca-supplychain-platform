@@ -8,6 +8,11 @@ public record FindingDto(
     long id,
     Long scanTaskId,
     Long projectId,
+    /**
+     * 关联资产（V26）。**NULL 有语义**：该发现不是组件级风险（文件/配置/密钥/IaC），
+     * 或无法唯一归属到某个资产——不是"还没回填"。
+     */
+    Long assetId,
     String title,
     String severity,
     String componentName,

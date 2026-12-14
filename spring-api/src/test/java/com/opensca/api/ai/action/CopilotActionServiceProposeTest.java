@@ -397,6 +397,7 @@ class CopilotActionServiceProposeTest {
         id,
         100L,
         9L,
+        null,
         title,
         severity,
         component,

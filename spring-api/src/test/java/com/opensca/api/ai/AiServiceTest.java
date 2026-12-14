@@ -29,7 +29,7 @@ class AiServiceTest {
   private static FindingDto finding(
       Map<String, Object> rawJson, String severity, String vexStatus, String vexJustification) {
     return new FindingDto(
-        1L, 10L, 20L, "标题", severity, "lodash", "4.17.20", "CONFIRMED",
+        1L, 10L, 20L, null, "标题", severity, "lodash", "4.17.20", "CONFIRMED",
         vexStatus, vexJustification, null, null, null,
         rawJson, List.of(), List.of(), null, null);
   }

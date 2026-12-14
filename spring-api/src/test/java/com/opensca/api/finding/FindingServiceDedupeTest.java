@@ -89,7 +89,8 @@ class FindingServiceDedupeTest {
     Object[] values = args.getValue();
     assertThat(values[0]).isEqualTo(5L);            // scan_task_id
     assertThat(values[1]).isEqualTo(7L);            // project_id
-    assertThat(values[2]).isEqualTo("CVE-2021-44228"); // rule_id（此前从不写入）
+    assertThat(values[2]).isNull();                 // asset_id（本用例没有资产可关联）
+    assertThat(values[3]).isEqualTo("CVE-2021-44228"); // rule_id（此前从不写入）
   }
 
   @Test
@@ -156,7 +157,7 @@ class FindingServiceDedupeTest {
 
     ArgumentCaptor<Object[]> args = ArgumentCaptor.forClass(Object[].class);
     verify(jdbcTemplate, times(1)).update(anyString(), args.capture());
-    String storedTitle = (String) args.getValue()[3];
+    String storedTitle = (String) args.getValue()[4];
     assertThat(storedTitle).hasSize(500);
     assertThat(storedTitle).isEqualTo(longDescription.substring(0, 500));
     // 原文不丢：看准交给 raw_json 的就是完整原文（只有列值被截断）
@@ -177,7 +178,7 @@ class FindingServiceDedupeTest {
 
     ArgumentCaptor<Object[]> args = ArgumentCaptor.forClass(Object[].class);
     verify(jdbcTemplate, times(1)).update(anyString(), args.capture());
-    assertThat((String) args.getValue()[5]).hasSize(200);
-    assertThat((String) args.getValue()[6]).hasSize(120);
+    assertThat((String) args.getValue()[6]).hasSize(200);
+    assertThat((String) args.getValue()[7]).hasSize(120);
   }
 }

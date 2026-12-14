@@ -88,7 +88,7 @@ class RemediationDraftServiceTest {
 
   private FindingDto finding(long id) {
     return new FindingDto(
-        id, 3L, 9L, "lodash 存在已知漏洞", "high", "lodash", "4.17.11", "OPEN",
+        id, 3L, 9L, null, "lodash 存在已知漏洞", "high", "lodash", "4.17.11", "OPEN",
         "NOT_STARTED", null, "MANUAL", null, null,
         Map.of("rule_id", "TEST-1", "recommendation", "升级到修复版本"),
         List.of(), List.of(), Instant.now(), Instant.now());
