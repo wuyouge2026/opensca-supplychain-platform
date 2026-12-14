@@ -165,20 +165,34 @@ class UserAdminServiceTest {
     // 不变式 5：sys_user.role 不再是权限来源。"会不会失去最后一个管理员"也是判权，
     // 必须与登录后的真实身份源一致（读 sys_user_role）；读旧列会在数据不一致时误判。
     stubUserRow(2L, "ADMIN", true);
-    when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), eq(2L))).thenReturn(0);
+    stubRoleRows(2L, "ADMIN");
+    stubLockedAdmins(admins(2L, true));  // 除目标外没有别的管理员
 
     assertThatThrownBy(() -> service.update(2L, null, "USER", null, null))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("至少保留一个启用状态的管理员");
 
+    // getById 内部走 list(...)，所以 query(String, RowMapper) 会被调用多次（list + 本加锁查询）；
+    // 用 getAllValues 在多条 SQL 里找加锁那条，而不是假定只有一条。
     org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);
-    verify(jdbcTemplate).queryForObject(sql.capture(), eq(Integer.class), eq(2L));
-    assertThat(sql.getValue())
+    verify(jdbcTemplate, org.mockito.Mockito.atLeastOnce())
+        .query(sql.capture(),
+            org.mockito.ArgumentMatchers.any(org.springframework.jdbc.core.RowMapper.class));
+    assertThat(sql.getAllValues())
+        .as("必须有一条带 FOR UPDATE 的查询去数管理员")
+        .anySatisfy(statement -> assertThat(statement).contains("FOR UPDATE"));
+    String lockSql = sql.getAllValues().stream()
+        .filter(statement -> statement.contains("FOR UPDATE"))
+        .findFirst()
+        .orElseThrow();
+    assertThat(lockSql)
         .as("数管理员必须联 sys_user_role + sys_role，不能读 sys_user.role")
         .contains("sys_user_role")
         .contains("sys_role")
         .doesNotContain("UPPER(role)")
-        .doesNotContain("sys_user.role");
+        .doesNotContain("sys_user.role")
+        .as("必须 FOR UPDATE 锁住 ADMIN 行：否则两个管理员并发互降会双双通过，最终 0 个管理员")
+        .contains("FOR UPDATE");
   }
 
   @Test
@@ -282,9 +296,18 @@ class UserAdminServiceTest {
   @Test
   void update_移除管理员但还有其他启用管理员_允许() {
     stubUserRow(2L, "ADMIN", true);
-    when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), eq(2L))).thenReturn(1);
+    // currentRoles 走 queryForList：目标当前确实是 ADMIN，losesAdmin 才会成立
+    stubRoleRows(2L, "ADMIN");
+    // P2 现在用 SELECT ... FOR UPDATE 先锁住全部 ADMIN 行再内存统计（防并发互降导致 0 管理员）
+    stubLockedAdmins(admins(2L, true, 7L, true));
 
     service.update(2L, null, null, List.of("USER"), null, null);
+
+    // 证明真的走到了 P2 的加锁检查，而不是因为 losesAdmin 没成立而"恰好通过"（假绿）
+    // atLeastOnce：when(...) 的匹配本身也会记一次调用，恰好一次的断言会误报
+    verify(jdbcTemplate, org.mockito.Mockito.atLeastOnce())
+        .query(org.mockito.ArgumentMatchers.contains("FOR UPDATE"),
+            org.mockito.ArgumentMatchers.any(org.springframework.jdbc.core.RowMapper.class));
 
     verify(jdbcTemplate).update(anyString(), eq("USER"), eq(2L));
     verify(jdbcTemplate).update("DELETE FROM sys_user_role WHERE user_id = ?", 2L);
@@ -335,5 +358,35 @@ class UserAdminServiceTest {
     assertThat((List<String>) users.get(0).get("roles")).containsExactly("ADMIN", "USER");
     // 主角色是展示字段，不在读侧改写；写侧负责与关联表保持一致
     assertThat(users.get(0).get("role")).isEqualTo("USER");
+  }
+
+  /**
+   * 模拟 P2 的加锁查询结果：{@code id} / {@code enabled} 成对传入。
+   *
+   * <p>返回值必须与 {@code countOtherEnabledAdmins} 的 RowMapper 同形（键 {@code id} / {@code enabled}），
+   * 并且是 {@link List} 而不是计数——P2 改成「先锁后统计」，就是为了让并发降权串行化。
+   */
+  private java.util.List<java.util.Map<String, Object>> admins(Object... idEnabledPairs) {
+    java.util.List<java.util.Map<String, Object>> rows = new java.util.ArrayList<>();
+    for (int i = 0; i < idEnabledPairs.length; i += 2) {
+      java.util.Map<String, Object> row = new java.util.LinkedHashMap<>();
+      row.put("id", ((Number) idEnabledPairs[i]).longValue());
+      row.put("enabled", idEnabledPairs[i + 1]);
+      rows.add(row);
+    }
+    return rows;
+  }
+
+  /**
+   * 只接管 P2 那条带 FOR UPDATE 的查询。
+   *
+   * <p>不能用 anyString()：getById 也走 query，宽匹配会把它一起接管，导致 current 解析不出来、
+   * 判权分支根本进不去——测试会假绿（本该抛却没抛）。
+   */
+  @SuppressWarnings("unchecked")
+  private void stubLockedAdmins(java.util.List<java.util.Map<String, Object>> rows) {
+    when(jdbcTemplate.query(org.mockito.ArgumentMatchers.contains("FOR UPDATE"),
+            org.mockito.ArgumentMatchers.any(org.springframework.jdbc.core.RowMapper.class)))
+        .thenReturn(rows);
   }
 }

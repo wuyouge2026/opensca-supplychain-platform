@@ -299,17 +299,39 @@ public class UserAdminService {
         .orElseThrow(() -> new NotFoundException("用户不存在: " + id));
   }
 
+  /**
+   * 除 {@code excludeId} 之外还有几个「启用中的管理员」。
+   *
+   * <p>数"启用中的管理员"属于判权，必须与登录后的真实身份源一致：读 {@code sys_user_role} +
+   * {@code sys_role}（V25 起身份源在关联表）。读旧列会在两者不一致时把「最后一个管理员」数错。
+   *
+   * <p><b>为什么要 {@code FOR UPDATE} 而不是 {@code COUNT(*)}</b>：REPEATABLE READ 下普通读
+   * 看不到并发事务未提交的删改。两个管理员同时互相降权时，各自都读到「除我以外还有 1 个」
+   * 而双双通过，提交后启用管理员变成 0 —— 系统从此没人能进管理面，只能改库救回来。
+   * 先锁住全部 ADMIN 关联行再统计，把并发降权串行化：后到的事务必须等先到者提交，
+   * 从而看到真实结果并拒绝。<b>必须在事务内调用</b>（{@code update} 已有 {@code @Transactional}）。
+   *
+   * <p>锁范围说明：不按 {@code enabled} 过滤行再锁——并发把某行停用时锁集合会变，反而出现
+   * 缝隙。管理员数量在几十人量级，整组加锁的代价可以接受，换来的是不会锁死整个系统。
+   */
   private int countOtherEnabledAdmins(long excludeId) {
-    // 数"启用中的管理员"也属于判权，必须与登录后的真实身份源一致：读 sys_user_role + sys_role
-    // （V25 起身份源已在关联表）。读旧列会在两者不一致时把"最后一个管理员"数错。
-    Integer count = jdbcTemplate.queryForObject("""
-        SELECT COUNT(*)
+    List<Map<String, Object>> admins = jdbcTemplate.query("""
+        SELECT u.id AS id, u.enabled AS enabled
         FROM sys_user u
         JOIN sys_user_role ur ON ur.user_id = u.id
         JOIN sys_role r ON r.id = ur.role_id
-        WHERE u.enabled = 1 AND r.code = 'ADMIN' AND u.id <> ?
-        """, Integer.class, excludeId);
-    return count == null ? 0 : count;
+        WHERE r.code = 'ADMIN'
+        FOR UPDATE
+        """, (rs, rowNum) -> {
+      Map<String, Object> row = new LinkedHashMap<>();
+      row.put("id", rs.getLong("id"));
+      row.put("enabled", rs.getBoolean("enabled"));
+      return row;
+    });
+    return (int) admins.stream()
+        .filter((row) -> Boolean.TRUE.equals(row.get("enabled")))
+        .filter((row) -> ((Long) row.get("id")).longValue() != excludeId)
+        .count();
   }
 
   private String requireUsername(String username) {
