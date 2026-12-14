@@ -8,7 +8,6 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.opensca.api.asset.AssetDto;
 import com.opensca.api.asset.AssetService;
@@ -26,8 +25,12 @@ import com.opensca.api.scan.ScanService;
 import com.opensca.api.scan.ScanTaskDto;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -459,5 +462,109 @@ class CopilotToolsTest {
         "graph.deps", Map.of("projectId", 9, "component", "x"));
     assertEquals(Boolean.FALSE, result.get("ok"));
     assertTrue(String.valueOf(result.get("error")).contains("项目不存在"));
+  }
+
+  // ── 结构化 tool calling：工具定义（2026-12-14）────────────────────────
+
+  /**
+   * 从 {@code args} 文本里抽参数名（形如 {@code projectId（必填）、limit（可选）}）。
+   *
+   * <p>只认「行首或以顿号分隔、紧跟全角左括号」的标识符：括号内的顿号（如
+   * {@code 如 MIT、GPL-3.0}）不会被误当成分隔符，因为 `GPL` 后面不是左括号。
+   */
+  private static Set<String> paramNamesInArgsText(String argsText) {
+    Set<String> names = new LinkedHashSet<>();
+    Matcher matcher = Pattern.compile("(?:^|、)\\s*([A-Za-z][A-Za-z0-9]*)\\s*（").matcher(argsText);
+    while (matcher.find()) {
+      names.add(matcher.group(1));
+    }
+    return names;
+  }
+
+  /** args 文本里标了「必填」的参数名。 */
+  private static Set<String> requiredInArgsText(String argsText) {
+    Set<String> names = new LinkedHashSet<>();
+    Matcher matcher = Pattern.compile("([A-Za-z][A-Za-z0-9]*)（必填").matcher(argsText);
+    while (matcher.find()) {
+      names.add(matcher.group(1));
+    }
+    return names;
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> params(String toolName) {
+    for (Map<String, Object> definition : CopilotTools.DEFINITIONS) {
+      if (toolName.equals(definition.get("name"))) {
+        return (Map<String, Object>) definition.get("params");
+      }
+    }
+    throw new AssertionError("工具不存在: " + toolName);
+  }
+
+  /**
+   * <b>防止两处真相漂移</b>：参数名的唯一定义处是 {@code params}（结构化 schema），
+   * 而提示词用的是人读的 {@code args} 文本。两者一旦不一致，模型会按 schema 填一个
+   * 工具实现不认识的参数名（或反之），表现为「工具有定义却查不出数据」。
+   */
+  @Test
+  void 参数schema与args文本的参数名集合一致() {
+    for (Map<String, Object> definition : CopilotTools.DEFINITIONS) {
+      String name = String.valueOf(definition.get("name"));
+      String argsText = String.valueOf(definition.get("args"));
+      @SuppressWarnings("unchecked")
+      Map<String, Object> properties = (Map<String, Object>) params(name).get("properties");
+      assertTrue(properties != null && !properties.isEmpty(), name + " 必须有结构化参数定义");
+      assertEquals(paramNamesInArgsText(argsText), new LinkedHashSet<>(properties.keySet()),
+          name + " 的 params 参数名必须与 args 文本提到的参数名完全一致");
+    }
+  }
+
+  /** 必填集合同样不能漂移：schema 的 required 就是 args 文本里标了「必填」的那几个。 */
+  @Test
+  void 参数schema的required与args文本的必填标注一致() {
+    for (Map<String, Object> definition : CopilotTools.DEFINITIONS) {
+      String name = String.valueOf(definition.get("name"));
+      String argsText = String.valueOf(definition.get("args"));
+      @SuppressWarnings("unchecked")
+      List<String> required = (List<String>) params(name).get("required");
+      assertEquals(requiredInArgsText(argsText), new LinkedHashSet<>(required),
+          name + " 的 required 必须与 args 文本的「必填」标注一致");
+    }
+  }
+
+  @Test
+  void openAiTools形状符合OpenAI契约() {
+    List<Map<String, Object>> entries = CopilotTools.openAiTools();
+
+    assertEquals(CopilotTools.DEFINITIONS.size(), entries.size());
+    Set<String> wireNames = new LinkedHashSet<>();
+    for (Map<String, Object> entry : entries) {
+      assertEquals("function", entry.get("type"));
+      @SuppressWarnings("unchecked")
+      Map<String, Object> function = (Map<String, Object>) entry.get("function");
+      String wire = String.valueOf(function.get("name"));
+      assertTrue(CopilotToolNames.isWireName(wire), "线上工具名必须符合 [a-zA-Z0-9_-]{1,64}：" + wire);
+      assertTrue(wireNames.add(wire), "线上工具名不能重复：" + wire);
+      // 收回来的名字必须仍是白名单里的那个工具
+      assertTrue(CopilotTools.names().contains(CopilotToolNames.fromWire(wire)));
+      assertFalse(String.valueOf(function.get("description")).isBlank(), wire + " 必须有描述");
+      @SuppressWarnings("unchecked")
+      Map<String, Object> parameters = (Map<String, Object>) function.get("parameters");
+      assertEquals("object", parameters.get("type"));
+      assertTrue(parameters.get("properties") instanceof Map, wire + " 必须有 properties");
+      assertTrue(parameters.get("required") instanceof List, wire + " 必须有 required");
+    }
+  }
+
+  /** 按角色过滤：服务端只把本角色授权的工具发给模型（与提示词列表同一个判断）。 */
+  @Test
+  void openAiTools可按许可过滤() {
+    List<Map<String, Object>> findingsOnly =
+        CopilotTools.openAiTools(name -> name.startsWith("findings."));
+    assertEquals(2, findingsOnly.size());
+    assertEquals(List.of("findings_stats", "findings_top"),
+        findingsOnly.stream()
+            .map(entry -> String.valueOf(((Map<?, ?>) entry.get("function")).get("name")))
+            .toList());
   }
 }

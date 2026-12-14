@@ -1,8 +1,13 @@
 package com.opensca.api.ai.action;
 
+import com.opensca.api.ai.CopilotToolNames;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * Copilot 可执行动作注册表（v1，纯逻辑）。
@@ -58,6 +63,36 @@ public final class CopilotActionRegistry {
       """;
 
   /**
+   * 复核动作的结构化参数 schema（发给模型用）。
+   *
+   * <p>与 {@link #FINDING_REVIEW_ARGS_SCHEMA} 是同一份语义的两种形态：文本形态进系统提示（人读、
+   * 省 token），结构化形态进 {@code tools[].function.parameters}（模型照它填参数）。
+   * {@code CopilotActionRegistryTest} 断言两者的参数名/必填集合一致——写错一处就会让模型按
+   * 另一个名字填参数，实测表现是「提案总是命中 0 条」。
+   */
+  private static final Map<String, Object> FINDING_REVIEW_PARAMS = Map.of(
+      "type", "object",
+      "properties", orderedMap(
+          "projectKeyword", stringProperty("项目名关键字，与 projectId 二选一"),
+          "projectId", integerProperty("项目 id，与 projectKeyword 二选一"),
+          "severity", enumProperty(
+              List.of("critical", "high", "medium", "low", "info"), "按严重度缩小范围（可选）"),
+          "status", enumProperty(
+              List.of("CONFIRMED", "FALSE_POSITIVE", "FIXED", "WONT_FIX"), "目标复核状态（必填）"),
+          "comment", stringProperty("复核备注（可选）")),
+      "required", List.of("status"));
+
+  /** 复测动作的结构化参数 schema（与 {@code argsSchema} 文本同义）。 */
+  private static final Map<String, Object> FINDING_RETEST_PARAMS = Map.of(
+      "type", "object",
+      "properties", orderedMap(
+          "projectId", integerProperty("项目 id（可由 projects.search 解析）"),
+          "severity", enumProperty(
+              List.of("critical", "high", "medium", "low", "info"), "按严重度缩小范围（可选）"),
+          "comment", stringProperty("复测说明（可选）")),
+      "required", List.of("projectId"));
+
+  /**
    * 动作定义。
    *
    * @param id 稳定标识（模型输出与提案表 action_id 都用它）
@@ -65,7 +100,8 @@ public final class CopilotActionRegistry {
    * @param riskLevel 风险等级：LOW / MEDIUM（进入提示词，帮助模型谨慎使用）
    * @param maxBatch 单批最多影响的条数
    * @param description 给模型看的语义说明
-   * @param argsSchema 参数说明（进入提示词）
+   * @param argsSchema 参数说明（进入提示词，人读）
+   * @param params 结构化参数 schema（JSON Schema object，进入 {@code tools[].function.parameters}）
    */
   public record ActionDef(
       String id,
@@ -73,7 +109,8 @@ public final class CopilotActionRegistry {
       String riskLevel,
       int maxBatch,
       String description,
-      String argsSchema) {}
+      String argsSchema,
+      Map<String, Object> params) {}
 
   private static final List<ActionDef> ACTIONS =
       List.of(
@@ -84,7 +121,8 @@ public final class CopilotActionRegistry {
               MAX_BATCH,
               "把符合筛选条件的一批风险复核为确认 / 误报 / 已修复 / 不修复，并附备注；"
                   + "单批最多 5 条，超出应缩小范围而不是自动截断。",
-              FINDING_REVIEW_ARGS_SCHEMA),
+              FINDING_REVIEW_ARGS_SCHEMA,
+              FINDING_REVIEW_PARAMS),
           new ActionDef(
               FINDING_RETEST,
               "发起复测",
@@ -92,9 +130,85 @@ public final class CopilotActionRegistry {
               MAX_BATCH,
               "对一批已处置的风险发起复测验证（复测中心跟踪进度）；单批最多 5 条。"
                   + "只能对已处置（确认/已修复/不修复）的风险发起，未处置的会被跳过。",
-              "{projectId（必填）、severity（可选）、comment（可选：复测说明）}"));
+              "{projectId（必填）、severity（可选）、comment（可选：复测说明）}",
+              FINDING_RETEST_PARAMS));
 
   private CopilotActionRegistry() {}
+
+  /**
+   * 全部动作转成 OpenAI {@code tools} 数组（结构化 tool calling）。
+   *
+   * <p>动作与只读工具**同处一个 tools 列表**：模型只发一次 {@code tool_calls}，Spring 侧按名字
+   * 分派——命中本注册表即动作提案（终态），否则才执行只读工具。因此动作的 name 也必须换成
+   * 线上名（{@link CopilotToolNames#toWire}），回来时再还原。
+   *
+   * <p>描述里显式写明「用户确认后才执行」：写动作与只读工具混在一个列表里，若不点明这一点，
+   * 模型很容易把提案说成「已执行」，而这是本功能最不能出的错。
+   *
+   * @return 形如 {@code [{type:"function", function:{name, description, parameters}}]}
+   */
+  public static List<Map<String, Object>> openAiTools() {
+    return openAiTools(id -> true);
+  }
+
+  /**
+   * 按许可过滤后转成 OpenAI {@code tools} 数组（过滤条件即 {@link #belongsToAgent}）。
+   *
+   * @param allow 动作 id 是否下发；null 表示全部
+   * @return 形如 {@code [{type:"function", function:{name, description, parameters}}]}
+   */
+  public static List<Map<String, Object>> openAiTools(Predicate<String> allow) {
+    List<Map<String, Object>> entries = new ArrayList<>();
+    for (ActionDef action : ACTIONS) {
+      if (allow != null && !allow.test(action.id())) {
+        continue;
+      }
+      Map<String, Object> function = new LinkedHashMap<>();
+      function.put("name", CopilotToolNames.toWire(action.id()));
+      function.put(
+          "description",
+          "写动作「" + action.name() + "」（风险等级 " + action.riskLevel()
+              + "，单批最多 " + action.maxBatch() + " 条）：" + action.description()
+              + " 调用后本轮结束、等待用户在界面上确认，不要声称已经执行。");
+      function.put("parameters", action.params());
+      Map<String, Object> entry = new LinkedHashMap<>();
+      entry.put("type", "function");
+      entry.put("function", function);
+      entries.add(entry);
+    }
+    return entries;
+  }
+
+  /** 保持参数出现顺序的 map（与 argsSchema 的字段顺序一致，便于人读与测试比对）。 */
+  private static Map<String, Object> orderedMap(Object... nameThenSchema) {
+    Map<String, Object> properties = new LinkedHashMap<>();
+    for (int i = 0; i + 1 < nameThenSchema.length; i += 2) {
+      properties.put(String.valueOf(nameThenSchema[i]), nameThenSchema[i + 1]);
+    }
+    return properties;
+  }
+
+  private static Map<String, Object> stringProperty(String description) {
+    Map<String, Object> property = new LinkedHashMap<>();
+    property.put("type", "string");
+    property.put("description", description);
+    return property;
+  }
+
+  private static Map<String, Object> integerProperty(String description) {
+    Map<String, Object> property = new LinkedHashMap<>();
+    property.put("type", "integer");
+    property.put("description", description);
+    return property;
+  }
+
+  private static Map<String, Object> enumProperty(List<String> values, String description) {
+    Map<String, Object> property = new LinkedHashMap<>();
+    property.put("type", "string");
+    property.put("enum", values);
+    property.put("description", description);
+    return property;
+  }
 
   /**
    * 全部动作定义（供提示词与 /status 暴露）。

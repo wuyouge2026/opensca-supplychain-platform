@@ -4,8 +4,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.opensca.api.ai.CopilotToolNames;
 import com.opensca.api.ai.action.CopilotActionRegistry.ActionDef;
+import com.opensca.api.config.JsonSupport;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -101,5 +109,66 @@ class CopilotActionRegistryTest {
     assertThat(review.maxBatch())
         .as("单批最多 5 条：确认卡片一屏能看全，超量应拒绝而不是截断")
         .isEqualTo(5);
+  }
+
+  // ── 结构化 tool calling：动作 schema（2026-12-14）──────────────────────
+
+  @Test
+  void 动作openAiTools给出结构化参数schema() {
+    List<Map<String, Object>> entries = CopilotActionRegistry.openAiTools();
+    assertThat(entries).as("两个动作都要作为函数提供给模型").hasSize(2);
+    assertThat(entries)
+        .extracting(entry -> String.valueOf(((Map<?, ?>) entry.get("function")).get("name")))
+        .as("动作 id 的点号要换成下划线（OpenAI function name 规范）")
+        .containsExactly("finding_review", "finding_retest");
+
+    for (Map<String, Object> entry : entries) {
+      assertThat(entry).containsEntry("type", "function");
+      @SuppressWarnings("unchecked")
+      Map<String, Object> function = (Map<String, Object>) entry.get("function");
+      assertThat(CopilotToolNames.isWireName(String.valueOf(function.get("name")))).isTrue();
+      assertThat(String.valueOf(function.get("description")))
+          .as("动作是写操作：描述里必须写清「用户确认后才执行」，否则模型会声称已执行")
+          .contains("确认");
+      @SuppressWarnings("unchecked")
+      Map<String, Object> parameters = (Map<String, Object>) function.get("parameters");
+      assertThat(parameters).containsEntry("type", "object");
+      assertThat((Map<?, ?>) parameters.get("properties")).isNotEmpty();
+      assertThat((List<?>) parameters.get("required")).isNotNull();
+    }
+  }
+
+  /** 动作的 schema 与提示词里的 {@code argsSchema} 是同一份语义，不能各说一套。 */
+  @Test
+  void 动作schema与argsSchema一致() {
+    JsonSupport json = new JsonSupport(new ObjectMapper());
+
+    ActionDef review = CopilotActionRegistry.find(CopilotActionRegistry.FINDING_REVIEW);
+    Map<String, Object> reviewSchema = json.readMap(review.argsSchema());
+    @SuppressWarnings("unchecked")
+    Map<String, Object> reviewProperties =
+        (Map<String, Object>) review.params().get("properties");
+    assertThat(reviewProperties.keySet())
+        .as("review 的 params 必须与 argsSchema 的 properties 同名")
+        .isEqualTo(((Map<String, Object>) reviewSchema.get("properties")).keySet());
+    assertThat((List<?>) review.params().get("required"))
+        .isEqualTo(reviewSchema.get("required"));
+
+    // retest 的 argsSchema 是人读文本（{key（必填）、...}）：参数名集合必须与结构化 schema 一致
+    ActionDef retest = CopilotActionRegistry.find(CopilotActionRegistry.FINDING_RETEST);
+    @SuppressWarnings("unchecked")
+    Map<String, Object> retestProperties = (Map<String, Object>) retest.params().get("properties");
+    assertThat(new LinkedHashSet<>(retestProperties.keySet()))
+        .isEqualTo(new LinkedHashSet<>(paramNamesInArgsText(retest.argsSchema())));
+  }
+
+  /** 从 {@code {a（必填）、b（可选）}} 这类文本里抽参数名（与 CopilotTools 的 args 文本同一种写法）。 */
+  private static Set<String> paramNamesInArgsText(String argsText) {
+    Set<String> names = new LinkedHashSet<>();
+    Matcher matcher = Pattern.compile("([A-Za-z][A-Za-z0-9]*)（").matcher(argsText);
+    while (matcher.find()) {
+      names.add(matcher.group(1));
+    }
+    return names;
   }
 }

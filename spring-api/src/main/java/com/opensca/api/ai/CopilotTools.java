@@ -53,60 +53,109 @@ public class CopilotTools {
       Map.of(
           "name", "findings.stats",
           "args", "projectId（必填）、severity（可选）、status（可选）",
-          "desc", "按严重度 / 状态 / 来源引擎聚合某个项目的风险计数"),
+          "desc", "按严重度 / 状态 / 来源引擎聚合某个项目的风险计数",
+          "params", schema(props(
+              "projectId", integer("项目 id（可由 projects.search 解析）"),
+              "severity", string("严重度：critical/high/medium/low/info（可选）"),
+              "status", string("风险状态（可选，如 OPEN/CONFIRMED/FIXED）")),
+              List.of("projectId"))),
       Map.of(
           "name", "checklist.summary",
           "args", "assessmentId（必填）",
-          "desc", "某个检查表评估作业的得分、覆盖率、否决门与材料缺口"),
+          "desc", "某个检查表评估作业的得分、覆盖率、否决门与材料缺口",
+          "params", schema(props(
+              "assessmentId", integer("检查表评估作业 id")),
+              List.of("assessmentId"))),
       Map.of(
           "name", "scans.recent",
           "args", "projectId（必填）、limit（可选，默认 5，上限 20）",
-          "desc", "某个项目最近的扫描任务及其状态"),
+          "desc", "某个项目最近的扫描任务及其状态",
+          "params", schema(props(
+              "projectId", integer("项目 id"),
+              "limit", integer("返回条数（默认 5，上限 20）")),
+              List.of("projectId"))),
       Map.of(
           "name", "projects.search",
           "args", "keyword（必填：项目名称或编号的任意片段，如 \"ft-01\" 或 \"React\"）",
           "desc", "按名称 / 编号模糊搜索项目，返回 id、名称、编号、状态与所属客户；"
-              + "用户只给出项目名称或编号而未给出 projectId 时，必须先用本工具解析出 id"),
+              + "用户只给出项目名称或编号而未给出 projectId 时，必须先用本工具解析出 id",
+          "params", schema(props(
+              "keyword", string("项目名称或编号的任意片段，如 \"ft-01\" 或 \"React\"")),
+              List.of("keyword"))),
       Map.of(
           "name", "license.policy",
           "args", "licenseId（可选：按许可证 ID 精确过滤，如 MIT、GPL-3.0）",
           "desc", "许可证合规策略清单：每个许可证的处置动作（允许/告警/禁止）、义务与备注；"
-              + "回答许可证冲突、传染性、是否可用等问题时用本工具取判定依据"),
+              + "回答许可证冲突、传染性、是否可用等问题时用本工具取判定依据",
+          "params", schema(props(
+              "licenseId", string("按许可证 ID 精确过滤（如 MIT、GPL-3.0）")),
+              List.of())),
       Map.of(
           "name", "reports.list",
           "args", "customerId（可选）、scanTaskId（可选）、limit（可选，默认 10，上限 24）",
           "desc", "报告清单：返回报告 id、名称、格式、所属任务与生成时间；"
-              + "回答「有哪些报告」「报告在哪下载」类问题时用本工具"),
+              + "回答「有哪些报告」「报告在哪下载」类问题时用本工具",
+          "params", schema(props(
+              "customerId", integer("按客户 id 过滤（可选）"),
+              "scanTaskId", integer("按扫描任务 id 过滤（可选）"),
+              "limit", integer("返回条数（默认 10，上限 24）")),
+              List.of())),
       Map.of(
           "name", "findings.top",
           "args", "projectId（必填）、severity（可选）、limit（可选，默认 10，上限 20）",
           "desc", "某个项目按严重度排序的风险明细（组件名/版本/标题/状态），"
-              + "用于回答「最严重的几个问题是什么」；只要计数用 findings.stats"),
+              + "用于回答「最严重的几个问题是什么」；只要计数用 findings.stats",
+          "params", schema(props(
+              "projectId", integer("项目 id（可由 projects.search 解析）"),
+              "severity", string("只取某个严重度（可选，如 high）"),
+              "limit", integer("返回条数（默认 10，上限 20）")),
+              List.of("projectId"))),
       Map.of(
           "name", "scan.diagnose",
           "args", "scanTaskId（必填：扫描任务 id，可由 scans.recent 取得）",
           "desc", "扫描任务诊断：状态、进度、阶段提示、失败原因，并按已知错误模式"
-              + "给出可操作的下一步建议；回答「扫描为什么失败 / 卡住了」时用本工具"),
+              + "给出可操作的下一步建议；回答「扫描为什么失败 / 卡住了」时用本工具",
+          "params", schema(props(
+              "scanTaskId", integer("扫描任务 id（可由 scans.recent 取得）")),
+              List.of("scanTaskId"))),
       Map.of(
           "name", "supplier.risk",
           "args", "supplier（可选：供应商名关键词）、limit（可选，默认 8，上限 20）",
           "desc", "供应商风险画像：按项目登记的供应商聚合项目数与风险计数（严重度分布）；"
-              + "不带 supplier 时列出全部供应商排行，带 supplier 时给该供应商的项目明细"),
+              + "不带 supplier 时列出全部供应商排行，带 supplier 时给该供应商的项目明细",
+          "params", schema(props(
+              "supplier", string("供应商名关键词（可选；不带则给全量排行）"),
+              "limit", integer("返回条数（默认 8，上限 20）")),
+              List.of())),
       Map.of(
           "name", "assets.list",
           "args", "customerId（可选）、keyword（可选：组件名/生态/许可证片段）、limit（可选，默认 10，上限 20）",
           "desc", "资产（组件）清单：名称/版本/生态/许可证 + 该组件的漏洞数、严重数、评分；"
-              + "按漏洞数倒序，用于回答「哪些组件风险最高」「某组件有哪些版本」"),
+              + "按漏洞数倒序，用于回答「哪些组件风险最高」「某组件有哪些版本」",
+          "params", schema(props(
+              "customerId", integer("按客户 id 过滤（可选）"),
+              "keyword", string("组件名 / 生态 / 许可证片段（可选）"),
+              "limit", integer("返回条数（默认 10，上限 20）")),
+              List.of())),
       Map.of(
           "name", "graph.deps",
           "args", "projectId（必填）、component（组件名片段，如 lodash）、depth（可选 1~3，默认 1）",
           "desc", "组件依赖链路：该组件被谁依赖（上游）、它依赖谁（下游）、传递依赖层级；"
-              + "回答「谁用了这个组件」「传递依赖有哪些」「哪个是单点依赖」时用本工具"),
+              + "回答「谁用了这个组件」「传递依赖有哪些」「哪个是单点依赖」时用本工具",
+          "params", schema(props(
+              "projectId", integer("项目 id（可由 projects.search 解析）"),
+              "component", string("组件名片段（如 lodash）"),
+              "depth", integer("依赖层级 1~3（默认 1）")),
+              List.of("projectId"))),
       Map.of(
           "name", "review.status",
           "args", "projectId（可选）、limit（可选，默认 10，上限 20）",
           "desc", "复核与整改进展：风险状态分布（待处置/已确认/误报/已修复/不修复）"
-              + "与最近的人工整改草稿状态；回答「整改到哪了」「哪些还没复核」时用本工具"));
+              + "与最近的人工整改草稿状态；回答「整改到哪了」「哪些还没复核」时用本工具",
+          "params", schema(props(
+              "projectId", integer("项目 id（可选；不带则只看整改草稿）"),
+              "limit", integer("整改草稿返回条数（默认 10，上限 20）")),
+              List.of())));
 
   private final FindingService findingService;
   private final ScanService scanService;
@@ -145,6 +194,84 @@ public class CopilotTools {
   /** 工具名清单（提示词与错误信息共用）。 */
   public static List<String> names() {
     return DEFINITIONS.stream().map(item -> String.valueOf(item.get("name"))).toList();
+  }
+
+  /**
+   * 全部工具转成 OpenAI {@code tools} 数组（结构化 tool calling）。
+   *
+   * <p>名字用 {@link CopilotToolNames#toWire} 换成线上名（OpenAI function name 不允许点号）；
+   * 参数用定义里的 {@code params}（JSON Schema 片段）。提示词里的人读文本 {@code args} 保留，
+   * 两者的一致性由 {@code CopilotToolsTest} 守着。
+   *
+   * @return 形如 {@code [{type:"function", function:{name, description, parameters}}]}
+   */
+  public static List<Map<String, Object>> openAiTools() {
+    return openAiTools(name -> true);
+  }
+
+  /**
+   * 按许可过滤后转成 OpenAI {@code tools} 数组。
+   *
+   * <p>过滤谓词与提示词里的工具清单用同一个（{@code CopilotAgents.allows}）：两侧列表一旦分叉，
+   * 就会出现「提示里有、tools 里没有」或反过来的情况，模型必然选错。
+   *
+   * @param allow 工具名（内部点号名）是否下发；null 表示全部
+   * @return 形如 {@code [{type:"function", function:{name, description, parameters}}]}
+   */
+  public static List<Map<String, Object>> openAiTools(java.util.function.Predicate<String> allow) {
+    List<Map<String, Object>> entries = new ArrayList<>();
+    for (Map<String, Object> definition : DEFINITIONS) {
+      String name = String.valueOf(definition.get("name"));
+      if (allow != null && !allow.test(name)) {
+        continue;
+      }
+      Map<String, Object> function = new LinkedHashMap<>();
+      function.put("name", CopilotToolNames.toWire(name));
+      function.put("description", String.valueOf(definition.get("desc")));
+      function.put("parameters", definition.get("params"));
+      Map<String, Object> entry = new LinkedHashMap<>();
+      entry.put("type", "function");
+      entry.put("function", function);
+      entries.add(entry);
+    }
+    return entries;
+  }
+
+  /**
+   * 组装一个 JSON Schema object 片段（结构化参数定义）。
+   *
+   * <p>{@code required} 恒存在（可为空数组）：OpenAI 与 scanner 的 {@code parameters} 校验都接受
+   * 它，而缺省时部分网关会拒绝整个工具定义。
+   */
+  private static Map<String, Object> schema(Map<String, Object> properties, List<String> required) {
+    Map<String, Object> schema = new LinkedHashMap<>();
+    schema.put("type", "object");
+    schema.put("properties", properties);
+    schema.put("required", required);
+    return schema;
+  }
+
+  /** 按「名字, schema, 名字, schema…」成对给出属性表（保持与 {@code args} 文本同序）。 */
+  private static Map<String, Object> props(Object... nameThenSchema) {
+    Map<String, Object> properties = new LinkedHashMap<>();
+    for (int i = 0; i + 1 < nameThenSchema.length; i += 2) {
+      properties.put(String.valueOf(nameThenSchema[i]), nameThenSchema[i + 1]);
+    }
+    return properties;
+  }
+
+  private static Map<String, Object> integer(String description) {
+    Map<String, Object> property = new LinkedHashMap<>();
+    property.put("type", "integer");
+    property.put("description", description);
+    return property;
+  }
+
+  private static Map<String, Object> string(String description) {
+    Map<String, Object> property = new LinkedHashMap<>();
+    property.put("type", "string");
+    property.put("description", description);
+    return property;
   }
 
   /**
