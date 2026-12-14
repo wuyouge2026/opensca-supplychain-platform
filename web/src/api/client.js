@@ -613,6 +613,9 @@ export async function fetchFindings(filters = {}) {
   if (filters.scanTaskId) params.set('scanTaskId', filters.scanTaskId)
   // 多客户隔离：customerId 由页面从客户上下文 hook 传入（可选）
   if (filters.customerId) params.set('customerId', filters.customerId)
+  // P0：按资产取风险（资产详情页）。asset_id 由扫描入库/回填解析；NULL 的发现是
+  // 文件/配置/密钥这类非组件级风险，不属于任何资产，因此不会出现在这里。
+  if (filters.assetId) params.set('assetId', filters.assetId)
   const qs = params.toString()
   const url = `/findings${qs ? '?' + qs : ''}`
   const data = await request(url)

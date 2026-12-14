@@ -24,6 +24,11 @@ import { findingCveId } from './RiskCenter'
  *
  * 这页原本是写死的 mock（固定 log4j-core + 3 条假漏洞），组件真正入库后会误导使用者，
  * 因此改为读 GET /assets/{id}，并列出该组件的真实 findings（与风险中心同源）。
+ *
+ * 风险列表按 **asset_id** 取（GET /findings?assetId=，V26）。此前是拉全量风险再按
+ * componentName 比字符串：名字写法一变就漏，同一项目里的同名组件也会被算进来。
+ * asset_id 为 NULL 的发现（文件/配置/密钥这类非组件级风险）不会出现在任何资产下——
+ * 这是有意的语义，不是"漏了"。
  */
 export default function AssetDetail() {
   const { assetId } = useParams()
@@ -38,13 +43,9 @@ export default function AssetDetail() {
     try {
       const detail = await fetchAssetDetail(assetId)
       setAsset(detail)
-      const all = await fetchFindings()
-      const name = String(detail?.name || '').toLowerCase()
-      setFindings(
-        (all || []).filter(
-          (item) => String(item.componentName || item.component_name || '').toLowerCase() === name,
-        ),
-      )
+      // 服务端按 asset_id 过滤（V26），不再把全库风险拉到浏览器里再按名字比对
+      const rows = await fetchFindings({ assetId })
+      setFindings(rows || [])
       setError('')
     } catch (err) {
       setError(err.message || '资产详情加载失败')
@@ -134,7 +135,8 @@ export default function AssetDetail() {
               </Typography>
               {findings.length === 0 ? (
                 <Typography variant="body2" sx={{ color: 'text.secondary', py: 2 }}>
-                  该组件暂无关联漏洞。若刚完成扫描，可稍后刷新。
+                  该资产暂无关联漏洞。只有组件级风险会关联到资产；文件、配置、密钥类发现不归属任何资产。
+                  若刚完成扫描，可稍后刷新。
                 </Typography>
               ) : (
                 <TableContainer>
