@@ -29,8 +29,6 @@ const CustomerCenter = lazyPage(() => import('../pages/CustomerCenter'))
 const CustomerDetail = lazyPage(() => import('../pages/CustomerDetail'))
 const SelectCustomer = lazyPage(() => import('../pages/SelectCustomer'))
 const ProjectDetail = lazyPage(() => import('../pages/ProjectDetail'))
-const Scan = lazyPage(() => import('../pages/Scan'))
-const BatchScan = lazyPage(() => import('../pages/BatchScan'))
 // 扫描中心：单项目扫描 / 批量扫描 / 扫描历史合并为一个带 Tab 的页面（2026-12-14）
 const ScanCenter = lazyPage(() => import('../pages/ScanCenter'))
 const ScanDetail = lazyPage(() => import('../pages/ScanDetail'))
@@ -141,8 +139,6 @@ export const PAGE_ROUTES = [
 
 /** 旧链接别名：保留可用，但不进导航（legacy 标记便于统计与清理）。 */
 export const LEGACY_PAGE_ROUTES = [
-  { path: '/scan', Component: Scan, gate: CUSTOMER, legacy: true },
-  { path: '/scan/batch', Component: BatchScan, gate: CUSTOMER, legacy: true },
   { path: '/history/:scanId', Component: ScanDetail, gate: CUSTOMER, legacy: true },
   { path: '/findings/:cveId', Component: RiskDetail, gate: CUSTOMER, legacy: true },
   // 旧工具链接是纯跳转，改造前就不要求登录（保持原行为，避免匿名用户被弹去登录页）
@@ -153,6 +149,8 @@ export const LEGACY_PAGE_ROUTES = [
 export const REDIRECT_ROUTES = [
   { path: '/enterprise', to: '/' },
   { path: '/supply-tools', to: '/tools' },
+  { path: '/scan', to: '/scans' },
+  { path: '/scan/batch', to: '/scans/batch' },
   { path: '/history', to: '/scans/history' },
   { path: '/findings', to: '/risks' },
   { path: '/policy', to: '/compliance' },
