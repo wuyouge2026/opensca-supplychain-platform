@@ -386,8 +386,29 @@ export function CopilotActionCard({ proposal, onOutcome }) {
   )
 }
 
-export default function CopilotDrawer() {
-  const [open, setOpen] = useState(false)
+/**
+ * Copilot 对话抽屉。
+ *
+ * <p>开关支持两种用法：
+ * <ul>
+ *   <li><b>非受控</b>（不传 props）：保持原有行为——自己在右下角渲染悬浮按钮触发；
+ *       现有调用点与测试都走这条路径，行为不变。</li>
+ *   <li><b>受控</b>（传 {@code open} / {@code onOpenChange}）：由外部（导航栏入口）控制，
+ *       这样「功能导航栏里的 AI 助手」与悬浮按钮能驱动同一个抽屉，而不是各开一个实例。</li>
+ * </ul>
+ *
+ * @param {object} [props] 可选
+ * @param {boolean} [props.open] 受控开关；不传则内部自管
+ * @param {(next: boolean) => void} [props.onOpenChange] 受控模式下状态变化的回调
+ */
+export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {}) {
+  const [internalOpen, setInternalOpen] = useState(false)
+  // 受控判断用 === undefined：显式传 false 也是"受控且关闭"，不能退化成非受控
+  const open = controlledOpen === undefined ? internalOpen : controlledOpen
+  const setOpen = (next) => {
+    if (controlledOpen === undefined) setInternalOpen(next)
+    if (onOpenChange) onOpenChange(next)
+  }
   const [status, setStatus] = useState({ available: false, checked: false })
   const [view, setView] = useState('chat')
   const [messages, setMessages] = useState([])

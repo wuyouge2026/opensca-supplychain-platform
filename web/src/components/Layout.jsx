@@ -88,6 +88,8 @@ export default function Layout({ children, mode, onToggleTheme }) {
   //    自动展开当前路由所在的一级组与二级子组，保证高亮项始终可见。
   // 叶子项子级（评估作业/批量扫描/工具引擎子项等）与组同级受控：点击上一级才展示
   const [expandedItems, setExpandedItems] = useState(() => new Set())
+  // Copilot 抽屉的受控开关：导航栏「AI 助手」与右下角悬浮按钮共用同一个抽屉实例
+  const [copilotOpen, setCopilotOpen] = useState(false)
 
   const entryActive = (entry) => (entry.path && isActive(entry.path)) ||
     (entry.children || []).some(entryActive)
@@ -161,9 +163,14 @@ export default function Layout({ children, mode, onToggleTheme }) {
     // 文字与父项文字左缘对齐（父 = 缩进 + 图标容器），避免深层级被挤出换行
     const pl = hasIcon ? 3 + depth * 2 : 3 + depth * 2 + 3.5
     return (
-      <ListItem key={item.path} disablePadding sx={{ mb: 0.2, display: 'block' }}>
+      <ListItem key={item.path || item.label} disablePadding sx={{ mb: 0.2, display: 'block' }}>
         <ListItemButton
           onClick={() => {
+            // 动作项：不跳转、不埋点，只驱动对应的全局面板（当前只有 Copilot）
+            if (item.action === 'copilot') {
+              setCopilotOpen(true)
+              return
+            }
             // 无 path 的纯分类头：点击只展开/收起子级（不跳转、不埋点）
             if (!item.path) {
               if (hasChildren) toggleItem(item.label)
@@ -417,8 +424,8 @@ export default function Layout({ children, mode, onToggleTheme }) {
           </Container>
         </Box>
 
-        {/* AI Copilot：全局右侧浮层对话窗 */}
-        <CopilotDrawer />
+        {/* AI Copilot：全局右侧浮层对话窗（导航栏「AI 助手」与悬浮按钮共用此实例） */}
+        <CopilotDrawer open={copilotOpen} onOpenChange={setCopilotOpen} />
       </Box>
     </Box>
   )
