@@ -21,14 +21,8 @@ import MemoryIcon from '@mui/icons-material/Memory'
 import PeopleIcon from '@mui/icons-material/People'
 import Inventory2Icon from '@mui/icons-material/Inventory2'
 import CloudUploadIcon from '@mui/icons-material/CloudUpload'
-import BuildCircleIcon from '@mui/icons-material/BuildCircle'
 import ChecklistIcon from '@mui/icons-material/Checklist'
-import PolicyIcon from '@mui/icons-material/Policy'
 import BugReportIcon from '@mui/icons-material/BugReport'
-import AccountTreeIcon from '@mui/icons-material/AccountTree'
-import RateReviewIcon from '@mui/icons-material/RateReview'
-import FolderZipIcon from '@mui/icons-material/FolderZip'
-import VerifiedIcon from '@mui/icons-material/Verified'
 import SummarizeIcon from '@mui/icons-material/Summarize'
 import SettingsIcon from '@mui/icons-material/Settings'
 import LockIcon from '@mui/icons-material/Lock'
@@ -59,53 +53,77 @@ export const navGroups = [
     id: 'operations',
     label: '安全作业',
     items: [
-      // ── 分类 1：项目与客户（建档）──
+      // ── ① 客户与项目：建档。以客户为中心建项目，项目再挂资产 ──
       {
-        label: '项目与客户', icon: <PeopleIcon />,
+        label: '① 客户与项目',
+        icon: <PeopleIcon />,
         children: [
           { label: '客户中心', path: '/customers' },
+          // 项目中心此前只从"客户详情 → 新建项目"进入，导航里没有入口；
+          // 业务流里"建立项目"是独立一步，这里补上。
+          { label: '项目中心', path: '/projects' },
           { label: '供应商中心', path: '/suppliers' },
         ],
       },
-      // ── 分类 2：资产管理 ──
+      // ── ② 资产梳理：项目关联的资产与其关系 ──
       {
-        label: '资产管理', icon: <Inventory2Icon />,
+        label: '② 资产梳理',
+        icon: <Inventory2Icon />,
         children: [
           { label: '资产中心', path: '/assets' },
           { label: 'SBOM 中心', path: '/sbom' },
           { label: '二进制制品', path: '/binary' },
+          // 拓扑是"资产之间是怎么连起来的"，属于看清资产，不属于处置。
+          { label: '供应链拓扑', path: '/topology' },
         ],
       },
-      // ── 分类 3：技术检测（扫描中心可直连，子级受控展开）──
+      // ── ③ 技术评估：围绕资产做技术侧检查 ──
       {
-        label: '扫描中心', path: '/scans', icon: <CloudUploadIcon />,
+        label: '③ 技术评估',
+        icon: <CloudUploadIcon />,
         children: [
+          { label: '扫描中心', path: '/scans' },
           { label: '批量扫描', path: '/scans/batch' },
           { label: '扫描历史', path: '/scans/history' },
-        ] },
+          { label: '工具与引擎', path: '/tools' },
+          // 许可证合规看的是组件许可，属技术侧。
+          { label: '许可证策略', path: '/license-policy' },
+          ...TOOL_INVENTORY.filter((item) => (item.nav || '').startsWith('/tools/')).map((item) => ({
+            label: item.navLabel || item.name,
+            path: item.nav,
+          })),
+        ],
+      },
+      // ── ④ 管理评估：制度与合规侧 ──
       {
-        label: '工具与引擎', path: '/tools', icon: <BuildCircleIcon />,
-        // 有正文的工具（能力卡 / 运维说明）各自一个入口；其余只在总览里列出
-        children: TOOL_INVENTORY.filter((item) => (item.nav || '').startsWith('/tools/')).map((item) => ({
-          label: item.navLabel || item.name,
-          path: item.nav,
-        })) },
-      // ── 分类 4：管理检测 ──
+        label: '④ 管理评估',
+        icon: <ChecklistIcon />,
+        children: [
+          { label: '检查表评估', path: '/checklist' },
+          { label: '评估作业', path: '/checklist/assessments' },
+          { label: '合规中心', path: '/compliance' },
+        ],
+      },
+      // ── ⑤ 整改与防护：评估完的结论落到处置 ──
       {
-        label: '检查表评估', path: '/checklist', icon: <ChecklistIcon />,
-        children: [{ label: '评估作业', path: '/checklist/assessments' }] },
-      { label: '许可证策略', path: '/license-policy', icon: <PolicyIcon /> },
-      { label: '合规中心', path: '/compliance', icon: <VerifiedIcon /> },
-      // ── 分类 5：风险处置 ──
-      { label: '风险中心', path: '/risks', icon: <BugReportIcon /> },
-      { label: '供应链拓扑', path: '/topology', icon: <AccountTreeIcon /> },
+        label: '⑤ 整改与防护',
+        icon: <BugReportIcon />,
+        children: [
+          { label: '风险中心', path: '/risks' },
+          { label: '复核与复测', path: '/reviews' },
+          { label: '复测中心', path: '/retests' },
+          { label: '修复建议草稿', path: '/remediation-drafts' },
+        ],
+      },
+      // ── ⑥ 报告交付 ──
       {
-        label: '复核与复测', path: '/reviews', icon: <RateReviewIcon />,
-        children: [{ label: '复测中心', path: '/retests' }] },
-      { label: '修复建议草稿', path: '/remediation-drafts', icon: <RateReviewIcon /> },
-      // ── 分类 6：报告交付 ──
-      { label: '报告中心', path: '/reports', icon: <SummarizeIcon /> },
-      { label: '证据中心', path: '/evidence', icon: <FolderZipIcon /> },
+        label: '⑥ 报告交付',
+        icon: <SummarizeIcon />,
+        children: [
+          { label: '报告中心', path: '/reports' },
+          { label: '证据中心', path: '/evidence' },
+        ],
+      },
     ],
   },
 

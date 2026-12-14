@@ -61,68 +61,73 @@ describe('左侧导航 · 4 大分区平铺', () => {
     })
   })
 
-  it('核心页面项直接可见：仪表板/扫描中心/风险中心/报告中心（分类头除外）', () => {
+  it('安全作业按业务流分 6 个阶段，阶段名即流程步骤', () => {
     renderAt('/')
-    // 带直连 path 的项平铺可见；纯分类头（项目与客户/资产管理）默认收起
+    // 业务流：客户 → 项目 → 资产 → 技术/管理评估 → 整改 → 报告
+    for (const stage of ['① 客户与项目', '② 资产梳理', '③ 技术评估', '④ 管理评估',
+                         '⑤ 整改与防护', '⑥ 报告交付']) {
+      expect(screen.getByText(stage), `缺少阶段：${stage}`).toBeTruthy()
+    }
+    // 分区级标题与平铺项仍在
     expect(screen.getByText('仪表板')).toBeTruthy()
-    expect(screen.getByText('扫描中心')).toBeTruthy()
-    expect(screen.getByText('风险中心')).toBeTruthy()
-    expect(screen.getByText('报告中心')).toBeTruthy()
-    expect(screen.getByText('项目与客户')).toBeTruthy()
-    expect(screen.getByText('资产管理')).toBeTruthy()
   })
 
-  it('安全作业分 6 类：项目与客户/资产管理分类头可展开收纳子页面', async () => {
+  it('① 客户与项目：客户 / 项目 / 供应商三个入口（项目重新纳入导航）', async () => {
     renderAt('/')
-    // 分类头默认收起：客户中心不可见
-    expect(screen.queryByText('客户中心')).toBeNull()
-    fireEvent.click(screen.getByText('项目与客户'))
+    expect(screen.queryByText('客户中心')).toBeNull()   // 阶段头默认收起
+    fireEvent.click(screen.getByText('① 客户与项目'))
     await waitFor(() => {
       expect(screen.getByText('客户中心')).toBeTruthy()
+      // 2026-12-14：项目中心曾并入客户详情而不单列；按业务流「建立项目」是独立一步，重新纳入。
+      expect(screen.getByText('项目中心')).toBeTruthy()
       expect(screen.getByText('供应商中心')).toBeTruthy()
-      // 项目中心已并入客户详情（2026-12-12 合并），不再单列导航项
-      expect(screen.queryByText('项目中心')).toBeNull()
-    })
-    fireEvent.click(screen.getByText('资产管理'))
-    await waitFor(() => {
-      expect(screen.getByText('资产中心')).toBeTruthy()
-      expect(screen.getByText('SBOM 中心')).toBeTruthy()
     })
   })
 
   it('分类头（无 path）点击不跳转：URL 保持不变', async () => {
     renderAt('/')
-    fireEvent.click(screen.getByText('项目与客户'))
+    fireEvent.click(screen.getByText('① 客户与项目'))
     // MemoryRouter 无 URL 断言 API，但无 path 项的防护在 renderNavItem 里
     // （不调 navigate 不埋点）——这里验证展开成功即可证明流程无异常
     await waitFor(() => expect(screen.getByText('客户中心')).toBeTruthy())
   })
 
-  it('子级受控：扫描历史需点击扫描中心后展示，可再收起', async () => {
+  it('③ 技术评估收纳扫描相关入口，子项一次展开可见', async () => {
     renderAt('/')
     expect(screen.queryByText('扫描历史')).toBeNull()
-    fireEvent.click(screen.getAllByText('扫描中心')[0])
+    fireEvent.click(screen.getByText('③ 技术评估'))
     await waitFor(() => {
+      expect(screen.getByText('扫描中心')).toBeTruthy()
       expect(screen.getByText('批量扫描')).toBeTruthy()
       expect(screen.getByText('扫描历史')).toBeTruthy()
+      expect(screen.getByText('工具与引擎')).toBeTruthy()
+      // 许可证合规属技术侧，已从「管理评估」移入本阶段
+      expect(screen.getByText('许可证策略')).toBeTruthy()
     })
-    fireEvent.click(screen.getAllByText('扫描中心')[0])
-    await waitFor(() => expect(screen.queryByText('扫描历史')).toBeNull())
   })
 
-  it('工具与引擎子项数量与 TOOL_INVENTORY 对齐（12 个）', async () => {
+  it('工具与引擎的明细项挂在 ③ 技术评估下（数量与 TOOL_INVENTORY 对齐）', async () => {
     renderAt('/')
     const navigable = TOOL_INVENTORY.filter((item) => (item.nav || '').startsWith('/tools/'))
     expect(navigable.length).toBe(12)
-    fireEvent.click(screen.getAllByText('工具与引擎')[0])
+    fireEvent.click(screen.getByText('③ 技术评估'))
     await waitFor(() => expect(screen.getByText('Trivy')).toBeTruthy())
   })
 
-  it('复测中心是复核与复测的子级（受控展开）', async () => {
+  it('核心页面都收在各自的阶段头下（不再平铺到分区顶）', async () => {
     renderAt('/')
-    expect(screen.queryByText('复测中心')).toBeNull()
-    fireEvent.click(screen.getAllByText('复核与复测')[0])
-    await waitFor(() => expect(screen.getByText('复测中心')).toBeTruthy())
+    // 默认全部收起：分区顶只有阶段头
+    expect(screen.queryByText('风险中心')).toBeNull()
+    expect(screen.queryByText('报告中心')).toBeNull()
+    fireEvent.click(screen.getByText('⑤ 整改与防护'))
+    await waitFor(() => {
+      expect(screen.getByText('风险中心')).toBeTruthy()
+      expect(screen.getByText('复核与复测')).toBeTruthy()
+      // 复测中心是 ⑤ 的直接子项（原来是「复核与复测」的子级）
+      expect(screen.getByText('复测中心')).toBeTruthy()
+    })
+    fireEvent.click(screen.getByText('⑥ 报告交付'))
+    await waitFor(() => expect(screen.getByText('报告中心')).toBeTruthy())
   })
 
   it('深路由直达：/scans/42 时面包屑提供位置感（技术检测语义已并入安全作业）', () => {
