@@ -9,6 +9,9 @@
 1957 passed / 1 skipped / 0 failed（改造前基线 1942 passed / 1 skipped / 0 failed），
 Spring 533 run / 0 failures / 4 skipped（基线 514 + 新增 19）。
 
+代码提交：`8d9de198 feat(scan): 扫描引擎可勾选（per-engine selection）后端实现`
+（本文件随实现一起提交；此提交号由该提交自身生成，故在本文件的后续小提交中补记。）
+
 ---
 
 ## 一、scanner（Python）
