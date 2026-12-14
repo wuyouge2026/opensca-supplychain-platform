@@ -7,8 +7,12 @@ import com.opensca.api.security.TenantContext;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -35,6 +39,8 @@ import org.springframework.transaction.annotation.Transactional;
 public class UserAdminService {
 
   private static final Set<String> ROLES = Set.of("ADMIN", "USER");
+  private static final String EMPTY_ROLES_MESSAGE =
+      "不能清空用户的角色，至少保留一个角色（ADMIN 或 USER）";
   private static final int MIN_PASSWORD_LENGTH = 8;
   private static final int MAX_DISPLAY_NAME_LENGTH = 120;
 
@@ -49,7 +55,7 @@ public class UserAdminService {
   /** 用户列表（管理员）。 */
   public List<Map<String, Object>> list() {
     AdminGuard.requireAdmin();
-    return jdbcTemplate.query("""
+    List<Map<String, Object>> users = jdbcTemplate.query("""
         SELECT id, username, display_name, role, enabled, tenant_id, created_at, updated_at
         FROM sys_user
         ORDER BY id ASC
@@ -66,10 +72,67 @@ public class UserAdminService {
       user.put("updatedAt", instant(rs.getTimestamp("updated_at")));
       return user;
     });
+    // 身份源在 sys_user_role（R20）：列表页要展示/预勾选"全部角色"，不能只给主角色。
+    // 一次批量读（而不是每个用户查一次）避免用户数增长后的 N+1；查询失败不做兜底——
+    // 静默吞掉会让界面显示空角色，看起来像"这个人没有任何权限"。
+    Map<Long, List<String>> rolesByUser = readRolesByUser();
+    return users.stream().map(user -> withRoles(user, rolesByUser)).toList();
+  }
+
+  /** 把用户行补上 {@code roles} 数组；关联表无行时按 R20 回退旧列的单值。 */
+  private Map<String, Object> withRoles(
+      Map<String, Object> user, Map<Long, List<String>> rolesByUser) {
+    Map<String, Object> enriched = new LinkedHashMap<>(user);
+    List<String> roles = List.of();
+    if (user.get("id") instanceof Number id) {
+      roles = rolesByUser.getOrDefault(id.longValue(), List.of());
+    }
+    if (roles.isEmpty()) {
+      Object legacy = user.get("role");
+      if (legacy != null && !String.valueOf(legacy).isBlank()) {
+        roles = List.of(String.valueOf(legacy).trim().toUpperCase(Locale.ROOT));
+      }
+    }
+    enriched.put("roles", roles);
+    return enriched;
   }
 
   /**
-   * 新建用户（管理员）。
+   * 批量读取用户 → 角色集合（大写、按角色码排序，顺序稳定）。
+   *
+   * <p>用 {@code queryForList} 而不是联表塞进主查询：主查询的 RowMapper 与单元测试的桩都按"一行用户"
+   * 构造，塞进来会让返回形状随 SQL 细节漂移；单独一次批量读也让"关联表为空"能干净地落到 R20 回退。
+   */
+  private Map<Long, List<String>> readRolesByUser() {
+    List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
+        SELECT ur.user_id, r.code
+        FROM sys_user_role ur
+        JOIN sys_role r ON r.id = ur.role_id
+        ORDER BY ur.user_id ASC, r.code ASC
+        """);
+    Map<Long, List<String>> rolesByUser = new HashMap<>();
+    for (Map<String, Object> row : rows) {
+      Object rawUserId = row.get("user_id");
+      Object rawCode = row.get("code");
+      if (!(rawUserId instanceof Number userId) || rawCode == null) {
+        continue;
+      }
+      String code = String.valueOf(rawCode).trim().toUpperCase(Locale.ROOT);
+      if (code.isEmpty()) {
+        continue;
+      }
+      rolesByUser.computeIfAbsent(userId.longValue(), key -> new ArrayList<>()).add(code);
+    }
+    return rolesByUser;
+  }
+
+  /** 用户的角色集合（审计/展示用）：读关联表，关联表为空时回退旧列（R20）。 */
+  public List<String> rolesOf(long id) {
+    return List.copyOf(currentRoles(getById(id)));
+  }
+
+  /**
+   * 新建用户（管理员）。兼容旧调用：等价于 {@code roles == null}。
    *
    * @param username    登录名，唯一
    * @param password    初始口令（明文仅在本次请求内使用，落库前哈希）
@@ -79,12 +142,28 @@ public class UserAdminService {
    * @return 新建用户（不含口令哈希）
    */
   @Transactional
-  public Map<String, Object> create(String username, String password, String displayName, String role, Boolean enabled) {
+  public Map<String, Object> create(
+      String username, String password, String displayName, String role, Boolean enabled) {
+    return create(username, password, displayName, role, null, enabled);
+  }
+
+  /**
+   * 新建用户（多角色）。
+   *
+   * <p>{@code roles != null} 时它权威（忽略 {@code role}），否则回退单值 {@code role}——
+   * 旧客户端仍然只发 {@code role}，不能因为后端升级就创建出"无关联行"的账号。
+   *
+   * @param roles 角色集合，显式空列表是 400（P3）；未知角色码是 400（P4）
+   */
+  @Transactional
+  public Map<String, Object> create(
+      String username, String password, String displayName, String role, List<String> roles, Boolean enabled) {
     AuthService.SessionUser actor = AdminGuard.requireAdmin();
     String login = requireUsername(username);
     String secret = requirePassword(password);
     String name = normalizeDisplayName(displayName, login);
-    String normalizedRole = normalizeRole(role);
+    Set<String> normalizedRoles = roles != null ? normalizeRoles(roles) : Set.of(normalizeRole(role));
+    String primaryRole = primaryRole(normalizedRoles);
     boolean active = enabled == null || enabled;
     Long tenantId = actor != null ? actor.tenantId() : null;
     if (tenantId == null) {
@@ -95,35 +174,58 @@ public class UserAdminService {
     jdbcTemplate.update("""
         INSERT INTO sys_user (username, password_hash, display_name, role, enabled, tenant_id)
         VALUES (?, ?, ?, ?, ?, ?)
-        """, login, passwordEncoder.encode(secret), name, normalizedRole, active, tenantId);
+        """, login, passwordEncoder.encode(secret), name, primaryRole, active, tenantId);
 
     Long id = jdbcTemplate.queryForObject(
         "SELECT id FROM sys_user WHERE username = ?", Long.class, login);
-    // 身份源是 sys_user_role（V25 起）：新用户必须同时有一行关联。缺了它，登录后角色集合为空，
+    // 身份源是 sys_user_role（V25 起）：新用户必须同时有全部关联行。缺了它，登录后角色集合为空，
     // 只能靠 R20 的迁移期兜底去读 sys_user.role——那是保险，不是正常路径。
-    insertUserRole(id, normalizedRole);
+    saveRoles(id, normalizedRoles);
     return getById(id);
   }
 
   /**
-   * 更新用户（管理员）。字段为 {@code null} 表示不修改。
+   * 更新用户（管理员）。字段为 {@code null} 表示不修改。兼容旧调用：等价于 {@code roles == null}。
    *
    * @param id          用户 ID
    * @param displayName 显示名
-   * @param role        角色
+   * @param role        角色（单值，旧客户端）
    * @param enabled     是否启用
    * @param password    新口令（留空表示不改）
    * @return 更新后的用户（不含口令哈希）
    */
   @Transactional
-  public Map<String, Object> update(long id, String displayName, String role, Boolean enabled, String password) {
+  public Map<String, Object> update(
+      long id, String displayName, String role, Boolean enabled, String password) {
+    return update(id, displayName, role, null, enabled, password);
+  }
+
+  /**
+   * 更新用户（多角色）。
+   *
+   * <p>{@code roles != null} 时它权威（忽略 {@code role}）：整组替换关联表，而不是追加——
+   * 界面提交的是"这个人应该有哪些角色"的完整集合。{@code sys_user.role} 同步为主角色，
+   * 它只是展示字段，但不能与关联表漂移（否则列表页与真实权限对不上）。
+   *
+   * <p>显式空集合是 400（P3）：调用方的意图是"清空角色"，我们无法在不破坏登录语义的前提下照办；
+   * 静默回退成 USER 会把危险意图伪装成成功。
+   */
+  @Transactional
+  public Map<String, Object> update(
+      long id, String displayName, String role, List<String> roles, Boolean enabled, String password) {
     AuthService.SessionUser actor = AdminGuard.requireAdmin();
     Map<String, Object> current = getById(id);
     boolean self = actor != null && actor.id() == id;
 
-    if (self && (role != null || enabled != null)) {
+    // P1：自己的角色/启用状态一律不改。必须同时覆盖 roles——只看单值 role 的话，
+    // 新前端（只发 roles）可以让管理员给自己降权，把最后一个管理员锁死在门外。
+    if (self && (role != null || roles != null || enabled != null)) {
       throw new IllegalArgumentException("不能修改自己的角色或启用状态，请由其他管理员操作");
     }
+
+    Set<String> requestedRoles = roles != null
+        ? normalizeRoles(roles)
+        : (role != null ? Set.of(normalizeRole(role)) : null);
 
     List<String> assignments = new ArrayList<>();
     List<Object> params = new ArrayList<>();
@@ -131,9 +233,9 @@ public class UserAdminService {
       assignments.add("display_name = ?");
       params.add(normalizeDisplayName(displayName, String.valueOf(current.get("username"))));
     }
-    if (role != null) {
+    if (requestedRoles != null) {
       assignments.add("role = ?");
-      params.add(normalizeRole(role));
+      params.add(primaryRole(requestedRoles));
     }
     if (enabled != null) {
       assignments.add("enabled = ?");
@@ -147,22 +249,38 @@ public class UserAdminService {
       throw new IllegalArgumentException("没有可更新的用户字段");
     }
 
-    // 兜底：不能让系统失去最后一个启用状态的管理员
-    boolean losesAdmin = (role != null && !"ADMIN".equals(normalizeRole(role)))
-        || Boolean.FALSE.equals(enabled);
+    // P2：不能让系统失去最后一个启用状态的管理员。只有"目标当前就是启用管理员"才可能造成损失：
+    // 对普通用户降权/停用不该被这条规则误伤（旧实现不判断目标身份，会把普通用户改角色也拒掉）。
+    boolean losesAdmin = Boolean.TRUE.equals(current.get("enabled"))
+        && currentRoles(current).contains("ADMIN")
+        && ((requestedRoles != null && !requestedRoles.contains("ADMIN"))
+            || Boolean.FALSE.equals(enabled));
     if (losesAdmin && countOtherEnabledAdmins(id) == 0) {
-      throw new IllegalArgumentException("必须至少保留一个启用状态的管理员");
+      throw new IllegalArgumentException(
+          "必须至少保留一个启用状态的管理员；请先任命另一位管理员再操作");
     }
 
     params.add(id);
     jdbcTemplate.update("UPDATE sys_user SET " + String.join(", ", assignments) + " WHERE id = ?", params.toArray());
-    if (role != null) {
-      // 显式改角色 = 把这个用户的角色设为这一个（列表页是单选语义）：先清旧关联再写新的。
-      // 只写 sys_user.role 的话，权限判定仍按旧关联走——"撤销管理员"会静默失效，
-      // 而界面已经显示 USER；这类"看起来生效、实际没生效"的降权比报错危险得多。
-      replaceUserRole(id, normalizeRole(role));
+    if (requestedRoles != null) {
+      // P2 防的是"关联表被清空而旧列还写着 ADMIN"这类静默失效；整组替换保证判权与展示同源。
+      saveRoles(id, requestedRoles);
     }
     return getById(id);
+  }
+
+  /**
+   * 把用户的角色关联整体替换为给定集合（先删后插，事务内）。
+   *
+   * <p>显式空集合不会被写：{@link #normalizeRoles(List)} 已在入口拒绝；直接调用本方法传入空集
+   * 会删除全部关联（SQL 层没有拦截），所以调用方必须先过校验。
+   */
+  @Transactional
+  public void saveRoles(long userId, Set<String> roles) {
+    jdbcTemplate.update("DELETE FROM sys_user_role WHERE user_id = ?", userId);
+    for (String roleCode : roles) {
+      insertUserRole(userId, roleCode);
+    }
   }
 
   /** 追加一行用户-角色关联；角色码不在 sys_role 里时插不进任何行（登录仍会走 R20 兜底）。 */
@@ -171,12 +289,6 @@ public class UserAdminService {
         "INSERT IGNORE INTO sys_user_role (user_id, role_id) SELECT ?, id FROM sys_role WHERE code = ?",
         userId,
         roleCode);
-  }
-
-  /** 把用户的角色关联整体替换为指定角色（与列表页的单选语义一致）。 */
-  private void replaceUserRole(long userId, String roleCode) {
-    jdbcTemplate.update("DELETE FROM sys_user_role WHERE user_id = ?", userId);
-    insertUserRole(userId, roleCode);
   }
 
   private Map<String, Object> getById(long id) {
@@ -232,10 +344,75 @@ public class UserAdminService {
     return value;
   }
 
+  /**
+   * 归一化并校验角色集合（P3/P4）：trim → 大写（{@link Locale#ROOT}，避免土耳其语 i 之类
+   * 区域设置把 USER 变成 USERS）→ 去重 → 保留首次出现顺序。
+   *
+   * @throws IllegalArgumentException 空集合（P3）或含未知角色码（P4），消息直接给操作员看
+   */
+  private Set<String> normalizeRoles(List<String> roles) {
+    if (roles == null || roles.isEmpty()) {
+      throw new IllegalArgumentException(EMPTY_ROLES_MESSAGE);
+    }
+    Set<String> normalized = new LinkedHashSet<>();
+    List<String> unknown = new ArrayList<>();
+    for (String raw : roles) {
+      String value = raw == null ? "" : raw.trim().toUpperCase(Locale.ROOT);
+      if (value.isEmpty()) {
+        unknown.add("<空>");
+      } else if (!ROLES.contains(value)) {
+        unknown.add(value);
+      } else {
+        normalized.add(value);
+      }
+    }
+    if (!unknown.isEmpty()) {
+      // 把"允许什么"写进消息：操作员看到 400 时不必翻文档才知道合法值
+      throw new IllegalArgumentException(
+          "未知角色: " + String.join("、", unknown) + "；允许的角色：ADMIN、USER");
+    }
+    if (normalized.isEmpty()) {
+      throw new IllegalArgumentException(EMPTY_ROLES_MESSAGE);
+    }
+    return normalized;
+  }
+
+  /** 主角色派生（R20）：含 ADMIN → ADMIN；否则第一个其他角色；空集 → USER。 */
+  private String primaryRole(Set<String> roles) {
+    if (roles.contains("ADMIN")) {
+      return "ADMIN";
+    }
+    return roles.stream()
+        .filter(role -> role != null && !role.isBlank())
+        .findFirst()
+        .orElse("USER");
+  }
+
+  /** 读一个用户行的角色集合：优先 roles（新列表形状），缺失时回退单值 role（旧测试桩/旧响应）。 */
+  private static Set<String> currentRoles(Map<String, Object> user) {
+    Set<String> roles = new LinkedHashSet<>();
+    Object claimed = user.get("roles");
+    if (claimed instanceof Collection<?> values) {
+      for (Object value : values) {
+        if (value == null || String.valueOf(value).isBlank()) {
+          continue;
+        }
+        roles.add(String.valueOf(value).trim().toUpperCase(Locale.ROOT));
+      }
+    }
+    if (roles.isEmpty()) {
+      Object legacy = user.get("role");
+      if (legacy != null && !String.valueOf(legacy).isBlank()) {
+        roles.add(String.valueOf(legacy).trim().toUpperCase(Locale.ROOT));
+      }
+    }
+    return roles;
+  }
+
   private String normalizeRole(String role) {
-    String value = role == null || role.isBlank() ? "USER" : role.trim().toUpperCase();
+    String value = role == null || role.isBlank() ? "USER" : role.trim().toUpperCase(Locale.ROOT);
     if (!ROLES.contains(value)) {
-      throw new IllegalArgumentException("角色只能是 ADMIN 或 USER");
+      throw new IllegalArgumentException("未知角色: " + value + "；允许的角色：ADMIN、USER");
     }
     return value;
   }

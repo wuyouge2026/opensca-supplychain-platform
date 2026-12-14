@@ -1388,14 +1388,29 @@ export async function listUsers() {
   return data || []
 }
 
-/** POST /system/users — 新建用户（仅管理员，口令落库前由服务端哈希） */
+/**
+ * POST /system/users — 新建用户（仅管理员，口令落库前由服务端哈希）。
+ *
+ * @param {object} user {username, password, displayName, roles?: string[], role?: string, enabled?}
+ *   `roles` 为完整角色集合（可多选）；显式空数组是 400（服务端不会静默退回 USER）。
+ *   只传旧字段 `role` 时服务端按单角色回退，兼容旧客户端。
+ */
 export async function createUser(user) {
-  return request('/system/users', { method: 'POST', body: user })
+  const body = { ...user }
+  if (Array.isArray(user?.roles)) body.roles = [...user.roles]
+  return request('/system/users', { method: 'POST', body })
 }
 
-/** PUT /system/users/:id — 更新用户（仅管理员）；password 留空表示不修改口令 */
+/**
+ * PUT /system/users/:id — 更新用户（仅管理员）；password 留空表示不修改口令。
+ *
+ * @param {object} patch 可含 displayName / role / roles / enabled / password；
+ *   `roles` 存在时权威（整组替换关联表），否则回退单值 `role`
+ */
 export async function updateUser(id, patch) {
-  return request(`/system/users/${encodeURIComponent(id)}`, { method: 'PUT', body: patch })
+  const body = { ...patch }
+  if (Array.isArray(patch?.roles)) body.roles = [...patch.roles]
+  return request(`/system/users/${encodeURIComponent(id)}`, { method: 'PUT', body })
 }
 
 // ============================================================

@@ -42,10 +42,14 @@ public class UserAdminController {
   @PostMapping("/users")
   public Map<String, Object> create(@Valid @RequestBody CreateUserRequest request) {
     Map<String, Object> created = userAdminService.create(
-        request.username(), request.password(), request.displayName(), request.role(), request.enabled());
+        request.username(), request.password(), request.displayName(), request.role(),
+        request.roles(), request.enabled());
     Map<String, Object> detail = new LinkedHashMap<>();
     detail.put("username", created.get("username"));
     detail.put("role", created.get("role"));
+    // P5：创建时"之前没有角色"，之后是提交的集合；与更新共用同一组键，privilege 变更可重建
+    detail.put("rolesBefore", List.of());
+    detail.put("rolesAfter", created.get("roles"));
     auditService.record(null, "CREATE_USER", "sys_user", String.valueOf(created.get("id")), detail);
     return created;
   }
@@ -54,12 +58,16 @@ public class UserAdminController {
   @PutMapping("/users/{id}")
   public Map<String, Object> update(
       @PathVariable long id, @RequestBody UpdateUserRequest request) {
+    // P5：更新前先取一次角色，审计里必须有 before/after 才能还原"谁把 ADMIN 给了谁"
+    List<String> rolesBefore = userAdminService.rolesOf(id);
     Map<String, Object> updated = userAdminService.update(
-        id, request.displayName(), request.role(), request.enabled(), request.password());
+        id, request.displayName(), request.role(), request.roles(), request.enabled(), request.password());
     Map<String, Object> detail = new LinkedHashMap<>();
     detail.put("role", updated.get("role"));
     detail.put("enabled", updated.get("enabled"));
     detail.put("passwordReset", request.password() != null && !request.password().isBlank());
+    detail.put("rolesBefore", rolesBefore);
+    detail.put("rolesAfter", updated.get("roles"));
     auditService.record(null, "UPDATE_USER", "sys_user", String.valueOf(id), detail);
     return updated;
   }
@@ -69,11 +77,13 @@ public class UserAdminController {
       @NotBlank(message = "口令不能为空") String password,
       String displayName,
       String role,
+      List<String> roles,
       Boolean enabled) {}
 
   public record UpdateUserRequest(
       String displayName,
       String role,
+      List<String> roles,
       Boolean enabled,
       String password) {}
 }

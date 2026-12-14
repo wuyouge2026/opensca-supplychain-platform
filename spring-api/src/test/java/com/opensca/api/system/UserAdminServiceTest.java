@@ -7,11 +7,14 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.opensca.api.auth.AuthService;
 import com.opensca.api.security.TenantContext;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -57,6 +60,15 @@ class UserAdminServiceTest {
         "tenantId", 7L,
         "createdAt", "2026-01-01T00:00:00Z",
         "updatedAt", "2026-01-01T00:00:00Z")));
+  }
+
+  /** 模拟 {@code sys_user_role} 读侧：整批判权身份源，一次查询返回所有用户-角色行。 */
+  private void stubRoleRows(long userId, String... codes) {
+    List<Map<String, Object>> rows = new ArrayList<>();
+    for (String code : codes) {
+      rows.add(Map.of("user_id", userId, "code", code));
+    }
+    when(jdbcTemplate.queryForList(anyString())).thenReturn(rows);
   }
 
   @Test
@@ -177,5 +189,151 @@ class UserAdminServiceTest {
 
     verify(passwordEncoder).encode("newpassword123");
     assertThat(passwordEncoder.encode("anything")).isEqualTo("$2a$10$hashed");
+  }
+
+  // ────────────────────────── 多角色分配（R20–R24 收尾） ──────────────────────────
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void create_多角色_全部写关联表且主角色取ADMIN() {
+    when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), eq("newuser"))).thenReturn(0);
+    when(jdbcTemplate.queryForObject(anyString(), eq(Long.class), eq("newuser"))).thenReturn(9L);
+    stubUserRow(9L, "ADMIN", true);
+    stubRoleRows(9L, "ADMIN", "USER");
+
+    Map<String, Object> created = service.create(
+        "newuser", "password123", "新用户", "USER", List.of("USER", "ADMIN"), true);
+
+    // sys_user.role 是展示字段，但必须与关联表推出的主角色一致（含 ADMIN → ADMIN）
+    verify(jdbcTemplate).update(
+        anyString(), eq("newuser"), eq("$2a$10$hashed"), eq("新用户"), eq("ADMIN"), eq(true), eq(7L));
+    verify(jdbcTemplate).update("DELETE FROM sys_user_role WHERE user_id = ?", 9L);
+    verify(jdbcTemplate).update(
+        org.mockito.ArgumentMatchers.contains("INSERT IGNORE INTO sys_user_role"), eq(9L), eq("USER"));
+    verify(jdbcTemplate).update(
+        org.mockito.ArgumentMatchers.contains("INSERT IGNORE INTO sys_user_role"), eq(9L), eq("ADMIN"));
+    assertThat((List<String>) created.get("roles")).containsExactly("ADMIN", "USER");
+  }
+
+  @Test
+  void update_角色集合整体替换关联表并同步主角色() {
+    stubUserRow(2L, "USER", true);
+    // 另有其他启用管理员，P2 不触发
+    when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), eq(2L))).thenReturn(1);
+
+    service.update(2L, null, null, List.of("ADMIN"), null, null);
+
+    verify(jdbcTemplate).update(anyString(), eq("ADMIN"), eq(2L));
+    verify(jdbcTemplate).update("DELETE FROM sys_user_role WHERE user_id = ?", 2L);
+    verify(jdbcTemplate).update(
+        org.mockito.ArgumentMatchers.contains("INSERT IGNORE INTO sys_user_role"), eq(2L), eq("ADMIN"));
+  }
+
+  @Test
+  void create_没有roles时回退到单值role() {
+    when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), eq("newuser"))).thenReturn(0);
+    when(jdbcTemplate.queryForObject(anyString(), eq(Long.class), eq("newuser"))).thenReturn(9L);
+    stubUserRow(9L, "ADMIN", true);
+
+    service.create("newuser", "password123", "新用户", "ADMIN", null, true);
+
+    verify(jdbcTemplate).update(
+        anyString(), eq("newuser"), eq("$2a$10$hashed"), eq("新用户"), eq("ADMIN"), eq(true), eq(7L));
+    verify(jdbcTemplate).update(
+        org.mockito.ArgumentMatchers.contains("INSERT IGNORE INTO sys_user_role"), eq(9L), eq("ADMIN"));
+  }
+
+  @Test
+  void create_角色集合去空格大写并去重() {
+    when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), eq("newuser"))).thenReturn(0);
+    when(jdbcTemplate.queryForObject(anyString(), eq(Long.class), eq("newuser"))).thenReturn(9L);
+    stubUserRow(9L, "ADMIN", true);
+
+    service.create("newuser", "password123", "新用户", null, List.of(" admin ", "USER", "admin"), true);
+
+    verify(jdbcTemplate, times(1)).update(
+        org.mockito.ArgumentMatchers.contains("INSERT IGNORE INTO sys_user_role"), eq(9L), eq("ADMIN"));
+    verify(jdbcTemplate, times(1)).update(
+        org.mockito.ArgumentMatchers.contains("INSERT IGNORE INTO sys_user_role"), eq(9L), eq("USER"));
+  }
+
+  @Test
+  void update_不能通过角色集合修改自己的角色() {
+    stubUserRow(1L, "ADMIN", true);
+
+    assertThatThrownBy(() -> service.update(1L, null, null, List.of("USER"), null, null))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("不能修改自己");
+
+    verify(jdbcTemplate, never()).update("DELETE FROM sys_user_role WHERE user_id = ?", 1L);
+  }
+
+  @Test
+  void update_角色集合移除最后启用管理员_拒绝并提示先任命管理员() {
+    stubUserRow(2L, "ADMIN", true);
+    when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), eq(2L))).thenReturn(0);
+
+    assertThatThrownBy(() -> service.update(2L, null, null, List.of("USER"), null, null))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("至少保留一个启用状态的管理员")
+        .hasMessageContaining("先任命另一位管理员");
+  }
+
+  @Test
+  void update_移除管理员但还有其他启用管理员_允许() {
+    stubUserRow(2L, "ADMIN", true);
+    when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), eq(2L))).thenReturn(1);
+
+    service.update(2L, null, null, List.of("USER"), null, null);
+
+    verify(jdbcTemplate).update(anyString(), eq("USER"), eq(2L));
+    verify(jdbcTemplate).update("DELETE FROM sys_user_role WHERE user_id = ?", 2L);
+    verify(jdbcTemplate).update(
+        org.mockito.ArgumentMatchers.contains("INSERT IGNORE INTO sys_user_role"), eq(2L), eq("USER"));
+  }
+
+  @Test
+  void update_显式空角色列表是拒绝而不是回退USER() {
+    stubUserRow(2L, "USER", true);
+
+    assertThatThrownBy(() -> service.update(2L, null, null, List.of(), null, null))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("清空");
+
+    verify(jdbcTemplate, never()).update("DELETE FROM sys_user_role WHERE user_id = ?", 2L);
+  }
+
+  @Test
+  void create_显式空角色列表是拒绝() {
+    when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), eq("newuser"))).thenReturn(0);
+
+    assertThatThrownBy(() -> service.create(
+        "newuser", "password123", "新用户", null, List.of(), true))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("清空");
+  }
+
+  @Test
+  void update_未知角色码拒绝并列出允许值() {
+    stubUserRow(2L, "USER", true);
+
+    assertThatThrownBy(() -> service.update(2L, null, null, List.of("ADMIN", "SUPERUSER"), null, null))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("SUPERUSER")
+        .hasMessageContaining("ADMIN")
+        .hasMessageContaining("USER");
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void list_每个用户都带roles数组() {
+    stubUserRow(2L, "USER", true);
+    stubRoleRows(2L, "ADMIN", "USER");
+
+    List<Map<String, Object>> users = service.list();
+
+    assertThat((List<String>) users.get(0).get("roles")).containsExactly("ADMIN", "USER");
+    // 主角色是展示字段，不在读侧改写；写侧负责与关联表保持一致
+    assertThat(users.get(0).get("role")).isEqualTo("USER");
   }
 }

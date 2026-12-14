@@ -7,6 +7,7 @@ import Grid from '@mui/material/Grid'
 import TextField from '@mui/material/TextField'
 import Button from '@mui/material/Button'
 import Switch from '@mui/material/Switch'
+import Checkbox from '@mui/material/Checkbox'
 import FormControlLabel from '@mui/material/FormControlLabel'
 import Chip from '@mui/material/Chip'
 import Alert from '@mui/material/Alert'
@@ -21,17 +22,29 @@ import TableCell from '@mui/material/TableCell'
 import TableContainer from '@mui/material/TableContainer'
 import TableHead from '@mui/material/TableHead'
 import TableRow from '@mui/material/TableRow'
-import MenuItem from '@mui/material/MenuItem'
 import Tabs from '@mui/material/Tabs'
 import Tab from '@mui/material/Tab'
 import SaveIcon from '@mui/icons-material/Save'
 import { getSystemSettings, updateSystemSettings, listUsers, createUser, updateUser, getLibpackInfo, getRulehubStatus, triggerRulehubUpdate } from '../api/client'
 import { formatBytes, formatDateTime } from '../utils'
+import { storedIdentity } from '../access/identity'
 import { RULE_UPDATE_INFO } from '../constants/toolOps'
 
 const ROLE_LABEL = { ADMIN: '管理员', USER: '业务用户' }
+const ROLE_CODES = ['ADMIN', 'USER']
 
-const EMPTY_NEW_USER = { username: '', password: '', displayName: '', role: 'USER' }
+const EMPTY_NEW_USER = { username: '', password: '', displayName: '', roles: ['USER'] }
+
+/** 列表行 → 角色数组：新后端下发 roles；旧响应只有 role 时按单值兜底（与 R20 同口径）。 */
+function rolesOfUser(user) {
+  if (Array.isArray(user?.roles) && user.roles.length > 0) return user.roles
+  return user?.role ? [user.role] : []
+}
+
+/** 多选开关：返回新数组，避免就地改 state。 */
+function toggleRole(roles, role) {
+  return roles.includes(role) ? roles.filter((item) => item !== role) : [...roles, role]
+}
 
 // ============================================================
 // 5 项供应链安全能力的规则库 / 特征库更新方式
@@ -61,6 +74,14 @@ export default function SystemSetting() {
   const [newUser, setNewUser] = useState(EMPTY_NEW_USER)
   const [userFormError, setUserFormError] = useState('')
   const [userSubmitting, setUserSubmitting] = useState(false)
+
+  // 编辑角色：预勾选当前集合；自己的行控件禁用（P1，服务端同样会拒）
+  const [roleEditUser, setRoleEditUser] = useState(null)
+  const [editRoles, setEditRoles] = useState([])
+  const [roleFormError, setRoleFormError] = useState('')
+  const [roleSubmitting, setRoleSubmitting] = useState(false)
+  const currentUsername = storedIdentity().username
+  const isSelf = (user) => Boolean(currentUsername) && user?.username === currentUsername
 
   const [libpack, setLibpack] = useState(null)
   const [libpackLoading, setLibpackLoading] = useState(true)
@@ -222,6 +243,11 @@ export default function SystemSetting() {
       setUserFormError('口令至少 8 位')
       return
     }
+    if (newUser.roles.length === 0) {
+      // P3 的前端同口径拦截：后端也会 400，但先提示能少一次往返
+      setUserFormError('至少选择一个角色（ADMIN 或 USER）')
+      return
+    }
     setUserSubmitting(true)
     setUserFormError('')
     try {
@@ -229,7 +255,7 @@ export default function SystemSetting() {
         username,
         password: newUser.password,
         displayName: newUser.displayName.trim(),
-        role: newUser.role,
+        roles: newUser.roles,
       })
       setNewUser(EMPTY_NEW_USER)
       setNotice(`用户「${username}」已创建`)
@@ -238,6 +264,37 @@ export default function SystemSetting() {
       setUserFormError(err.message || '创建用户失败')
     } finally {
       setUserSubmitting(false)
+    }
+  }
+
+  const openRoleEditor = (user) => {
+    setRoleFormError('')
+    setRoleEditUser(user)
+    setEditRoles(rolesOfUser(user))
+  }
+
+  const handleSaveRoles = async () => {
+    if (!roleEditUser) return
+    if (isSelf(roleEditUser)) {
+      setRoleFormError('不能修改自己的角色，请由其他管理员操作')
+      return
+    }
+    if (editRoles.length === 0) {
+      setRoleFormError('不能清空用户的角色，至少选择一个角色（ADMIN 或 USER）')
+      return
+    }
+    setRoleSubmitting(true)
+    setRoleFormError('')
+    try {
+      await updateUser(roleEditUser.id, { roles: editRoles })
+      setNotice(`用户「${roleEditUser.username}」的角色已更新`)
+      setRoleEditUser(null)
+      await loadUsers()
+    } catch (err) {
+      // P2/P3/P4 的消息都是后端写好的用户可读文案，原样展示
+      setRoleFormError(err.message || '更新角色失败')
+    } finally {
+      setRoleSubmitting(false)
     }
   }
 
@@ -296,7 +353,19 @@ export default function SystemSetting() {
                   <Box key={u.id} sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', py: 1, borderBottom: i < Math.min(users.length, 5) - 1 ? '1px solid #f0f0f0' : 'none' }}>
                     <Box>
                       <Typography variant="body2" sx={{ fontWeight: 500 }}>{u.username}</Typography>
-                      <Typography variant="caption" sx={{ color: 'text.secondary' }}>{ROLE_LABEL[u.role] || u.role}</Typography>
+                      <Box
+                        data-testid={`user-card-roles-${u.id}`}
+                        sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mt: 0.25 }}
+                      >
+                        {rolesOfUser(u).map((role) => (
+                          <Chip
+                            key={role}
+                            label={ROLE_LABEL[role] || role}
+                            size="small"
+                            sx={{ height: 18, fontSize: 10, bgcolor: '#f0f5ff', color: 'var(--os-accent)' }}
+                          />
+                        ))}
+                      </Box>
                     </Box>
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                       <Chip
@@ -724,7 +793,23 @@ export default function SystemSetting() {
                   <TableRow key={u.id}>
                     <TableCell>{u.username}</TableCell>
                     <TableCell>{u.displayName}</TableCell>
-                    <TableCell>{ROLE_LABEL[u.role] || u.role}</TableCell>
+                    <TableCell>
+                      <Box data-testid={`user-row-roles-${u.id}`} sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+                        {rolesOfUser(u).map((role) => (
+                          <Chip
+                            key={role}
+                            label={ROLE_LABEL[role] || role}
+                            size="small"
+                            sx={{ height: 20, fontSize: 11, bgcolor: '#f0f5ff', color: 'var(--os-accent)' }}
+                          />
+                        ))}
+                      </Box>
+                      {isSelf(u) && (
+                        <Typography variant="caption" sx={{ display: 'block', mt: 0.25, color: 'text.secondary' }}>
+                          不能修改自己的角色，请由其他管理员操作
+                        </Typography>
+                      )}
+                    </TableCell>
                     <TableCell>
                       <Chip
                         label={u.enabled ? '启用' : '停用'}
@@ -733,6 +818,9 @@ export default function SystemSetting() {
                       />
                     </TableCell>
                     <TableCell align="center">
+                      <Button size="small" aria-label={`user-roles-${u.id}`} onClick={() => openRoleEditor(u)} disabled={isSelf(u)} sx={{ textTransform: 'none' }}>
+                        编辑角色
+                      </Button>
                       <Button size="small" aria-label={`user-toggle-${u.id}`} onClick={() => toggleUserEnabled(u)} sx={{ textTransform: 'none' }}>
                         {u.enabled ? '停用' : '启用'}
                       </Button>
@@ -768,14 +856,25 @@ export default function SystemSetting() {
               />
             </Grid>
             <Grid item xs={12} sm={6}>
-              <TextField
-                fullWidth select size="small" label="角色"
-                value={newUser.role}
-                onChange={(e) => setNewUser({ ...newUser, role: e.target.value })}
-              >
-                <MenuItem value="USER">业务用户</MenuItem>
-                <MenuItem value="ADMIN">管理员</MenuItem>
-              </TextField>
+              <Typography variant="caption" sx={{ display: 'block', color: 'text.secondary', mb: 0.5 }}>
+                角色（可多选）
+              </Typography>
+              <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+                {ROLE_CODES.map((role) => (
+                  <FormControlLabel
+                    key={role}
+                    control={(
+                      <Checkbox
+                        size="small"
+                        checked={newUser.roles.includes(role)}
+                        onChange={() => setNewUser({ ...newUser, roles: toggleRole(newUser.roles, role) })}
+                        inputProps={{ 'aria-label': `new-role-${role}` }}
+                      />
+                    )}
+                    label={ROLE_LABEL[role]}
+                  />
+                ))}
+              </Box>
             </Grid>
           </Grid>
         </DialogContent>
@@ -789,6 +888,57 @@ export default function SystemSetting() {
             sx={{ textTransform: 'none', borderRadius: 2 }}
           >
             {userSubmitting ? '创建中…' : '创建用户'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* 编辑角色：多选整组提交（后端 roles 权威）；自己的行禁用（P1），空集合提交会被 P3 拒绝 */}
+      <Dialog
+        open={Boolean(roleEditUser)}
+        onClose={() => !roleSubmitting && setRoleEditUser(null)}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle sx={{ fontWeight: 600 }}>
+          编辑角色{roleEditUser ? ` · ${roleEditUser.username}` : ''}
+        </DialogTitle>
+        <DialogContent>
+          {roleFormError && <Alert severity="error" sx={{ mb: 2 }}>{roleFormError}</Alert>}
+          {roleEditUser && isSelf(roleEditUser) && (
+            <Alert severity="warning" sx={{ mb: 2 }}>
+              不能修改自己的角色，请由其他管理员操作
+            </Alert>
+          )}
+          <Box sx={{ display: 'flex', flexDirection: 'column' }}>
+            {ROLE_CODES.map((role) => (
+              <FormControlLabel
+                key={role}
+                control={(
+                  <Checkbox
+                    checked={editRoles.includes(role)}
+                    disabled={!roleEditUser || isSelf(roleEditUser)}
+                    onChange={() => setEditRoles(toggleRole(editRoles, role))}
+                    inputProps={{ 'aria-label': `edit-role-${role}` }}
+                  />
+                )}
+                label={ROLE_LABEL[role]}
+              />
+            ))}
+          </Box>
+          <Typography variant="caption" sx={{ display: 'block', mt: 1, color: 'text.secondary' }}>
+            提交的是完整角色集合；显式清空会被服务端拒绝（不会静默退回业务用户）。
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={() => setRoleEditUser(null)} disabled={roleSubmitting} sx={{ textTransform: 'none' }}>取消</Button>
+          <Button
+            variant="contained"
+            aria-label="user-roles-submit"
+            onClick={handleSaveRoles}
+            disabled={roleSubmitting || Boolean(roleEditUser && isSelf(roleEditUser))}
+            sx={{ textTransform: 'none', borderRadius: 2 }}
+          >
+            {roleSubmitting ? '保存中…' : '保存'}
           </Button>
         </DialogActions>
       </Dialog>

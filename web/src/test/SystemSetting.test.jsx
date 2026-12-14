@@ -1,5 +1,5 @@
 import React from 'react'
-import { render, screen, waitFor, fireEvent } from '@testing-library/react'
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import SystemSetting from '../pages/SystemSetting'
@@ -18,8 +18,9 @@ vi.mock('../api/client', () => ({
 // 这里锁定：配置来自服务端、只提交白名单键、用户列表真实、不能改自己由服务端拦住时如实回显。
 const SETTINGS = { token_hours: 24, audit_log_enabled: true, jwtSecretConfigured: true }
 const USERS = [
-  { id: 2, username: 'admin', displayName: 'Administrator', role: 'ADMIN', enabled: true, createdAt: '2026-09-17T02:28:10Z' },
-  { id: 7, username: 'smoke', displayName: '冒烟用户', role: 'USER', enabled: false, createdAt: '2026-09-18T03:00:29Z' },
+  { id: 2, username: 'admin', displayName: 'Administrator', role: 'ADMIN', roles: ['ADMIN'], enabled: true, createdAt: '2026-09-17T02:28:10Z' },
+  { id: 7, username: 'smoke', displayName: '冒烟用户', role: 'USER', roles: ['USER'], enabled: false, createdAt: '2026-09-18T03:00:29Z' },
+  { id: 8, username: 'multi', displayName: '多角色用户', role: 'ADMIN', roles: ['ADMIN', 'USER'], enabled: true, createdAt: '2026-09-18T04:00:00Z' },
 ]
 
 /**
@@ -50,6 +51,7 @@ function renderPage() {
 describe('系统设置 · 保存配置 / 用户管理', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    localStorage.clear()
     getSystemSettings.mockResolvedValue(SETTINGS)
     listUsers.mockResolvedValue(USERS)
     getLibpackInfo.mockResolvedValue(LIBPACK)
@@ -111,13 +113,73 @@ describe('系统设置 · 保存配置 / 用户管理', () => {
 
     fireEvent.change(screen.getByLabelText('用户名'), { target: { value: 'newbie' } })
     fireEvent.change(screen.getByLabelText('初始口令'), { target: { value: 'password123' } })
+    fireEvent.click(screen.getByLabelText('new-role-ADMIN'))
     fireEvent.click(screen.getByLabelText('user-create-submit'))
 
     await waitFor(() => expect(createUser).toHaveBeenCalledTimes(1))
-    expect(createUser.mock.calls[0][0]).toEqual({ username: 'newbie', password: 'password123', displayName: '', role: 'USER' })
+    expect(createUser).toHaveBeenCalledWith({
+      username: 'newbie',
+      password: 'password123',
+      displayName: '',
+      roles: ['USER', 'ADMIN'],
+    })
     // 打开弹窗会刷新一次 + 创建成功后再刷新一次（加上首次加载共 3 次）
     await waitFor(() => expect(listUsers).toHaveBeenCalledTimes(3))
     expect(screen.getByText(/用户「newbie」已创建/)).toBeTruthy()
+  })
+
+  it('用户列表以 chips 展示全部角色（不只是主角色）', async () => {
+    renderPage()
+    await waitFor(() => expect(screen.getByText('multi')).toBeTruthy())
+
+    const chips = within(screen.getByTestId('user-card-roles-8'))
+    expect(chips.getByText('管理员')).toBeTruthy()
+    expect(chips.getByText('业务用户')).toBeTruthy()
+  })
+
+  it('编辑角色弹窗预勾选当前角色，提交发送完整数组', async () => {
+    updateUser.mockResolvedValue({ id: 8 })
+    renderPage()
+    await waitFor(() => expect(screen.getByText('multi')).toBeTruthy())
+    fireEvent.click(screen.getByLabelText('user-manage-open'))
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy())
+
+    fireEvent.click(screen.getByLabelText('user-roles-8'))
+    await waitFor(() => expect(screen.getByLabelText('edit-role-ADMIN')).toBeChecked())
+    expect(screen.getByLabelText('edit-role-USER')).toBeChecked()
+
+    // 取消 USER，只保留 ADMIN：提交的必须是完整目标集合，而不是增量
+    fireEvent.click(screen.getByLabelText('edit-role-USER'))
+    fireEvent.click(screen.getByLabelText('user-roles-submit'))
+
+    await waitFor(() => expect(updateUser).toHaveBeenCalledWith(8, { roles: ['ADMIN'] }))
+  })
+
+  it('自己的行角色控件禁用，并显示可见提示', async () => {
+    localStorage.setItem('user', JSON.stringify({ username: 'admin', role: 'ADMIN', roles: ['ADMIN'] }))
+    renderPage()
+    await waitFor(() => expect(screen.getByText('admin')).toBeTruthy())
+    fireEvent.click(screen.getByLabelText('user-manage-open'))
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy())
+
+    expect(screen.getByLabelText('user-roles-2')).toBeDisabled()
+    expect(screen.getByText('不能修改自己的角色，请由其他管理员操作')).toBeTruthy()
+    expect(screen.getByLabelText('user-roles-8')).not.toBeDisabled()
+  })
+
+  it('P2/P3/P4 拒绝时把后端消息如实展示给操作员', async () => {
+    updateUser.mockRejectedValue(new Error('必须至少保留一个启用状态的管理员；请先任命另一位管理员再操作'))
+    renderPage()
+    await waitFor(() => expect(screen.getByText('multi')).toBeTruthy())
+    fireEvent.click(screen.getByLabelText('user-manage-open'))
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy())
+
+    fireEvent.click(screen.getByLabelText('user-roles-8'))
+    await waitFor(() => expect(screen.getByLabelText('edit-role-ADMIN')).toBeChecked())
+    fireEvent.click(screen.getByLabelText('edit-role-ADMIN'))
+    fireEvent.click(screen.getByLabelText('user-roles-submit'))
+
+    await waitFor(() => expect(screen.getByText(/请先任命另一位管理员/)).toBeTruthy())
   })
 
   it('停用用户会带上目标状态，服务端拒绝时如实回显', async () => {
