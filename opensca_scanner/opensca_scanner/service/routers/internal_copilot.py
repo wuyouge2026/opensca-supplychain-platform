@@ -6,13 +6,17 @@
   （那里才有 MySQL 业务数据与租户过滤）。
 - **未配置/未启用大模型时明确返回 503**，绝不假装回答（fail-closed）。
 - 不落盘、不落库对话内容；只返回文本，不执行任何工具或代码（防提示注入的最终一道闸）。
+- 结构化工具调用（OpenAI 兼容）同样只是**透传**：``tools`` 定义转给模型，
+  模型给出的 ``toolCalls`` 原样返回（``arguments`` 保持 JSON 字符串），
+  工具由 Java 侧执行——本端点不注册、不执行、也不伪造任何工具结果。
 
-公共实现（配置读取 / endpoint 规整 / 消息校验 / 调用与失败归类）在
+公共实现（配置读取 / endpoint 规整 / 消息与工具校验 / 调用与失败归类）在
 ``opensca_scanner.service.llm_gateway``，与「修复建议」端点共用同一份代码。
 """
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header
@@ -23,7 +27,11 @@ from opensca_scanner.service.llm_gateway import (
     llm_configured,
     llm_settings,
     validate_messages,
+    validate_tool_choice,
+    validate_tools,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/internal/copilot",
@@ -58,21 +66,37 @@ def copilot_status() -> dict[str, Any]:
 
 @router.post("/chat")
 def copilot_chat(payload: dict[str, Any], actor: str = Depends(_actor)) -> dict[str, Any]:
-    """把调用方组装好的消息发给大模型并返回文本回答。
+    """把调用方组装好的消息发给大模型并返回文本回答与工具调用。
 
     Args:
-        payload: ``{"messages": [{"role": ..., "content": ...}]}``（system 提示由调用方提供）
+        payload: ``{"messages": [...], "tools": [...], "tool_choice": ...}``
+            （system 提示由调用方提供；``tools`` / ``tool_choice`` 可选，
+            不传时请求体与改造前逐字节一致，文本协议仍可用）
         actor: 操作者（仅用于日志；审计在 Java 侧）
 
     Returns:
-        ``{"answer": str, "model": str, "usage": dict}``
+        ``{"answer": str, "model": str, "usage": dict, "toolCalls": [{"id", "name", "arguments"}]}``
+        ``answer`` 在纯工具调用轮次可能为空串；``toolCalls`` 缺省为 ``[]``
+        （``arguments`` 是 JSON 字符串，由 Java 侧解析）
 
     Raises:
-        HTTPException: 503（大模型未启用/未配置）、400（消息不合法）、502（上游失败）
+        HTTPException: 503（大模型未启用/未配置/出口未放行）、400（消息或工具定义不合法）、
+            502（上游失败或回答与工具调用都为空）
     """
+    tools = validate_tools(payload.get("tools"))
+    tool_choice: Any = None
+    if tools is None:
+        # tool_choice 单独出现没有意义（上游会 400）；忽略并留痕，便于发现调用方的接线错误
+        if payload.get("tool_choice") is not None:
+            logger.warning("Copilot 请求带了 tool_choice 但没有可用 tools，已忽略")
+    else:
+        tool_choice = validate_tool_choice(payload.get("tool_choice"))
     messages = validate_messages(
         payload.get("messages"),
         max_messages=MAX_MESSAGES,
         max_message_chars=MAX_MESSAGE_CHARS,
+        structured_tools=tools is not None,
     )
-    return call_chat_completion(messages, actor=actor, log_label="Copilot")
+    return call_chat_completion(
+        messages, actor=actor, log_label="Copilot", tools=tools, tool_choice=tool_choice
+    )
