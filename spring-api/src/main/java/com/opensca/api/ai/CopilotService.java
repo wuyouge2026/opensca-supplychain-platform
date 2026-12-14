@@ -217,11 +217,42 @@ public class CopilotService {
 
   private Map<String, Object> parseJsonCall(String text, String key) {
     String raw = stripFence(text);
+    Map<String, Object> parsed = readCallJson(raw, key);
+    if (parsed != null) {
+      return parsed;
+    }
+    // 第三种形态：JSON 被包在 XML 外壳里（实测 Qwen4 会混着输出——
+    // <tool_call>{json}</parameter></function></tool_call>，闭合标签还是错配的）。
+    // 先剥掉已知调用标签再试；`equals` 检查保证「没剥掉任何东西」时不重复解析。
+    String unwrapped = stripCallTags(raw);
+    if (unwrapped.equals(raw)) {
+      return null;
+    }
+    return readCallJson(unwrapped, key);
+  }
+
+  /** 「整段恰好是一个含 {@code key} 的 JSON 对象」才算调用载荷；否则返回 null。 */
+  private Map<String, Object> readCallJson(String raw, String key) {
     if (!raw.startsWith("{") || !raw.endsWith("}") || !raw.contains("\"" + key + "\"")) {
       return null;
     }
     Map<String, Object> parsed = json.readMap(raw);
     return parsed != null && parsed.get(key) != null ? parsed : null;
+  }
+
+  /**
+   * 剥掉 XML 形态调用的标签，只留内容。
+   *
+   * <p>用于「JSON 塞在 XML 外壳里」这种混合输出。只剥<b>已知</b>标签：外壳
+   * {@code <tool_call>}、{@code <function=...>} 与参数 {@code <parameter=...>} 及其闭合。
+   * 剥完仍要求整体是 JSON（由 {@link #readCallJson} 判定），所以：
+   * <ul>
+   *   <li>「示例：&lt;tool_call&gt;{...}&lt;/tool_call&gt;」剥完是「示例：{...}」——不是整体 JSON，仍被拒；</li>
+   *   <li>混合输出剥完是纯 JSON——接受。</li>
+   * </ul>
+   */
+  private static String stripCallTags(String raw) {
+    return CALL_TAG.matcher(raw).replaceAll("").trim();
   }
 
   /** 去掉 ```json / ```xml 围栏与首尾空白（两种协议共用的排版容错）。 */
@@ -253,6 +284,11 @@ public class CopilotService {
    *
    * @return 函数名 → 已还原类型的参数；不是「整段一个信封」时返回 {@code null}
    */
+  /** 已知的调用标签（含闭合）：只剥这些，避免把普通 Markdown/HTML 当标签处理。 */
+  private static final java.util.regex.Pattern CALL_TAG =
+      java.util.regex.Pattern.compile(
+          "</?(?:tool_call|function|parameter)(?:=[^>]*)?>", java.util.regex.Pattern.CASE_INSENSITIVE);
+
   private Map.Entry<String, Map<String, Object>> parseXmlCall(String text) {
     String raw = stripFence(text);
     Matcher envelope = XML_TOOL_CALL_ENVELOPE.matcher(raw);

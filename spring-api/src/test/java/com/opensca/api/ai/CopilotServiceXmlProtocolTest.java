@@ -373,4 +373,43 @@ class CopilotServiceXmlProtocolTest {
         .as("工具协议与动作协议都要写明禁止 XML 包裹（模型混用两种格式的根因）")
         .isEqualTo(2);
   }
+
+  // ── 第三种形态：XML 外壳里塞 JSON（实测 Qwen4 的真实输出） ──────────
+
+  @Test
+  void XML外壳里塞JSON的工具调用也能解析() {
+    // 实测原文（闭合标签还是错配的：</parameter></function> 混在外壳里）
+    String raw = """
+        <tool_call>
+        {"tool":"findings.stats","args":{"projectId":55,"severity":"high"}}
+        </parameter>
+        </function>
+        </tool_call>
+        """;
+    when(scanner.postMap(anyString(), any())).thenReturn(Map.of("answer", raw));
+    when(scanner.postMap(anyString(), any()))
+        .thenReturn(Map.of("answer", raw))
+        .thenReturn(Map.of("answer", "查完了"));
+
+    Map<String, Object> response = service.chat("/", "none", "", null, "查高危", "risk");
+
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> calls = (List<Map<String, Object>>) response.get("toolCalls");
+    assertThat(calls).as("混合形态必须被识别为工具调用，而不是当成回答原文回显").hasSize(1);
+    assertThat(calls.get(0)).containsEntry("tool", "findings.stats");
+  }
+
+  @Test
+  void 散文里举例的XML调用仍然不算调用() {
+    // 反误判守卫：剥完标签还剩解释文字，就不是"整段一个载荷"
+    String raw = "你可以这样写：<tool_call>{\"tool\":\"projects.search\",\"args\":{}}</tool_call> 就能查项目。";
+    when(scanner.postMap(anyString(), any())).thenReturn(Map.of("answer", raw), Map.of("answer", raw));
+
+    Map<String, Object> response = service.chat("/", "none", "", null, "怎么写", "risk");
+
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> calls = (List<Map<String, Object>>) response.get("toolCalls");
+    assertThat(calls).as("举例说明不该被执行").isNullOrEmpty();
+    assertThat(String.valueOf(response.get("answer"))).contains("你可以这样写");
+  }
 }
