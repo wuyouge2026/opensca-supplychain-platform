@@ -33,7 +33,9 @@ router = APIRouter(
 
 #: 单次请求的硬限制（调用方也应限制，这里是最后一道防线）
 MAX_MESSAGES = 12
-MAX_MESSAGE_CHARS = 8000
+# 单条消息字符上限。系统提示词由「知识库 + 工具协议 + 动作协议」拼成（实测约 8000+），
+# 8000 会把开启写动作后的对话直接顶成 400；20k 仍是有界防护，同时给用户的正常长提问留足余量。
+MAX_MESSAGE_CHARS = 20000
 
 
 def _actor(x_actor: str = Header("", alias="X-OpenSCA-Actor")) -> str:
