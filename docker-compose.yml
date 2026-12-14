@@ -480,6 +480,9 @@ services:
       spring-api:
         condition: service_healthy
     volumes:
+      # 注意：web 的产物是**挂载**进来的，不是 build 进镜像的。
+      # 改完前端必须先在 web/ 跑 npm run build，否则 docker compose build web 是空操作，
+      # 容器会一直用旧的 dist（曾因此在核对产物时才发现改动没上线）。
       - ./web/dist:/usr/share/nginx/html:ro
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
     ports:
