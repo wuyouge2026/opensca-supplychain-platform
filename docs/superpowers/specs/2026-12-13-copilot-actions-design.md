@@ -34,7 +34,8 @@
 >    - 「要不要写」全部由 `CopilotConversationService.appendMessage` 判断并返回 boolean
 >      （无会话 id / 历史关闭 / 消息数达上限），调用方不重复判断——两处判断会漂移。
 >    权威追溯仍在 `audit_log`（`COPILOT_ACTION_EXECUTE` + `proposalId`/`findingIds`/`source=copilot`）。
-> 5. 开关：`OPENSCA_COPILOT_ACTIONS_ENABLED` **默认 false**；关闭时动作清单不注入提示词、
+> 5. 开关：`OPENSCA_COPILOT_ACTIONS_ENABLED` **默认 true**（2026-12-14 变更，原为 false）；
+>    置 false 时动作清单不注入提示词、
 >    确认接口直接 404
 > 6. 执行失败：**单事务全成或全败**；失败时提案保持 PENDING 可重试，不引入 PARTIAL 状态
 
@@ -241,7 +242,7 @@ CREATE TABLE copilot_action_proposal (
 
 ### 5.9 开关与降级
 
-`OPENSCA_COPILOT_ACTIONS_ENABLED`（默认 `false`）：
+`OPENSCA_COPILOT_ACTIONS_ENABLED`（**默认 `true`**，2026-12-14 起；置 `false` 可整体关闭）：
 
 | 状态 | 行为 |
 |---|---|
@@ -290,3 +291,20 @@ CREATE TABLE copilot_action_proposal (
 - 提案 TTL 定 10 分钟（可调）
 - 确认卡片放在消息流内联，不弹模态框（避免打断阅读上下文）
 - v1 不实现「批量撤销」；复核本身已有历史记录（`finding_review` 表），需要时人工再复核一次即可
+
+## 变更记录：写动作开关默认值
+
+**2026-12-14：`OPENSCA_COPILOT_ACTIONS_ENABLED` 出厂默认由 `false` 改为 `true`。**
+
+开工时默认关闭的理由是"未经评审的写通路不该默认对外"。评审与端到端验证完成后，
+默认关闭反而让功能装上了却用不了——用户需要读文档、改 `.env`、重建容器才能看到动作入口，
+而默认开启并不降低安全边界：
+
+- 模型**只能产出提案**，提案在用户点「确认执行」之前不改任何数据
+- 参数在提案时被服务端**冻结**成具体 id，执行时只认冻结值，模型后续说的话不参与
+- 提案**单次有效**、绑定用户与租户、10 分钟过期
+- 每次执行都写 `COPILOT_ACTION_EXECUTE` 审计（含 `source=copilot` 与 `proposalId`）
+
+因此"默认开启"暴露的是**提案能力**，不是**写入能力**。需要彻底关闭时设 `false`：动作清单
+不注入提示词、`/chat` 不产出提案、三个动作端点一律 404。
+

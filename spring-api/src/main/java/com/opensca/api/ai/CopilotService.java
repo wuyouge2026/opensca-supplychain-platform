@@ -123,7 +123,11 @@ public class CopilotService {
   private final CopilotTools tools;
   private final CopilotActionService actionService;
   /**
-   * 写动作总开关（{@code OPENSCA_COPILOT_ACTIONS_ENABLED}，默认关闭）。
+   * 写动作总开关（{@code OPENSCA_COPILOT_ACTIONS_ENABLED}，默认开启）。
+   *
+   * <p>默认开启的含义：模型**可以产出**动作提案，但提案在用户点「确认执行」之前不改任何数据
+   * （服务端冻结参数 + 一次性确认 + 审计）。要整体关掉这条通路，把环境变量设为 {@code false}：
+   * 关闭后动作清单不注入提示词、{@code /chat} 不产出提案、三个动作端点一律 404。
    *
    * <p>为什么是 {@code @Value} 构造参数、而不是再注入一份 {@code AppProperties}：本类已有
    * 10 个 Bean 依赖，动作服务是第 11 个；开关是**配置**不是依赖，用 {@code @Value} 让 Spring
@@ -296,7 +300,7 @@ public class CopilotService {
       CopilotKnowledge knowledge,
       CopilotTools tools,
       CopilotActionService actionService,
-      @Value("${opensca.copilot.actions-enabled:false}") boolean actionsEnabled) {
+      @Value("${opensca.copilot.actions-enabled:true}") boolean actionsEnabled) {
     this.scanner = scanner;
     this.findingService = findingService;
     this.projectService = projectService;

@@ -388,7 +388,7 @@ describe('Copilot 动作确认卡片', () => {
     await waitFor(() => expect(screen.getByText('仍然可以提问')).toBeTruthy())
   })
 
-  // 写动作默认关闭（OPENSCA_COPILOT_ACTIONS_ENABLED=false）：此时三个动作端点统一 404，
+  // 写动作开关关闭时（OPENSCA_COPILOT_ACTIONS_ENABLED=false，出厂已默认 true）：三个动作端点统一 404，
   // 每次打开抽屉都去拉 /actions 等于默认部署固定发一次注定失败的请求。
   it('写动作关闭时不去取待确认提案（默认部署不会每次开抽屉都 404）', async () => {
     getCopilotStatus.mockResolvedValue({ available: true, actionsEnabled: false })
