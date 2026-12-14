@@ -24,6 +24,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -151,28 +153,79 @@ public class CopilotService {
     return actions.isEmpty() ? content : content + "\n\n" + actions;
   }
 
-  /**
-   * 解析模型输出里的工具调用（容忍 ```json 围栏与前后空白）。
-   *
-   * <p>只认“整段就是一个 JSON 且含 tool 字段”：模型正常回答里出现的 JSON 片段
-   * （例如举例说明）不应被误当成调用。
-   */
-  private Map<String, Object> parseToolCall(String text) {
-    return parseJsonCall(text, "tool");
-  }
+  /** XML 信封：带 {@code <tool_call>} 外壳（线上快照的形态）。锚点保证「整段占满」。 */
+  private static final Pattern XML_TOOL_CALL_ENVELOPE =
+      Pattern.compile(
+          "^<tool_call>\\s*<function=([A-Za-z0-9_.:-]+)>\\s*(.*?)\\s*</function>\\s*</tool_call>$",
+          Pattern.DOTALL);
+
+  /** XML 信封：省略外壳、直接给 {@code <function=...>} 的形态。 */
+  private static final Pattern XML_FUNCTION_ENVELOPE =
+      Pattern.compile(
+          "^<function=([A-Za-z0-9_.:-]+)>\\s*(.*?)\\s*</function>$", Pattern.DOTALL);
+
+  /** 单个参数；值允许跨行（线上快照就是值两侧带换行）。 */
+  private static final Pattern XML_PARAMETER =
+      Pattern.compile("<parameter=([A-Za-z0-9_.:-]+)>(.*?)</parameter>", Pattern.DOTALL);
+
+  /** 整数字面量（限 18 位，超出 Long 范围就当字符串，不做静默截断）。 */
+  private static final Pattern INTEGER_LITERAL = Pattern.compile("-?\\d{1,18}");
+
+  /** 小数字面量。 */
+  private static final Pattern DECIMAL_LITERAL = Pattern.compile("-?\\d{1,18}\\.\\d{1,18}");
 
   /**
-   * 解析模型输出里的动作调用：与 {@link #parseToolCall} 同构，只认 {@code action} 键。
+   * 解析模型输出里的动作调用：JSON 优先，失败后回退 XML 信封，只认注册表登记过的动作名。
    *
    * <p>两种协议**互斥**：调用方先试动作、再试工具，因此同一段文本不可能既产生提案又触发工具
    * 回灌——同时含 {@code action} 与 {@code tool} 的载荷会按动作处理（动作是更"重"的意图，
    * 交给用户确认比悄悄查一次数更安全）。
    */
   private Map<String, Object> parseActionCall(String text) {
-    return parseJsonCall(text, "action");
+    Map<String, Object> parsed = parseJsonCall(text, "action");
+    if (parsed != null) {
+      return parsed;
+    }
+    Map.Entry<String, Map<String, Object>> xml = parseXmlCall(text);
+    // tool / action 按**名字**分派，唯一真相是注册表：只有登记过的动作 id 才算动作，
+    // 未登记的名字一律当工具（再由角色白名单拒绝），绝不因「看起来像动作」就猜成动作。
+    // 复用注册表而不是硬编码名字，动作增删时这里不用改。
+    if (xml == null || CopilotActionRegistry.find(xml.getKey()) == null) {
+      return null;
+    }
+    return payload("action", xml);
+  }
+
+  /**
+   * 解析模型输出里的工具调用：JSON 优先，失败后回退 XML 信封（名字不在动作注册表里的才算工具）。
+   *
+   * <p>只认“整段就是一个调用载荷”：模型正常回答里出现的 JSON 片段或 XML 标签示例
+   * （例如举例说明）不应被误当成调用。
+   */
+  private Map<String, Object> parseToolCall(String text) {
+    Map<String, Object> parsed = parseJsonCall(text, "tool");
+    if (parsed != null) {
+      return parsed;
+    }
+    Map.Entry<String, Map<String, Object>> xml = parseXmlCall(text);
+    // 注册表命中的名字属于动作协议：留给 parseActionCall，避免同一段 XML 既当动作又当工具
+    if (xml == null || CopilotActionRegistry.find(xml.getKey()) != null) {
+      return null;
+    }
+    return payload("tool", xml);
   }
 
   private Map<String, Object> parseJsonCall(String text, String key) {
+    String raw = stripFence(text);
+    if (!raw.startsWith("{") || !raw.endsWith("}") || !raw.contains("\"" + key + "\"")) {
+      return null;
+    }
+    Map<String, Object> parsed = json.readMap(raw);
+    return parsed != null && parsed.get(key) != null ? parsed : null;
+  }
+
+  /** 去掉 ```json / ```xml 围栏与首尾空白（两种协议共用的排版容错）。 */
+  private static String stripFence(String text) {
     String raw = text == null ? "" : text.trim();
     if (raw.startsWith("```")) {
       int firstBreak = raw.indexOf('\n');
@@ -181,11 +234,120 @@ public class CopilotService {
         raw = raw.substring(firstBreak + 1, lastFence).trim();
       }
     }
-    if (!raw.startsWith("{") || !raw.endsWith("}") || !raw.contains("\"" + key + "\"")) {
+    return raw;
+  }
+
+  /**
+   * 解析 XML 形态的调用信封（Qwen4 间歇输出的 {@code <tool_call><function=...>} 形态）。
+   *
+   * <p><b>接受规则（与 JSON 路径同一条反误判原则）：</b>整个（trim 后、去围栏后的）文本必须
+   * 恰好是一个信封——要么 {@code <tool_call><function=NAME>参数...</function></tool_call>}，
+   * 要么省略外壳的 {@code <function=NAME>参数...</function>}；信封外只允许空白，信封体内只允许
+   * {@code <parameter=KEY>VALUE</parameter>}。因此：
+   * <ul>
+   *   <li>「要这样写：&lt;tool_call&gt;……」这类**举例说明**不匹配（前面有解释性文字，锚点不成立）；</li>
+   *   <li>信封后面还跟着解释也不匹配（{@code $} 之前只剩空白才接受）；</li>
+   *   <li>{@code <function=x>一段解释</function>} 不匹配（信封体不是参数列表）；</li>
+   *   <li>普通回答里内嵌的 JSON 片段仍由 {@link #parseJsonCall} 的「整段就是 JSON」规则拒绝。</li>
+   * </ul>
+   *
+   * @return 函数名 → 已还原类型的参数；不是「整段一个信封」时返回 {@code null}
+   */
+  private Map.Entry<String, Map<String, Object>> parseXmlCall(String text) {
+    String raw = stripFence(text);
+    Matcher envelope = XML_TOOL_CALL_ENVELOPE.matcher(raw);
+    if (!envelope.matches()) {
+      envelope = XML_FUNCTION_ENVELOPE.matcher(raw);
+      if (!envelope.matches()) {
+        return null;
+      }
+    }
+    String body = envelope.group(2);
+    // 信封体必须**只**由参数组成：否则一句恰好以标签开头的解释会被当成调用（第二道闸）
+    if (!XML_PARAMETER.matcher(body).replaceAll("").isBlank()) {
       return null;
     }
-    Map<String, Object> parsed = json.readMap(raw);
-    return parsed != null && parsed.get(key) != null ? parsed : null;
+    Map<String, Object> args = new LinkedHashMap<>();
+    Matcher parameter = XML_PARAMETER.matcher(body);
+    while (parameter.find()) {
+      args.put(parameter.group(1), typedValue(parameter.group(2)));
+    }
+    return Map.entry(envelope.group(1), args);
+  }
+
+  /**
+   * XML 参数值的类型还原：整数 → {@link Long}，小数 → {@link Double}，{@code true}/{@code false}
+   * → {@link Boolean}，嵌入的 JSON 数组/对象 → 真实集合，其余保持字符串。
+   *
+   * <p><b>为什么必须做：</b>动作执行侧对 {@code findingIds} 的冻结参数自检只认「JSON 数字数组」，
+   * 字符串 {@code "[7,8]"} 会被 fail-closed 拒绝。模型把数组写进参数值时，这里不还原就等于
+   * 让一个本可执行的提案在确认阶段变成坏数据。
+   *
+   * <p>值的首尾空白一律去掉：XML 排版会把值写成换行包裹的 {@code "\nFIXED\n"}，那不是模型意图；
+   * 而状态校验器刻意不 trim，留在值里就会误拒。
+   */
+  private Object typedValue(String raw) {
+    String value = raw == null ? "" : raw.strip();
+    if (value.isEmpty()) {
+      return "";
+    }
+    boolean jsonArray = value.startsWith("[") && value.endsWith("]");
+    boolean jsonObject = value.startsWith("{") && value.endsWith("}");
+    if (jsonArray || jsonObject) {
+      Object parsed = json.readValue(value);
+      // 非法 JSON 不猜：原样交下游按缺字段 / 非法值拒绝，避免把坏数据"修"成看似合法
+      return parsed == null ? value : normalizeNumbers(parsed);
+    }
+    if ("true".equalsIgnoreCase(value)) {
+      return Boolean.TRUE;
+    }
+    if ("false".equalsIgnoreCase(value)) {
+      return Boolean.FALSE;
+    }
+    if (INTEGER_LITERAL.matcher(value).matches()) {
+      return Long.valueOf(value);
+    }
+    if (DECIMAL_LITERAL.matcher(value).matches()) {
+      return Double.valueOf(value);
+    }
+    return value;
+  }
+
+  /** 嵌入 JSON 的整数统一成 {@link Long}：执行侧要的是数字 id，不是 32 位整数。 */
+  private static Object normalizeNumbers(Object value) {
+    if (value instanceof Integer number) {
+      return number.longValue();
+    }
+    if (value instanceof Short number) {
+      return number.longValue();
+    }
+    if (value instanceof Byte number) {
+      return number.longValue();
+    }
+    if (value instanceof List<?> list) {
+      List<Object> rows = new ArrayList<>(list.size());
+      for (Object item : list) {
+        rows.add(normalizeNumbers(item));
+      }
+      return rows;
+    }
+    if (value instanceof Map<?, ?> map) {
+      Map<String, Object> rows = new LinkedHashMap<>();
+      for (Map.Entry<?, ?> entry : map.entrySet()) {
+        rows.put(String.valueOf(entry.getKey()), normalizeNumbers(entry.getValue()));
+      }
+      return rows;
+    }
+    return value;
+  }
+
+  /** 把 XML 信封折成与 JSON 载荷同构的 {@code {kind:NAME, args:{...}}}。 */
+  private static Map<String, Object> payload(
+      String kind, Map.Entry<String, Map<String, Object>> call) {
+    Map<String, Object> parsed = new LinkedHashMap<>();
+    parsed.put(kind, call.getKey());
+    parsed.put("args", call.getValue());
+    return parsed;
   }
 
   @SuppressWarnings("unchecked")
@@ -235,7 +397,8 @@ public class CopilotService {
           .append("；参数：").append(tool.get("args")).append('\n');
     }
     builder.append("调用方式：**只输出一个 JSON**，形如 {\"tool\":\"findings.stats\",\"args\":{\"projectId\":3}}，")
-        .append("前后不要有任何其它文字；不需要工具时直接给出最终答案。")
+        .append("前后不要有任何其它文字，不要用 <tool_call> / <function=...> / <parameter=...> 等 XML 标签包裹；")
+        .append("不需要工具时直接给出最终答案。")
         .append("最多 ").append(MAX_TOOL_ROUNDS).append(" 次调用，之后必须给出最终答案。");
     return builder.toString();
   }
@@ -275,7 +438,8 @@ public class CopilotService {
     }
     builder.append("调用方式：**只输出一个动作 JSON**，形如 {\"action\":\"")
         .append(permitted.get(0).id())
-        .append("\",\"args\":{...}}，前后不要有任何其它文字。")
+        .append("\",\"args\":{...}}，前后不要有任何其它文字，")
+        .append("不要用 <tool_call> / <function=...> / <parameter=...> 等 XML 标签包裹。")
         .append("**在用户确认之前，任何事情都还没发生**：不要声称动作已执行、已完成或已生效，")
         .append("只说明你已准备好提案并请用户确认。");
     return builder.toString();
