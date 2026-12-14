@@ -37,6 +37,11 @@ describe('引擎与工具总览', () => {
     expect(issues.length).toBeGreaterThan(0)
     render(<MemoryRouter><ToolInventory /></MemoryRouter>)
     expect(screen.getByText(`四处对不上的地方（${issues.length} 条待办）`)).toBeTruthy()
+    // 产出串与分块 key 对不上的显示不一致已全部修掉。唯一允许的 warn 是 guarddog：
+    // 它在 scanner 的 supported_engines 里声明、却从未接入编排（GuardDogEngine 没有调用方，
+    // 实测 finding.source='guarddog' 为 0 条），所以在清单里 status=pending、panels=[]，
+    // 总览页据此如实报「后端引擎 guarddog 没有结果分块」。这是**已知且真实**的差异，
+    // 不是回退；将来真把它接上（或从 supported_engines 移除）时这条断言要一起更新。
     // 本轮已把"产出串与分块 key 对不上"这类显示不一致全部修掉，这里锁住不许回退
     expect(issues.filter((issue) => issue.level === 'warn')).toEqual([])
     // 剩下的应该只是"待补导航入口"这类 info

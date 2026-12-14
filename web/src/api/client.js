@@ -664,22 +664,6 @@ export async function fetchFindingsPage(params = {}) {
   return { items: shouldUseMockData() ? MOCK_DATA.findings : [], total: null }
 }
 
-/** GET /findings/stats — 列表统计（分页后的统计卡口径，避免用当前页算总数） */
-export async function fetchFindingStats(params = {}) {
-  const query = new URLSearchParams()
-  if (params.projectId) query.set('projectId', params.projectId)
-  if (params.scanTaskId) query.set('scanTaskId', params.scanTaskId)
-  if (params.severity) query.set('severity', params.severity)
-  if (params.status) query.set('status', params.status)
-  // Q-02：与列表同口径 —— 列表隐藏 info 时统计卡同步隐藏，否则数字对不上
-  if (params.excludeInfo) query.set('excludeInfo', 'true')
-  // 多客户隔离（可选）
-  if (params.customerId) query.set('customerId', params.customerId)
-  const qs = query.toString()
-  return request(`/findings/stats${qs ? '?' + qs : ''}`)
-}
-
-/** GET /findings/:id — 获取发现详情 */
 export async function fetchFindingDetail(id) {
   return request(`/findings/${id}`)
 }

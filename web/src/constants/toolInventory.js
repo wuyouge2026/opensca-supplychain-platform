@@ -124,14 +124,22 @@ export const TOOL_INVENTORY = [
   {
     key: 'guarddog',
     name: 'GuardDog 恶意包检测',
+    // 2026-12-14 修正：`core/engines/guarddog_engine.py` 的 GuardDogEngine **没有任何调用方**
+    // （没有对应 EngineStage），实测 finding.source='guarddog' 为 0 条。原先
+    // `status: 'ready'` / `emits: ['guarddog']` 会让总览页显示"已就绪"，与实际不符。
+    // 恶意包检测能力本身存在——由内置规则 MALICIOUS_001 与 AI 判定实现
+    // （实测 source 为 OSV-MALICIOUS / ai_malicious），不经过 guarddog 引擎。
     kind: 'engine',
     backendEngine: 'guarddog',
-    emits: ['guarddog'],
+    emits: [],
+    // 结果分块（RESULT_PANELS）里确实有 guarddog 这一块，保留它；
+    // 清空 panels 只会多报一条「分块没有对应工具」的无关告警。
     panels: ['guarddog'],
     docs: ['settings'],
     navLabel: '恶意包检测',
     nav: '/tools/guarddog',
-    status: 'ready',
+    status: 'pending',
+    note: '引擎未接入扫描编排；恶意包检测由内置规则 MALICIOUS_001 + AI 判定提供',
   },
   {
     key: 'ai_malicious',

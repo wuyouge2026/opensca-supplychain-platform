@@ -1611,14 +1611,28 @@ def _compliance_checker():
     return ComplianceChecker()
 
 
-def _require_known_baseline(checker, baseline: str) -> None:
-    """校验基线 id；未知 id 返回 400 并列出可用 id。
+# 历史别名 → 当前基线 id。
+# `ComplianceChecker` 早期用 `dbll` / `financial` 指代等保与金融基线（值都指向同一个
+# JSON），后来 JSON 里的规范 id 变成 `dbll_v2` / `financial_2024`。老调用方仍在传别名，
+# 直接按"未知基线"拒绝会让他们从可用变成 400——这里做一次解析，别名继续可用。
+# 别名**不**出现在 `list_baselines()`：界面只该看到规范 id。
+_BASELINE_ALIASES: dict[str, str] = {
+    "dbll": "dbll_v2",
+    "financial": "financial_2024",
+}
+
+
+def _resolve_baseline(checker, baseline: str) -> str:
+    """把基线 id（含历史别名）解析成规范 id；未知值 400 并列出可用 id。
 
     为什么要显式拒绝：`ComplianceChecker.check()` 对未知基线会静默回退到旧 YAML 映射，
     若不校验，用户传错 id 会拿到一份「看起来正常」但不属于该基线的控制项。
     """
+    if not baseline:
+        return ""
     legal_ids = [b["id"] for b in checker.list_baselines()]
-    if baseline not in legal_ids:
+    resolved = _BASELINE_ALIASES.get(baseline, baseline)
+    if resolved not in legal_ids:
         raise HTTPException(
             status_code=400,
             detail=(
@@ -1626,6 +1640,7 @@ def _require_known_baseline(checker, baseline: str) -> None:
                 f"{', '.join(legal_ids) if legal_ids else '（无）'}"
             ),
         )
+    return resolved
 
 
 @_api_router.get("/compliance/baselines", response_model=list[ComplianceBaselineItem])
@@ -1655,8 +1670,7 @@ def list_compliance_controls(
     """
     checker = _compliance_checker()
     if baseline:
-        _require_known_baseline(checker, baseline)
-        controls = checker.check([], baseline_id=baseline)
+        controls = checker.check([], baseline_id=_resolve_baseline(checker, baseline))
         return [
             ComplianceControlItem(
                 id=item["id"],
@@ -1725,8 +1739,9 @@ def check_compliance(
     # 执行合规检查（显式基线先校验，避免静默回退到旧映射）
     checker = _compliance_checker()
     if baseline:
-        _require_known_baseline(checker, baseline)
-        controls = checker.check(stored_findings, baseline_id=baseline)
+        controls = checker.check(
+            stored_findings, baseline_id=_resolve_baseline(checker, baseline)
+        )
     else:
         controls = checker.check(stored_findings)
 
