@@ -3,7 +3,6 @@ import { MemoryRouter } from 'react-router-dom'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import Layout from '../components/Layout'
-import { TOOL_INVENTORY } from '../constants/toolInventory'
 
 /**
  * 左侧导航测试（2026-12-12 参考版模式：4 大分区 + 页面项平铺）。
@@ -107,12 +106,16 @@ describe('左侧导航 · 4 大分区平铺', () => {
     })
   })
 
-  it('工具与引擎的明细项挂在技术评估下（数量与 TOOL_INVENTORY 对齐）', async () => {
+  it('工具说明页不再逐个占导航行，只留「工具与引擎」总览入口', async () => {
     renderAt('/')
-    const navigable = TOOL_INVENTORY.filter((item) => (item.nav || '').startsWith('/tools/'))
-    expect(navigable.length).toBe(12)
     fireEvent.click(screen.getByText('技术评估'))
-    await waitFor(() => expect(screen.getByText('Trivy')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('工具与引擎')).toBeTruthy())
+    // 12 个工具说明页（Trivy/Semgrep/...）从导航移除：它们从总览页的每一行点进去
+    for (const tool of ['Trivy', 'Semgrep', '可达性分析', 'zabbix']) {
+      expect(screen.queryByText(tool), `导航里不该再出现工具明细：${tool}`).toBeNull()
+    }
+    // 许可证策略是独立配置页（非工具说明），保留
+    expect(screen.getByText('许可证策略')).toBeTruthy()
   })
 
   it('核心页面都收在各自的阶段头下（不再平铺到分区顶）', async () => {

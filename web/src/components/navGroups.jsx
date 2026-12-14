@@ -13,7 +13,7 @@
  * - 平台管理：AI 配置 / 审计 / 系统设置（ADMIN）
  *
  * 子级约定：带 children 的项（扫描中心/检查表评估/复核与复测/工具与引擎）
- * 保持受控展开——点击父项跳转 + 展开子级；工具子项来自 TOOL_INVENTORY。
+ * 保持受控展开——点击父项跳转 + 展开子级；工具明细不再展开（从工具总览页点进去）。
  * 与 routes/registry.jsx 的契约由 test/routes.registry.test.jsx 校验。
  */
 import DashboardIcon from '@mui/icons-material/Dashboard'
@@ -28,7 +28,6 @@ import SettingsIcon from '@mui/icons-material/Settings'
 import LockIcon from '@mui/icons-material/Lock'
 import SmartToyIcon from '@mui/icons-material/SmartToy'
 import HistoryIcon from '@mui/icons-material/History'
-import { TOOL_INVENTORY } from '../constants/toolInventory'
 
 /**
  * 分区列表。
@@ -86,11 +85,11 @@ export const navGroups = [
           { label: '扫描中心', path: '/scans' },
           { label: '工具与引擎', path: '/tools' },
           // 许可证合规看的是组件许可，属技术侧。
+          // 注意：许可证策略不是"工具说明页"，而是租户级处置策略配置（允许/告警/禁止 + 模板导入），
+          // 除导航与面包屑外没有别的入口，去掉就成孤岛，因此保留。
           { label: '许可证策略', path: '/license-policy' },
-          ...TOOL_INVENTORY.filter((item) => (item.nav || '').startsWith('/tools/')).map((item) => ({
-            label: item.navLabel || item.name,
-            path: item.nav,
-          })),
+          // 各工具的说明页不再逐个占导航行（12 项会把真正的业务页挤下去）：
+          // 「工具与引擎」总览页每一行都能点进 /tools/<key>，且带后端引擎 / 结果分块 / 正文的对照表。
         ],
       },
       // ── 管理评估：制度与合规侧 ──
