@@ -73,6 +73,8 @@ const AgentPage = lazyPage(() => import('../pages/capability/AgentPage'))
 const KnowledgePage = lazyPage(() => import('../pages/capability/KnowledgePage'))
 const SkillsPage = lazyPage(() => import('../pages/capability/SkillsPage'))
 const ToolDetail = lazyPage(() => import('../pages/ToolDetail'))
+// AI 助手独立页（2026-12-14）：右侧抽屉保留为快捷入口，本页是可常驻的全屏对话面
+const CopilotPage = lazyPage(() => import('../pages/CopilotPage'))
 
 /** 旧链接兼容：/supply-tools/<key> 已并入 /tools/<key>（单工具页不再分两处） */
 function LegacyToolRedirect() {
@@ -129,6 +131,8 @@ export const PAGE_ROUTES = [
       { path: '/capabilities/knowledge', Component: KnowledgePage, gate: CUSTOMER },
       { path: '/capabilities/skills', Component: SkillsPage, gate: CUSTOMER },
   { path: '/tools/:toolKey', Component: ToolDetail, gate: CUSTOMER },
+  // AI 助手页不绑定业务资源（上下文固定 none），因此只要求登录，不要求先选客户
+  { path: '/copilot', Component: CopilotPage, gate: NONE },
   { path: '/settings', Component: SystemSetting, gate: CUSTOMER },
   { path: '/system/permissions', Component: RolePermissions, gate: CUSTOMER },
   { path: '/ai-config', Component: AiDetection, gate: CUSTOMER },

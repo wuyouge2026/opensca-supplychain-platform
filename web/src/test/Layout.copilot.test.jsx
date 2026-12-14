@@ -7,10 +7,11 @@ import { recordNavClick } from '../utils/navTelemetry'
 import { getCopilotStatus } from '../api/client'
 
 /**
- * 导航栏「AI 助手」入口（2026-12-14）。
+ * 导航栏「AI 助手」入口（2026-12-14 起是**页面项** /copilot）。
  *
- * 入口是动作项（无 path）：点击打开右侧 Copilot 抽屉，不跳转、不埋点。
- * 抽屉本身仍是同一个实例——导航栏入口与右下角悬浮按钮共用它，避免同时开两个对话窗。
+ * 历史：改造前它是动作项（无 path），点击只打开右侧抽屉、不跳转、不埋点。
+ * 现在它必须是正经导航：点击跳到独立页 /copilot 并计入导航埋点；右侧抽屉保留为
+ * 右下角悬浮按钮的快捷入口（非受控挂载），不再由导航栏驱动——两者并存但互不打架。
  */
 
 vi.mock('../api/client', async (importOriginal) => {
@@ -29,7 +30,7 @@ vi.mock('../api/client', async (importOriginal) => {
   }
 })
 
-// 埋点旁路：动作项不该被当成页面跳转统计
+// 埋点旁路：页面项应当计入导航统计（旧断言是"动作项不计入"，随语义变更一并改写）
 vi.mock('../utils/navTelemetry', () => ({
   recordNavClick: vi.fn(),
   recordNavVisit: vi.fn(),
@@ -62,36 +63,33 @@ describe('导航栏 · AI 助手入口', () => {
     expect(screen.getByText('AI 助手')).toBeTruthy()
   })
 
-  it('点击「AI 助手」打开对话抽屉，而不是跳转页面', async () => {
+  it('点击「AI 助手」导航到 /copilot，而不是打开抽屉', async () => {
     renderLayout()
 
-    // 抽屉未打开前没有关闭按钮
+    // 初始停在首页，抽屉未展开
+    expect(screen.getByTestId('loc').textContent).toBe('/')
     expect(screen.queryByLabelText('copilot-close')).toBeNull()
 
     fireEvent.click(screen.getByText('AI 助手'))
 
+    await waitFor(() => expect(screen.getByTestId('loc').textContent).toBe('/copilot'))
+    // 关键：入口不再驱动抽屉（抽屉只能由悬浮按钮打开）
+    expect(screen.queryByLabelText('copilot-close')).toBeNull()
+  })
+
+  it('页面项计入导航埋点（/copilot）', async () => {
+    renderLayout()
+    fireEvent.click(screen.getByText('AI 助手'))
+    await waitFor(() => expect(recordNavClick).toHaveBeenCalledWith('/copilot', 'AI 助手'))
+  })
+
+  it('抽屉仍以非受控方式挂载：右下角悬浮按钮还能打开它，且不改变路由', async () => {
+    renderLayout()
+
+    fireEvent.click(screen.getByLabelText('copilot-open'))
     await waitFor(() => expect(screen.getByLabelText('copilot-close')).toBeTruthy())
-    // 关键：动作项不改变路由，用户仍停在原页面
+
+    // 抽屉是浮层：打开它不占用页面路由
     expect(screen.getByTestId('loc').textContent).toBe('/')
-  })
-
-  it('动作项不计入导航埋点（避免把打开面板算成页面访问）', async () => {
-    renderLayout()
-    fireEvent.click(screen.getByText('AI 助手'))
-    await waitFor(() => expect(screen.getByLabelText('copilot-close')).toBeTruthy())
-    expect(recordNavClick).not.toHaveBeenCalled()
-  })
-
-  it('关闭抽屉后可以再次从导航栏打开', async () => {
-    renderLayout()
-
-    fireEvent.click(screen.getByText('AI 助手'))
-    await waitFor(() => expect(screen.getByLabelText('copilot-close')).toBeTruthy())
-
-    fireEvent.click(screen.getByLabelText('copilot-close'))
-    await waitFor(() => expect(screen.queryByLabelText('copilot-close')).toBeNull())
-
-    fireEvent.click(screen.getByText('AI 助手'))
-    await waitFor(() => expect(screen.getByLabelText('copilot-close')).toBeTruthy())
   })
 })

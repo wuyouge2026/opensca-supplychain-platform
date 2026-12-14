@@ -49,10 +49,10 @@ export const navGroups = [
     label: '工作台',
     items: [
       { label: '仪表板', path: '/', icon: <DashboardIcon /> },
-      // 动作项（无 path）：点击打开右侧 Copilot 对话抽屉，不做路由跳转。
-      // 单独放在工作台而不是某个业务分区：它是全局工具，不属于安全作业的任何一步。
-      // 契约测试 flattenNavPaths 只收集有 path 的项，因此本项不参与「导航全覆盖」校验。
-      { label: 'AI 助手', action: 'copilot', icon: <SmartToyIcon /> },
+      // AI 助手：2026-12-14 从「动作项（打开右侧抽屉）」改为**页面项**。
+      // 抽屉保留为快捷入口（右下角悬浮按钮 / 任意页面随问），但导航里点的是独立页
+      // /copilot：全屏会话列表 + 消息流，适合长时间对话。契约测试因此也把它计入导航路径。
+      { label: 'AI 助手', path: '/copilot', icon: <SmartToyIcon /> },
     ],
   },
   {
