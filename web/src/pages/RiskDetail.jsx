@@ -90,6 +90,20 @@ const mockSummary = {
   maxSeverity: 'critical',
 }
 
+// 复测结论的中文标签：P0-3 之后后端会给出 INCONCLUSIVE（引擎未覆盖，无法判定），
+// 直接渲染原始枚举值会让用户看到一串英文。未收录的值原样回落，不吞掉信息。
+const RETEST_RESULT_LABELS = {
+  FIXED: '已修复',
+  STILL_PRESENT: '仍存在',
+  INCONCLUSIVE: '无法判定（引擎未覆盖）',
+  UNKNOWN: '未知',
+}
+
+function retestResultLabel(result) {
+  if (!result) return ''
+  return RETEST_RESULT_LABELS[result] || result
+}
+
 export default function RiskDetail() {
   const { riskId } = useParams()
   const navigate = useNavigate()
@@ -324,7 +338,7 @@ export default function RiskDetail() {
               <Typography variant="body2" sx={{ color: 'text.secondary', mb: 2 }}>{f.status}</Typography>
               {f.result && (
                 <Typography variant="body2" sx={{ color: 'text.secondary', mb: 2 }}>
-                  复测结论：[{f.result}]
+                  复测结论：{retestResultLabel(f.result)}
                 </Typography>
               )}
               <Grid container spacing={2}>
@@ -352,7 +366,7 @@ export default function RiskDetail() {
                   <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 0.5 }}>复测记录</Typography>
                   {f.retests.map((rt, i) => (
                     <Typography key={rt.id || i} variant="body2" sx={{ color: 'text.secondary' }}>
-                      [{rt.status}]{rt.result ? ` 复测结论：[${rt.result}]` : ''} {rt.comment || ''} {rt.createdAt ? formatDateTime(rt.createdAt) : ''}
+                      [{rt.status}]{rt.result ? ` 复测结论：${retestResultLabel(rt.result)}` : ''} {rt.comment || ''} {rt.createdAt ? formatDateTime(rt.createdAt) : ''}
                     </Typography>
                   ))}
                 </>

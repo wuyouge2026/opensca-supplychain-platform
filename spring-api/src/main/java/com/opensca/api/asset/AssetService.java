@@ -11,7 +11,9 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -22,6 +24,17 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class AssetService {
+  /** 资产类型合法集合；与前端下拉及 V31 迁移注释保持一致。 */
+  private static final Set<String> ASSET_TYPES =
+      Set.of("COMPONENT", "SYSTEM", "APPLICATION", "SERVICE", "OTHER");
+
+  /** 资产重要性合法集合。 */
+  private static final Set<String> CRITICALITIES = Set.of("CRITICAL", "HIGH", "MEDIUM", "LOW");
+
+  private static final String DEFAULT_ASSET_TYPE = "COMPONENT";
+  private static final String DEFAULT_CRITICALITY = "MEDIUM";
+  private static final int OWNER_MAX_LENGTH = 120;
+
   private final JdbcTemplate jdbcTemplate;
   private final AuditService auditService;
   private final TenantScope tenantScope;
@@ -38,17 +51,27 @@ public class AssetService {
   public List<AssetDto> listAssets(Long customerId) {
     customerScope.requireOwnedCustomer(customerId);
     var filter = customerScope.projectFilter(customerId, "a.project_id");
-    // 资产行本身已按 project 归属过滤；但两个**相关子查询**按 component_name 关联，
-    // 必须各自再带一次租户谓词，否则会把其它租户同名组件的漏洞计入计数
-    // （A-08 残留项：只泄露数量、不泄露明细，但仍是跨租户信息）。
+    // 资产行本身已按 project 归属过滤；相关子查询必须先按资产归属圈定 finding：
+    //   - 主谓词 f.asset_id = a.id：组件级发现入库时已显式关联（V26）；
+    //   - legacy 回退：只对尚未关联的发现按 (project_id, component_name) 归属，
+    //     不能只按 component_name 跨项目聚合（会把同租户其它项目的同名漏洞也算进来）；
+    //   - 租户谓词继续保留作纵深防御。
+    // 文件级发现（semgrep/code-clone/secret 等）asset_id 合法为 NULL 且没有组件名，不应被归到资产。
     Long tenantId = tenantScope.requireTenantId();
     var sql = """
         SELECT a.id, a.project_id, a.name, a.version, a.ecosystem, a.purl, a.license,
+               a.asset_type, a.criticality, a.owner,
                (SELECT COUNT(*) FROM finding f
-                 WHERE f.component_name = a.name
+                 WHERE (f.asset_id = a.id
+                        OR (f.asset_id IS NULL
+                            AND f.project_id = a.project_id
+                            AND f.component_name = a.name))
                    AND f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)) AS vulns,
                (SELECT COUNT(*) FROM finding f
-                 WHERE f.component_name = a.name
+                 WHERE (f.asset_id = a.id
+                        OR (f.asset_id IS NULL
+                            AND f.project_id = a.project_id
+                            AND f.component_name = a.name))
                    AND f.severity IN ('critical','CRITICAL')
                    AND f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)) AS critical,
                a.created_at, a.updated_at
@@ -70,11 +93,18 @@ public class AssetService {
     try {
       return jdbcTemplate.queryForObject("""
           SELECT a.id, a.project_id, a.name, a.version, a.ecosystem, a.purl, a.license,
+                 a.asset_type, a.criticality, a.owner,
                  (SELECT COUNT(*) FROM finding f
-                   WHERE f.component_name = a.name
+                   WHERE (f.asset_id = a.id
+                          OR (f.asset_id IS NULL
+                              AND f.project_id = a.project_id
+                              AND f.component_name = a.name))
                      AND f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)) AS vulns,
                  (SELECT COUNT(*) FROM finding f
-                   WHERE f.component_name = a.name
+                   WHERE (f.asset_id = a.id
+                          OR (f.asset_id IS NULL
+                              AND f.project_id = a.project_id
+                              AND f.component_name = a.name))
                      AND f.severity IN ('critical','CRITICAL')
                      AND f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)) AS critical,
                  a.created_at, a.updated_at
@@ -105,13 +135,19 @@ public class AssetService {
 
   @Transactional
   public AssetDto createAsset(AssetController.UpsertAssetRequest request) {
+    String assetType = normalizeAssetType(request.assetType());
+    String criticality = normalizeCriticality(request.criticality());
+    String owner = normalizeOwner(request.owner());
     assertProjectInTenant(request.projectId());
+    // tenant_id 只从当前租户作用域派生（项目归属已在上一步校验），请求体不参与。
+    Long tenantId = tenantScope.requireTenantId();
     KeyHolder keyHolder = new GeneratedKeyHolder();
     jdbcTemplate.update(con -> {
       var ps = con.prepareStatement(
           """
-          INSERT INTO asset (project_id, name, version, ecosystem, purl, license)
-          VALUES (?, ?, ?, ?, ?, ?)
+          INSERT INTO asset (project_id, tenant_id, name, version, ecosystem, purl, license,
+                             asset_type, criticality, owner)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           """,
           new String[] {"id"});
       if (request.projectId() != null) {
@@ -119,11 +155,19 @@ public class AssetService {
       } else {
         ps.setNull(1, java.sql.Types.BIGINT);
       }
-      ps.setString(2, request.name());
-      ps.setString(3, blankToEmpty(request.version()));
-      ps.setString(4, blankToEmpty(request.ecosystem()));
-      ps.setString(5, blankToEmpty(request.purl()));
-      ps.setString(6, blankToEmpty(request.license()));
+      ps.setLong(2, tenantId);
+      ps.setString(3, request.name());
+      ps.setString(4, blankToEmpty(request.version()));
+      ps.setString(5, blankToEmpty(request.ecosystem()));
+      ps.setString(6, blankToEmpty(request.purl()));
+      ps.setString(7, blankToEmpty(request.license()));
+      ps.setString(8, assetType);
+      ps.setString(9, criticality);
+      if (owner == null) {
+        ps.setNull(10, java.sql.Types.VARCHAR);
+      } else {
+        ps.setString(10, owner);
+      }
       return ps;
     }, keyHolder);
     long id = keyHolder.getKey().longValue();
@@ -134,19 +178,28 @@ public class AssetService {
 
   @Transactional
   public AssetDto updateAsset(long id, AssetController.UpsertAssetRequest request) {
+    String assetType = normalizeAssetType(request.assetType());
+    String criticality = normalizeCriticality(request.criticality());
+    String owner = normalizeOwner(request.owner());
     getAsset(id);
     assertProjectInTenant(request.projectId());
+    Long tenantId = tenantScope.requireTenantId();
     jdbcTemplate.update("""
         UPDATE asset
-        SET project_id = ?, name = ?, version = ?, ecosystem = ?, purl = ?, license = ?
+        SET project_id = ?, tenant_id = ?, name = ?, version = ?, ecosystem = ?, purl = ?,
+            license = ?, asset_type = ?, criticality = ?, owner = ?
         WHERE id = ?
         """,
         request.projectId(),
+        tenantId,
         request.name(),
         blankToEmpty(request.version()),
         blankToEmpty(request.ecosystem()),
         blankToEmpty(request.purl()),
         blankToEmpty(request.license()),
+        assetType,
+        criticality,
+        owner,
         id);
     auditService.record("system", "UPDATE_ASSET", "asset", String.valueOf(id),
         auditDetail(request.name(), request.projectId()));
@@ -194,10 +247,11 @@ public class AssetService {
           "SELECT id FROM asset WHERE project_id = ? AND name = ? AND version = ?",
           Long.class, projectId, name, version);
       if (existing.isEmpty()) {
+        // tenant_id 由 owning project 派生（NOT NULL 且不接受任何外部输入）
         jdbcTemplate.update("""
-            INSERT INTO asset (project_id, name, version, ecosystem, purl, license)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """, projectId, name, version, ecosystem, purl, license);
+            INSERT INTO asset (project_id, tenant_id, name, version, ecosystem, purl, license)
+            VALUES (?, (SELECT tenant_id FROM project WHERE id = ?), ?, ?, ?, ?, ?)
+            """, projectId, projectId, name, version, ecosystem, purl, license);
       } else {
         jdbcTemplate.update("""
             UPDATE asset SET
@@ -220,6 +274,60 @@ public class AssetService {
     return first == null || first.isBlank() ? (second == null ? "" : second) : first;
   }
 
+  /**
+   * 规范化资产类型：空值回落默认 COMPONENT，大小写/首尾空白容忍，非法值抛可读 400 文案。
+   *
+   * @throws IllegalArgumentException 非法枚举值（由 {@code ApiExceptionHandler} 映射为 400）
+   */
+  static String normalizeAssetType(String raw) {
+    if (raw == null || raw.isBlank()) {
+      return DEFAULT_ASSET_TYPE;
+    }
+    String value = raw.trim().toUpperCase(Locale.ROOT);
+    if (!ASSET_TYPES.contains(value)) {
+      throw new IllegalArgumentException(
+          "资产类型不合法: " + raw + "（允许值: COMPONENT/SYSTEM/APPLICATION/SERVICE/OTHER）");
+    }
+    return value;
+  }
+
+  /**
+   * 规范化重要性：空值回落默认 MEDIUM，大小写/首尾空白容忍，非法值抛可读 400 文案。
+   *
+   * @throws IllegalArgumentException 非法枚举值（由 {@code ApiExceptionHandler} 映射为 400）
+   */
+  static String normalizeCriticality(String raw) {
+    if (raw == null || raw.isBlank()) {
+      return DEFAULT_CRITICALITY;
+    }
+    String value = raw.trim().toUpperCase(Locale.ROOT);
+    if (!CRITICALITIES.contains(value)) {
+      throw new IllegalArgumentException(
+          "资产重要性不合法: " + raw + "（允许值: CRITICAL/HIGH/MEDIUM/LOW）");
+    }
+    return value;
+  }
+
+  /**
+   * 规范化负责人：空串视为未填写（NULL），超过列宽抛可读 400 文案。
+   *
+   * @throws IllegalArgumentException 负责人超过 120 字符
+   */
+  static String normalizeOwner(String raw) {
+    if (raw == null) {
+      return null;
+    }
+    String value = raw.trim();
+    if (value.isEmpty()) {
+      return null;
+    }
+    if (value.length() > OWNER_MAX_LENGTH) {
+      throw new IllegalArgumentException(
+          "资产负责人长度不能超过 " + OWNER_MAX_LENGTH + " 个字符");
+    }
+    return value;
+  }
+
   private RowMapper<AssetDto> assetMapper() {
     return (rs, rowNum) -> {
       int vulns = rs.getInt("vulns");
@@ -233,6 +341,9 @@ public class AssetService {
           rs.getString("ecosystem"),
           rs.getString("purl"),
           rs.getString("license"),
+          rs.getString("asset_type"),
+          rs.getString("criticality"),
+          rs.getString("owner"),
           vulns,
           critical,
           score,

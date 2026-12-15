@@ -51,11 +51,24 @@ public class AssetController {
     assetService.deleteAsset(id);
   }
 
+  /**
+   * 资产新建/更新请求（PUT 语义：整条提交；评估字段缺省时回落到默认值）。
+   *
+   * <p>{@code tenantId} 故意不在请求体里——归属只由当前租户作用域与项目归属推导，
+   * 前端不能通过请求体把资产挂到别的租户。
+   *
+   * @param assetType   COMPONENT/SYSTEM/APPLICATION/SERVICE/OTHER，缺省 COMPONENT
+   * @param criticality CRITICAL/HIGH/MEDIUM/LOW，缺省 MEDIUM
+   * @param owner       负责人，可空，最长 120 字符
+   */
   public record UpsertAssetRequest(
       Long projectId,
       @NotBlank(message = "资产名称不能为空") String name,
       String version,
       String ecosystem,
       String purl,
-      String license) {}
+      String license,
+      String assetType,
+      String criticality,
+      String owner) {}
 }

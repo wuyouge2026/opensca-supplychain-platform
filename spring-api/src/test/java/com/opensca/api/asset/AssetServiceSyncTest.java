@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
@@ -76,8 +77,13 @@ class AssetServiceSyncTest {
         "license_spdx_id", "MIT")));
 
     assertThat(synced).isEqualTo(1);
-    verify(jdbcTemplate).update(anyString(), eq(7L), eq("lodash"), eq("4.17.20"), eq("npm"),
+    // tenant_id 从 project 派生（子查询），参数顺序：project_id, project_id, name, version, ecosystem, purl, license
+    ArgumentCaptor<String> insertSql = ArgumentCaptor.forClass(String.class);
+    verify(jdbcTemplate).update(insertSql.capture(), eq(7L), eq(7L), eq("lodash"), eq("4.17.20"), eq("npm"),
         eq("pkg:npm/lodash@4.17.20"), eq("MIT"));
+    assertThat(insertSql.getValue())
+        .contains("INSERT INTO asset (project_id, tenant_id, name, version, ecosystem, purl, license)")
+        .contains("(SELECT tenant_id FROM project WHERE id = ?)");
   }
 
   @Test
@@ -88,7 +94,7 @@ class AssetServiceSyncTest {
     assetService.syncComponentsFromScan(7L, List.of(Map.of(
         "name", "flask", "version", "0.12.2", "language", "python-pkg", "license_name", "BSD-3-Clause")));
 
-    verify(jdbcTemplate).update(anyString(), eq(7L), eq("flask"), eq("0.12.2"), eq("python-pkg"), eq(""),
+    verify(jdbcTemplate).update(anyString(), eq(7L), eq(7L), eq("flask"), eq("0.12.2"), eq("python-pkg"), eq(""),
         eq("BSD-3-Clause"));
   }
 
@@ -146,6 +152,15 @@ class AssetServiceSyncTest {
     // Mockito 把 varargs 展开进 arguments：前两个是 sql/mapper，其余才是 SQL 参数
     Object[] params = Arrays.copyOfRange(arguments, 2, arguments.length);
 
+    assertThat(sql)
+        .as("主键：finding.asset_id = asset.id；legacy 回退必须同时锁 project + component_name，"
+            + "不能再出现只按 component_name 跨项目聚合的裸谓词")
+        .contains("f.asset_id = a.id")
+        .contains("f.asset_id IS NULL")
+        .contains("f.project_id = a.project_id")
+        .contains("f.component_name = a.name");
+    assertThat(countOccurrences(sql, "f.asset_id = a.id")).isEqualTo(2);
+    assertThat(countOccurrences(sql, "f.asset_id IS NULL")).isEqualTo(2);
     assertThat(sql).contains("f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)");
     // 两个子查询各一次，加上 projectFilter 片段里的一次 = 3 个占位符
     assertThat(sql.chars().filter(ch -> ch == '?').count()).isEqualTo(3);
@@ -171,10 +186,29 @@ class AssetServiceSyncTest {
     String sql = (String) arguments[0];
     Object[] params = Arrays.copyOfRange(arguments, 2, arguments.length);
 
+    assertThat(sql)
+        .contains("f.asset_id = a.id")
+        .contains("f.asset_id IS NULL")
+        .contains("f.project_id = a.project_id")
+        .contains("f.component_name = a.name");
+    assertThat(countOccurrences(sql, "f.asset_id = a.id")).isEqualTo(2);
     assertThat(sql).contains("f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)");
     // 两个子查询 + a.id = ? + a.project_id IN (...tenant_id = ?) = 4
     assertThat(sql.chars().filter(ch -> ch == '?').count()).isEqualTo(4);
     assertThat(params).hasSize(4);
     assertThat(params).containsExactly(9L, 9L, 7L, 9L);
+  }
+
+  private static int countOccurrences(String text, String needle) {
+    int count = 0;
+    int from = 0;
+    while (true) {
+      int at = text.indexOf(needle, from);
+      if (at < 0) {
+        return count;
+      }
+      count++;
+      from = at + needle.length();
+    }
   }
 }

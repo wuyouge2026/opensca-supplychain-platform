@@ -1465,7 +1465,7 @@ public class CopilotActionService {
     AssetDto asset =
         assetService.createAsset(
             new AssetController.UpsertAssetRequest(
-                projectId, name, version == null ? "" : version, "", "", ""));
+                projectId, name, version == null ? "" : version, "", "", "", null, null, null));
     detail.put("projectId", projectId);
     detail.put("assetId", asset.id());
     detail.put("assetName", name);

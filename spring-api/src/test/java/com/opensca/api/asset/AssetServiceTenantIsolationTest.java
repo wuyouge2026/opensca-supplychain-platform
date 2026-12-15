@@ -59,8 +59,8 @@ class AssetServiceTenantIsolationTest {
         TENANT_A);
     jdbc.update("INSERT INTO project (id, tenant_id, name, code) VALUES (102, ?, 'B 项目', 'proj-b')",
         TENANT_B);
-    jdbc.update("INSERT INTO asset (id, project_id, name, version) VALUES (201, 101, ?, '4.17.20')",
-        COMPONENT);
+    jdbc.update("INSERT INTO asset (id, project_id, tenant_id, name, version) VALUES (201, 101, ?, ?, '4.17.20')",
+        TENANT_A, COMPONENT);
     // 两个租户各有一条**同名组件**的漏洞：这正是跨租户计数泄露的触发条件
     jdbc.update(
         "INSERT INTO finding (project_id, title, severity, component_name) VALUES (101, 'A 漏洞', 'critical', ?)",

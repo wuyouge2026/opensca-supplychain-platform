@@ -323,7 +323,7 @@ class CopilotToolsTest {
 
   private static AssetDto asset(long id, String name, String version, int vulns, int critical) {
     return new AssetDto(id, 1L, name, version, "npm", "pkg:npm/" + name + "@" + version,
-        "MIT", vulns, critical, 80, Instant.now(), Instant.now());
+        "MIT", "COMPONENT", "MEDIUM", null, vulns, critical, 80, Instant.now(), Instant.now());
   }
 
   @Test
@@ -929,9 +929,9 @@ class CopilotToolsTest {
   @Test
   void assetsList按项目过滤并可链findingsByAsset() {
     AssetDto project1Asset = new AssetDto(1L, 1L, "lodash", "4.17.20", "npm",
-        "pkg:npm/lodash@4.17.20", "MIT", 3, 1, 80, Instant.now(), Instant.now());
+        "pkg:npm/lodash@4.17.20", "MIT", "COMPONENT", "MEDIUM", null, 3, 1, 80, Instant.now(), Instant.now());
     AssetDto project2Asset = new AssetDto(2L, 2L, "minimist", "1.2.5", "npm",
-        "pkg:npm/minimist@1.2.5", "MIT", 10, 4, 80, Instant.now(), Instant.now());
+        "pkg:npm/minimist@1.2.5", "MIT", "COMPONENT", "MEDIUM", null, 10, 4, 80, Instant.now(), Instant.now());
     when(assetService.listAssets(null)).thenReturn(List.of(project1Asset, project2Asset));
 
     Map<String, Object> result = tools.execute("assets.list", Map.of("projectId", 2));

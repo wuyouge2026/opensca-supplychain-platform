@@ -147,7 +147,7 @@ describe('风险详情 · 执行操作卡片（提交复核 / 发起复测）', 
     expect(request.post).not.toHaveBeenCalled()
   })
 
-  it('复测完成后展示结论 result，而不是只显示生命周期状态', async () => {
+  it('复测完成后展示结论的中文标签，而不是只显示生命周期状态', async () => {
     request.get.mockResolvedValue({
       data: {
         ...FINDING,
@@ -162,6 +162,27 @@ describe('风险详情 · 执行操作卡片（提交复核 / 发起复测）', 
     })
     renderPage()
 
-    expect(await screen.findByText(/\[FIXED\]/)).toBeTruthy()
+    expect(await screen.findByText(/复测结论：已修复/)).toBeTruthy()
+  })
+
+  // P0-3 引入的第三类结论：引擎未覆盖时不能断言已修复，界面必须把 INCONCLUSIVE
+  // 显示成人话，且不能与「已修复」混淆（原始枚举值对用户不可读）。
+  it('复测结论 INCONCLUSIVE 显示为「无法判定（引擎未覆盖）」', async () => {
+    request.get.mockResolvedValue({
+      data: {
+        ...FINDING,
+        retests: [{
+          id: 5,
+          status: 'DONE',
+          result: 'INCONCLUSIVE',
+          comment: '复测未覆盖：引擎「code_clone」本次未运行，无法判定已修复',
+          createdAt: '2026-12-15T03:30:00Z',
+        }],
+      },
+    })
+    renderPage()
+
+    expect(await screen.findByText(/无法判定（引擎未覆盖）/)).toBeTruthy()
+    expect(screen.queryByText(/INCONCLUSIVE/)).toBeFalsy()
   })
 })

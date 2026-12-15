@@ -644,6 +644,7 @@ class CopilotActionServiceBatch3Test {
 
   private static AssetDto asset(long id, long projectId, String name, String version) {
     return new AssetDto(
-        id, projectId, name, version, "java", "", "", 0, 0, 0, Instant.EPOCH, Instant.EPOCH);
+        id, projectId, name, version, "java", "", "", "COMPONENT", "MEDIUM", null, 0, 0, 0,
+        Instant.EPOCH, Instant.EPOCH);
   }
 }
