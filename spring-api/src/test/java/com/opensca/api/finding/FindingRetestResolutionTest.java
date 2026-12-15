@@ -10,14 +10,17 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.config.JsonSupport;
 import com.opensca.api.customer.CustomerScope;
 import com.opensca.api.scan.ScanService;
 import com.opensca.api.security.TenantScope;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -57,7 +60,7 @@ class FindingRetestResolutionTest {
     ObjectProvider<ScanService> provider = mock(ObjectProvider.class);
     when(provider.getObject()).thenReturn(mock(ScanService.class));
     findingService = new FindingService(
-        jdbcTemplate, mock(JsonSupport.class), auditService, mock(TenantScope.class),
+        jdbcTemplate, new JsonSupport(new ObjectMapper()), auditService, mock(TenantScope.class),
         mock(CustomerScope.class), provider);
   }
 
@@ -83,18 +86,34 @@ class FindingRetestResolutionTest {
   @SuppressWarnings("unchecked")
   private void stubBaseline(FindingService.FindingRow row) {
     when(jdbcTemplate.query(
-        contains("WHERE id = ?"),
+        contains("FROM finding WHERE id = ?"),
         (RowMapper<Object>) any(RowMapper.class),
         eq(FINDING_ID)))
         .thenReturn((List<Object>) (List<?>) (row == null ? List.of() : List.of(row)));
   }
 
+  /** 复测任务 summary_json 的引擎覆盖（P0-3）：stage/ran/findings/error。 */
+  @SuppressWarnings("unchecked")
+  private void stubCoverage(String summaryJson) {
+    when(jdbcTemplate.query(
+        contains("summary_json"),
+        (RowMapper<Object>) any(RowMapper.class),
+        eq(SCAN_TASK_ID)))
+        .thenReturn((List<Object>) (List<?>) List.of(summaryJson));
+  }
+
+  private void stubStageRan(String stage) {
+    stubCoverage("{\"engine_coverage\":[{\"stage\":\"" + stage
+        + "\",\"ran\":true,\"findings\":0,\"error\":\"\"}]}");
+  }
+
   @Test
-  void 未再检出_标记已修复() {
+  void 未再检出_引擎已运行_标记已修复() {
     stubPending("CONFIRMED");
     // 复测这一轮完全未再检出该问题
     stubCurrentFindings();
-    stubBaseline(new FindingService.FindingRow("axios", "CVE-2025-1111", "axios SSRF"));
+    stubBaseline(new FindingService.FindingRow("axios", "CVE-2025-1111", "axios SSRF", "osv-scanner"));
+    stubStageRan("osvscanner");
 
     int resolved = findingService.resolveRetestsForScan(SCAN_TASK_ID);
 
@@ -167,14 +186,144 @@ class FindingRetestResolutionTest {
   }
 
   @Test
-  void 换了组件_不算同一条问题() {
+  void 换了组件_不算同一条问题_引擎已运行时判已修复() {
     stubPending("CONFIRMED");
     stubCurrentFindings(new FindingService.FindingRow("lodash", "CVE-2025-1111", "axios SSRF"));
-    stubBaseline(new FindingService.FindingRow("axios", "CVE-2025-1111", "axios SSRF"));
+    stubBaseline(new FindingService.FindingRow("axios", "CVE-2025-1111", "axios SSRF", "osv-scanner"));
+    stubStageRan("osvscanner");
 
     findingService.resolveRetestsForScan(SCAN_TASK_ID);
 
     verify(jdbcTemplate).update("UPDATE finding SET status = ? WHERE id = ?", "FIXED", FINDING_ID);
+  }
+
+  @Test
+  void 引擎未运行_未再检出_判为INCONCLUSIVE并还原状态与写审计() {
+    stubPending("CONFIRMED");
+    stubCurrentFindings();
+    stubBaseline(new FindingService.FindingRow("axios", "CVE-2025-1111", "axios SSRF", "trivy"));
+    stubCoverage("{\"engine_coverage\":[{\"stage\":\"trivy\",\"ran\":false,"
+        + "\"findings\":0,\"error\":\"Trivy CLI 不可用: /usr/bin/trivy\"}]}");
+
+    int resolved = findingService.resolveRetestsForScan(SCAN_TASK_ID);
+
+    assertThat(resolved).isEqualTo(1);
+    // 不置 FIXED：还原 previous_status，且不留 RETESTING
+    verify(jdbcTemplate).update("UPDATE finding SET status = ? WHERE id = ?", "CONFIRMED", FINDING_ID);
+    verify(jdbcTemplate).update(
+        contains("SET status = 'DONE'"), eq("INCONCLUSIVE"),
+        contains("复测未覆盖"), eq(RETEST_ROW_ID));
+    verify(jdbcTemplate, never()).update(
+        "UPDATE finding SET status = ? WHERE id = ?", "FIXED", FINDING_ID);
+
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<Map<String, Object>> detail = ArgumentCaptor.forClass(Map.class);
+    verify(auditService).record(
+        eq("system"), eq("RETEST_INCONCLUSIVE"), eq("finding"),
+        eq(String.valueOf(FINDING_ID)), detail.capture());
+    assertThat(detail.getValue())
+        .containsEntry("scanTaskId", SCAN_TASK_ID)
+        .containsEntry("result", "INCONCLUSIVE")
+        .containsEntry("engine", "trivy");
+    assertThat(String.valueOf(detail.getValue().get("reason"))).contains("Trivy CLI 不可用");
+  }
+
+  @Test
+  void 未上报engine_coverage_未再检出_必须fail_closed判为INCONCLUSIVE() {
+    stubPending("OPEN");
+    stubCurrentFindings();
+    stubBaseline(new FindingService.FindingRow("axios", "CVE-2025-1111", "axios SSRF", "osv-scanner"));
+    // 不 stub coverage：模拟老扫描器/未上报 summary_json.engine_coverage
+
+    int resolved = findingService.resolveRetestsForScan(SCAN_TASK_ID);
+
+    assertThat(resolved).isEqualTo(1);
+    verify(jdbcTemplate).update("UPDATE finding SET status = ? WHERE id = ?", "OPEN", FINDING_ID);
+    verify(jdbcTemplate).update(
+        contains("SET status = 'DONE'"), eq("INCONCLUSIVE"),
+        contains("engine_coverage"), eq(RETEST_ROW_ID));
+    verify(jdbcTemplate, never()).update(
+        "UPDATE finding SET status = ? WHERE id = ?", "FIXED", FINDING_ID);
+
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<Map<String, Object>> detail = ArgumentCaptor.forClass(Map.class);
+    verify(auditService).record(
+        eq("system"), eq("RETEST_INCONCLUSIVE"), eq("finding"),
+        eq(String.valueOf(FINDING_ID)), detail.capture());
+    assertThat(detail.getValue()).containsEntry("engine", "osvscanner");
+    assertThat(String.valueOf(detail.getValue().get("reason"))).contains("未上报");
+  }
+
+  @Test
+  void 仍然检出_无论覆盖如何都判为STILL_PRESENT() {
+    stubPending("CONFIRMED");
+    stubCurrentFindings(new FindingService.FindingRow("axios", "CVE-2025-1111", "axios SSRF"));
+    stubBaseline(new FindingService.FindingRow("axios", "CVE-2025-1111", "axios SSRF", "trivy"));
+    // 引擎这次没跑也不影响“仍检出”的确定结论
+    stubCoverage("{\"engine_coverage\":[{\"stage\":\"trivy\",\"ran\":false,"
+        + "\"findings\":0,\"error\":\"Trivy CLI 不可用\"}]}");
+
+    findingService.resolveRetestsForScan(SCAN_TASK_ID);
+
+    verify(jdbcTemplate).update("UPDATE finding SET status = ? WHERE id = ?", "CONFIRMED", FINDING_ID);
+    verify(jdbcTemplate).update(anyString(), eq("STILL_PRESENT"), anyString(), eq(RETEST_ROW_ID));
+  }
+
+  @Test
+  void 来源为空且ruleId无法映射_未再检出_判为INCONCLUSIVE() {
+    stubPending("CONFIRMED");
+    stubCurrentFindings();
+    stubBaseline(new FindingService.FindingRow("axios", "CVE-2025-1111", "axios SSRF"));
+    stubStageRan("trivy");
+
+    findingService.resolveRetestsForScan(SCAN_TASK_ID);
+
+    verify(jdbcTemplate).update("UPDATE finding SET status = ? WHERE id = ?", "CONFIRMED", FINDING_ID);
+    verify(jdbcTemplate).update(
+        contains("SET status = 'DONE'"), eq("INCONCLUSIVE"),
+        contains("复测未覆盖"), eq(RETEST_ROW_ID));
+    verify(jdbcTemplate, never()).update(
+        "UPDATE finding SET status = ? WHERE id = ?", "FIXED", FINDING_ID);
+
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<Map<String, Object>> detail = ArgumentCaptor.forClass(Map.class);
+    verify(auditService).record(
+        eq("system"), eq("RETEST_INCONCLUSIVE"), eq("finding"),
+        eq(String.valueOf(FINDING_ID)), detail.capture());
+    assertThat(detail.getValue()).containsEntry("engine", "unattributed");
+    assertThat(String.valueOf(detail.getValue().get("reason"))).contains("无法");
+  }
+
+  @Test
+  void 已知source值映射到对应引擎阶段() {
+    assertThat(FindingService.stagesForSource("trivy")).containsExactly("trivy");
+    assertThat(FindingService.stagesForSource("trivy-config")).containsExactly("misconfig");
+    assertThat(FindingService.stagesForSource("semgrep")).containsExactly("semgrep");
+    assertThat(FindingService.stagesForSource("depreach")).containsExactly("depreach");
+    assertThat(FindingService.stagesForSource("osv-scanner")).containsExactly("osvscanner");
+    assertThat(FindingService.stagesForSource("jelly")).containsExactly("jelly");
+    assertThat(FindingService.stagesForSource("zizmor")).containsExactly("zizmor");
+    assertThat(FindingService.stagesForSource("code-clone")).containsExactly("code_clone");
+    assertThat(FindingService.stagesForSource("secret-builtin")).containsExactly("secret");
+    assertThat(FindingService.stagesForSource("provenance")).containsExactly("provenance");
+    assertThat(FindingService.stagesForSource("nuclei")).containsExactly("dast");
+    assertThat(FindingService.stagesForSource("zap")).containsExactly("dast");
+    assertThat(FindingService.stagesForSource("iast-heuristic")).containsExactly("iast");
+    assertThat(FindingService.stagesForSource("fuzzing-heuristic")).containsExactly("fuzzing");
+    // 去重合并出的组合来源：任一来源引擎都要覆盖（拆分映射）
+    assertThat(FindingService.stagesForSource("osv-scanner+trivy"))
+        .containsExactlyInAnyOrder("osvscanner", "trivy");
+    // 规则引擎/黑名单来源不是 stage，必须保持不可归属（不得误归属到 osvscanner 等）
+    assertThat(FindingService.stagesForSource("ai_malicious")).isEmpty();
+    assertThat(FindingService.stagesForSource("OSV-MALICIOUS")).isEmpty();
+    assertThat(FindingService.stagesForSource(null)).isEmpty();
+    assertThat(FindingService.stagesForSource("")).isEmpty();
+    // 组合来源里混入未知引擎 → 整体不可归属（fail-closed）
+    assertThat(FindingService.stagesForSource("trivy+unknown-engine")).isEmpty();
+    // source 缺失时的 rule_id 前缀回退规则
+    assertThat(FindingService.stageForRuleId("CODE_CLONE_LODASH")).isEqualTo("code_clone");
+    assertThat(FindingService.stageForRuleId("SECRET_UNKNOWN")).isEqualTo("secret");
+    assertThat(FindingService.stageForRuleId("CVE-2025-1111")).isNull();
   }
 
   @Test

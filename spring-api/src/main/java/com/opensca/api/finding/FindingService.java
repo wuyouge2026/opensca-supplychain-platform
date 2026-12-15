@@ -13,6 +13,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -510,6 +511,9 @@ public class FindingService {
       return 0;
     }
     List<FindingRow> current = findingsOfScan(scanTaskId);
+    // 复测任务的引擎覆盖（P0-3）：null = 根本没有上报 engine_coverage（老扫描器/任务未回报），
+    // 与“上报了但为空/缺某阶段”同样 fail-closed。
+    Map<String, EngineCoverage> coverage = engineCoverageOfScan(scanTaskId);
     int resolved = 0;
     for (PendingRetest retest : pending) {
       FindingRow baseline = baselineOf(retest.findingId());
@@ -517,10 +521,32 @@ public class FindingService {
         continue; // finding 已被删除：保留记录等人工处理，不当成“已修复”
       }
       boolean stillPresent = current.stream().anyMatch(row -> sameIssue(row, baseline));
-      String result = stillPresent ? "STILL_PRESENT" : "FIXED";
-      String findingStatus = stillPresent ? restoredStatus(retest.previousStatus()) : "FIXED";
-      String note = "复测完成：任务 #" + scanTaskId
-          + (stillPresent ? " 仍检出该问题，状态还原为 " + findingStatus : " 未再检出该问题，已标记为已修复");
+      String result;
+      String findingStatus;
+      String note;
+      GateDecision gate = null;
+      if (stillPresent) {
+        // 仍然检出是确定性结论：无论复测覆盖如何都还原人工判定（与旧行为一致）
+        result = "STILL_PRESENT";
+        findingStatus = restoredStatus(retest.previousStatus());
+        note = "复测完成：任务 #" + scanTaskId
+            + " 仍检出该问题，状态还原为 " + findingStatus;
+      } else {
+        // 只有“基线 finding 的引擎确实在复测里运行且无异常”才允许判 FIXED。
+        // 否则引擎跳过导致 finding 消失会被误读成“已修复”（复测最危险的假阴性）。
+        Set<String> stages = stagesForBaseline(baseline);
+        gate = evaluateGate(stages, coverage, baseline);
+        if (gate.covered()) {
+          result = "FIXED";
+          findingStatus = "FIXED";
+          note = "复测完成：任务 #" + scanTaskId + " 未再检出该问题，已标记为已修复";
+        } else {
+          result = "INCONCLUSIVE";
+          findingStatus = restoredStatus(retest.previousStatus());
+          note = "复测未覆盖：任务 #" + scanTaskId + " " + gate.reason()
+              + "，无法判定已修复，状态还原为 " + findingStatus;
+        }
+      }
 
       jdbcTemplate.update("UPDATE finding SET status = ? WHERE id = ?", findingStatus, retest.findingId());
       jdbcTemplate.update(
@@ -534,8 +560,16 @@ public class FindingService {
       Map<String, Object> detail = new LinkedHashMap<>();
       detail.put("scanTaskId", scanTaskId);
       detail.put("result", result);
-      detail.put("newStatus", findingStatus);
-      auditService.record("system", "RETEST_RESOLVED", "finding", String.valueOf(retest.findingId()), detail);
+      if ("INCONCLUSIVE".equals(result)) {
+        detail.put("engine", gate.engine());
+        detail.put("reason", gate.reason());
+        auditService.record(
+            "system", "RETEST_INCONCLUSIVE", "finding", String.valueOf(retest.findingId()), detail);
+      } else {
+        detail.put("newStatus", findingStatus);
+        auditService.record(
+            "system", "RETEST_RESOLVED", "finding", String.valueOf(retest.findingId()), detail);
+      }
       resolved++;
     }
     return resolved;
@@ -618,21 +652,177 @@ public class FindingService {
 
   private List<FindingRow> findingsOfScan(long scanTaskId) {
     return jdbcTemplate.query(
-        "SELECT component_name, COALESCE(NULLIF(rule_id, ''), raw_json ->> '$.rule_id', '') AS rule_id, title"
-            + " FROM finding WHERE scan_task_id = ?",
+        "SELECT component_name, COALESCE(NULLIF(rule_id, ''), raw_json ->> '$.rule_id', '') AS rule_id, title,"
+            + " source FROM finding WHERE scan_task_id = ?",
         (rs, rowNum) -> new FindingRow(
-            rs.getString("component_name"), rs.getString("rule_id"), rs.getString("title")),
+            rs.getString("component_name"), rs.getString("rule_id"),
+            rs.getString("title"), rs.getString("source")),
         scanTaskId);
   }
 
   private FindingRow baselineOf(long findingId) {
+    // source 是 finding 上的生成列（raw_json.extra_data.source），用于把基线发现归属到引擎阶段
     List<FindingRow> rows = jdbcTemplate.query(
-        "SELECT component_name, COALESCE(NULLIF(rule_id, ''), raw_json ->> '$.rule_id', '') AS rule_id, title"
-            + " FROM finding WHERE id = ?",
+        "SELECT component_name, COALESCE(NULLIF(rule_id, ''), raw_json ->> '$.rule_id', '') AS rule_id, title,"
+            + " source FROM finding WHERE id = ?",
         (rs, rowNum) -> new FindingRow(
-            rs.getString("component_name"), rs.getString("rule_id"), rs.getString("title")),
+            rs.getString("component_name"), rs.getString("rule_id"),
+            rs.getString("title"), rs.getString("source")),
         findingId);
     return rows.isEmpty() ? null : rows.get(0);
+  }
+
+  /**
+   * 读取复测扫描的引擎覆盖（scan_task.summary_json.engine_coverage）。
+   *
+   * <p>系统回调路径，不做租户过滤（与 pendingRetests / findingsOfScan 同风格）：
+   * scanTaskId 是服务端内部 bigint，不由用户输入。
+   *
+   * @return stage → 覆盖项；summary_json 缺失或没有 engine_coverage 字段时返回 null
+   *     （区别于“上报了但为空”，供 fail-closed 文案说明未上报）
+   */
+  private Map<String, EngineCoverage> engineCoverageOfScan(long scanTaskId) {
+    List<String> rows = jdbcTemplate.query(
+        "SELECT summary_json FROM scan_task WHERE id = ?",
+        (rs, rowNum) -> rs.getString("summary_json"),
+        scanTaskId);
+    if (rows.isEmpty() || rows.get(0) == null || rows.get(0).isBlank()) {
+      return null;
+    }
+    Map<String, Object> summary = json.readMap(rows.get(0));
+    if (summary == null) {
+      return null;
+    }
+    Object rawCoverage = summary.get("engine_coverage");
+    if (!(rawCoverage instanceof List<?> items)) {
+      return null;
+    }
+    Map<String, EngineCoverage> coverage = new LinkedHashMap<>();
+    for (Object item : items) {
+      if (!(item instanceof Map<?, ?> map)) {
+        continue;
+      }
+      Object stageValue = map.get("stage");
+      if (stageValue == null) {
+        continue;
+      }
+      String stage = String.valueOf(stageValue).trim().toLowerCase(Locale.ROOT);
+      if (stage.isEmpty()) {
+        continue;
+      }
+      Object ranValue = map.get("ran");
+      boolean ran = Boolean.TRUE.equals(ranValue)
+          || "true".equalsIgnoreCase(String.valueOf(ranValue));
+      Object errorValue = map.get("error");
+      if (errorValue == null) {
+        errorValue = map.get("reason");
+      }
+      String error = errorValue == null ? "" : String.valueOf(errorValue);
+      coverage.put(stage, new EngineCoverage(ran, error));
+    }
+    return coverage;
+  }
+
+  /**
+   * 复测判定闸门：finding 未再现时，只有基线发现归属的 stage 全部“已运行且无异常”
+   * 才允许 FIXED；否则 INCONCLUSIVE（fail-closed）。
+   *
+   * <p>组合来源（如 {@code osv-scanner+trivy}）要求每个来源引擎都覆盖到——只要有一个没跑，
+   * 就无法排除“它本来会再次检出这条问题”。source 缺失时才按 rule_id 前缀回退；
+   * source 明确但未识别（规则引擎/黑名单来源）或规则前缀也认不出 → 不可归属。
+   */
+  private GateDecision evaluateGate(
+      Set<String> stages, Map<String, EngineCoverage> coverage, FindingRow baseline) {
+    String engine = stages.isEmpty() ? UNATTRIBUTED_ENGINE : String.join("+", stages);
+    if (coverage == null) {
+      return new GateDecision(
+          false, engine,
+          "未上报引擎覆盖（engine_coverage），无法确认基线引擎「" + engine + "」本次是否运行");
+    }
+    if (stages.isEmpty()) {
+      return new GateDecision(
+          false, UNATTRIBUTED_ENGINE,
+          "无法从基线发现归属引擎（source=" + nullToEmpty(baseline.source())
+              + ", ruleId=" + nullToEmpty(baseline.ruleId()) + "）");
+    }
+    for (String stage : stages) {
+      EngineCoverage entry = coverage.get(stage);
+      if (entry == null) {
+        return new GateDecision(
+            false, engine, "引擎「" + stage + "」本次未报告运行状态（engine_coverage 缺该阶段）");
+      }
+      if (!entry.ran()) {
+        String reason = entry.error() == null || entry.error().isBlank()
+            ? "未运行" : entry.error();
+        return new GateDecision(
+            false, engine, "引擎「" + stage + "」本次未运行（原因：" + reason + "）");
+      }
+      if (entry.error() != null && !entry.error().isBlank()) {
+        return new GateDecision(
+            false, engine, "引擎「" + stage + "」本次运行异常（原因：" + entry.error() + "）");
+      }
+    }
+    return new GateDecision(true, engine, "");
+  }
+
+  /**
+   * 把 finding.source（generated column）映射为产出它的扫描器 stage 集合。
+   *
+   * <p>映射来源为扫描器各 stage 的 merge 代码与引擎输出（见
+   * docs/superpowers/specs/2026-12-15-p0-3-retest-gate.md）。source 允许是去重合并出的
+   * 组合（如 {@code osv-scanner+trivy}）；拆分后任一部分不认识就整体返回空集
+   * （不可归属，复测宁可 INCONCLUSIVE 也不猜）。
+   */
+  static Set<String> stagesForSource(String source) {
+    if (source == null || source.isBlank()) {
+      return Set.of();
+    }
+    Set<String> stages = new LinkedHashSet<>();
+    for (String part : source.split("\\+")) {
+      String normalized = part.trim().toLowerCase(Locale.ROOT);
+      if (normalized.isEmpty()) {
+        continue;
+      }
+      String stage = SOURCE_TO_STAGE.get(normalized);
+      if (stage == null) {
+        return Set.of();
+      }
+      stages.add(stage);
+    }
+    return stages;
+  }
+
+  /**
+   * source 为空时的 rule_id 前缀回退（只覆盖扫描器各引擎固定的默认规则前缀）；
+   * CVE/GHSA/规则引擎编号等无法区分引擎的前缀返回 null → 不可归属。
+   */
+  static String stageForRuleId(String ruleId) {
+    if (ruleId == null || ruleId.isBlank()) {
+      return null;
+    }
+    String upper = ruleId.trim().toUpperCase(Locale.ROOT);
+    for (Map.Entry<String, String> entry : RULE_PREFIX_TO_STAGE.entrySet()) {
+      if (upper.startsWith(entry.getKey())) {
+        return entry.getValue();
+      }
+    }
+    return null;
+  }
+
+  private static Set<String> stagesForBaseline(FindingRow baseline) {
+    Set<String> bySource = stagesForSource(baseline.source());
+    if (!bySource.isEmpty()) {
+      return bySource;
+    }
+    // 仅在 source 缺失时才回落 rule_id 前缀；source 明确但未识别（如 ai_malicious /
+    // OSV-MALICIOUS 这类规则引擎/黑名单来源）不得猜成某个 stage 引擎。
+    if (baseline.source() == null || baseline.source().isBlank()) {
+      String byRule = stageForRuleId(baseline.ruleId());
+      if (byRule != null) {
+        return Set.of(byRule);
+      }
+    }
+    return Set.of();
   }
 
   /**
@@ -668,6 +858,10 @@ public class FindingService {
     return value == null || value.isBlank() ? null : value;
   }
 
+  private static String nullToEmpty(String value) {
+    return value == null ? "" : value;
+  }
+
   /** 「仍然存在」时把状态还原给人工判定；没有留存记录（V16 之前的历史行）时回到待处理。 */
   static String restoredStatus(String previousStatus) {
     return previousStatus == null || previousStatus.isBlank() || "RETESTING".equals(previousStatus)
@@ -675,9 +869,57 @@ public class FindingService {
         : previousStatus;
   }
 
+  /** finding.source（raw_json.extra_data.source）→ 扫描器 stage 名（engine_coverage.stage）。 */
+  private static final Map<String, String> SOURCE_TO_STAGE = Map.ofEntries(
+      Map.entry("trivy", "trivy"),
+      Map.entry("trivy-config", "misconfig"),
+      Map.entry("semgrep", "semgrep"),
+      Map.entry("depreach", "depreach"),
+      Map.entry("osv-scanner", "osvscanner"),
+      Map.entry("jelly", "jelly"),
+      Map.entry("dast", "dast"),
+      Map.entry("nuclei", "dast"),
+      Map.entry("zap", "dast"),
+      Map.entry("iast", "iast"),
+      Map.entry("iast-heuristic", "iast"),
+      Map.entry("fuzzing", "fuzzing"),
+      Map.entry("fuzzing-heuristic", "fuzzing"),
+      Map.entry("code-clone", "code_clone"),
+      Map.entry("secret", "secret"),
+      Map.entry("secret-builtin", "secret"),
+      Map.entry("provenance", "provenance"),
+      Map.entry("zizmor", "zizmor"));
+
+  /** source 缺失时的 rule_id 前缀回退（各 merge_* 的默认规则前缀 + 引擎固定规则名前缀）。 */
+  private static final Map<String, String> RULE_PREFIX_TO_STAGE = Map.ofEntries(
+      Map.entry("CODE_CLONE_", "code_clone"),
+      Map.entry("DAST_", "dast"),
+      Map.entry("IAST_", "iast"),
+      Map.entry("FUZZ_", "fuzzing"),
+      Map.entry("SECRET_", "secret"),
+      Map.entry("SECRET-", "secret"),
+      Map.entry("PROVENANCE_", "provenance"),
+      Map.entry("PROVENANCE-", "provenance"),
+      Map.entry("CICD_", "zizmor"),
+      Map.entry("TRIVY_", "trivy"),
+      Map.entry("SEMGREP_", "semgrep"),
+      Map.entry("DEPREACH_", "depreach"),
+      Map.entry("OSVSCANNER_", "osvscanner"),
+      Map.entry("JELLY_", "jelly"));
+
+  private static final String UNATTRIBUTED_ENGINE = "unattributed";
+
   record PendingRetest(long id, long findingId, String previousStatus) {}
 
-  record FindingRow(String componentName, String ruleId, String title) {}
+  record FindingRow(String componentName, String ruleId, String title, String source) {
+    FindingRow(String componentName, String ruleId, String title) {
+      this(componentName, ruleId, title, null);
+    }
+  }
+
+  record EngineCoverage(boolean ran, String error) {}
+
+  record GateDecision(boolean covered, String engine, String reason) {}
 
   /**
    * 写入 VEX（漏洞可利用性）声明（**仅管理员**）。
