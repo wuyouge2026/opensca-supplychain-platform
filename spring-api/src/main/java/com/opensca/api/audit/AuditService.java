@@ -67,6 +67,9 @@ public class AuditService {
   /** 综合报告（《软件供应链安全风险评估报告（综合）》）导出。 */
   public static final String ACTION_COMPOSITE_REPORT_EXPORT = "COMPOSITE_REPORT_EXPORT";
 
+  /** 标准报告（按项目最近一次已完成扫描的 report.json 生成 html/json/pdf）导出。 */
+  public static final String ACTION_STANDARD_REPORT_EXPORT = "STANDARD_REPORT_EXPORT";
+
   /** 客户（被评估单位）创建/更新/删除。 */
   public static final String ACTION_CUSTOMER_REPORT_EXPORT = "CUSTOMER_REPORT_EXPORT";
   public static final String ACTION_CUSTOMER_CREATE = "CUSTOMER_CREATE";

@@ -60,6 +60,9 @@ public class ChecklistEngineClient {
   /** 客户整体报告渲染端点（N 软件技术评估 + 1 管理评估，返回 docx 字节）。 */
   static final String RENDER_CUSTOMER_PATH = "/internal/report/customer";
 
+  /** 标准报告渲染端点（按已入库的 report.json 还原 Report 后渲染 html/json/pdf）。 */
+  static final String RENDER_STANDARD_REPORT_PATH = "/internal/reports/render";
+
   private final RestClient restClient;
   private final AppProperties properties;
   private final JsonSupport json;
@@ -286,6 +289,26 @@ public class ChecklistEngineClient {
     } catch (RestClientException ex) {
       throw new IllegalStateException("客户整体报告渲染服务不可用：" + ex.getMessage(), ex);
     }
+  }
+
+  /**
+   * 按完整 {@code Report} 模型渲染标准报告（html/json/pdf）。
+   *
+   * <p>渲染口径在扫描服务（{@code core/report/*Renderer}）；Java 只负责透传
+   * {@code report.json} 内容与请求格式，并处理返回的 base64 文件/失败项。
+   *
+   * @param report 完整 Report 模型 dict（即扫描产出的 {@code report.json}）
+   * @param formats 请求格式（html/json/pdf），原样透传
+   * @return {@code {files: [{format, filename, contentBase64}], failures: [{format, reason}]}}
+   * @throws IllegalArgumentException 扫描服务 4xx（如 formats 为空/含未知格式、report 非法）
+   * @throws IllegalStateException 凭据未配置或扫描服务不可用
+   */
+  public Map<String, Object> renderStandardReport(Map<String, Object> report,
+                                                 List<String> formats) {
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("report", report);
+    body.put("formats", formats);
+    return postJson(RENDER_STANDARD_REPORT_PATH, body);
   }
 
   /** POST 一个 JSON 并取回 Map（4xx→IllegalArgumentException；网络/5xx 重试一次）。 */
