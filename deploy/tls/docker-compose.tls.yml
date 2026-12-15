@@ -1,0 +1,20 @@
+# 可选 TLS 覆盖层：仅在启用 HTTPS 时使用，默认 docker compose 不会加载它。
+#
+# 前置条件（缺一不可，参考 docs/ops/tls.md）：
+#   1. deploy/tls/certs/opensca.crt 与 opensca.key 已存在；
+#   2. deploy/tls/nginx.tls.conf 已由 scripts/enable-tls.ps1 渲染生成。
+#
+# 启用命令（只重建 web，不动其他服务）：
+#   docker compose -f docker-compose.yml -f deploy/tls/docker-compose.tls.yml up -d web
+#
+# 说明：用 !override 明确替换 web 的基础 volumes/ports，避免与基础配置合并后
+# 仍挂载 nginx.conf（只监听 80）或漏掉 443。相对路径以仓库根（第一个 compose 文件）为基准。
+services:
+  web:
+    volumes: !override
+      - ./web/dist:/usr/share/nginx/html:ro
+      - ./deploy/tls/nginx.tls.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./deploy/tls/certs:/etc/nginx/ssl:ro
+    ports: !override
+      - "80:80"
+      - "443:443"

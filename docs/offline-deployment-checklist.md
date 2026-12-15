@@ -467,14 +467,14 @@ scripts/apply-libpack.sh dist/libpack-binary-fingerprints --dry-run
 bash scripts/backup.sh              # 全部（默认）
 bash scripts/backup.sh mysql        # 只备份数据库
 bash scripts/backup.sh minio        # 只备份对象存储
-bash scripts/backup.sh prune        # 只按 KEEP_DAYS 清理旧备份
+bash scripts/backup.sh prune        # 只按 KEEP_BACKUPS 清理已标记成功的旧备份
 ```
 
 约定（这些都是踩过坑之后定的）：
 
 - **脚本不持任何口令**：库名/账号/口令由 mysql 容器自身环境提供，容器内用 `MYSQL_PWD` 传给 `mysqldump`，不进命令行、不进 `ps`、不进仓库。
 - **失败即非 0**：服务未运行、产物为空、缺 `CREATE TABLE`、压缩包损坏都以非 0 退出——否则定时任务里「备份失败」会被当成「备份成功」。
-- **保留周期**：`KEEP_DAYS`（默认 14 天），`all` 成功后再清理更早的时间戳目录。
+- **保留最近成功份数**：`KEEP_BACKUPS`（默认 7 个带 `.complete` 的成功备份），仅在成功备份后清理更早的时间戳目录；失败时保留全部旧备份。预检会按 `max(2× 上次成功备份大小, MIN_FREE_MB 默认 2048)` 校验磁盘空间。完整语义见 `docs/ops/backup-restore.md`。
 - 产物目录 `backups/` **已加入 `.gitignore`**：转储含 `sys_user.password_hash` 与全部业务数据，绝不能入库。
 - 不挂宿主机目录、不写死容器名：容器名由 compose 决定（`opensca-mysql`/`opensca-minio`），脚本按 service 名动态解析。
 
@@ -495,7 +495,7 @@ Unregister-ScheduledTask -TaskName 'OpenSCA-Daily-Backup' -Confirm:$false
 **Linux / 信创服务器**：改用 cron（脚本本身与平台无关）：
 
 ```cron
-30 3 * * * cd /opt/opensca && KEEP_DAYS=14 bash scripts/backup.sh >> backups/cron.log 2>&1
+30 3 * * * cd /opt/opensca && KEEP_BACKUPS=7 bash scripts/backup.sh >> backups/cron.log 2>&1
 ```
 
 ### 13.4 恢复与「交付检查单」

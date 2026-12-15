@@ -1,34 +1,26 @@
 # OpenSCA Prometheus 监控配置
+#
+# 抓取目标必须与 docker-compose.yml 的服务名/容器内端口一致：
+#   - spring-api 服务：容器内监听 8080（宿主机映射到 127.0.0.1:9000，Prometheus 在
+#     compose 网络内直接访问 spring-api:8080）。
+#   - /actuator/prometheus 需要 Spring Boot 暴露 prometheus 端点；后端配置见
+#     management.endpoints.web.exposure.include（应保留 health 并加入 prometheus）。
+#   - 旧配置里的 api/worker /metrics、postgres:9187、redis:9121、minio 指标均无
+#     有效 exporter 或认证配置，已移除，避免持续产生 down/404 噪声。
 global:
   scrape_interval: 15s
   evaluation_interval: 15s
 
 scrape_configs:
   - job_name: "opensca-spring-api"
-    # A-07：业务平台指标（HTTP 时延/连接池/Flyway/JVM），走 actuator prometheus 出口
+    metrics_path: "/actuator/prometheus"
     static_configs:
       - targets: ["spring-api:8080"]
-    metrics_path: "/actuator/prometheus"
+        labels:
+          service: "spring-api"
+          environment: "opensca"
 
-  - job_name: "opensca-api"
+  # Prometheus 自身健康/抓取状态，供排查用
+  - job_name: "prometheus"
     static_configs:
-      - targets: ["api:8000"]
-    metrics_path: "/metrics"
-
-  - job_name: "opensca-worker"
-    static_configs:
-      - targets: ["worker:8001"]
-    metrics_path: "/metrics"
-
-  - job_name: "postgres"
-    static_configs:
-      - targets: ["postgres:9187"]
-
-  - job_name: "redis"
-    static_configs:
-      - targets: ["redis:9121"]
-
-  - job_name: "minio"
-    static_configs:
-      - targets: ["minio:9000"]
-    metrics_path: "/minio/v2/metrics/cluster"
+      - targets: ["localhost:9090"]

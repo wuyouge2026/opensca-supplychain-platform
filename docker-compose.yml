@@ -51,6 +51,8 @@ volumes:
     driver: local
   opensca-mysql:
     driver: local
+  opensca-prometheus:
+    driver: local
 
 services:
   mysql:
@@ -556,3 +558,26 @@ services:
   #   command: daemon --hub http://rulehub:8300 --token ${OPENSCA_RULEHUB_TOKEN:-} --root /opt/opensca/libpack/current --interval 3600
   #   volumes:
   #     - libpack:/opt/opensca/libpack
+
+  # ── 监控（可选 profile，默认不启动）──────────────────────────
+  # 启动：docker compose --profile monitoring up -d prometheus
+  # 抓取配置：deploy/monitoring/prometheus.yml
+  # 说明：仅部署 Prometheus；Grafana/Loki 未纳入，避免扩大可选组件面。
+  # 镜像若为离线环境需提前导入 prom/prometheus:v2.55.1。
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: opensca-prometheus
+    restart: unless-stopped
+    profiles: ["monitoring"]
+    networks:
+      - opensca-net
+    volumes:
+      - ./deploy/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - opensca-prometheus:/prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --web.listen-address=:9090
+    ports:
+      # 只绑定宿主机回环，运维本机通过 http://127.0.0.1:9090 查看
+      - "127.0.0.1:9090:9090"

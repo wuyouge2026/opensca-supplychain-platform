@@ -1,6 +1,8 @@
 # OpenSCA Scanner — 运行手册与故障处理
 
 > 版本: 1.0 | 最后更新: 2026-06-16
+>
+> 运维加固专题（2026-12-15）：[备份与恢复](ops/backup-restore.md) · [TLS/HTTPS 启用](ops/tls.md) · [交付就绪与数据合规检查单](ops/delivery-readiness.md)
 
 ---
 
@@ -150,6 +152,8 @@ Invoke-RestMethod -Uri http://localhost:8080/api/projects -Method Post -Body $bo
 ---
 
 ## 5. 数据备份与恢复
+
+> 完整步骤、状态文件语义、恢复演练与 RTO/RPO 见 [备份与恢复手册](ops/backup-restore.md)。以下命令为快速参考。
 
 ### 5.1 自动备份
 

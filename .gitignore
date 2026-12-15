@@ -60,6 +60,10 @@ doc_tools.txt
 # 备份产物（数据库转储 + 对象存储快照，含敏感数据，不入库）
 backups/
 
+# TLS 本地生成的私钥/证书与渲染后的 Nginx 配置（不入库）
+deploy/tls/certs/
+deploy/tls/nginx.tls.conf
+
 # 采集缓存（指纹采集器下载的真实制品，体积大且可重下，不入库）
 .cache/
 
