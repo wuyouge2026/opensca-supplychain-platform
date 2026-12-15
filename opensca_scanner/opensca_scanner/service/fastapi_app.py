@@ -70,6 +70,9 @@ from opensca_scanner.service.routers.internal_models import router as internal_m
 from opensca_scanner.service.routers.internal_remediation import (
     router as internal_remediation_router,
 )
+from opensca_scanner.service.routers.internal_report_render import (
+    router as internal_report_render_router,
+)
 from opensca_scanner.service.routers.rulehub import router as rulehub_router
 from opensca_scanner.service.routers.runtime_deps import router as runtime_deps_router
 from opensca_scanner.service.routers.sbom_vex import router as sbom_vex_router
@@ -189,6 +192,8 @@ _api_router.include_router(internal_remediation_router)
 _api_router.include_router(internal_checklist_router)
 _api_router.include_router(internal_composite_router)
 _api_router.include_router(internal_customer_router)
+# 标准报告（由 report.json 渲染 html/json/pdf）：同样仅服务间凭据可达
+_api_router.include_router(internal_report_render_router)
 # 组件准入（仓库防火墙）与第三方 SBOM/VEX 导入：同样仅服务间凭据可达
 _api_router.include_router(firewall_router)
 _api_router.include_router(sbom_vex_router)
