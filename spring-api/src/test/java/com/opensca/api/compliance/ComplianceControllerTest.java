@@ -2,15 +2,23 @@ package com.opensca.api.compliance;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.opensca.api.common.NotFoundException;
 import com.opensca.api.scanner.ScannerBusinessClient;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -72,23 +80,54 @@ class ComplianceControllerTest {
   }
 
   @Test
-  void 合规检查_不传基线_路径不变() {
-    when(complianceService.scannerTaskIdForTenant(7L)).thenReturn("scan-1");
+  void 合规检查_由持久化发现构建请求并调用新端点() {
+    Map<String, Object> payload = new LinkedHashMap<>();
+    payload.put("findings", List.of(Map.of("rule_id", "MALICIOUS_001")));
+    payload.put("project_name", "demo");
+    payload.put("scan_id", "scan-1");
+    when(complianceService.findingsPayloadForTenant(7L)).thenReturn(payload);
     Map<String, Object> expected = Map.of("total_count", 6);
-    when(scanner.getMap("/compliance/check/scan-1")).thenReturn(expected);
+    when(scanner.postMap("/compliance/check-findings", payload)).thenReturn(expected);
 
     assertThat(controller.check(7L, null)).isSameAs(expected);
-    verify(scanner).getMap("/compliance/check/scan-1");
+    verify(complianceService).findingsPayloadForTenant(7L);
+    verify(scanner).postMap("/compliance/check-findings", payload);
+    verify(scanner, never()).getMap(anyString());
   }
 
   @Test
-  void 合规检查_传基线_同一基线透传() {
-    when(complianceService.scannerTaskIdForTenant(7L)).thenReturn("scan-1");
-    when(scanner.getMap("/compliance/check/scan-1?baseline=basic")).thenReturn(Map.of());
+  void 合规检查_显式基线放进请求体() {
+    when(complianceService.findingsPayloadForTenant(7L))
+        .thenReturn(new LinkedHashMap<>());
+    when(scanner.postMap(eq("/compliance/check-findings"), any())).thenReturn(Map.of());
 
     controller.check(7L, "basic");
 
-    verify(scanner).getMap("/compliance/check/scan-1?baseline=basic");
+    ArgumentCaptor<Object> body = ArgumentCaptor.forClass(Object.class);
+    verify(scanner).postMap(eq("/compliance/check-findings"), body.capture());
+    assertThat((Map<String, Object>) body.getValue()).containsEntry("baseline", "basic");
+  }
+
+  @Test
+  void 合规检查_空白基线不写入请求体() {
+    Map<String, Object> payload = new LinkedHashMap<>();
+    when(complianceService.findingsPayloadForTenant(7L)).thenReturn(payload);
+    when(scanner.postMap(eq("/compliance/check-findings"), any())).thenReturn(Map.of());
+
+    controller.check(7L, "  ");
+
+    assertThat(payload).doesNotContainKey("baseline");
+  }
+
+  @Test
+  void 合规检查_任务不存在或跨租户_404且不调用扫描服务() {
+    when(complianceService.findingsPayloadForTenant(99L))
+        .thenThrow(new NotFoundException("扫描任务不存在: 99"));
+
+    assertThatThrownBy(() -> controller.check(99L, null))
+        .isInstanceOf(NotFoundException.class)
+        .hasMessageContaining("99");
+    verifyNoInteractions(scanner);
   }
 
   @Test

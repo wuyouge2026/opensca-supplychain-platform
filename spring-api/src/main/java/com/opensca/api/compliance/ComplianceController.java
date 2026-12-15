@@ -59,6 +59,9 @@ public class ComplianceController {
   /**
    * 对指定扫描任务执行合规检查。
    *
+   * <p>判定输入来自本服务持久化的 {@code finding} 表（历史扫描也能重新判定），不再依赖
+   * 扫描服务的内存结果库；扫描服务负责按基线计算并原样返回结果。
+   *
    * @param scanTaskId 本服务侧的扫描任务 id
    * @param baseline 可选基线 id；缺省时扫描服务沿用历史默认行为
    * @return 合规检查结果
@@ -67,8 +70,11 @@ public class ComplianceController {
   public Map<String, Object> check(
       @PathVariable long scanTaskId,
       @RequestParam(name = "baseline", required = false) String baseline) {
-    String scannerTaskId = complianceService.scannerTaskIdForTenant(scanTaskId);
-    return scanner.getMap(withBaseline("/compliance/check/" + scannerTaskId, baseline));
+    Map<String, Object> payload = complianceService.findingsPayloadForTenant(scanTaskId);
+    if (baseline != null && !baseline.isBlank()) {
+      payload.put("baseline", baseline);
+    }
+    return scanner.postMap("/compliance/check-findings", payload);
   }
 
   /**
