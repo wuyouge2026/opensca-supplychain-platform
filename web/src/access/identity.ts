@@ -24,6 +24,7 @@
 
 /** 后端角色码（sys_role.code）。 */
 export const ADMIN_ROLE = 'ADMIN'
+export const PORTAL_ROLE = 'CUSTOMER'
 
 function normalizeRole(value: unknown): string {
   return typeof value === 'string' ? value.trim().toUpperCase() : ''
@@ -89,4 +90,21 @@ export function storedIdentity(): Record<string, unknown> {
 /** 会话缓存里的当前用户是否管理员（同步判定，供路由门/导航栏等不能等网络的位置使用）。 */
 export function isAdminFromStoredIdentity(): boolean {
   return isAdminOf(storedIdentity())
+}
+
+/**
+ * 是否客户门户账号：角色集合含 CUSTOMER 且不含 ADMIN。
+ *
+ * 与后端 AuthInterceptor.isPortalRestricted 同口径：门户账号（即使同时挂了 USER 等业务角色）
+ * 只能访问 /api/auth/** 与 /api/portal/**，因此前端也只给它门户壳；ADMIN 即使带 CUSTOMER
+ * 也按管理员处理，不进门户。集合缺失时沿用 rolesOf 的旧单值 role 回退。
+ */
+export function isPortalOf(identity: unknown): boolean {
+  const roles = rolesOf(identity)
+  return roles.includes(PORTAL_ROLE) && !roles.includes(ADMIN_ROLE)
+}
+
+/** 会话缓存里的当前用户是否客户门户账号（同步判定，供路由/登录跳转使用）。 */
+export function isPortalFromStoredIdentity(): boolean {
+  return isPortalOf(storedIdentity())
 }

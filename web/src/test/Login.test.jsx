@@ -39,6 +39,7 @@ function storedUser() {
 beforeEach(() => {
   window.localStorage.clear();
   loginMock.mockReset();
+  mockNavigate.mockClear();
 });
 
 afterEach(() => {
@@ -98,5 +99,30 @@ describe("Login · 会话缓存写入角色集合", () => {
 
     await waitFor(() => expect(storedUser()).toBeTruthy());
     expect(storedUser().roles).toEqual(["ADMIN"]);
+  });
+
+  it("客户门户账号（CUSTOMER 且非 ADMIN）登录后跳到 /portal", async () => {
+    loginMock.mockResolvedValue({
+      token: "t-3",
+      user: { username: "cust", role: "CUSTOMER", roles: ["CUSTOMER"], displayName: "客户员工" },
+    });
+
+    renderLogin();
+    submit("cust", "password123");
+
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/portal", { replace: true }));
+    expect(storedUser().roles).toEqual(["CUSTOMER"]);
+  });
+
+  it("CUSTOMER+USER 双角色仍按门户账号跳转 /portal（与后端拦截器同口径）", async () => {
+    loginMock.mockResolvedValue({
+      token: "t-4",
+      user: { username: "cust2", role: "CUSTOMER", roles: ["CUSTOMER", "USER"], displayName: "客户兼业务" },
+    });
+
+    renderLogin();
+    submit("cust2", "password123");
+
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/portal", { replace: true }));
   });
 });

@@ -10,7 +10,7 @@ import Alert from '@mui/material/Alert'
 import Avatar from '@mui/material/Avatar'
 import SecurityIcon from '@mui/icons-material/Security'
 import { login as loginApi } from '../api/client'
-import { rolesOf } from '../access/identity'
+import { rolesOf, isPortalOf } from '../access/identity'
 
 export default function Login({ onLoginSuccess }) {
   const navigate = useNavigate()
@@ -42,7 +42,9 @@ export default function Login({ onLoginSuccess }) {
       if (roles.length > 0) stored.roles = roles
       localStorage.setItem('user', JSON.stringify(stored))
       onLoginSuccess?.(data.token || '')
-      navigate('/', { replace: true })
+      // 客户门户账号直接进入只读门户：普通业务壳会请求 /customers 等接口（门户账号 403），
+      // 且门户自身有独立的最小壳，不经过 Layout / CustomerGate。
+      navigate(isPortalOf(user) ? '/portal' : '/', { replace: true })
     } catch (err) {
       setError(err.message || '登录失败，请检查凭据')
     } finally {

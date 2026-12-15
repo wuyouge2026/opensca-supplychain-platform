@@ -38,9 +38,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class UserAdminService {
 
-  private static final Set<String> ROLES = Set.of("ADMIN", "USER");
+  private static final Set<String> ROLES = Set.of("ADMIN", "USER", "CUSTOMER");
   private static final String EMPTY_ROLES_MESSAGE =
-      "不能清空用户的角色，至少保留一个角色（ADMIN 或 USER）";
+      "不能清空用户的角色，至少保留一个角色（ADMIN、USER 或 CUSTOMER）";
   private static final int MIN_PASSWORD_LENGTH = 8;
   private static final int MAX_DISPLAY_NAME_LENGTH = 120;
 
@@ -56,7 +56,7 @@ public class UserAdminService {
   public List<Map<String, Object>> list() {
     AdminGuard.requireAdmin();
     List<Map<String, Object>> users = jdbcTemplate.query("""
-        SELECT id, username, display_name, role, enabled, tenant_id, created_at, updated_at
+        SELECT id, username, display_name, role, enabled, tenant_id, customer_id, created_at, updated_at
         FROM sys_user
         ORDER BY id ASC
         """, (rs, rowNum) -> {
@@ -68,6 +68,8 @@ public class UserAdminService {
       user.put("enabled", rs.getBoolean("enabled"));
       long tenantId = rs.getLong("tenant_id");
       user.put("tenantId", rs.wasNull() ? null : tenantId);
+      long customerId = rs.getLong("customer_id");
+      user.put("customerId", rs.wasNull() ? null : customerId);
       user.put("createdAt", instant(rs.getTimestamp("created_at")));
       user.put("updatedAt", instant(rs.getTimestamp("updated_at")));
       return user;
@@ -144,7 +146,7 @@ public class UserAdminService {
   @Transactional
   public Map<String, Object> create(
       String username, String password, String displayName, String role, Boolean enabled) {
-    return create(username, password, displayName, role, null, enabled);
+    return create(username, password, displayName, role, null, null, enabled);
   }
 
   /**
@@ -158,6 +160,22 @@ public class UserAdminService {
   @Transactional
   public Map<String, Object> create(
       String username, String password, String displayName, String role, List<String> roles, Boolean enabled) {
+    return create(username, password, displayName, role, roles, null, enabled);
+  }
+
+  /**
+   * 新建用户（多角色 + 可选客户绑定）。
+   *
+   * <p>{@code customerId} 为客户门户账号绑定的被评估客户（{@code sys_user.customer_id}）：
+   * 非空时必须属于当前管理员所在租户，否则 400（不创建用户）；门户接口只从会话用户读这个绑定。
+   * 角色 {@code CUSTOMER} 只授予门户只读权限，业务角色行为与既有逻辑一致。
+   *
+   * @param customerId 客户 id；null 表示不绑定（CUSTOMER 账号未绑定时门户返回可读的 403）
+   */
+  @Transactional
+  public Map<String, Object> create(
+      String username, String password, String displayName, String role, List<String> roles,
+      Long customerId, Boolean enabled) {
     AuthService.SessionUser actor = AdminGuard.requireAdmin();
     String login = requireUsername(username);
     String secret = requirePassword(password);
@@ -170,11 +188,20 @@ public class UserAdminService {
       // 没有租户的用户会看不到任何业务数据，也会绕过租户过滤，因此拒绝创建
       throw new IllegalArgumentException("当前管理员未绑定租户，无法创建用户");
     }
+    requireOwnedCustomer(customerId, tenantId);
 
-    jdbcTemplate.update("""
-        INSERT INTO sys_user (username, password_hash, display_name, role, enabled, tenant_id)
-        VALUES (?, ?, ?, ?, ?, ?)
-        """, login, passwordEncoder.encode(secret), name, primaryRole, active, tenantId);
+    if (customerId == null) {
+      // 不带客户绑定时保留原有 SQL 形状（既有调用/桩按 6 个参数匹配）
+      jdbcTemplate.update("""
+          INSERT INTO sys_user (username, password_hash, display_name, role, enabled, tenant_id)
+          VALUES (?, ?, ?, ?, ?, ?)
+          """, login, passwordEncoder.encode(secret), name, primaryRole, active, tenantId);
+    } else {
+      jdbcTemplate.update("""
+          INSERT INTO sys_user (username, password_hash, display_name, role, enabled, tenant_id, customer_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+          """, login, passwordEncoder.encode(secret), name, primaryRole, active, tenantId, customerId);
+    }
 
     Long id = jdbcTemplate.queryForObject(
         "SELECT id FROM sys_user WHERE username = ?", Long.class, login);
@@ -197,7 +224,7 @@ public class UserAdminService {
   @Transactional
   public Map<String, Object> update(
       long id, String displayName, String role, Boolean enabled, String password) {
-    return update(id, displayName, role, null, enabled, password);
+    return update(id, displayName, role, null, null, enabled, password);
   }
 
   /**
@@ -213,19 +240,36 @@ public class UserAdminService {
   @Transactional
   public Map<String, Object> update(
       long id, String displayName, String role, List<String> roles, Boolean enabled, String password) {
+    return update(id, displayName, role, roles, null, enabled, password);
+  }
+
+  /**
+   * 更新用户（多角色 + 可选客户绑定）。
+   *
+   * <p>{@code customerId} 为 null 表示不修改绑定；非空时把 {@code sys_user.customer_id} 改为该客户，
+   * 且客户必须属于当前管理员所在租户（否则 400）。目前不提供通过本接口解绑的语义（与其它
+   * "null = 不修改"字段一致），需要解绑时由管理员另行处理。
+   */
+  @Transactional
+  public Map<String, Object> update(
+      long id, String displayName, String role, List<String> roles, Long customerId,
+      Boolean enabled, String password) {
     AuthService.SessionUser actor = AdminGuard.requireAdmin();
     Map<String, Object> current = getById(id);
     boolean self = actor != null && actor.id() == id;
 
     // P1：自己的角色/启用状态一律不改。必须同时覆盖 roles——只看单值 role 的话，
     // 新前端（只发 roles）可以让管理员给自己降权，把最后一个管理员锁死在门外。
-    if (self && (role != null || roles != null || enabled != null)) {
-      throw new IllegalArgumentException("不能修改自己的角色或启用状态，请由其他管理员操作");
+    if (self && (role != null || roles != null || enabled != null || customerId != null)) {
+      throw new IllegalArgumentException("不能修改自己的角色、客户绑定或启用状态，请由其他管理员操作");
     }
 
     Set<String> requestedRoles = roles != null
         ? normalizeRoles(roles)
         : (role != null ? Set.of(normalizeRole(role)) : null);
+
+    Long tenantId = actor != null ? actor.tenantId() : null;
+    requireOwnedCustomer(customerId, tenantId);
 
     List<String> assignments = new ArrayList<>();
     List<Object> params = new ArrayList<>();
@@ -236,6 +280,10 @@ public class UserAdminService {
     if (requestedRoles != null) {
       assignments.add("role = ?");
       params.add(primaryRole(requestedRoles));
+    }
+    if (customerId != null) {
+      assignments.add("customer_id = ?");
+      params.add(customerId);
     }
     if (enabled != null) {
       assignments.add("enabled = ?");
@@ -334,6 +382,29 @@ public class UserAdminService {
         .count();
   }
 
+  /**
+   * 校验客户绑定属于给定租户。
+   *
+   * <p>fail-closed：查不到（不存在/跨租户）直接 400 拒绝，不创建/不更新用户；
+   * {@code customerId == null} 表示本次不绑定（创建）或不修改（更新），直接通过。
+   */
+  private void requireOwnedCustomer(Long customerId, Long tenantId) {
+    if (customerId == null) {
+      return;
+    }
+    if (tenantId == null) {
+      throw new IllegalArgumentException("当前管理员未绑定租户，无法绑定客户");
+    }
+    Integer count = jdbcTemplate.queryForObject(
+        "SELECT COUNT(*) FROM customer WHERE id = ? AND tenant_id = ?",
+        Integer.class,
+        customerId,
+        tenantId);
+    if (count == null || count == 0) {
+      throw new IllegalArgumentException("客户不存在或不属于当前租户: " + customerId);
+    }
+  }
+
   private String requireUsername(String username) {
     String value = username == null ? "" : username.trim();
     if (!value.matches("[A-Za-z0-9._-]{3,64}")) {
@@ -391,7 +462,7 @@ public class UserAdminService {
     if (!unknown.isEmpty()) {
       // 把"允许什么"写进消息：操作员看到 400 时不必翻文档才知道合法值
       throw new IllegalArgumentException(
-          "未知角色: " + String.join("、", unknown) + "；允许的角色：ADMIN、USER");
+          "未知角色: " + String.join("、", unknown) + "；允许的角色：ADMIN、USER、CUSTOMER");
     }
     if (normalized.isEmpty()) {
       throw new IllegalArgumentException(EMPTY_ROLES_MESSAGE);
@@ -434,7 +505,7 @@ public class UserAdminService {
   private String normalizeRole(String role) {
     String value = role == null || role.isBlank() ? "USER" : role.trim().toUpperCase(Locale.ROOT);
     if (!ROLES.contains(value)) {
-      throw new IllegalArgumentException("未知角色: " + value + "；允许的角色：ADMIN、USER");
+      throw new IllegalArgumentException("未知角色: " + value + "；允许的角色：ADMIN、USER、CUSTOMER");
     }
     return value;
   }

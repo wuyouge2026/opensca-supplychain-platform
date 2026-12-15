@@ -44,7 +44,7 @@ class UserAdminControllerTest {
     created.put("role", "ADMIN");
     created.put("roles", List.of("ADMIN", "USER"));
     when(userAdminService.create(
-        any(), any(), any(), any(), any(), any())).thenReturn(created);
+        any(), any(), any(), any(), any(), any(), any())).thenReturn(created);
 
     controller.create(new UserAdminController.CreateUserRequest(
         "newbie", "password123", "新用户", null, List.of("ADMIN", "USER"), true));
@@ -68,7 +68,7 @@ class UserAdminControllerTest {
     updated.put("enabled", true);
     when(userAdminService.rolesOf(2L)).thenReturn(List.of("USER"));
     when(userAdminService.update(
-        eq(2L), any(), any(), any(), any(), any())).thenReturn(updated);
+        eq(2L), any(), any(), any(), any(), any(), any())).thenReturn(updated);
 
     controller.update(2L, new UserAdminController.UpdateUserRequest(
         null, null, List.of("ADMIN", "USER"), null, null));

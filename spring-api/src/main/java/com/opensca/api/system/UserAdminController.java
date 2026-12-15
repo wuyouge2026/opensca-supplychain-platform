@@ -43,10 +43,11 @@ public class UserAdminController {
   public Map<String, Object> create(@Valid @RequestBody CreateUserRequest request) {
     Map<String, Object> created = userAdminService.create(
         request.username(), request.password(), request.displayName(), request.role(),
-        request.roles(), request.enabled());
+        request.roles(), request.customerId(), request.enabled());
     Map<String, Object> detail = new LinkedHashMap<>();
     detail.put("username", created.get("username"));
     detail.put("role", created.get("role"));
+    detail.put("customerId", request.customerId());
     // P5：创建时"之前没有角色"，之后是提交的集合；与更新共用同一组键，privilege 变更可重建
     detail.put("rolesBefore", List.of());
     detail.put("rolesAfter", created.get("roles"));
@@ -61,10 +62,12 @@ public class UserAdminController {
     // P5：更新前先取一次角色，审计里必须有 before/after 才能还原"谁把 ADMIN 给了谁"
     List<String> rolesBefore = userAdminService.rolesOf(id);
     Map<String, Object> updated = userAdminService.update(
-        id, request.displayName(), request.role(), request.roles(), request.enabled(), request.password());
+        id, request.displayName(), request.role(), request.roles(), request.customerId(),
+        request.enabled(), request.password());
     Map<String, Object> detail = new LinkedHashMap<>();
     detail.put("role", updated.get("role"));
     detail.put("enabled", updated.get("enabled"));
+    detail.put("customerId", request.customerId());
     detail.put("passwordReset", request.password() != null && !request.password().isBlank());
     detail.put("rolesBefore", rolesBefore);
     detail.put("rolesAfter", updated.get("roles"));
@@ -78,12 +81,29 @@ public class UserAdminController {
       String displayName,
       String role,
       List<String> roles,
-      Boolean enabled) {}
+      Long customerId,
+      Boolean enabled) {
+
+    /** 旧客户端/旧测试的构造简写：不绑定客户。 */
+    public CreateUserRequest(
+        String username, String password, String displayName, String role,
+        List<String> roles, Boolean enabled) {
+      this(username, password, displayName, role, roles, null, enabled);
+    }
+  }
 
   public record UpdateUserRequest(
       String displayName,
       String role,
       List<String> roles,
+      Long customerId,
       Boolean enabled,
-      String password) {}
+      String password) {
+
+    /** 旧客户端/旧测试的构造简写：不修改客户绑定。 */
+    public UpdateUserRequest(
+        String displayName, String role, List<String> roles, Boolean enabled, String password) {
+      this(displayName, role, roles, null, enabled, password);
+    }
+  }
 }

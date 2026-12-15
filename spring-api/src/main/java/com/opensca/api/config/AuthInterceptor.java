@@ -146,8 +146,16 @@ public class AuthInterceptor implements HandlerInterceptor {
       return false;
     }
 
-    // Check role-based access (ADMIN only routes)
+    // 客户门户账号硬隔离：角色含 CUSTOMER 且不含 ADMIN 时，只允许认证类路径与门户只读路径。
+    // 普通 USER/ADMIN 完全不受影响；即使误给 CUSTOMER 授了业务权限，这一道也会在进入控制器前拒绝。
     Set<String> roles = user.roles();
+    if (isPortalRestricted(roles, path)) {
+      log.warn("客户门户账号越权访问: method={} path={} roles={}", request.getMethod(), path, roles);
+      writeError(response, 403, "客户门户账号仅可访问客户门户");
+      return false;
+    }
+
+    // Check role-based access (ADMIN only routes)
     for (Map.Entry<String, String> entry : ADMIN_ENDPOINTS.entrySet()) {
       if (path.startsWith(entry.getKey()) && !isAdmin(roles)) {
         writeError(response, 403, "权限不足，需要 ADMIN 角色");
@@ -223,6 +231,31 @@ public class AuthInterceptor implements HandlerInterceptor {
     return ADMIN_ACTIONS.stream()
         .anyMatch(action -> action.method().equalsIgnoreCase(method)
             && path.startsWith(action.pathPrefix()));
+  }
+
+  /**
+   * 客户门户账号的访问范围限制（纯静态，便于单测）。
+   *
+   * <p>判定：角色集合含 {@code CUSTOMER} 且不含 {@code ADMIN} 时，仅允许
+   * {@code /api/auth/} 与 {@code /api/portal/} 前缀；其余路径一律拒绝。
+   * 双角色 CUSTOMER+USER 同样受限（门户账号加业务角色不会解锁业务接口），
+   * 而 CUSTOMER+ADMIN 按管理员口径不受此规则限制（与 {@link #isAdmin} 一致）。
+   *
+   * <p>fail-closed：门户用户传入 null 路径时按拒绝处理（无法匹配白名单即不放行）；
+   * 非门户用户返回 false，不受本规则影响。
+   *
+   * @param roles 角色集合，可为 null
+   * @param path  请求路径，可为 null
+   * @return 门户用户访问了白名单之外的路径时为 true
+   */
+  static boolean isPortalRestricted(Set<String> roles, String path) {
+    if (roles == null || !roles.contains("CUSTOMER") || roles.contains("ADMIN")) {
+      return false;
+    }
+    if (path == null) {
+      return true;
+    }
+    return !(path.startsWith("/api/auth/") || path.startsWith("/api/portal/"));
   }
 
   /**

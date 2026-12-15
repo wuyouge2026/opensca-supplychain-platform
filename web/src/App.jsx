@@ -12,6 +12,7 @@ import {
   REDIRECT_ROUTES,
   FALLBACK_PATH,
 } from './routes/registry'
+import { isPortalFromStoredIdentity, rolesOf } from './access/identity'
 import Login from './pages/Login'
 
 /**
@@ -39,6 +40,20 @@ export default function App() {
       .then((user) => {
         if (cancelled) return
         if (user) {
+          // 刷新后同步身份缓存（roles 是门户/管理员判定的唯一来源）：仅有 token 没有 user
+          // 时也能正确把客户门户账号送到 /portal，而不是按"无角色"进入业务壳触发 403。
+          const cached = {
+            username: user.username || '',
+            role: user.role || '',
+            displayName: user.displayName || user.username || '',
+          }
+          const roles = rolesOf(user)
+          if (roles.length > 0) cached.roles = roles
+          try {
+            localStorage.setItem('user', JSON.stringify(cached))
+          } catch {
+            // localStorage 不可用不影响已通过的服务端会话校验
+          }
           setAuthState('authenticated')
         } else {
           clearAuthToken()
@@ -70,9 +85,31 @@ export default function App() {
 
   function LoginRoute() {
     if (isAuthenticated) {
-      return <Navigate to="/" replace />
+      // 客户门户账号登录后直接进 /portal（门户有独立最小壳）
+      return <Navigate to={isPortalFromStoredIdentity() ? '/portal' : '/'} replace />
     }
     return <Login onLoginSuccess={() => setAuthState('authenticated')} />
+  }
+
+  // 客户门户（CUSTOMER 且非 ADMIN）：独立最小壳，不进 Layout/CustomerGate，
+  // 避免 Layout 内的客户切换器/Copilot 等组件在加载时请求业务接口（门户账号 403）。
+  const portalRoute = PAGE_ROUTES.find((route) => route.path === '/portal')
+  const PortalPage = portalRoute?.Component
+  const shellPageRoutes = PAGE_ROUTES.filter((route) => !route.shell)
+  const shellLegacyRoutes = LEGACY_PAGE_ROUTES.filter((route) => !route.shell)
+  const portalUser = isPortalFromStoredIdentity()
+
+  function PortalRoute() {
+    if (authState === 'checking') {
+      return <PageLoading />
+    }
+    if (!isAuthenticated) {
+      return <Navigate to="/login" replace />
+    }
+    if (!isPortalFromStoredIdentity() || !PortalPage) {
+      return <Navigate to="/" replace />
+    }
+    return <PortalPage />
   }
 
   // ===== Design Tokens（视觉体系移植自 CyberStrikeAI 设计，2026-12-08）=====
@@ -247,13 +284,25 @@ export default function App() {
         {/* ===== Login（未登录可访问） ===== */}
         <Route path="/login" element={<LoginRoute />} />
 
+        {/* ===== 客户门户（独立最小壳，不经过 Layout） ===== */}
+        <Route path="/portal" element={<PortalRoute />} />
+
         <Route
           path="/*"
-          element={(
+          element={authState === 'checking' ? (
+            // 会话校验期间不渲染 Layout：否则 Layout 内的客户切换器会先请求 /customers，
+            // 客户门户账号在刷新后（仅存 token、尚无 user 缓存）会先触发一次 403 业务请求。
+            <PageLoading />
+          ) : portalUser ? (
+            // 门户账号访问任何业务路径都回门户，不渲染 Layout（避免触发业务接口 403）
+            <ProtectedRoute>
+              <Navigate to="/portal" replace />
+            </ProtectedRoute>
+          ) : (
             <Layout mode={mode} onToggleTheme={toggleTheme}>
               <Routes>
-                {PAGE_ROUTES.map(renderPageRoute)}
-                {LEGACY_PAGE_ROUTES.map(renderPageRoute)}
+                {shellPageRoutes.map(renderPageRoute)}
+                {shellLegacyRoutes.map(renderPageRoute)}
                 {REDIRECT_ROUTES.map(({ path, to }) => (
                   <Route key={path} path={path} element={<Navigate to={to} replace />} />
                 ))}

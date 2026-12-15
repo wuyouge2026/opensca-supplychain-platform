@@ -52,6 +52,8 @@ const ReviewDetail = lazyPage(() => import('../pages/ReviewDetail'))
 const RetestCenter = lazyPage(() => import('../pages/RetestCenter'))
 const RetestDetail = lazyPage(() => import('../pages/RetestDetail'))
 const ReportCenter = lazyPage(() => import('../pages/ReportCenter'))
+// 客户门户（CUSTOMER）：独立只读壳，不进 Layout/CustomerGate；路由由 App 按 shell 字段单独渲染
+const Portal = lazyPage(() => import('../pages/Portal'))
 const ReportPreview = lazyPage(() => import('../pages/ReportPreview'))
 const EvidenceCenter = lazyPage(() => import('../pages/EvidenceCenter'))
 const ComplianceCenter = lazyPage(() => import('../pages/ComplianceCenter'))
@@ -132,6 +134,8 @@ export const PAGE_ROUTES = [
   { path: '/tools/:toolKey', Component: ToolDetail, gate: CUSTOMER },
   // AI 助手页不绑定业务资源（上下文固定 none），因此只要求登录，不要求先选客户
   { path: '/copilot', Component: CopilotPage, gate: NONE },
+  // 客户门户（CUSTOMER）：只要求登录、独立最小壳；不出现在业务导航，由门户页自身承载。
+  { path: '/portal', Component: Portal, gate: NONE, nav: false, shell: 'portal' },
   { path: '/settings', Component: SystemSetting, gate: CUSTOMER },
   { path: '/system/permissions', Component: RolePermissions, gate: CUSTOMER },
   { path: '/ai-config', Component: AiDetection, gate: CUSTOMER },

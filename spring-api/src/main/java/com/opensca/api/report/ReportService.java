@@ -131,8 +131,50 @@ public class ReportService {
     }
   }
 
+  /**
+   * 报告详情（带客户归属约束，供客户门户使用）。
+   *
+   * <p>与 {@link #listReports(Long, Long, Long)} 的客户过滤条件逐条一致：
+   * {@code report.customer_id}、综合报告经 {@code checklist_assessment}、
+   * 技术报告经 {@code scan_task → project}，任一条链命中绑定客户即可；
+   * 同时保留 {@link #REPORT_SELECT} 内的租户过滤。不属于该客户/当前租户一律 404，
+   * 避免用报告 id 横向探测其它客户的报告。
+   *
+   * @param id         报告 id
+   * @param customerId 已由会话绑定的客户 id
+   * @throws NotFoundException 报告不存在或不归该客户所有
+   */
+  public ReportDto getReportForCustomer(long id, long customerId) {
+    Long tenantId = tenantScope.requireTenantId();
+    try {
+      return jdbcTemplate.queryForObject(
+          REPORT_SELECT
+              + " AND r.id = ?"
+              + " AND (r.customer_id = ? OR ca.customer_id = ? OR ap.customer_id = ? OR p.customer_id = ?)",
+          mapper(),
+          tenantId,
+          tenantId,
+          tenantId,
+          id,
+          customerId,
+          customerId,
+          customerId,
+          customerId);
+    } catch (EmptyResultDataAccessException ex) {
+      throw new NotFoundException("报告不存在: " + id);
+    }
+  }
+
   public ReportDownload openDownload(long id) {
-    ReportDto report = getReport(id);
+    return openDownload(getReport(id));
+  }
+
+  /** 客户门户下载：先按绑定客户校验归属，再读取文件对象。 */
+  public ReportDownload openDownloadForCustomer(long id, long customerId) {
+    return openDownload(getReportForCustomer(id, customerId));
+  }
+
+  private ReportDownload openDownload(ReportDto report) {
     try {
       String bucket = properties.getMinio().getBucket();
       StatObjectResponse stat = minioClient.statObject(StatObjectArgs.builder()
