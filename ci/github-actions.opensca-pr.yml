@@ -1,0 +1,87 @@
+# OpenSCA 按仓库扫描接入 GitHub Actions（CI / Renovate PR 触发）
+#
+# 与 ci/github-actions.opensca.yml 的区别：那份是把代码 zip 上传给平台；这份直接调
+# POST /api/scans/repo，由扫描器 clone 仓库。为什么需要它（决定 7 / 决定 6）：
+#   - CI 触发 / Renovate 升级 PR 的扫描要进平台主链路（findings 落库、风险中心、报告可见）；
+#   - 同仓库同分支的连续扫描会自动复测（FindingService.bindRetestsToScan +
+#     ScanService.autoBindRetestsForRepoScan），升级 PR 合并后自动判定「已修复 / 仍存在」。
+#
+# PR 分支传 preview=true（口径 3）：只出报告与门禁，不计入项目风险统计/列表；
+# 合并到默认分支后由默认分支的 push 事件再扫一次（见默认分支侧同样调用本接口且不带 preview）。
+#
+# 前置：
+#   - 平台 Secrets：OPENSCA_BASE_URL / OPENSCA_TOKEN / OPENSCA_PROJECT_ID
+#   - 扫描器能访问该仓库地址（内网/私有仓库需在扫描器侧放行白名单并提供凭据）
+#   - 每个项目同时运行的仓库扫描 ≤ 2（平台配额），超限返回 429
+#
+# 未实现（勿宣称）：PR 内联注释、Check Run 原生门禁。
+
+name: OpenSCA 按仓库扫描（PR 预览）
+
+on:
+  pull_request:
+
+jobs:
+  opensca:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      OPENSCA_BASE_URL: ${{ secrets.OPENSCA_BASE_URL }}
+      OPENSCA_TOKEN: ${{ secrets.OPENSCA_TOKEN }}
+      OPENSCA_PROJECT_ID: ${{ secrets.OPENSCA_PROJECT_ID }}
+    steps:
+      - name: 创建按仓库扫描（PR 分支，preview=true）
+        id: create
+        run: |
+          repo_url='${{ github.event.pull_request.head.repo.clone_url }}'
+          branch='${{ github.event.pull_request.head.ref }}'
+          body=$(jq -n --arg url "$repo_url" --arg branch "$branch" --argjson pid "$OPENSCA_PROJECT_ID" \
+            '{projectId:$pid, repoUrl:$url, repoBranch:$branch, formats:"json,html", preview:true}')
+          CREATE=$(curl -sf -X POST "${OPENSCA_BASE_URL}/api/scans/repo" \
+            -H "Authorization: Bearer ${OPENSCA_TOKEN}" \
+            -H 'Content-Type: application/json' \
+            -d "$body")
+          echo "$CREATE" | jq -c '{id,status,progress}'
+          TASK_ID=$(echo "$CREATE" | jq -r '.id // empty')
+          if [ -z "$TASK_ID" ]; then echo "创建按仓库扫描失败"; exit 1; fi
+          echo "task_id=$TASK_ID" >> "$GITHUB_OUTPUT"
+
+      - name: 轮询到终态
+        run: |
+          TASK_ID='${{ steps.create.outputs.task_id }}'
+          for i in $(seq 1 120); do
+            TASK=$(curl -sf "${OPENSCA_BASE_URL}/api/scans/${TASK_ID}" -H "Authorization: Bearer ${OPENSCA_TOKEN}")
+            STATUS=$(echo "$TASK" | jq -r '.status')
+            echo "[$i] status=$STATUS progress=$(echo "$TASK" | jq -r '.progress')"
+            case "$STATUS" in COMPLETED|FAILED|CANCELLED) break;; esac
+            sleep 10
+          done
+
+      - name: 取结论并执行门禁
+        run: |
+          TASK_ID='${{ steps.create.outputs.task_id }}'
+          TASK=$(curl -sf "${OPENSCA_BASE_URL}/api/scans/${TASK_ID}" -H "Authorization: Bearer ${OPENSCA_TOKEN}")
+          echo "$TASK" | jq -c '.summary'
+          STATUS=$(echo "$TASK" | jq -r '.status')
+          if [ "$STATUS" != "COMPLETED" ]; then
+            echo "::error::扫描未完成：$STATUS"
+            exit 1
+          fi
+          LEVEL=$(echo "$TASK" | jq -r '.summary.overall_level // "None"')
+          DEGRADED=$(echo "$TASK" | jq -r '(.summary.detector_status.degradations // []) | length')
+          echo "overall_level=$LEVEL degradations=$DEGRADED"
+          if [ "$DEGRADED" != "0" ]; then
+            echo "::warning::本次扫描存在降级项，结果可能不完整"
+            echo "$TASK" | jq -r '.summary.detector_status.degradations[]?.reason'
+            # 口径 5（决定 7）：结果不完整按不通过处理，除非显式放行
+            if [ "${OPENSCA_ALLOW_DEGRADED:-false}" != "true" ]; then
+              echo "::error::存在降级项，门禁按不通过处理（可设 OPENSCA_ALLOW_DEGRADED=true 显式放行）"
+              exit 1
+            fi
+          fi
+          case "$LEVEL" in
+            Critical|High)
+              echo "::error::PR 分支扫描发现 整体等级 $LEVEL（扫描 #${TASK_ID}，preview 不计入项目风险）"
+              exit 1;;
+            *) echo "PR 分支扫描通过（overall_level=$LEVEL）";;
+          esac

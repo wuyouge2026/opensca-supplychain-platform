@@ -16,6 +16,7 @@
 | 动作 | 接口 |
 |---|---|
 | 创建扫描（上传源码/产物包） | `POST /api/scans?projectId=&formats=&enableXxx=...`（multipart，字段名 `file`） |
+| 创建按仓库扫描（平台下发，扫描器 clone） | `POST /api/scans/repo`（JSON：`projectId`、`repoUrl`、`repoBranch`、`formats`、`preview`、`enabledEngines` 等） |
 | 查询进度/结论 | `GET /api/scans/{id}` → `ScanTaskDto`（`status`、`summary.overall_level`、`summary.overall_score`、`summary.total_findings`） |
 | 取消 | `POST /api/scans/{id}/cancel` |
 
@@ -26,6 +27,49 @@
 
 - GitLab CI：[`gitlab-ci.opensca.yml`](./gitlab-ci.opensca.yml)（`include:` 进 `.gitlab-ci.yml`）
 - GitHub Actions：[`github-actions.opensca.yml`](./github-actions.opensca.yml)（放到 `.github/workflows/`）
+- 按仓库扫描（PR / Renovate 分支预览）：[`github-actions.opensca-pr.yml`](./github-actions.opensca-pr.yml)
+
+## 按仓库扫描（CI/PR/ Renovate 触发）
+
+上面的模板用「zip 上传」进入平台；如果扫描目标是代码仓库（CI、PR、Renovate 升级分支），
+用 `POST /api/scans/repo` 让平台直接下发、扫描器 clone：
+
+```http
+POST /api/scans/repo
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{
+  "projectId": 30,
+  "repoUrl": "https://github.com/org/repo.git",
+  "repoBranch": "renovate/lodash-4.x",
+  "formats": "json,html",
+  "preview": true
+}
+```
+
+- `repoUrl` / `projectId` 必填（`repoUrl` 缺失 400；**没有 `projectId` 的仓库扫描直接 400**——结果要归属到项目）；
+- `preview: true` 表示 **PR 分支预览**：只出报告与门禁，**不计入项目风险统计/列表**（按 `scanTaskId` 查看该次扫描时可见全部发现）；
+- 每项目同时运行的仓库扫描 **≤ 2**，超限返回 429；仓库地址受扫描器 SSRF 白名单约束，内网/私有仓库需在扫描器侧放行；
+- 扫描完成后照常回调平台：findings 落库、报告登记、风险中心可见；
+- **自动复测**（仅仓库扫描）：同一项目下「同 repoUrl + 同 repoBranch」的上一次 COMPLETED 扫描打开着的
+  findings，会被自动登记为本次扫描的复测对象，由本次扫描结果自动判定「FIXED / STILL_PRESENT」并回写
+  finding 状态。手动上传的扫描没有稳定的仓库身份，不参与自动复测（复测需手动 `POST /api/findings/{id}/retest`）。
+
+### Renovate 自动修复闭环
+
+选型与策略已在仓库就绪：`renovate.json`（vulnerabilityAlerts 随时提 PR）、
+`docker-compose.renovate.yml`、`scripts/set-renovate-token.ps1`。平台侧已具备：
+按仓库扫描入口 + 自动复测判定。完整闭环：
+
+1. 配 `RENOVATE_TOKEN` 并运行 Renovate（容器/定时任务）→ 开升级 PR；
+2. PR 事件 → CI 调 `POST /api/scans/repo`（`preview:true`、branch=PR 分支）→ 平台扫描并落库；
+3. PR 合并到默认分支 → 默认分支 CI 再调一次 `POST /api/scans/repo` → 同 repo+branch 连续扫描触发**自动复测**：
+   上次扫描的未关闭 findings 自动判定 FIXED / STILL_PRESENT 并回写；
+4. 仍缺的外部条件：`RENOVATE_TOKEN`（PAT）、能运行 Renovate 且可达仓库的网络环境；
+   PR 内联注释 / Check Run 原生门禁仍未实现（见下表）。
+
+> GitLab 侧同理：把 `POST /api/scans/repo` 接进 PR 流水线，字段相同（`repoUrl`/`repoBranch`/`preview`）。
 
 ## 注意事项（实测得到）
 
@@ -40,4 +84,4 @@
 | PR/MR **内联注释**（把风险直接标在改动行） | ❌ 未实现 |
 | GitLab Commit Status / GitHub **Check Run 门禁**（无需脚本轮询） | ❌ 未实现 |
 | Jenkins 官方插件 | ❌ 未实现（可先用本目录的 Jenkinsfile 示例思路，直接调 REST） |
-| 自动修复 PR | ❌ 未实现（当前只有 AI 修复草稿） |
+| 自动修复 PR | ⚠️ 平台侧已接通：Renovate 策略/容器/Token 脚本就绪 + 按仓库扫描与自动复测已恢复；**待外部条件**：`RENOVATE_TOKEN` 与 Renovate 运行环境（当前只有 AI 修复草稿） |

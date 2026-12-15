@@ -14,6 +14,29 @@ import Alert from '@mui/material/Alert'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import { formatDateTime } from '../utils'
 import request from '../sdk/request'
+import { fetchProjectRiskScore } from '../api/score'
+
+const BASIS_LABELS = {
+  BOTH: '技术 + 管理',
+  TECHNICAL_ONLY: '仅技术维度',
+  MANAGEMENT_ONLY: '仅管理维度',
+  NONE: '无数据',
+}
+
+const LEVEL_COLORS = {
+  低风险: 'success',
+  中低风险: 'info',
+  中风险: 'warning',
+  较高风险: 'warning',
+  高风险: 'error',
+}
+
+function formatScore(value) {
+  if (value === null || value === undefined || value === '') return '--'
+  const n = Number(value)
+  if (!Number.isFinite(n)) return String(value)
+  return String(Math.round(n * 100) / 100)
+}
 
 function TabPanel({ children, value, index }) {
   return value === index ? <Box sx={{ py: 2 }}>{children}</Box> : null
@@ -26,6 +49,9 @@ export default function ProjectDetail() {
   const [project, setProject] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [riskScore, setRiskScore] = useState(null)
+  const [riskLoading, setRiskLoading] = useState(true)
+  const [riskError, setRiskError] = useState('')
 
   useEffect(() => {
     let mounted = true
@@ -37,9 +63,31 @@ export default function ProjectDetail() {
     return () => { mounted = false }
   }, [projectId])
 
+  // 统一风险评分独立加载：失败不影响项目头部与标签页，只在评分卡内展示错误。
+  useEffect(() => {
+    let mounted = true
+    setRiskLoading(true)
+    setRiskError('')
+    fetchProjectRiskScore(projectId)
+      .then(data => { if (mounted) setRiskScore(data) })
+      .catch(err => {
+        if (mounted) {
+          setRiskScore(null)
+          setRiskError(err.message || '风险评分加载失败')
+        }
+      })
+      .finally(() => { if (mounted) setRiskLoading(false) })
+    return () => { mounted = false }
+  }, [projectId])
+
   if (loading) return <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}><CircularProgress /></Box>
   if (error) return <Box sx={{ p: 3 }}><Alert severity="error">{error}</Alert></Box>
   if (!project) return null
+
+  const riskCounts = riskScore?.technical?.counts || {}
+  const riskWeightTechnical = Number(riskScore?.weights?.technical ?? 0.6)
+  const riskWeightManagement = Number(riskScore?.weights?.management ?? 0.4)
+  const hasRiskScore = riskScore != null && riskScore.basis !== 'NONE' && riskScore.score != null
 
   return (
     <Box>
@@ -77,6 +125,87 @@ export default function ProjectDetail() {
           </Box>
           {project.description && (
             <Typography variant="body2" sx={{ color: 'text.secondary', mt: 1 }}>{project.description}</Typography>
+          )}
+        </CardContent>
+      </Card>
+      <Card sx={{ borderRadius: 2, mb: 2 }} data-testid="risk-score-card">
+        <CardContent>
+          <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
+            <Typography variant="h6" sx={{ fontWeight: 600 }}>统一风险评分</Typography>
+            {!riskLoading && !riskError && hasRiskScore && (
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                <Typography variant="h4" sx={{ fontWeight: 700 }} data-testid="risk-score-value">
+                  {formatScore(riskScore.score)} / 100
+                </Typography>
+                {riskScore.level && (
+                  <Chip size="small" label={riskScore.level} color={LEVEL_COLORS[riskScore.level] || 'default'} />
+                )}
+                <Chip size="small" variant="outlined" label={`依据: ${BASIS_LABELS[riskScore.basis] || riskScore.basis || '--'}`} />
+              </Box>
+            )}
+          </Box>
+          {riskLoading && (
+            <Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }} data-testid="risk-score-loading">
+              <CircularProgress size={28} />
+            </Box>
+          )}
+          {!riskLoading && riskError && (
+            <Alert severity="error" sx={{ mt: 2 }} data-testid="risk-score-error">{riskError}</Alert>
+          )}
+          {!riskLoading && !riskError && !hasRiskScore && (
+            <Typography variant="body2" sx={{ py: 2, color: 'text.secondary' }}>暂无评估数据</Typography>
+          )}
+          {!riskLoading && !riskError && hasRiskScore && (
+            <Grid container spacing={2} sx={{ mt: 1 }}>
+              <Grid item xs={12} md={6}>
+                <Card variant="outlined" sx={{ borderRadius: 2, height: '100%' }}>
+                  <CardContent>
+                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <Typography variant="subtitle2" sx={{ color: 'text.secondary' }}>技术维度</Typography>
+                      <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>{formatScore(riskScore.technical?.score ?? 0)}</Typography>
+                    </Box>
+                    <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mt: 1 }}>
+                      <Chip size="small" variant="outlined" color="error" label={`严重 ${riskCounts.critical ?? 0}`} />
+                      <Chip size="small" variant="outlined" color="warning" label={`高危 ${riskCounts.high ?? 0}`} />
+                      <Chip size="small" variant="outlined" label={`中危 ${riskCounts.medium ?? 0}`} />
+                      <Chip size="small" variant="outlined" label={`低危 ${riskCounts.low ?? 0}`} />
+                    </Box>
+                    <Typography variant="caption" sx={{ display: 'block', mt: 1, color: 'text.secondary' }}>
+                      已处置 {riskScore.technical?.resolved ?? 0} / 共 {riskScore.technical?.total ?? 0}
+                    </Typography>
+                  </CardContent>
+                </Card>
+              </Grid>
+              <Grid item xs={12} md={6}>
+                <Card variant="outlined" sx={{ borderRadius: 2, height: '100%' }}>
+                  <CardContent>
+                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <Typography variant="subtitle2" sx={{ color: 'text.secondary' }}>管理维度</Typography>
+                      {riskScore.management && (
+                        <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>{formatScore(riskScore.management.score)}</Typography>
+                      )}
+                    </Box>
+                    {riskScore.management ? (
+                      <>
+                        <Typography variant="body2" sx={{ mt: 1 }}>
+                          得分率 {formatScore(riskScore.management.scoreRate)}%
+                        </Typography>
+                        <Typography variant="caption" sx={{ display: 'block', mt: 0.5, color: 'text.secondary' }}>
+                          结论: {riskScore.management.conclusion || '--'}
+                        </Typography>
+                      </>
+                    ) : (
+                      <Typography variant="body2" sx={{ mt: 1, color: 'text.secondary' }}>暂无管理评估</Typography>
+                    )}
+                  </CardContent>
+                </Card>
+              </Grid>
+              <Grid item xs={12}>
+                <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                  权重：技术 {Math.round(riskWeightTechnical * 100)}% / 管理 {Math.round(riskWeightManagement * 100)}%
+                </Typography>
+              </Grid>
+            </Grid>
           )}
         </CardContent>
       </Card>

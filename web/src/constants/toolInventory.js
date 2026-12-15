@@ -361,7 +361,7 @@ export const TOOL_INVENTORY = [
     navLabel: '自动修复',
     nav: '/tools/renovate',
     status: 'pending',
-    note: '依赖更新机器人（自托管容器），补齐 GITHUB_TOKEN 后运行；不属于扫描引擎。',
+    note: '依赖更新机器人（自托管容器），补齐 RENOVATE_TOKEN 后运行；升级 PR 经 CI 调 POST /api/scans/repo 进入平台并按同仓库同分支自动复测；不属于扫描引擎。',
   },
 ]
 

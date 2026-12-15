@@ -98,6 +98,8 @@ export const CAPABILITY_TOOLS = [
       'RENOVATE_SECURITY_UPDATES 开启：漏洞版本升级不受 major 限制',
       'PR 频率限流 2 条/小时，避免刷屏',
       '需在 .env 填 RENOVATE_TOKEN（GitHub PAT）后即可运行；策略见仓库根 renovate.json',
+      '平台侧闭环已接通：POST /api/scans/repo（按仓库扫描，CI/PR 触发）→ 结果落库；',
+      '同仓库同分支连续扫描自动复测（升级 PR 合并后自动判定 FIXED / STILL_PRESENT）',
     ],
     actions: [
       { label: '配置说明', kind: 'setup' },
