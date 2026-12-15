@@ -33,7 +33,14 @@
 
 ## 二、仍然存在的差距
 
-### 2.1 【拦路】「生成报告」向导是假的 —— 报告中心最主要那个入口什么都不做
+### 2.1 【已修复 2026-12-15】「生成报告」向导是假的 —— 报告中心最主要那个入口什么都不做
+
+> 修复：scanner 新增 POST /api/internal/reports/render，Spring 新增 POST /api/projects/{projectId}/reports，
+> 前端向导改接真实接口（真实项目列表、2 步、失败原因可见）。已实测项目 30：HTML → 618（1.15MB，自包含）、
+> JSON → 617、PDF 返回可读失败（Playwright 未装）。提交 073f59f8 / 6c5ffbf2 / 260be6fc / 7cbdb0f0。
+> 下方为原问题记录，保留作背景。
+
+原文：
 
 实测 `ReportCenter.jsx` 的 `handleGenerate()`：
 
