@@ -45,6 +45,20 @@ public class AuditService {
   /** 检查表作业创建（设计文档 §4.5）。 */
   public static final String ACTION_CHECKLIST_ASSESSMENT_CREATE = "CHECKLIST_ASSESSMENT_CREATE";
 
+  /** 管理评估生命周期：提交 / 复核 / 锁定 / 重开（P1-3）。 */
+  public static final String ACTION_CHECKLIST_ASSESSMENT_SUBMITTED =
+      "CHECKLIST_ASSESSMENT_SUBMITTED";
+  public static final String ACTION_CHECKLIST_ASSESSMENT_REVIEWED =
+      "CHECKLIST_ASSESSMENT_REVIEWED";
+  public static final String ACTION_CHECKLIST_ASSESSMENT_LOCKED =
+      "CHECKLIST_ASSESSMENT_LOCKED";
+  public static final String ACTION_CHECKLIST_ASSESSMENT_REOPENED =
+      "CHECKLIST_ASSESSMENT_REOPENED";
+
+  /** 管理评估证据材料上传 / 删除（P1-3）。 */
+  public static final String ACTION_CHECKLIST_EVIDENCE_ADD = "CHECKLIST_EVIDENCE_ADD";
+  public static final String ACTION_CHECKLIST_EVIDENCE_DELETE = "CHECKLIST_EVIDENCE_DELETE";
+
   /** 作业绑定扫描任务（技术事实的基准）。 */
   public static final String ACTION_CHECKLIST_SCAN_BIND = "CHECKLIST_SCAN_BIND";
 

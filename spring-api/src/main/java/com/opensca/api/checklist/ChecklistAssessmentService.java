@@ -2,29 +2,45 @@ package com.opensca.api.checklist;
 
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.common.NotFoundException;
+import com.opensca.api.common.StateConflictException;
 import com.opensca.api.config.AppProperties;
 import com.opensca.api.config.JsonSupport;
 import com.opensca.api.security.TenantScope;
 import io.minio.BucketExistsArgs;
+import io.minio.GetObjectArgs;
 import io.minio.MakeBucketArgs;
 import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
+import io.minio.RemoveObjectArgs;
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.math.BigDecimal;
+import java.security.MessageDigest;
 import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.sql.Types;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.io.InputStreamResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
 /**
  * 检查表评估作业：创建、绑定扫描、自动回填落库、应答查询（设计 §4.3 的 P0 部分）。
@@ -47,6 +63,35 @@ public class ChecklistAssessmentService {
 
   /** 作业默认状态（状态机在后续切片实现 submit/review/lock）。 */
   static final String STATUS_DRAFT = "DRAFT";
+  static final String STATUS_SUBMITTED = "SUBMITTED";
+  static final String STATUS_REVIEWED = "REVIEWED";
+  static final String STATUS_LOCKED = "LOCKED";
+
+  /** 允许的作业状态与跃迁：主路径 DRAFT→SUBMITTED→REVIEWED→LOCKED；重开回 DRAFT。 */
+  private static final Set<String> STATUSES =
+      Set.of(STATUS_DRAFT, STATUS_SUBMITTED, STATUS_REVIEWED, STATUS_LOCKED);
+
+  private static final Map<String, Set<String>> ALLOWED_TRANSITIONS = Map.of(
+      STATUS_DRAFT, Set.of(STATUS_SUBMITTED),
+      STATUS_SUBMITTED, Set.of(STATUS_REVIEWED),
+      STATUS_REVIEWED, Set.of(STATUS_LOCKED, STATUS_DRAFT),
+      STATUS_LOCKED, Set.of(STATUS_DRAFT));
+
+  /** 证据附件大小上限（20MB）；超限返回可读 400。 */
+  static final int MAX_EVIDENCE_BYTES = 20 * 1024 * 1024;
+
+  /** 证据对象键前缀：{@code checklist-evidence/{tenantId}/{assessmentId}/{uuid}.ext}。 */
+  static final String EVIDENCE_OBJECT_PREFIX = "checklist-evidence";
+
+  /** 上传附件缺省证据类型（表列缺省是 TEXT，用于纯文本证据；附件显式落 FILE）。 */
+  static final String DEFAULT_EVIDENCE_TYPE = "FILE";
+
+  private static final int EVIDENCE_TYPE_MAX = 16;
+  private static final int EVIDENCE_NOTE_MAX = 10_000;
+  private static final int EVIDENCE_FILE_NAME_MAX = 255;
+  private static final int EVIDENCE_CONTENT_TYPE_MAX = 128;
+  private static final int REVIEW_NOTE_MAX = 4_000;
+  private static final int REOPEN_REASON_MAX = 1_000;
 
   /** 与 V12 的 {@code machine_reason}/{@code conflict_reason} 列宽一致；超长夹取而不是让整批回滚。 */
   static final int REASON_MAX = 500;
@@ -266,7 +311,209 @@ public class ChecklistAssessmentService {
     body.put("name", assessment.name());
     body.put("assessorOrg", assessment.assessorOrg());
     body.put("status", assessment.status());
+    body.put("rowVersion", assessment.rowVersion());
     body.put("scans", scans);
+    return body;
+  }
+
+  // ── 生命周期（P1-3）：提交 / 复核 / 锁定 / 重开 ─────────────────────
+
+  /**
+   * 提交作业：{@code DRAFT → SUBMITTED}，写 {@code submitted_at}，并在首次提交时补
+   * {@code started_at}。
+   *
+   * <p>提交后作业冻结（所有填写/证据/报告生成写路径拒绝），等待复核。
+   *
+   * @param assessmentId 作业 ID（必须属于当前租户）
+   * @return {@code {assessmentId, fromStatus, status, rowVersion}}
+   * @throws NotFoundException 作业不存在或跨租户
+   * @throws StateConflictException 非法跃迁或并发改判
+   */
+  @Transactional
+  public Map<String, Object> submit(long assessmentId) {
+    Long tenantId = tenantScope.requireTenantId();
+    AssessmentRow assessment = requireAssessment(tenantId, assessmentId);
+    String current = assertTransition(assessment, STATUS_SUBMITTED);
+    int updated = jdbcTemplate.update(
+        """
+        UPDATE checklist_assessment
+           SET status = ?, started_at = COALESCE(started_at, CURRENT_TIMESTAMP),
+               submitted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP,
+               row_version = row_version + 1
+         WHERE id = ? AND tenant_id = ? AND LOWER(status) = ? AND row_version = ?
+        """,
+        STATUS_SUBMITTED, assessmentId, tenantId, current.toLowerCase(Locale.ROOT),
+        assessment.rowVersion());
+    requireSingleTransition(updated, assessmentId);
+    String actor = tenantScope.currentUsername();
+    auditService.record(actor, AuditService.ACTION_CHECKLIST_ASSESSMENT_SUBMITTED,
+        "checklist_assessment", String.valueOf(assessmentId),
+        transitionDetail(assessment, current, STATUS_SUBMITTED));
+    log.info("检查表作业已提交：assessment={} {} -> {}", assessmentId, current, STATUS_SUBMITTED);
+    return transitionResult(assessment, current, STATUS_SUBMITTED);
+  }
+
+  /**
+   * 复核作业：{@code SUBMITTED → REVIEWED}，写 {@code reviewed_at}。
+   *
+   * <p>可选复核说明存进现有 {@code signer_json} 的 {@code review} 键（不新增列）：
+   * {@code {"review":{"note":"...","reviewedBy":"...","reviewedAt":"..."}}}，保留该列里既有的
+   * 签署栏参数。复核动作本身也记审计。
+   *
+   * @param assessmentId 作业 ID（必须属于当前租户）
+   * @param note 可选复核说明（≤4000 字符）
+   * @return {@code {assessmentId, fromStatus, status, rowVersion}}
+   * @throws NotFoundException 作业不存在或跨租户
+   * @throws StateConflictException 非法跃迁或并发改判
+   */
+  @Transactional
+  public Map<String, Object> review(long assessmentId, String note) {
+    Long tenantId = tenantScope.requireTenantId();
+    AssessmentRow assessment = requireAssessment(tenantId, assessmentId);
+    String current = assertTransition(assessment, STATUS_REVIEWED);
+    String normalizedNote = normalizeOptionalText(note, "复核说明", REVIEW_NOTE_MAX);
+    String actor = tenantScope.currentUsername();
+
+    Map<String, Object> signer = new LinkedHashMap<>(json.readMap(assessment.signerJson()));
+    Map<String, Object> review = new LinkedHashMap<>();
+    if (normalizedNote != null) {
+      review.put("note", normalizedNote);
+    }
+    review.put("reviewedBy", actor);
+    review.put("reviewedAt", Instant.now().toString());
+    signer.put("review", review);
+    String signerJson = json.write(signer);
+
+    int updated = jdbcTemplate.update(
+        """
+        UPDATE checklist_assessment
+           SET status = ?, reviewed_at = CURRENT_TIMESTAMP, signer_json = CAST(? AS JSON),
+               updated_at = CURRENT_TIMESTAMP, row_version = row_version + 1
+         WHERE id = ? AND tenant_id = ? AND LOWER(status) = ? AND row_version = ?
+        """,
+        STATUS_REVIEWED, signerJson, assessmentId, tenantId,
+        current.toLowerCase(Locale.ROOT), assessment.rowVersion());
+    requireSingleTransition(updated, assessmentId);
+
+    Map<String, Object> detail = transitionDetail(assessment, current, STATUS_REVIEWED);
+    detail.put("note", normalizedNote);
+    auditService.record(actor, AuditService.ACTION_CHECKLIST_ASSESSMENT_REVIEWED,
+        "checklist_assessment", String.valueOf(assessmentId), detail);
+    log.info("检查表作业已复核：assessment={} {} -> {}", assessmentId, current, STATUS_REVIEWED);
+    return transitionResult(assessment, current, STATUS_REVIEWED);
+  }
+
+  /**
+   * 锁定作业：{@code REVIEWED → LOCKED}，写 {@code locked_at} 与
+   * {@code locked_by = 当前用户}。锁定后全部写路径拒绝（仅可重开为 DRAFT）。
+   *
+   * @param assessmentId 作业 ID（必须属于当前租户）
+   * @return {@code {assessmentId, fromStatus, status, rowVersion}}
+   * @throws NotFoundException 作业不存在或跨租户
+   * @throws StateConflictException 非法跃迁或并发改判
+   */
+  @Transactional
+  public Map<String, Object> lock(long assessmentId) {
+    Long tenantId = tenantScope.requireTenantId();
+    AssessmentRow assessment = requireAssessment(tenantId, assessmentId);
+    String current = assertTransition(assessment, STATUS_LOCKED);
+    String actor = tenantScope.currentUsername();
+    int updated = jdbcTemplate.update(
+        """
+        UPDATE checklist_assessment
+           SET status = ?, locked_at = CURRENT_TIMESTAMP, locked_by = ?,
+               updated_at = CURRENT_TIMESTAMP, row_version = row_version + 1
+         WHERE id = ? AND tenant_id = ? AND LOWER(status) = ? AND row_version = ?
+        """,
+        STATUS_LOCKED, actor, assessmentId, tenantId, current.toLowerCase(Locale.ROOT),
+        assessment.rowVersion());
+    requireSingleTransition(updated, assessmentId);
+    Map<String, Object> detail = transitionDetail(assessment, current, STATUS_LOCKED);
+    detail.put("lockedBy", actor);
+    auditService.record(actor, AuditService.ACTION_CHECKLIST_ASSESSMENT_LOCKED,
+        "checklist_assessment", String.valueOf(assessmentId), detail);
+    log.info("检查表作业已锁定：assessment={} {} -> {} by={}",
+        assessmentId, current, STATUS_LOCKED, actor);
+    return transitionResult(assessment, current, STATUS_LOCKED);
+  }
+
+  /**
+   * 重开作业：{@code REVIEWED / LOCKED → DRAFT}，清空锁定与提交/复核时间戳
+   * （{@code locked_at / locked_by / submitted_at / reviewed_at}）以便重新编辑。
+   *
+   * <p>谁能重开：与其它写路径一致，需要 {@code checklist:manage}（V33 授予 ADMIN/USER）；
+   * 动作与原因写入审计，历史不因清空时间戳而丢失。
+   *
+   * @param assessmentId 作业 ID（必须属于当前租户）
+   * @param reason 可选重开原因（≤1000 字符，仅记审计）
+   * @return {@code {assessmentId, fromStatus, status, rowVersion}}
+   * @throws NotFoundException 作业不存在或跨租户
+   * @throws StateConflictException 仅在 REVIEWED/LOCKED 可重开，其余状态 409
+   */
+  @Transactional
+  public Map<String, Object> reopen(long assessmentId, String reason) {
+    Long tenantId = tenantScope.requireTenantId();
+    AssessmentRow assessment = requireAssessment(tenantId, assessmentId);
+    String current = assertTransition(assessment, STATUS_DRAFT);
+    String normalizedReason = normalizeOptionalText(reason, "重开原因", REOPEN_REASON_MAX);
+    int updated = jdbcTemplate.update(
+        """
+        UPDATE checklist_assessment
+           SET status = ?, submitted_at = NULL, reviewed_at = NULL,
+               locked_at = NULL, locked_by = NULL,
+               updated_at = CURRENT_TIMESTAMP, row_version = row_version + 1
+         WHERE id = ? AND tenant_id = ? AND LOWER(status) = ? AND row_version = ?
+        """,
+        STATUS_DRAFT, assessmentId, tenantId, current.toLowerCase(Locale.ROOT),
+        assessment.rowVersion());
+    requireSingleTransition(updated, assessmentId);
+    String actor = tenantScope.currentUsername();
+    Map<String, Object> detail = transitionDetail(assessment, current, STATUS_DRAFT);
+    detail.put("reason", normalizedReason);
+    auditService.record(actor, AuditService.ACTION_CHECKLIST_ASSESSMENT_REOPENED,
+        "checklist_assessment", String.valueOf(assessmentId), detail);
+    log.info("检查表作业已重开：assessment={} {} -> {} by={}",
+        assessmentId, current, STATUS_DRAFT, actor);
+    return transitionResult(assessment, current, STATUS_DRAFT);
+  }
+
+  /** 状态机校验并返回当前规范化状态；非法跃迁抛 409。 */
+  private static String assertTransition(AssessmentRow assessment, String target) {
+    String current = normalizeExistingStatus(assessment.status());
+    Set<String> allowed = ALLOWED_TRANSITIONS.getOrDefault(current, Set.of());
+    if (!allowed.contains(target)) {
+      String allowedText = allowed.isEmpty() ? "无" : String.join("/", allowed);
+      throw new StateConflictException(
+          "检查表作业状态不允许从 " + current + " 变为 " + target + "（允许: " + allowedText + "）");
+    }
+    return current;
+  }
+
+  private static void requireSingleTransition(int updated, long assessmentId) {
+    if (updated == 0) {
+      throw new StateConflictException("检查表作业状态已变更，请刷新后重试: " + assessmentId);
+    }
+  }
+
+  private static Map<String, Object> transitionDetail(
+      AssessmentRow assessment, String from, String to) {
+    Map<String, Object> detail = new LinkedHashMap<>();
+    detail.put("assessmentId", assessment.id());
+    detail.put("projectId", assessment.projectId());
+    detail.put("scope", assessment.scope());
+    detail.put("fromStatus", from);
+    detail.put("toStatus", to);
+    detail.put("rowVersion", assessment.rowVersion() + 1);
+    return detail;
+  }
+
+  private static Map<String, Object> transitionResult(
+      AssessmentRow assessment, String from, String to) {
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("assessmentId", assessment.id());
+    body.put("fromStatus", from);
+    body.put("status", to);
+    body.put("rowVersion", assessment.rowVersion() + 1);
     return body;
   }
 
@@ -283,6 +530,7 @@ public class ChecklistAssessmentService {
   public Map<String, Object> bindScan(long assessmentId, long scanTaskId, boolean isPrimary) {
     Long tenantId = tenantScope.requireTenantId();
     AssessmentRow assessment = requireAssessment(tenantId, assessmentId);
+    requireEditable(assessment);
 
     Integer found = jdbcTemplate.queryForObject(
         "SELECT COUNT(*) FROM scan_task WHERE id = ? AND tenant_id = ? AND project_id = ?",
@@ -324,6 +572,7 @@ public class ChecklistAssessmentService {
   public Map<String, Object> autofill(long assessmentId) {
     Long tenantId = tenantScope.requireTenantId();
     AssessmentRow assessment = requireAssessment(tenantId, assessmentId);
+    requireEditable(assessment);
 
     Long scanTaskId = primaryScanTask(assessmentId);
     // 叠加评估人已确认的事实：R7/R9/R10/R11 的判据平台查不到，没确认就不预填
@@ -477,6 +726,7 @@ public class ChecklistAssessmentService {
                                           String situationNote, String responder) {
     Long tenantId = tenantScope.requireTenantId();
     AssessmentRow assessment = requireAssessment(tenantId, assessmentId);
+    requireEditable(assessment);
     long itemId = requireItemId(assessment.templateVersionId(), itemNo);
     String manual = parseVerdict(verdict);
 
@@ -519,7 +769,8 @@ public class ChecklistAssessmentService {
       throw new IllegalArgumentException("单次批量上限 " + MAX_BATCH + " 条，当前 " + items.size());
     }
     Long tenantId = tenantScope.requireTenantId();
-    requireAssessment(tenantId, assessmentId);
+    AssessmentRow assessment = requireAssessment(tenantId, assessmentId);
+    requireEditable(assessment);
 
     List<Map<String, Object>> failed = new ArrayList<>();
     int saved = 0;
@@ -666,6 +917,7 @@ public class ChecklistAssessmentService {
   public Map<String, Object> recomputeSummary(long assessmentId) {
     Long tenantId = tenantScope.requireTenantId();
     AssessmentRow assessment = requireAssessment(tenantId, assessmentId);
+    requireEditable(assessment);
     ChecklistFacts facts = assembleFacts(assessment, primaryScanTask(assessmentId));
     Map<String, Object> summary = engineClient.summarize(
         engineItems(assessmentId, assessment.templateVersionId()), facts);
@@ -823,6 +1075,8 @@ public class ChecklistAssessmentService {
   public Map<String, Object> generateReport(long assessmentId, Map<String, Object> blocks,
                                             Map<String, Object> params) {
     Long tenantId = tenantScope.requireTenantId();
+    AssessmentRow assessment = requireAssessment(tenantId, assessmentId);
+    requireEditable(assessment);
     EnginePayload payload = assembleEnginePayload(assessmentId, blocks, params);
     Long scanTaskId = payload.scanTaskId();
     byte[] docx = engineClient.render(payload.items(), payload.facts(), payload.blocks(), params);
@@ -881,6 +1135,367 @@ public class ChecklistAssessmentService {
       throw new NotFoundException("该作业还没有报告，请先生成");
     }
     return ids.get(0);
+  }
+
+  // ── 证据材料（P1-3）：上传 / 列表 / 下载 / 删除 ─────────────────────
+
+  /**
+   * 上传证据附件：落 MinIO 对象并登记 {@code checklist_evidence}。
+   *
+   * <ul>
+   *   <li>文件非空且 ≤ {@value #MAX_EVIDENCE_BYTES} 字节（20MB），否则可读 400；</li>
+   *   <li>作业必须属于当前租户（跨租户 404），且处于可编辑的 DRAFT 状态（提交/复核/锁定后
+   *       409）；</li>
+   *   <li>对象键：{@code checklist-evidence/{tenantId}/{assessmentId}/{uuid}.{ext}}；</li>
+   *   <li>checksum 为文件内容 SHA-256（小写十六进制）；</li>
+   *   <li>{@code uploaded_by} 写当前登录用户；审计记 {@code CHECKLIST_EVIDENCE_ADD}。</li>
+   * </ul>
+   *
+   * @param assessmentId 作业 ID
+   * @param file multipart 文件（非空）
+   * @param itemId 可选条款 ID；若提供必须属于该作业的模板版本
+   * @param note 可选证据说明
+   * @param evidenceType 可选证据类型（缺省 FILE，≤16 字符）
+   * @return 新登记的证据元数据
+   */
+  @Transactional
+  public Map<String, Object> uploadEvidence(long assessmentId, MultipartFile file, Long itemId,
+                                            String note, String evidenceType) {
+    if (file == null || file.isEmpty() || file.getSize() <= 0) {
+      throw new IllegalArgumentException("上传文件不能为空");
+    }
+    if (file.getSize() > MAX_EVIDENCE_BYTES) {
+      throw new IllegalArgumentException("证据文件过大：上限 20MB（" + MAX_EVIDENCE_BYTES
+          + " 字节），当前 " + file.getSize() + " 字节");
+    }
+    Long tenantId = tenantScope.requireTenantId();
+    AssessmentRow assessment = requireAssessment(tenantId, assessmentId);
+    requireEditable(assessment);
+    String normalizedType = normalizeEvidenceType(evidenceType);
+    String normalizedNote = normalizeOptionalText(note, "证据说明", EVIDENCE_NOTE_MAX);
+    if (itemId != null) {
+      assertItemInVersion(itemId, assessment.templateVersionId());
+    }
+    byte[] content;
+    try {
+      content = file.getBytes();
+    } catch (IOException ex) {
+      throw new IllegalArgumentException("读取上传文件失败：" + ex.getMessage(), ex);
+    }
+    if (content.length == 0) {
+      throw new IllegalArgumentException("上传文件不能为空");
+    }
+    if (content.length > MAX_EVIDENCE_BYTES) {
+      throw new IllegalArgumentException("证据文件过大：上限 20MB（" + MAX_EVIDENCE_BYTES
+          + " 字节），当前 " + content.length + " 字节");
+    }
+    String checksum = sha256Hex(content);
+    String fileName = sanitizeFileName(file.getOriginalFilename());
+    String contentType = normalizeContentType(file.getContentType());
+    String objectKey = EVIDENCE_OBJECT_PREFIX + "/" + tenantId + "/" + assessmentId + "/"
+        + UUID.randomUUID() + extensionSuffix(fileName);
+    String actor = tenantScope.currentUsername();
+
+    KeyHolder keyHolder = new GeneratedKeyHolder();
+    jdbcTemplate.update(con -> {
+      var ps = con.prepareStatement(
+          """
+          INSERT INTO checklist_evidence
+            (assessment_id, item_id, evidence_type, object_key, file_name, content_type,
+             size_bytes, checksum, note, uploaded_by)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          """,
+          new String[] {"id"});
+      ps.setLong(1, assessmentId);
+      if (itemId == null) {
+        ps.setNull(2, Types.BIGINT);
+      } else {
+        ps.setLong(2, itemId);
+      }
+      ps.setString(3, normalizedType);
+      ps.setString(4, objectKey);
+      ps.setString(5, fileName);
+      ps.setString(6, contentType);
+      ps.setLong(7, content.length);
+      ps.setString(8, checksum);
+      if (normalizedNote == null) {
+        ps.setNull(9, Types.VARCHAR);
+      } else {
+        ps.setString(9, normalizedNote);
+      }
+      ps.setString(10, actor);
+      return ps;
+    }, keyHolder);
+    Number key = keyHolder.getKey();
+    if (key == null) {
+      throw new IllegalStateException("证据登记失败：未取回自增主键");
+    }
+    long evidenceId = key.longValue();
+
+    // 先落库再写对象：写对象失败时事务回滚，不会留下无对象的证据行
+    putObject(objectKey, content, contentType);
+
+    Map<String, Object> detail = new LinkedHashMap<>();
+    detail.put("evidenceId", evidenceId);
+    detail.put("itemId", itemId);
+    detail.put("evidenceType", normalizedType);
+    detail.put("fileName", fileName);
+    detail.put("sizeBytes", content.length);
+    detail.put("checksum", checksum);
+    detail.put("objectKey", objectKey);
+    auditService.record(actor, AuditService.ACTION_CHECKLIST_EVIDENCE_ADD,
+        "checklist_assessment", String.valueOf(assessmentId), detail);
+    log.info("检查表证据已上传：assessment={} evidence={} file={} {} 字节",
+        assessmentId, evidenceId, fileName, content.length);
+
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("evidenceId", evidenceId);
+    body.put("assessmentId", assessmentId);
+    body.put("itemId", itemId);
+    body.put("evidenceType", normalizedType);
+    body.put("objectKey", objectKey);
+    body.put("fileName", fileName);
+    body.put("contentType", contentType);
+    body.put("sizeBytes", content.length);
+    body.put("checksum", checksum);
+    body.put("note", normalizedNote);
+    body.put("uploadedBy", actor);
+    return body;
+  }
+
+  /**
+   * 证据列表（租户/作业过滤，只回元数据不读对象字节）。
+   *
+   * @param assessmentId 作业 ID（必须属于当前租户）
+   * @return 证据行列表（按 id 升序）
+   */
+  public List<Map<String, Object>> listEvidence(long assessmentId) {
+    Long tenantId = tenantScope.requireTenantId();
+    requireAssessment(tenantId, assessmentId);
+    return jdbcTemplate.query(
+        """
+        SELECT id, assessment_id, item_id, evidence_type, ref_type, ref_id, object_key,
+               file_name, content_type, size_bytes, checksum, note, uploaded_by, created_at
+        FROM checklist_evidence WHERE assessment_id = ? ORDER BY id
+        """,
+        evidenceRowMapper(), assessmentId).stream().map(ChecklistAssessmentService::evidenceMap).toList();
+  }
+
+  /**
+   * 下载证据附件：先按当前租户校验作业，再按 {@code assessment_id + evidence_id} 取行
+   * （跨租户/跨作业统一 404），最后从 MinIO 取对象流。
+   *
+   * @param assessmentId 作业 ID
+   * @param evidenceId 证据 ID
+   * @return 原始文件名 + 内容类型 + 大小 + 输入流资源
+   */
+  public EvidenceDownload openEvidence(long assessmentId, long evidenceId) {
+    Long tenantId = tenantScope.requireTenantId();
+    requireAssessment(tenantId, assessmentId);
+    EvidenceRow evidence = requireEvidence(assessmentId, evidenceId);
+    if (evidence.objectKey() == null || evidence.objectKey().isBlank()) {
+      throw new IllegalArgumentException("该证据没有可下载的附件对象: " + evidenceId);
+    }
+    try {
+      String bucket = properties.getMinio().getBucket();
+      InputStream stream = minioClient.getObject(GetObjectArgs.builder()
+          .bucket(bucket)
+          .object(evidence.objectKey())
+          .build());
+      String fileName = evidence.fileName() == null || evidence.fileName().isBlank()
+          ? "evidence-" + evidenceId : evidence.fileName();
+      String contentType = evidence.contentType() == null || evidence.contentType().isBlank()
+          ? "application/octet-stream" : evidence.contentType();
+      long sizeBytes = evidence.sizeBytes() == null ? -1L : evidence.sizeBytes();
+      return new EvidenceDownload(fileName, contentType, sizeBytes, new InputStreamResource(stream));
+    } catch (Exception ex) {
+      throw new IllegalArgumentException("读取证据文件失败: " + ex.getMessage(), ex);
+    }
+  }
+
+  /**
+   * 删除证据：仅 DRAFT 可删；先删数据库行，再尽力删除 MinIO 对象（失败只告警不阻断，
+   * 不把已删行的请求变成 500），最后记审计。
+   *
+   * @param assessmentId 作业 ID
+   * @param evidenceId 证据 ID
+   * @return {@code {evidenceId, deleted:true}}
+   */
+  @Transactional
+  public Map<String, Object> deleteEvidence(long assessmentId, long evidenceId) {
+    Long tenantId = tenantScope.requireTenantId();
+    AssessmentRow assessment = requireAssessment(tenantId, assessmentId);
+    requireEditable(assessment);
+    EvidenceRow evidence = requireEvidence(assessmentId, evidenceId);
+    int deleted = jdbcTemplate.update(
+        "DELETE FROM checklist_evidence WHERE id = ? AND assessment_id = ?",
+        evidenceId, assessmentId);
+    if (deleted == 0) {
+      throw new NotFoundException("证据不存在: " + evidenceId);
+    }
+    if (evidence.objectKey() != null && !evidence.objectKey().isBlank()) {
+      try {
+        String bucket = properties.getMinio().getBucket();
+        minioClient.removeObject(RemoveObjectArgs.builder()
+            .bucket(bucket)
+            .object(evidence.objectKey())
+            .build());
+      } catch (Exception ex) {
+        log.warn("删除证据对象失败（数据库行已删除）：evidence={} objectKey={} err={}",
+            evidenceId, evidence.objectKey(), ex.getMessage());
+      }
+    }
+    Map<String, Object> detail = new LinkedHashMap<>();
+    detail.put("evidenceId", evidenceId);
+    detail.put("fileName", evidence.fileName());
+    detail.put("objectKey", evidence.objectKey());
+    auditService.record(tenantScope.currentUsername(),
+        AuditService.ACTION_CHECKLIST_EVIDENCE_DELETE,
+        "checklist_assessment", String.valueOf(assessmentId), detail);
+    log.info("检查表证据已删除：assessment={} evidence={}", assessmentId, evidenceId);
+    return Map.of("evidenceId", evidenceId, "deleted", true);
+  }
+
+  /** 证据下载结果（控制器据此设置响应头，流式输出不落内存）。 */
+  public record EvidenceDownload(String fileName, String contentType, long sizeBytes,
+                                 InputStreamResource resource) {}
+
+  /** 证据行（{@code checklist_evidence} 元数据；不含对象字节）。 */
+  private record EvidenceRow(long id, long assessmentId, Long itemId, String evidenceType,
+                             String refType, Long refId, String objectKey, String fileName,
+                             String contentType, Long sizeBytes, String checksum, String note,
+                             String uploadedBy, Timestamp createdAt) {}
+
+  private RowMapper<EvidenceRow> evidenceRowMapper() {
+    return (rs, rowNum) -> new EvidenceRow(
+        rs.getLong("id"),
+        rs.getLong("assessment_id"),
+        nullableLong(rs, "item_id"),
+        rs.getString("evidence_type"),
+        rs.getString("ref_type"),
+        nullableLong(rs, "ref_id"),
+        rs.getString("object_key"),
+        rs.getString("file_name"),
+        rs.getString("content_type"),
+        nullableLong(rs, "size_bytes"),
+        rs.getString("checksum"),
+        rs.getString("note"),
+        rs.getString("uploaded_by"),
+        rs.getTimestamp("created_at"));
+  }
+
+  private static Map<String, Object> evidenceMap(EvidenceRow evidence) {
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("evidenceId", evidence.id());
+    row.put("assessmentId", evidence.assessmentId());
+    row.put("itemId", evidence.itemId());
+    row.put("evidenceType", evidence.evidenceType());
+    row.put("refType", evidence.refType());
+    row.put("refId", evidence.refId());
+    row.put("objectKey", evidence.objectKey());
+    row.put("fileName", evidence.fileName());
+    row.put("contentType", evidence.contentType());
+    row.put("sizeBytes", evidence.sizeBytes());
+    row.put("checksum", evidence.checksum());
+    row.put("note", evidence.note());
+    row.put("uploadedBy", evidence.uploadedBy());
+    row.put("createdAt", evidence.createdAt() == null ? null : evidence.createdAt().toString());
+    return row;
+  }
+
+  /** 读取证据行（调用方已完成作业租户校验；跨作业按不存在 404）。 */
+  private EvidenceRow requireEvidence(long assessmentId, long evidenceId) {
+    List<EvidenceRow> rows = jdbcTemplate.query(
+        """
+        SELECT id, assessment_id, item_id, evidence_type, ref_type, ref_id, object_key,
+               file_name, content_type, size_bytes, checksum, note, uploaded_by, created_at
+        FROM checklist_evidence WHERE id = ? AND assessment_id = ?
+        """,
+        evidenceRowMapper(), evidenceId, assessmentId);
+    if (rows.isEmpty()) {
+      throw new NotFoundException("证据不存在: " + evidenceId);
+    }
+    return rows.get(0);
+  }
+
+  /** 条款必须属于作业所用模板版本（防把证据挂到别的版本/租户的条款上）。 */
+  private void assertItemInVersion(long itemId, long templateVersionId) {
+    Integer count = jdbcTemplate.queryForObject(
+        "SELECT COUNT(*) FROM checklist_item WHERE id = ? AND version_id = ?",
+        Integer.class, itemId, templateVersionId);
+    if (count == null || count == 0) {
+      throw new NotFoundException("条款不存在或不属于该作业的模板版本: " + itemId);
+    }
+  }
+
+  private static String normalizeEvidenceType(String raw) {
+    if (raw == null || raw.isBlank()) {
+      return DEFAULT_EVIDENCE_TYPE;
+    }
+    String value = raw.trim().toUpperCase(Locale.ROOT);
+    if (value.length() > EVIDENCE_TYPE_MAX) {
+      throw new IllegalArgumentException("evidenceType 过长（上限 " + EVIDENCE_TYPE_MAX + " 字符）");
+    }
+    return value;
+  }
+
+  private static String normalizeContentType(String raw) {
+    String value = raw == null ? "" : raw.trim();
+    if (value.isEmpty()) {
+      return "application/octet-stream";
+    }
+    return value.length() <= EVIDENCE_CONTENT_TYPE_MAX
+        ? value : value.substring(0, EVIDENCE_CONTENT_TYPE_MAX);
+  }
+
+  private static String sanitizeFileName(String original) {
+    String raw = original == null ? "" : original.trim();
+    int slash = Math.max(raw.lastIndexOf('/'), raw.lastIndexOf('\\'));
+    if (slash >= 0) {
+      raw = raw.substring(slash + 1);
+    }
+    raw = raw.replaceAll("\\p{Cntrl}", "_");
+    if (raw.isBlank() || ".".equals(raw) || "..".equals(raw)) {
+      return "evidence.bin";
+    }
+    return raw.length() <= EVIDENCE_FILE_NAME_MAX ? raw : raw.substring(0, EVIDENCE_FILE_NAME_MAX);
+  }
+
+  /** 对象键扩展名：只保留字母数字后缀，避免把路径/特殊字符带进对象键。 */
+  private static String extensionSuffix(String fileName) {
+    int dot = fileName.lastIndexOf('.');
+    if (dot < 0 || dot >= fileName.length() - 1) {
+      return "";
+    }
+    String ext = fileName.substring(dot + 1).toLowerCase(Locale.ROOT)
+        .replaceAll("[^a-z0-9]", "");
+    if (ext.isEmpty()) {
+      return "";
+    }
+    return "." + (ext.length() <= 16 ? ext : ext.substring(0, 16));
+  }
+
+  private static String sha256Hex(byte[] content) {
+    try {
+      MessageDigest digest = MessageDigest.getInstance("SHA-256");
+      return HexFormat.of().formatHex(digest.digest(content));
+    } catch (Exception ex) {
+      throw new IllegalStateException("计算 SHA-256 失败：" + ex.getMessage(), ex);
+    }
+  }
+
+  private static String normalizeOptionalText(String raw, String label, int maxLength) {
+    if (raw == null) {
+      return null;
+    }
+    String text = raw.trim();
+    if (text.isEmpty()) {
+      return null;
+    }
+    if (text.length() > maxLength) {
+      throw new IllegalArgumentException(label + "过长（上限 " + maxLength + " 字符）");
+    }
+    return text;
   }
 
   // ── ③ 的内部工具 ──────────────────────────────────────────────
@@ -1702,7 +2317,8 @@ public class ChecklistAssessmentService {
   @Transactional
   public Map<String, Object> putReportBlocks(long assessmentId, Map<String, Object> blocks) {
     Long tenantId = tenantScope.requireTenantId();
-    requireAssessment(tenantId, assessmentId);
+    AssessmentRow assessment = requireAssessment(tenantId, assessmentId);
+    requireEditable(assessment);
     Map<String, Object> payload = blocks == null ? Map.of() : blocks;
     jdbcTemplate.update(
         "UPDATE checklist_assessment SET report_blocks_json = CAST(? AS JSON) WHERE id = ?",
@@ -1727,6 +2343,12 @@ public class ChecklistAssessmentService {
 
   /** 报告 docx 落对象存储（与原件同桶；键按租户/作业分层，便于归档清理）。 */
   private void putObject(String objectKey, byte[] content) {
+    putObject(objectKey, content,
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+  }
+
+  /** 通用对象写入（证据附件按原始 content-type 落桶）。 */
+  private void putObject(String objectKey, byte[] content, String contentType) {
     try {
       String bucket = properties.getMinio().getBucket();
       if (!minioClient.bucketExists(BucketExistsArgs.builder().bucket(bucket).build())) {
@@ -1736,10 +2358,10 @@ public class ChecklistAssessmentService {
           .bucket(bucket)
           .object(objectKey)
           .stream(new ByteArrayInputStream(content), content.length, -1)
-          .contentType("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+          .contentType(contentType)
           .build());
     } catch (Exception ex) {
-      throw new IllegalStateException("报告写入对象存储失败：" + ex.getMessage(), ex);
+      throw new IllegalStateException("写入对象存储失败：" + ex.getMessage(), ex);
     }
   }
 
@@ -1790,7 +2412,8 @@ public class ChecklistAssessmentService {
   @Transactional
   public Map<String, Object> putManualFacts(long assessmentId, Map<String, Object> body) {
     Long tenantId = tenantScope.requireTenantId();
-    requireAssessment(tenantId, assessmentId);
+    AssessmentRow assessment = requireAssessment(tenantId, assessmentId);
+    requireEditable(assessment);
     if (body == null || body.isEmpty()) {
       throw new IllegalArgumentException("请求体不能为空");
     }
@@ -1887,13 +2510,14 @@ public class ChecklistAssessmentService {
    */
   private record AssessmentRow(long id, Long projectId, long templateVersionId, int templateVersionNo,
                                String name, String assessorOrg, String status,
-                               String scope, Long customerId) {}
+                               String scope, Long customerId, int rowVersion, String signerJson) {}
 
   private AssessmentRow requireAssessment(long tenantId, long assessmentId) {
     List<AssessmentRow> rows = jdbcTemplate.query(
         """
          SELECT a.id, a.project_id, a.template_version_id, v.version_no AS template_version_no,
-                a.name, a.assessor_org, a.status, a.scope, a.customer_id
+                a.name, a.assessor_org, a.status, a.scope, a.customer_id,
+                a.row_version, a.signer_json
          FROM checklist_assessment a
          LEFT JOIN checklist_template_version v ON v.id = a.template_version_id
          WHERE a.id = ? AND a.tenant_id = ?
@@ -1904,12 +2528,40 @@ public class ChecklistAssessmentService {
              rs.getString("name"),
              rs.getString("assessor_org"), rs.getString("status"),
              rs.getString("scope"),
-             rs.getObject("customer_id") == null ? null : rs.getLong("customer_id")),
+             rs.getObject("customer_id") == null ? null : rs.getLong("customer_id"),
+             rs.getInt("row_version"),
+             rs.getString("signer_json")),
          assessmentId, tenantId);
     if (rows.isEmpty()) {
       throw new NotFoundException("作业不存在");
     }
     return rows.get(0);
+  }
+
+  /** 规范化库里的状态；未知状态按状态冲突拒绝（409），不静默放行。 */
+  private static String normalizeExistingStatus(String status) {
+    String value = status == null ? "" : status.trim().toUpperCase(Locale.ROOT);
+    if (!STATUSES.contains(value)) {
+      throw new StateConflictException("检查表作业当前状态不合法: " + status);
+    }
+    return value;
+  }
+
+  /**
+   * 写路径的不可变守卫：只有 DRAFT 允许修改。提交后（SUBMITTED/REVIEWED/LOCKED）一律拒绝，
+   * 需要修改时先由有权限的用户重开为 DRAFT。服务层每个写方法都调用它，控制器不能绕过。
+   */
+  private static void requireEditable(AssessmentRow assessment) {
+    String status = normalizeExistingStatus(assessment.status());
+    if (!STATUS_DRAFT.equals(status)) {
+      throw new StateConflictException("检查表作业状态为 " + status
+          + "，不可修改（仅 DRAFT 可编辑；如需修改请先重开为 DRAFT）");
+    }
+  }
+
+  private static Long nullableLong(ResultSet rs, String column) throws SQLException {
+    long value = rs.getLong(column);
+    return rs.wasNull() ? null : value;
   }
 
   private void requireProject(long tenantId, long projectId) {

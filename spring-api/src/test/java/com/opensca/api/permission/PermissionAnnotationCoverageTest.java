@@ -6,6 +6,7 @@ import com.opensca.api.ai.AiController;
 import com.opensca.api.ai.CopilotController;
 import com.opensca.api.ai.RemediationDraftController;
 import com.opensca.api.asset.AssetController;
+import com.opensca.api.checklist.ChecklistAssessmentController;
 import com.opensca.api.finding.FindingController;
 import com.opensca.api.project.ProjectController;
 import com.opensca.api.remediation.RemediationPlanController;
@@ -61,6 +62,7 @@ class PermissionAnnotationCoverageTest {
           AssetController.class,
           RemediationDraftController.class,
           RemediationPlanController.class,
+          ChecklistAssessmentController.class,
           AiController.class,
           CopilotController.class);
 
@@ -76,13 +78,14 @@ class PermissionAnnotationCoverageTest {
           "finding:retest",
           "remediation:draft",
           "remediation:manage",
+          "checklist:manage",
           "scan:create",
           "scan:cancel",
           "project:edit",
           "asset:edit");
 
-  /** 写端点总数：8 个控制器 × 各自的 POST/PUT/DELETE/PATCH。见下方基线用例。 */
-  private static final int WRITE_ENDPOINT_COUNT = 29;
+  /** 写端点总数：11 个控制器 × 各自的 POST/PUT/DELETE/PATCH。见下方基线用例。 */
+  private static final int WRITE_ENDPOINT_COUNT = 44;
 
   /** "本端点显式不需要动作权限"在期望表里的取值（Map 不允许 null 值）。 */
   private static final String NO_PERMISSION = "NO_PERMISSION_REQUIRED";
@@ -118,6 +121,21 @@ class PermissionAnnotationCoverageTest {
           Map.entry("RemediationPlanController#create", "remediation:manage"),
           Map.entry("RemediationPlanController#update", "remediation:manage"),
           Map.entry("RemediationPlanController#changeStatus", "remediation:manage"),
+          Map.entry("ChecklistAssessmentController#create", "checklist:manage"),
+          Map.entry("ChecklistAssessmentController#bindScan", "checklist:manage"),
+          Map.entry("ChecklistAssessmentController#autofill", "checklist:manage"),
+          Map.entry("ChecklistAssessmentController#putManualFacts", "checklist:manage"),
+          Map.entry("ChecklistAssessmentController#putReportBlocks", "checklist:manage"),
+          Map.entry("ChecklistAssessmentController#saveResponse", "checklist:manage"),
+          Map.entry("ChecklistAssessmentController#saveResponses", "checklist:manage"),
+          Map.entry("ChecklistAssessmentController#recomputeSummary", "checklist:manage"),
+          Map.entry("ChecklistAssessmentController#generateReport", "checklist:manage"),
+          Map.entry("ChecklistAssessmentController#submit", "checklist:manage"),
+          Map.entry("ChecklistAssessmentController#review", "checklist:manage"),
+          Map.entry("ChecklistAssessmentController#lock", "checklist:manage"),
+          Map.entry("ChecklistAssessmentController#reopen", "checklist:manage"),
+          Map.entry("ChecklistAssessmentController#uploadEvidence", "checklist:manage"),
+          Map.entry("ChecklistAssessmentController#deleteEvidence", "checklist:manage"),
           Map.entry("AiController#suggestion", NO_PERMISSION),
           Map.entry("AiController#createRemediationDraft", "remediation:draft"),
           // CopilotController：对话只调模型 + 写审计（不改业务数据），删除自己的会话也不属于
