@@ -73,6 +73,9 @@ class CopilotActionServiceBatch2Test {
   private ReportGenerationService reportGenerationService;
   private ReportCompositeService reportCompositeService;
   private ChecklistAssessmentService assessmentService;
+  private com.opensca.api.customer.CustomerService customerService;
+  private com.opensca.api.asset.AssetService assetService;
+  private com.opensca.api.ai.RemediationDraftService remediationDraftService;
   private JsonSupport json;
   private CopilotActionService service;
 
@@ -88,6 +91,9 @@ class CopilotActionServiceBatch2Test {
     reportGenerationService = mock(ReportGenerationService.class);
     reportCompositeService = mock(ReportCompositeService.class);
     assessmentService = mock(ChecklistAssessmentService.class);
+    customerService = mock(com.opensca.api.customer.CustomerService.class);
+    assetService = mock(com.opensca.api.asset.AssetService.class);
+    remediationDraftService = mock(com.opensca.api.ai.RemediationDraftService.class);
     // 默认：当前用户被授予批次②涉及的三个权限码（+ 复核/复测，供通用路径复用）。
     when(permissionService.grantedTo(anySet())).thenReturn(
         Set.of("finding:review", "finding:retest", "report:export", "scan:create", "scan:cancel"));
@@ -105,7 +111,10 @@ class CopilotActionServiceBatch2Test {
             scanService,
             reportGenerationService,
             reportCompositeService,
-            assessmentService);
+            assessmentService,
+            customerService,
+            assetService,
+            remediationDraftService);
   }
 
   @AfterEach

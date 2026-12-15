@@ -52,6 +52,11 @@ class CopilotPromptSizeTest {
    * 取 12000 的依据：scanner 的 20000 是**单条消息**硬上限，系统提示只是其中一条，仍需给
    * 对话历史、本轮用户消息与工具回灌留余量；12000 ≈ 硬上限的 60%，与工具结果 8000 截断
    * 同一量级，改动后实测值见下方打印（仍留有 8000 字符的缓冲）。
+   *
+   * <p>批次③（2026-12-15）给 risk / remediation / asset 追加四个写动作（customer.create /
+   * project.create / remediation.generate / asset.create）后实测：risk 9118（新最坏）、
+   * remediation 9117、scan 9091、asset 9032、report 8939——距 12000 仍有约 2900 余量，
+   * 无需再次提额。
    */
   static final int PROMPT_CAP = 12_000;
 
@@ -99,10 +104,11 @@ class CopilotPromptSizeTest {
 
   @Test
   void 系统提示长度不超过scanner单条上限() {
-    // 最坏情况分布：remediation（只读工具最多 + 两个写动作）、scan（工具 + 批次②两个扫描动作）、
-    // report（工具 + 批次②报告动作）。三个都要测：动作清单按角色过滤，最长的角色会随动作
-    // 增删而漂移，只钉一个角色挡不住下一次增长。
-    for (String agent : List.of("remediation", "scan", "report")) {
+    // 最坏情况分布：remediation（只读工具最多 + 两个写动作 + 批次③草稿生成动作，共 3 个）、
+    // scan（工具 + 批次②两个扫描动作）、report（工具 + 批次②报告动作）、
+    // risk（批次③建档两动作）、asset（批次③资产创建动作）。五个都要测：动作清单按角色过滤，
+    // 最长的角色会随动作增删而漂移，只钉一个角色挡不住下一次增长。
+    for (String agent : List.of("remediation", "scan", "report", "risk", "asset")) {
       // 每个角色用一套新 mock：systemContent() 里 verify(scanner) 只允许一次调用
       scanner = mock(ScannerBusinessClient.class);
       when(scanner.postMap(anyString(), any())).thenReturn(Map.of("answer", "好的。"));

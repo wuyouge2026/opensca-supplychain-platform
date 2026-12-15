@@ -67,6 +67,43 @@ public final class CopilotActionRegistry {
   /** 允许提案取消扫描的角色：扫描诊断助手。 */
   private static final Set<String> SCAN_CANCEL_AGENTS = Set.of("scan");
 
+  /**
+   * 客户建档动作 id（批次③）。
+   *
+   * <p><b>权限映射说明（批次③决定，零新迁移）：</b>权限表（V23）没有 {@code customer:edit} 码，
+   * 客户创建复用 {@code project:edit}——客户与项目同属「建档」语义域（客户是被评估单位、
+   * 项目是其下软件），把「能建项目」扩大到「能建客户」在评估业务里是同一职责面，可接受；
+   * 因此不为这一个动作新增 V31 迁移。若将来客户管理出现独立的细粒度权限需求（如客户门户
+   * 管理员只能建客户不能建项目），再补迁移与动作改码即可，动作 id 保持稳定。
+   */
+  public static final String CUSTOMER_CREATE = "customer.create";
+
+  /**
+   * 允许提案客户建档的角色：风险评估助手（默认角色）。
+   *
+   * <p>为什么是 risk：建档（客户/项目）是评估全流程的第一步，而 risk 是对话的默认入口，
+   * 「帮我建个客户」最可能发生在默认会话里；供应商/资产等专题助手不承担建档职责。
+   */
+  private static final Set<String> CUSTOMER_CREATE_AGENTS = Set.of("risk");
+
+  /** 项目建档动作 id（批次③）：同 {@link #CUSTOMER_CREATE} 的权限映射与角色说明。 */
+  public static final String PROJECT_CREATE = "project.create";
+
+  /** 允许提案项目建档的角色：风险评估助手（默认角色）。 */
+  private static final Set<String> PROJECT_CREATE_AGENTS = Set.of("risk");
+
+  /** 修复建议草稿生成动作 id（批次③）：走 {@code RemediationDraftService} 的 AI 生成路径。 */
+  public static final String REMEDIATION_GENERATE = "remediation.generate";
+
+  /** 允许提案草稿生成的角色：修复建议助手（草稿是其职责面；跟踪助手只看草稿不生成）。 */
+  private static final Set<String> REMEDIATION_GENERATE_AGENTS = Set.of("remediation");
+
+  /** 资产创建动作 id（批次③）：资产中心存在手动建档入口（AssetService#createAsset），照实接入。 */
+  public static final String ASSET_CREATE = "asset.create";
+
+  /** 允许提案资产创建的角色：资产组件助手（本就负责 assets.list / findings.byAsset）。 */
+  private static final Set<String> ASSET_CREATE_AGENTS = Set.of("asset");
+
   /** 合法复核状态：与 FindingService.submitReview 的四个 case 严格对应。 */
   private static final Set<String> VALID_REVIEW_STATUSES =
       Set.of("CONFIRMED", "FALSE_POSITIVE", "FIXED", "WONT_FIX");
@@ -189,6 +226,82 @@ public final class CopilotActionRegistry {
           "scanTaskId", integerProperty("要取消的扫描任务 id（可由 scans.recent 查询）")),
       "required", List.of("scanTaskId"));
 
+  /** 客户建档动作的参数说明（随动作清单进系统提示）。 */
+  private static final String CUSTOMER_CREATE_ARGS_SCHEMA =
+      """
+      {"type":"object","properties":{
+        "name":{"type":"string","description":"客户名称（必填）"},
+        "code":{"type":"string","description":"客户编号（可选，缺省自动生成）"},
+        "description":{"type":"string","description":"客户描述/背景（可选）"}
+      },"required":["name"]}
+      """;
+
+  /** 客户建档动作的结构化参数 schema。 */
+  private static final Map<String, Object> CUSTOMER_CREATE_PARAMS = Map.of(
+      "type", "object",
+      "properties", orderedMap(
+          "name", stringProperty("客户名称（必填）"),
+          "code", stringProperty("客户编号（可选，缺省自动生成）"),
+          "description", stringProperty("客户描述/背景（可选）")),
+      "required", List.of("name"));
+
+  /** 项目建档动作的参数说明（随动作清单进系统提示）。 */
+  private static final String PROJECT_CREATE_ARGS_SCHEMA =
+      """
+      {"type":"object","properties":{
+        "name":{"type":"string","description":"项目（软件）名称（必填）"},
+        "customerId":{"type":"integer","description":"归属客户 id，与 customerKeyword 二选一（可不填=暂不挂客户）"},
+        "customerKeyword":{"type":"string","description":"客户名关键字，与 customerId 二选一（可选）"},
+        "code":{"type":"string","description":"项目编号（可选，缺省按名称生成）"}
+      },"required":["name"]}
+      """;
+
+  /** 项目建档动作的结构化参数 schema。 */
+  private static final Map<String, Object> PROJECT_CREATE_PARAMS = Map.of(
+      "type", "object",
+      "properties", orderedMap(
+          "name", stringProperty("项目（软件）名称（必填）"),
+          "customerId", integerProperty("归属客户 id，与 customerKeyword 二选一（可不填=暂不挂客户）"),
+          "customerKeyword", stringProperty("客户名关键字，与 customerId 二选一（可选）"),
+          "code", stringProperty("项目编号（可选，缺省按名称生成）")),
+      "required", List.of("name"));
+
+  /** 修复建议草稿生成动作的参数说明（随动作清单进系统提示）。 */
+  private static final String REMEDIATION_GENERATE_ARGS_SCHEMA =
+      """
+      {"type":"object","properties":{
+        "findingId":{"type":"integer","description":"风险发现 id（可由 findings.top / findings.stats 查询）"}
+      },"required":["findingId"]}
+      """;
+
+  /** 修复建议草稿生成动作的结构化参数 schema。 */
+  private static final Map<String, Object> REMEDIATION_GENERATE_PARAMS = Map.of(
+      "type", "object",
+      "properties", orderedMap(
+          "findingId", integerProperty("风险发现 id（可由 findings.top / findings.stats 查询）")),
+      "required", List.of("findingId"));
+
+  /** 资产创建动作的参数说明（随动作清单进系统提示）。 */
+  private static final String ASSET_CREATE_ARGS_SCHEMA =
+      """
+      {"type":"object","properties":{
+        "projectId":{"type":"integer","description":"所属项目 id，与 projectKeyword 二选一"},
+        "projectKeyword":{"type":"string","description":"项目名关键字，与 projectId 二选一"},
+        "name":{"type":"string","description":"资产（组件）名称（必填）"},
+        "version":{"type":"string","description":"版本（可选）"}
+      },"required":["name"]}
+      """;
+
+  /** 资产创建动作的结构化参数 schema。 */
+  private static final Map<String, Object> ASSET_CREATE_PARAMS = Map.of(
+      "type", "object",
+      "properties", orderedMap(
+          "projectId", integerProperty("所属项目 id，与 projectKeyword 二选一"),
+          "projectKeyword", stringProperty("项目名关键字，与 projectId 二选一"),
+          "name", stringProperty("资产（组件）名称（必填）"),
+          "version", stringProperty("版本（可选）")),
+      "required", List.of("name"));
+
   /**
    * 动作定义。
    *
@@ -262,7 +375,47 @@ public final class CopilotActionRegistry {
               "取消一个排队中/运行中的扫描任务；已结束（完成/失败/已取消）的任务不可取消。"
                   + "任务 id 可用 scans.recent 工具查询。",
               SCAN_CANCEL_ARGS_SCHEMA,
-              SCAN_CANCEL_PARAMS));
+              SCAN_CANCEL_PARAMS),
+          new ActionDef(
+              CUSTOMER_CREATE,
+              "创建客户",
+              "LOW",
+              1,
+              "project:edit",
+              "为客户建档（被评估单位）：只需名称，编号缺省自动生成。"
+                  + "注意：本动作复用项目维护权限（project:edit），建档后可到客户中心补录联系人等字段。",
+              CUSTOMER_CREATE_ARGS_SCHEMA,
+              CUSTOMER_CREATE_PARAMS),
+          new ActionDef(
+              PROJECT_CREATE,
+              "创建项目",
+              "LOW",
+              1,
+              "project:edit",
+              "创建项目（软件评估对象），可指定归属客户（customerId 或客户名关键字，服务端解析，"
+                  + "关键字命中多个客户会拒绝）。创建后到扫描中心发起扫描。",
+              PROJECT_CREATE_ARGS_SCHEMA,
+              PROJECT_CREATE_PARAMS),
+          new ActionDef(
+              REMEDIATION_GENERATE,
+              "生成修复建议草稿",
+              "LOW",
+              1,
+              "remediation:draft",
+              "针对一条风险发现调用 AI 生成修复建议草稿（进入草稿箱，需人工审核后才会推进）。"
+                  + "AI 大模型未配置时无法生成；同一风险的旧草稿会被标记为已替代。",
+              REMEDIATION_GENERATE_ARGS_SCHEMA,
+              REMEDIATION_GENERATE_PARAMS),
+          new ActionDef(
+              ASSET_CREATE,
+              "创建资产",
+              "LOW",
+              1,
+              "asset:edit",
+              "在项目下手动登记一条资产（组件名 + 版本）；扫描同步也会合并同名同版本组件，"
+                  + "不会覆盖人工维护的字段。组件清单本身用 assets.list 查询。",
+              ASSET_CREATE_ARGS_SCHEMA,
+              ASSET_CREATE_PARAMS));
 
   private CopilotActionRegistry() {}
 
@@ -410,6 +563,10 @@ public final class CopilotActionRegistry {
         : REPORT_GENERATE.equals(key) ? REPORT_GENERATE_AGENTS
         : SCAN_CREATE_REPO.equals(key) ? SCAN_CREATE_REPO_AGENTS
         : SCAN_CANCEL.equals(key) ? SCAN_CANCEL_AGENTS
+        : CUSTOMER_CREATE.equals(key) ? CUSTOMER_CREATE_AGENTS
+        : PROJECT_CREATE.equals(key) ? PROJECT_CREATE_AGENTS
+        : REMEDIATION_GENERATE.equals(key) ? REMEDIATION_GENERATE_AGENTS
+        : ASSET_CREATE.equals(key) ? ASSET_CREATE_AGENTS
         : null;
     return allowed != null && allowed.contains(agentId.trim().toLowerCase(Locale.ROOT));
   }

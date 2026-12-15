@@ -3,6 +3,10 @@ package com.opensca.api.ai.action;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import com.opensca.api.ai.CopilotConversationService;
+import com.opensca.api.ai.RemediationDraftService;
+import com.opensca.api.asset.AssetController;
+import com.opensca.api.asset.AssetDto;
+import com.opensca.api.asset.AssetService;
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.auth.AuthService;
 import com.opensca.api.checklist.ChecklistAssessmentService;
@@ -10,10 +14,12 @@ import com.opensca.api.common.ForbiddenException;
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.common.StateConflictException;
 import com.opensca.api.config.JsonSupport;
+import com.opensca.api.customer.CustomerService;
 import com.opensca.api.finding.FindingDto;
 import com.opensca.api.finding.FindingService;
 import com.opensca.api.permission.PermissionGuard;
 import com.opensca.api.permission.PermissionService;
+import com.opensca.api.project.ProjectController;
 import com.opensca.api.project.ProjectDto;
 import com.opensca.api.project.ProjectService;
 import com.opensca.api.report.ReportCompositeService;
@@ -96,6 +102,9 @@ public class CopilotActionService {
   private final ReportGenerationService reportGenerationService;
   private final ReportCompositeService reportCompositeService;
   private final ChecklistAssessmentService assessmentService;
+  private final CustomerService customerService;
+  private final AssetService assetService;
+  private final RemediationDraftService remediationDraftService;
 
   /**
    * 执行后往会话历史补一条记录。
@@ -117,7 +126,10 @@ public class CopilotActionService {
       ScanService scanService,
       ReportGenerationService reportGenerationService,
       ReportCompositeService reportCompositeService,
-      ChecklistAssessmentService assessmentService) {
+      ChecklistAssessmentService assessmentService,
+      CustomerService customerService,
+      AssetService assetService,
+      RemediationDraftService remediationDraftService) {
     this.jdbcTemplate = jdbcTemplate;
     this.findingService = findingService;
     this.projectService = projectService;
@@ -129,6 +141,9 @@ public class CopilotActionService {
     this.reportGenerationService = reportGenerationService;
     this.reportCompositeService = reportCompositeService;
     this.assessmentService = assessmentService;
+    this.customerService = customerService;
+    this.assetService = assetService;
+    this.remediationDraftService = remediationDraftService;
   }
 
   /**
@@ -158,7 +173,7 @@ public class CopilotActionService {
    * @param actionId 模型给出的动作 id
    * @param rawArgs 模型给出的原始参数
    * @return {@code {proposalId, actionId, actionName, targetCount, projectName, summary,
-   *     status?, comment?, preview, expiresAt}}（status/comment 仅复核动作；summary 仅批次②动作）
+   *     status?, comment?, preview, expiresAt}}（status/comment 仅复核动作；summary 仅批次②起的动作）
    * @throws IllegalArgumentException 动作不存在 / 角色无权 / 当前用户没有该动作的权限码 /
    *     状态或格式非法 / 项目无法唯一解析 / 命中 0 条 / 命中超过单批上限 / 缺 repoUrl 或
    *     scanTaskId / 综合报告无可用评估作业
@@ -217,6 +232,14 @@ public class CopilotActionService {
           proposeRepoScan(action, conversationId, tenantId, actor, args);
       case CopilotActionRegistry.SCAN_CANCEL ->
           proposeScanCancel(action, conversationId, tenantId, actor, args);
+      case CopilotActionRegistry.CUSTOMER_CREATE ->
+          proposeCustomerCreate(action, conversationId, tenantId, actor, args);
+      case CopilotActionRegistry.PROJECT_CREATE ->
+          proposeProjectCreate(action, conversationId, tenantId, actor, args);
+      case CopilotActionRegistry.REMEDIATION_GENERATE ->
+          proposeRemediationGenerate(action, conversationId, tenantId, actor, args);
+      case CopilotActionRegistry.ASSET_CREATE ->
+          proposeAssetCreate(action, conversationId, tenantId, actor, args);
       default -> throw new IllegalArgumentException(
           "不支持的动作：" + actionId + "；请刷新页面后重试");
     };
@@ -534,6 +557,306 @@ public class CopilotActionService {
   }
 
   /**
+   * 客户建档提案：冻结 name / code / description（纯创建动作，无 id 需要解析）。
+   *
+   * <p>权限说明见 {@link CopilotActionRegistry} 的 CUSTOMER_CREATE 注释：复用 {@code project:edit}。
+   * 名称必填在提案阶段拦截（客户名是建档的最小信息）；编号缺省由 CustomerService 自动生成，
+   * 这里不预生成——生成规则（CUST-时间戳）属于底层服务，复述一份只会分叉。
+   */
+  private Map<String, Object> proposeCustomerCreate(
+      CopilotActionRegistry.ActionDef action,
+      Long conversationId,
+      Long tenantId,
+      AuthService.SessionUser actor,
+      Map<String, Object> args) {
+    String name = text(args.get("name"));
+    if (name == null || name.isBlank()) {
+      throw new IllegalArgumentException("缺少客户名称：请提供 name（建档后可在客户中心补录其它字段）");
+    }
+    String code = text(args.get("code"));
+    String description = text(args.get("description"));
+
+    String summary =
+        "将创建客户「"
+            + name.strip()
+            + "」"
+            + (code == null || code.isBlank() ? "" : "（编号 " + code.strip() + "）")
+            + "。";
+
+    Map<String, Object> frozen = new LinkedHashMap<>();
+    frozen.put("name", name.strip());
+    frozen.put("code", orEmpty(code));
+    frozen.put("description", orEmpty(description));
+    frozen.put("summary", summary);
+
+    Map<String, Object> previewRow = new LinkedHashMap<>();
+    previewRow.put("name", name.strip());
+    previewRow.put("code", orEmpty(code));
+    List<Map<String, Object>> preview = List.of(previewRow);
+
+    String proposalId =
+        insertProposal(conversationId, tenantId, actor, action.id(), frozen, preview, 1);
+
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("proposalId", proposalId);
+    result.put("actionId", action.id());
+    result.put("actionName", action.name());
+    result.put("targetCount", 1);
+    result.put("summary", summary);
+    result.put("preview", preview);
+    result.put("expiresAt", expiresAt().toString());
+    return result;
+  }
+
+  /**
+   * 项目建档提案：解析归属客户并冻结 customerId（与项目名一起）。
+   *
+   * <p>客户解析规则：customerId 显式给出时经 {@link CustomerService#get} 校验归属（SQL 按租户
+   * 收窄，跨租户/不存在统一 404）；customerKeyword 由 {@link CustomerService#list()}（本身就是
+   * 租户内清单）按名称包含匹配——命中多个**拒绝**而不是随便挑一个，建档挂错客户比挂不上更难纠正；
+   * 两者都没给则项目暂不挂客户（合法：创建后可在客户详情里登记）。
+   */
+  private Map<String, Object> proposeProjectCreate(
+      CopilotActionRegistry.ActionDef action,
+      Long conversationId,
+      Long tenantId,
+      AuthService.SessionUser actor,
+      Map<String, Object> args) {
+    String name = text(args.get("name"));
+    if (name == null || name.isBlank()) {
+      throw new IllegalArgumentException("缺少项目名称：请提供 name");
+    }
+    String code = text(args.get("code"));
+
+    Long customerId = asLong(args.get("customerId"));
+    String customerKeyword = text(args.get("customerKeyword"));
+    String customerName = "";
+    if (customerId != null) {
+      // get 按租户过滤：跨租户的客户查不到，统一 404（不泄露存在性）
+      Map<String, Object> customer = customerService.get(customerId);
+      customerName = orEmpty(text(customer.get("name")));
+    } else if (customerKeyword != null && !customerKeyword.isBlank()) {
+      customerId = resolveCustomerIdByKeyword(customerKeyword.strip());
+      customerName = orEmpty(text(customerService.get(customerId).get("name")));
+    }
+
+    String summary =
+        "将创建项目「"
+            + name.strip()
+            + "」"
+            + (customerId == null
+                ? "（暂不挂客户，建档后可在客户详情登记）"
+                : "并挂到客户「" + customerName + "」下")
+            + "。";
+
+    Map<String, Object> frozen = new LinkedHashMap<>();
+    frozen.put("name", name.strip());
+    frozen.put("code", orEmpty(code));
+    if (customerId != null) {
+      frozen.put("customerId", customerId);
+      frozen.put("customerName", customerName);
+    }
+    frozen.put("summary", summary);
+
+    Map<String, Object> previewRow = new LinkedHashMap<>();
+    previewRow.put("name", name.strip());
+    previewRow.put("code", orEmpty(code));
+    if (customerId != null) {
+      previewRow.put("customerId", customerId);
+      previewRow.put("customerName", customerName);
+    }
+    List<Map<String, Object>> preview = List.of(previewRow);
+
+    String proposalId =
+        insertProposal(conversationId, tenantId, actor, action.id(), frozen, preview, 1);
+
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("proposalId", proposalId);
+    result.put("actionId", action.id());
+    result.put("actionName", action.name());
+    result.put("targetCount", 1);
+    if (customerId != null) {
+      result.put("customerId", customerId);
+      result.put("customerName", customerName);
+    }
+    result.put("summary", summary);
+    result.put("preview", preview);
+    result.put("expiresAt", expiresAt().toString());
+    return result;
+  }
+
+  /**
+   * 按名称关键字解析唯一客户（服务端解析，关键字不进执行参数）。
+   *
+   * <p>客户清单本身按租户收窄（{@link CustomerService#list}），所以这里不存在跨租户命中；
+   * 要拒绝的只有「匹配不到」与「匹配到多个」——写操作按模糊匹配随便挑一个客户，
+   * 等于让用户确认了他没看过的归属关系。
+   */
+  private long resolveCustomerIdByKeyword(String keyword) {
+    List<Map<String, Object>> matched =
+        customerService.list().stream()
+            .filter(
+                customer -> {
+                  Object name = customer.get("name");
+                  return name != null
+                      && String.valueOf(name).toLowerCase(Locale.ROOT)
+                          .contains(keyword.toLowerCase(Locale.ROOT));
+                })
+            .toList();
+    if (matched.isEmpty()) {
+      throw new IllegalArgumentException(
+          "没有找到名称匹配「" + keyword + "」的客户，请确认客户名后重试，或不挂客户直接建档");
+    }
+    if (matched.size() > 1) {
+      String names =
+          matched.stream()
+              .limit(5)
+              .map(
+                  customer ->
+                      customer.get("name") + "(" + customer.get("id") + ")")
+              .collect(Collectors.joining("、"));
+      throw new IllegalArgumentException(
+          "关键字「"
+              + keyword
+              + "」匹配到 "
+              + matched.size()
+              + " 个客户（"
+              + names
+              + "），请提供更精确的关键字或直接给出 customerId");
+    }
+    Object id = matched.get(0).get("id");
+    if (!(id instanceof Number number)) {
+      // 客户行 id 不是数字属于坏数据：拒绝而不是拿它去建项目
+      throw new IllegalArgumentException("客户数据异常，无法解析客户 id；请人工核对后重试");
+    }
+    return number.longValue();
+  }
+
+  /**
+   * 修复建议草稿生成提案：冻结 findingId 与风险摘要，并在提案阶段预检 AI 可用性。
+   *
+   * <p>为什么提案就要查 {@code status()}：草稿生成是四个新动作里唯一「确认后大概率失败」的——
+   * AI 大模型未配置时 503。失败模式只有用户确认前看到，提示才有价值（与批次②仓库扫描的
+   * 配额提示同一思路）。确认时的 503/429/502 仍原样透出（见 {@link #executeRemediationGenerate}）：
+   * 预检与执行之间配置可能变化，执行侧以底层服务为准。
+   */
+  private Map<String, Object> proposeRemediationGenerate(
+      CopilotActionRegistry.ActionDef action,
+      Long conversationId,
+      Long tenantId,
+      AuthService.SessionUser actor,
+      Map<String, Object> args) {
+    Long findingId = asLong(args.get("findingId"));
+    if (findingId == null) {
+      throw new IllegalArgumentException(
+          "缺少风险 id：请提供 findingId（可用 findings.top / findings.stats 查询）");
+    }
+    // getFinding 按租户过滤：跨租户/不存在统一 404，不泄露存在性
+    FindingDto finding = findingService.getFinding(findingId);
+
+    Map<String, Object> draftStatus = remediationDraftService.status();
+    if (!Boolean.TRUE.equals(draftStatus.get("enabled"))) {
+      throw new IllegalArgumentException(
+          "修复建议草稿功能已关闭（OPENSCA_REMEDIATION_ENABLED=false），无法生成草稿");
+    }
+    if (!Boolean.TRUE.equals(draftStatus.get("llmAvailable"))) {
+      throw new IllegalArgumentException(
+          "AI 大模型未启用或未配置：请在「AI 大模型配置」中启用 LLM 并填写 Endpoint 与 API Key 后重试");
+    }
+
+    String title = finding.title() == null ? "" : finding.title();
+    String summary =
+        "将为风险「"
+            + title
+            + "」（#"
+            + findingId
+            + "）生成 AI 修复建议草稿（生成后进入草稿箱，需人工审核）。";
+
+    Map<String, Object> frozen = new LinkedHashMap<>();
+    frozen.put("findingId", findingId);
+    frozen.put("findingTitle", title);
+    frozen.put("severity", finding.severity() == null ? "" : finding.severity());
+    frozen.put("summary", summary);
+
+    Map<String, Object> previewRow = new LinkedHashMap<>();
+    previewRow.put("findingId", findingId);
+    previewRow.put("title", title);
+    previewRow.put("severity", finding.severity());
+    List<Map<String, Object>> preview = List.of(previewRow);
+
+    String proposalId =
+        insertProposal(conversationId, tenantId, actor, action.id(), frozen, preview, 1);
+
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("proposalId", proposalId);
+    result.put("actionId", action.id());
+    result.put("actionName", action.name());
+    result.put("targetCount", 1);
+    result.put("summary", summary);
+    result.put("preview", preview);
+    result.put("expiresAt", expiresAt().toString());
+    return result;
+  }
+
+  /**
+   * 资产创建提案：解析目标项目（显式 id 也先做租户校验）并冻结 name / version。
+   *
+   * <p>与复核动作不同，这里显式 projectId 也要先 {@code getProject}：资产创建的租户校验在
+   * {@link AssetService#createAsset} 里是确认时的 ForbiddenException，提案时不校验的话用户会
+   * 拿到一张点下去必然 403 的卡片——正好与 propose 的权限前置是同一条原则。
+   */
+  private Map<String, Object> proposeAssetCreate(
+      CopilotActionRegistry.ActionDef action,
+      Long conversationId,
+      Long tenantId,
+      AuthService.SessionUser actor,
+      Map<String, Object> args) {
+    long projectId = resolveProjectId(args);
+    ProjectDto project = projectService.getProject(projectId);
+    String name = text(args.get("name"));
+    if (name == null || name.isBlank()) {
+      throw new IllegalArgumentException("缺少资产名称：请提供 name（组件名）");
+    }
+    String version = text(args.get("version"));
+    String projectName = project.name() == null ? "" : project.name();
+
+    String summary =
+        "将在项目「"
+            + orEmpty(projectName)
+            + "」下创建资产「"
+            + name.strip()
+            + (version == null || version.isBlank() ? "" : "@" + version.strip())
+            + "」（扫描同步会合并同名同版本组件，不覆盖人工维护的字段）。";
+
+    Map<String, Object> frozen = new LinkedHashMap<>();
+    frozen.put("projectId", projectId);
+    frozen.put("projectName", projectName);
+    frozen.put("name", name.strip());
+    frozen.put("version", orEmpty(version));
+    frozen.put("summary", summary);
+
+    Map<String, Object> previewRow = new LinkedHashMap<>();
+    previewRow.put("projectId", projectId);
+    previewRow.put("name", name.strip());
+    previewRow.put("version", orEmpty(version));
+    List<Map<String, Object>> preview = List.of(previewRow);
+
+    String proposalId =
+        insertProposal(conversationId, tenantId, actor, action.id(), frozen, preview, 1);
+
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("proposalId", proposalId);
+    result.put("actionId", action.id());
+    result.put("actionName", action.name());
+    result.put("targetCount", 1);
+    result.put("projectName", projectName);
+    result.put("summary", summary);
+    result.put("preview", preview);
+    result.put("expiresAt", expiresAt().toString());
+    return result;
+  }
+
+  /**
    * 提案行落库（各动作共用）：expires_at = now + 10min。
    *
    * @return 提案 id
@@ -816,6 +1139,11 @@ public class CopilotActionService {
       case CopilotActionRegistry.REPORT_GENERATE -> results = executeReport(frozen, detail);
       case CopilotActionRegistry.SCAN_CREATE_REPO -> results = executeRepoScan(frozen, detail);
       case CopilotActionRegistry.SCAN_CANCEL -> results = executeScanCancel(frozen, detail);
+      case CopilotActionRegistry.CUSTOMER_CREATE -> results = executeCustomerCreate(frozen, detail);
+      case CopilotActionRegistry.PROJECT_CREATE -> results = executeProjectCreate(frozen, detail);
+      case CopilotActionRegistry.REMEDIATION_GENERATE ->
+          results = executeRemediationGenerate(frozen, detail);
+      case CopilotActionRegistry.ASSET_CREATE -> results = executeAssetCreate(frozen, detail);
       default -> throw new StateConflictException(
           "该提案使用的动作（" + actionId + "）已不再支持，无法执行；请重新发起提案");
     }
@@ -1024,6 +1352,134 @@ public class CopilotActionService {
   }
 
   /**
+   * 执行客户建档提案：调 {@link CustomerService#create}（租户归属由其内部 TenantScope 保证）。
+   *
+   * <p>冻结参数自检：名称缺失即拒绝——坏数据不能变成「标记已执行但什么也没建」。编号为空串时
+   * 传 null 让底层自动生成（create 对 null 与空白都走自动生成口径，这里传 null 走的是同一入口）。
+   */
+  private List<Map<String, Object>> executeCustomerCreate(
+      Map<String, Object> frozen, Map<String, Object> detail) {
+    String name = text(frozen.get("name"));
+    if (name == null || name.isBlank()) {
+      throw new StateConflictException("提案没有冻结客户名称，不会执行；请重新发起提案");
+    }
+    String code = text(frozen.get("code"));
+    String description = text(frozen.get("description"));
+    Map<String, Object> customer =
+        customerService.create(
+            new CustomerService.CreatePayload(
+                name,
+                code == null || code.isBlank() ? null : code,
+                null,
+                null,
+                description == null || description.isBlank() ? null : description,
+                null, null, null, null, null, null));
+    detail.put("customerId", customer.get("id"));
+    detail.put("customerName", name);
+    detail.put("customerCode", customer.get("code"));
+
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("ok", true);
+    row.put("customerId", customer.get("id"));
+    row.put("name", name);
+    row.put("code", customer.get("code"));
+    return List.of(row);
+  }
+
+  /**
+   * 执行项目建档提案：调 {@link ProjectService#createProject}（租户与客户归属由其内部校验）。
+   *
+   * <p>客户 id 是提案时解析并冻结的，执行时不再重新解析关键字；若提案后客户被删除，
+   * {@code requireOwnedCustomer} 会拒绝（提案保持 PENDING，用户可重新发起或取消）。
+   */
+  private List<Map<String, Object>> executeProjectCreate(
+      Map<String, Object> frozen, Map<String, Object> detail) {
+    String name = text(frozen.get("name"));
+    if (name == null || name.isBlank()) {
+      throw new StateConflictException("提案没有冻结项目名称，不会执行；请重新发起提案");
+    }
+    String code = text(frozen.get("code"));
+    Long customerId = asLong(frozen.get("customerId"));
+    ProjectDto project =
+        projectService.createProject(
+            new ProjectController.CreateProjectRequest(
+                name,
+                code == null || code.isBlank() ? null : code,
+                null,
+                null,
+                null,
+                customerId));
+    detail.put("projectId", project.id());
+    detail.put("projectName", project.name());
+    detail.put("customerId", customerId);
+
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("ok", true);
+    row.put("projectId", project.id());
+    row.put("projectName", project.name());
+    row.put("code", project.code());
+    return List.of(row);
+  }
+
+  /**
+   * 执行修复建议草稿生成提案：调 {@link RemediationDraftService#createDraft}。
+   *
+   * <p>底层的服务级失败**原样透出**（批次②配额 429 的同一口径）：AI 未配置 503、限流 429、
+   * 上游失败 502 都带着一句人话，包装成 500 反而丢失语义；抛错时提案保持 PENDING
+   * （{@code @Transactional} 回滚），配置好 LLM 后可重试。
+   */
+  private List<Map<String, Object>> executeRemediationGenerate(
+      Map<String, Object> frozen, Map<String, Object> detail) {
+    Long findingId = asLong(frozen.get("findingId"));
+    if (findingId == null) {
+      throw new StateConflictException("提案没有冻结要生成草稿的风险 id，不会执行；请重新发起提案");
+    }
+    Map<String, Object> draft = remediationDraftService.createDraft(findingId);
+    detail.put("findingId", findingId);
+    detail.put("draftId", draft.get("id"));
+    detail.put("draftStatus", draft.get("status"));
+
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("ok", true);
+    row.put("findingId", findingId);
+    row.put("draftId", draft.get("id"));
+    row.put("draftStatus", draft.get("status"));
+    return List.of(row);
+  }
+
+  /**
+   * 执行资产创建提案：调 {@link AssetService#createAsset}（项目租户归属由其内部校验）。
+   *
+   * <p>ecosystem / purl / license 不在本动作的参数面内（聊天建档只给名称与版本），
+   * 留空——资产详情页可以补录。
+   */
+  private List<Map<String, Object>> executeAssetCreate(
+      Map<String, Object> frozen, Map<String, Object> detail) {
+    Long projectId = asLong(frozen.get("projectId"));
+    String name = text(frozen.get("name"));
+    if (projectId == null || name == null || name.isBlank()) {
+      throw new StateConflictException(
+          "提案冻结的资产参数不完整（projectId/name），不会执行；请重新发起提案");
+    }
+    String version = text(frozen.get("version"));
+    AssetDto asset =
+        assetService.createAsset(
+            new AssetController.UpsertAssetRequest(
+                projectId, name, version == null ? "" : version, "", "", ""));
+    detail.put("projectId", projectId);
+    detail.put("assetId", asset.id());
+    detail.put("assetName", name);
+
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("ok", true);
+    row.put("assetId", asset.id());
+    row.put("projectId", projectId);
+    row.put("name", name);
+    row.put("version", version == null ? "" : version);
+    return List.of(row);
+  }
+
+  /**
    * Copilot 仓库扫描的规则/引擎开关：与上传扫描的缺省一致（全开）。
    *
    * <p>ScanService 的 DEFAULT_FLAGS 是私有的；聊天入口没有 UI 开关，沿用同一缺省口径，
@@ -1167,7 +1623,7 @@ public class CopilotActionService {
       CopilotActionRegistry.ActionDef action = CopilotActionRegistry.find(actionId);
       String actionName = action == null ? actionId : action.name();
       String note;
-      if (isBatch2Action(actionId)) {
+      if (hasFrozenSummary(actionId)) {
         String summary = orEmpty(text(frozen.get("summary")));
         if (summary.startsWith("将")) {
           summary = summary.substring(1);
@@ -1206,11 +1662,21 @@ public class CopilotActionService {
     }
   }
 
-  /** 批次②的三个动作：冻结参数自带摘要，执行记录直接复用。 */
-  private static boolean isBatch2Action(String actionId) {
+  /**
+   * 批次②起的七个动作：冻结参数自带摘要，执行记录直接复用。
+   *
+   * <p>批次②：report.generate / scan.create.repo / scan.cancel；批次③追加 customer.create /
+   * project.create / remediation.generate / asset.create——它们的提案同样在 propose 时生成
+   * 人话摘要，确认前后同一句话。
+   */
+  private static boolean hasFrozenSummary(String actionId) {
     return CopilotActionRegistry.REPORT_GENERATE.equals(actionId)
         || CopilotActionRegistry.SCAN_CREATE_REPO.equals(actionId)
-        || CopilotActionRegistry.SCAN_CANCEL.equals(actionId);
+        || CopilotActionRegistry.SCAN_CANCEL.equals(actionId)
+        || CopilotActionRegistry.CUSTOMER_CREATE.equals(actionId)
+        || CopilotActionRegistry.PROJECT_CREATE.equals(actionId)
+        || CopilotActionRegistry.REMEDIATION_GENERATE.equals(actionId)
+        || CopilotActionRegistry.ASSET_CREATE.equals(actionId);
   }
 
   /** 复核状态码 → 中文（历史文案用；未知码原样返回，不吞信息）。 */

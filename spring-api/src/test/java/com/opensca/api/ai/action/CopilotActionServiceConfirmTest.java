@@ -100,7 +100,10 @@ class CopilotActionServiceConfirmTest {
             mock(com.opensca.api.scan.ScanService.class),
             mock(com.opensca.api.report.ReportGenerationService.class),
             mock(com.opensca.api.report.ReportCompositeService.class),
-            mock(com.opensca.api.checklist.ChecklistAssessmentService.class));
+            mock(com.opensca.api.checklist.ChecklistAssessmentService.class),
+            mock(com.opensca.api.customer.CustomerService.class),
+            mock(com.opensca.api.asset.AssetService.class),
+            mock(com.opensca.api.ai.RemediationDraftService.class));
   }
 
   @AfterEach

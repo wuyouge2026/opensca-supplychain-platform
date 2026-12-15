@@ -254,8 +254,11 @@ class CopilotServiceActionTest {
     assertFalse(persisted.getValue().contains("{"), "历史里同样不得写入原始动作 JSON");
 
     assertTrue(service.actionsEnabled());
-    assertFalse(systemContent().contains("## 可执行动作"),
-        "该角色没有授权动作时不得注入动作清单");
+    // risk 自批次③起拥有建档动作（customer.create / project.create），动作协议会被注入；
+    // 这里拒绝的是 finding.review——它不在 risk 的动作清单里，协议注入与逐动作拒绝并存。
+    assertTrue(systemContent().contains("## 可执行动作"), "risk 已有建档动作，协议必须注入");
+    assertFalse(systemContent().contains("finding.review"),
+        "risk 的动作清单里不得出现 finding.review（角色收敛）");
 
     // 拒绝要留痕：审计里能看出「模型试过写、被角色挡了」，日志能定位到是哪个智能体、哪个动作。
     // 这是排障与提示注入调查最需要的信号，而用户看到的仍然只有那一句通用文案。

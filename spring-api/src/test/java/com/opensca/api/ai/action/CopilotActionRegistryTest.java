@@ -29,12 +29,20 @@ import org.junit.jupiter.api.Test;
 class CopilotActionRegistryTest {
 
   @Test
-  void 批次2共有五个动作_review_retest与报告扫描三动作() {
+  void 批次3共有九个动作_review_retest与报告扫描建档四动作() {
     assertThat(CopilotActionRegistry.all())
-        .as("批次②新增 report.generate / scan.create.repo / scan.cancel（上传扫描不可提案）")
+        .as("批次③新增 customer.create / project.create / remediation.generate / asset.create（建档与草稿）")
         .extracting(ActionDef::id)
         .containsExactly(
-            "finding.review", "finding.retest", "report.generate", "scan.create.repo", "scan.cancel");
+            "finding.review",
+            "finding.retest",
+            "report.generate",
+            "scan.create.repo",
+            "scan.cancel",
+            "customer.create",
+            "project.create",
+            "remediation.generate",
+            "asset.create");
     assertThat(CopilotActionRegistry.all().get(0).riskLevel())
         .as("finding.review 是低风险动作（只改复核状态，可再次复核覆盖）")
         .isEqualTo("LOW");
@@ -50,6 +58,53 @@ class CopilotActionRegistryTest {
     assertThat(CopilotActionRegistry.all().get(4).riskLevel())
         .as("scan.cancel 终止运行中的任务，标 MEDIUM")
         .isEqualTo("MEDIUM");
+    for (int i = 5; i < 9; i++) {
+      assertThat(CopilotActionRegistry.all().get(i).riskLevel())
+          .as("批次③四个建档/草稿动作都只新增记录、不改既有数据，标 LOW")
+          .isEqualTo("LOW");
+    }
+  }
+
+  @Test
+  void 批次3动作的权限码_客户建档复用project_edit() {
+    assertThat(CopilotActionRegistry.find("customer.create").permission())
+        .as("权限表（V23）没有 customer:edit：客户与项目同属建档语义，复用 project:edit，零新迁移")
+        .isEqualTo("project:edit");
+    assertThat(CopilotActionRegistry.find("project.create").permission()).isEqualTo("project:edit");
+    assertThat(CopilotActionRegistry.find("remediation.generate").permission())
+        .isEqualTo("remediation:draft");
+    assertThat(CopilotActionRegistry.find("asset.create").permission()).isEqualTo("asset:edit");
+  }
+
+  @Test
+  void 批次3动作的角色收敛() {
+    assertThat(CopilotActionRegistry.belongsToAgent("risk", "customer.create")).isTrue();
+    assertThat(CopilotActionRegistry.belongsToAgent("risk", "project.create")).isTrue();
+    assertThat(CopilotActionRegistry.belongsToAgent("remediation", "remediation.generate")).isTrue();
+    assertThat(CopilotActionRegistry.belongsToAgent("asset", "asset.create")).isTrue();
+
+    // 跨域写操作要被角色收敛拦住：报告助手建客户、资产助手生成草稿都会把「解释」误变成「改数据」
+    List<String> notRiskAgents =
+        List.of("compliance", "remediation", "license", "scan", "supplier", "asset",
+            "dependency", "tracking", "report");
+    assertThat(notRiskAgents)
+        .allSatisfy(
+            agent ->
+                assertThat(CopilotActionRegistry.belongsToAgent(agent, "customer.create"))
+                    .as("非默认角色 %s 不得提案 customer.create", agent)
+                    .isFalse());
+    assertThat(List.of("risk", "tracking", "asset", "report"))
+        .allSatisfy(
+            agent ->
+                assertThat(CopilotActionRegistry.belongsToAgent(agent, "remediation.generate"))
+                    .as("非修复助手角色 %s 不得提案 remediation.generate", agent)
+                    .isFalse());
+    assertThat(List.of("risk", "remediation", "dependency"))
+        .allSatisfy(
+            agent ->
+                assertThat(CopilotActionRegistry.belongsToAgent(agent, "asset.create"))
+                    .as("非资产助手角色 %s 不得提案 asset.create", agent)
+                    .isFalse());
   }
 
   @Test
@@ -108,10 +163,11 @@ class CopilotActionRegistryTest {
   }
 
   @Test
-  void 批次2动作的schema与argsSchema一致() {
+  void 批次2与批次3动作的schema与argsSchema一致() {
     JsonSupport json = new JsonSupport(new ObjectMapper());
     for (String id :
-        List.of("report.generate", "scan.create.repo", "scan.cancel")) {
+        List.of("report.generate", "scan.create.repo", "scan.cancel",
+            "customer.create", "project.create", "remediation.generate", "asset.create")) {
       ActionDef action = CopilotActionRegistry.find(id);
       Map<String, Object> schema = json.readMap(action.argsSchema());
       @SuppressWarnings("unchecked")
@@ -197,7 +253,7 @@ class CopilotActionRegistryTest {
   @Test
   void 动作openAiTools给出结构化参数schema() {
     List<Map<String, Object>> entries = CopilotActionRegistry.openAiTools();
-    assertThat(entries).as("五个动作都要作为函数提供给模型").hasSize(5);
+    assertThat(entries).as("九个动作都要作为函数提供给模型").hasSize(9);
     assertThat(entries)
         .extracting(entry -> String.valueOf(((Map<?, ?>) entry.get("function")).get("name")))
         .as("动作 id 的点号要换成下划线（OpenAI function name 规范）")
@@ -206,7 +262,11 @@ class CopilotActionRegistryTest {
             "finding_retest",
             "report_generate",
             "scan_create_repo",
-            "scan_cancel");
+            "scan_cancel",
+            "customer_create",
+            "project_create",
+            "remediation_generate",
+            "asset_create");
 
     for (Map<String, Object> entry : entries) {
       assertThat(entry).containsEntry("type", "function");
