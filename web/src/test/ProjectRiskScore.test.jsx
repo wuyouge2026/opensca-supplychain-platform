@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import ProjectDetail from '../pages/ProjectDetail'
 import request from '../sdk/request'
-import { fetchProjectRiskScore } from '../api/score'
+import { fetchProjectRiskScore, fetchProjectRiskScoreHistory } from '../api/score'
 
 // 统一风险评分卡：页面只消费 api/score 的返回，不直接拼 URL；这里锁定
 // 「渲染总分/等级/分解」「basis=NONE 空态」「接口失败错误态」三条契约。
@@ -13,6 +13,7 @@ vi.mock('../sdk/request', () => ({
 }))
 vi.mock('../api/score', () => ({
   fetchProjectRiskScore: vi.fn(),
+  fetchProjectRiskScoreHistory: vi.fn(),
 }))
 
 const PROJECT = { id: 7, name: '风险评分测试项目', code: 'risk-score-p', status: 'ACTIVE' }
@@ -33,6 +34,8 @@ describe('项目详情 · 统一风险评分卡', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     request.get.mockResolvedValue({ data: PROJECT })
+    // 默认无历史快照；有历史/失败的行为在趋势专属用例里各自 mock
+    fetchProjectRiskScoreHistory.mockResolvedValue({ projectId: 7, items: [] })
   })
 
   it('展示统一总分、等级、依据与技术/管理维度分解', async () => {

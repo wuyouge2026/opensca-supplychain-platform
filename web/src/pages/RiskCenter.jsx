@@ -10,6 +10,7 @@ import TableCell from '@mui/material/TableCell'
 import TableContainer from '@mui/material/TableContainer'
 import TableHead from '@mui/material/TableHead'
 import TableRow from '@mui/material/TableRow'
+import TablePagination from '@mui/material/TablePagination'
 import Button from '@mui/material/Button'
 import Chip from '@mui/material/Chip'
 import TextField from '@mui/material/TextField'
@@ -28,7 +29,8 @@ import DialogContent from '@mui/material/DialogContent'
 import DialogActions from '@mui/material/DialogActions'
 import SearchIcon from '@mui/icons-material/Search'
 import { RISK_COLORS, STATUS_COLORS, formatDateTime, exportCsv, severityLabel } from '../utils'
-import { fetchFindings, bulkUpdateFindingStatus, getVexSummary, exportOpenVex, importOpenVex, getVexAppendixUrl, downloadWithAuth } from '../api/client'
+import { bulkUpdateFindingStatus, getVexSummary, exportOpenVex, importOpenVex, getVexAppendixUrl, downloadWithAuth } from '../api/client'
+import { searchFindings, fetchFindingsSummary } from '../api/findingSearch'
 import { useActiveCustomer } from '../hooks/useActiveCustomer'
 import EnginePanels, { findingSource } from '../components/EnginePanels'
 
@@ -49,6 +51,15 @@ const statusAlias = {
   接受风险: 'accepted',
   待处理: 'pending',
 }
+
+/**
+ * 服务端 /findings/search 的 severity 参数用英文码（critical/high/medium/low/info），
+ * 页面筛选下拉沿用中文标签——请求前在这里做一次映射，避免后端收中文查不到。
+ */
+const SEVERITY_QUERY = { 极危: 'critical', 高危: 'high', 中危: 'medium', 低危: 'low', 信息: 'info' }
+
+/** 默认每页条数；后端 /findings/search 的 pageSize 上限 200。 */
+const DEFAULT_PAGE_SIZE = 20
 
 /**
  * 严重程度统一成中文标签。
@@ -118,6 +129,12 @@ export default function RiskCenter() {
   const [vexSummary, setVexSummary] = useState(null)
   const [vexNotice, setVexNotice] = useState('')
   const [findings, setFindings] = useState([])
+  // 服务端分页：page 从 1 开始（后端 /findings/search 1-based），过滤后回到第 1 页
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
+  const [total, setTotal] = useState(0)
+  // 统计卡数据来自 GET /findings/summary（severity 桶只含未关闭条目）
+  const [summary, setSummary] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [selected, setSelected] = useState([])
@@ -129,20 +146,55 @@ export default function RiskCenter() {
 
   const customerId = useActiveCustomer()
 
+  /**
+   * 主列表：切到服务端分页 /findings/search。
+   *
+   * keyword / severity / status 交给服务端过滤（分页与 total 同口径）；
+   * 引擎来源与 VEX 是 /findings/search 没有的参数，仍对当前页数据做客户端过滤。
+   */
   const loadFindings = useCallback(async () => {
     setLoading(true)
     try {
-      const data = await fetchFindings({ customerId })
-      setFindings((data || []).map(normalizeFinding))
+      const data = await searchFindings({
+        page,
+        pageSize,
+        customerId,
+        severity: SEVERITY_QUERY[severityFilter] || '',
+        status: statusFilter,
+        keyword: search.trim(),
+      })
+      setFindings((data.items || []).map(normalizeFinding))
+      setTotal(Number(data.total) || 0)
       setError('')
     } catch (err) {
       setError(err.message || '风险数据加载失败')
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [page, pageSize, customerId, severityFilter, statusFilter, search])
 
-  useEffect(() => { loadFindings() }, [loadFindings, customerId])
+  useEffect(() => { loadFindings() }, [loadFindings])
+
+  /** 筛选变化：写入新值并回到第 1 页（同一事件内批量更新，只会触发一次请求）。 */
+  const applyFilter = (setter) => (value) => {
+    setter(value)
+    setPage(1)
+  }
+
+  /**
+   * 统计卡：GET /findings/summary。
+   *
+   * 失败时各卡显示 -- 而不是 0——拿不到统计不能伪装成"没有风险"。
+   */
+  const loadSummary = useCallback(async () => {
+    try {
+      setSummary(await fetchFindingsSummary({ customerId }))
+    } catch {
+      setSummary(null)
+    }
+  }, [customerId])
+
+  useEffect(() => { loadSummary() }, [loadSummary])
 
   /**
    * 拉取 VEX 双口径统计（含豁免 / 不含豁免）。
@@ -218,13 +270,11 @@ export default function RiskCenter() {
     }
   }
 
+  // 关键词 / 严重程度 / 状态已由服务端过滤（/findings/search）；
+  // 这里只对"服务端没有对应参数"的维度做当前页内的客户端过滤。
   const filtered = findings.filter(f => {
     // 引擎维度筛选：来源取自 rawJson.extra_data.source（与扫描服务侧同一口径）
     if (engineFilter && findingSource(f) !== engineFilter) return false
-    const keyword = search.toLowerCase()
-    if (search && !f.cveId.toLowerCase().includes(keyword) && !f.component.toLowerCase().includes(keyword)) return false
-    if (severityFilter && f.severity !== severityFilter) return false
-    if (statusFilter && f.status !== statusFilter) return false
     if (vexFilter && f.vexStatus !== vexFilter) return false
     return true
   })
@@ -267,10 +317,16 @@ export default function RiskCenter() {
     }
   }
 
+  /** 统计卡：来自 /findings/summary 的未关闭口径；拿不到时显示 -- 而不是 0。 */
+  const summaryBySeverity = summary?.bySeverity || {}
+  const statValue = (value) => (summary === null ? '--' : String(value ?? 0))
   const stats = [
-    { label: '极危', value: findings.filter(f => f.severity === '极危').length, color: RISK_COLORS.critical.text },    { label: '高危', value: findings.filter(f => f.severity === '高危').length, color: RISK_COLORS.high.text },
-    { label: '中危', value: findings.filter(f => f.severity === '中危').length, color: RISK_COLORS.medium.text },
-    { label: '低危', value: findings.filter(f => f.severity === '低危').length, color: RISK_COLORS.low.text },
+    { key: 'critical', label: '极危', value: statValue(summaryBySeverity.critical), color: RISK_COLORS.critical.text },
+    { key: 'high', label: '高危', value: statValue(summaryBySeverity.high), color: RISK_COLORS.high.text },
+    { key: 'medium', label: '中危', value: statValue(summaryBySeverity.medium), color: RISK_COLORS.medium.text },
+    { key: 'low', label: '低危', value: statValue(summaryBySeverity.low), color: RISK_COLORS.low.text },
+    { key: 'info', label: '信息', value: statValue(summaryBySeverity.info), color: RISK_COLORS.info.text },
+    { key: 'open', label: '未关闭', value: statValue(summary?.open), color: RISK_COLORS.none.text },
   ]
 
   return (
@@ -283,7 +339,7 @@ export default function RiskCenter() {
             <Card sx={{ borderRadius: 2, borderLeft: `4px solid ${s.color}` }}>
               <CardContent sx={{ py: 1.5, px: 2 }}>
                 <Typography variant="body2" sx={{ color: 'text.secondary' }}>{s.label}</Typography>
-                <Typography variant="h4" sx={{ fontWeight: 700, color: s.color }}>{s.value}</Typography>
+                <Typography variant="h4" sx={{ fontWeight: 700, color: s.color }} data-testid={`stat-${s.key}`}>{s.value}</Typography>
               </CardContent>
             </Card>
           </Grid>
@@ -299,7 +355,7 @@ export default function RiskCenter() {
             <Grid item xs={6} sm={2}>
               <FormControl fullWidth size="small">
                 <InputLabel id="risk-severity-label">严重程度</InputLabel>
-                <Select labelId="risk-severity-label" id="risk-severity" value={severityFilter} label="严重程度" onChange={(e) => setSeverityFilter(e.target.value)}>
+                <Select labelId="risk-severity-label" id="risk-severity" value={severityFilter} label="严重程度" onChange={(e) => applyFilter(setSeverityFilter)(e.target.value)}>
                   <MenuItem value="">全部</MenuItem>
                   {['极危', '高危', '中危', '低危'].map(s => <MenuItem key={s} value={s}>{s}</MenuItem>)}
                 </Select>
@@ -308,7 +364,7 @@ export default function RiskCenter() {
             <Grid item xs={6} sm={2}>
               <FormControl fullWidth size="small">
                 <InputLabel id="risk-status-label">状态</InputLabel>
-                <Select labelId="risk-status-label" id="risk-status" value={statusFilter} label="状态" onChange={(e) => setStatusFilter(e.target.value)}>
+                <Select labelId="risk-status-label" id="risk-status" value={statusFilter} label="状态" onChange={(e) => applyFilter(setStatusFilter)(e.target.value)}>
                   <MenuItem value="">全部</MenuItem>
                   {Object.entries(STATUS_COLORS).map(([k, v]) => <MenuItem key={k} value={k}>{v.label}</MenuItem>)}
                 </Select>
@@ -449,6 +505,22 @@ export default function RiskCenter() {
             </TableBody>
           </Table>
         </TableContainer>
+        {/* 服务端分页：page 1-based 由这里做 0-based 转换；pageSize 上限与后端 clamp 对齐 */}
+        <TablePagination
+          component="div"
+          count={total}
+          page={page - 1}
+          rowsPerPage={pageSize}
+          rowsPerPageOptions={[10, 20, 50, 100, 200]}
+          onPageChange={(event, newPage) => setPage(newPage + 1)}
+          onRowsPerPageChange={(event) => {
+            setPageSize(Number(event.target.value) || DEFAULT_PAGE_SIZE)
+            setPage(1)
+          }}
+          getItemAriaLabel={(type) => (type === 'next' ? '下一页' : '上一页')}
+          labelDisplayedRows={({ from, to, count }) => `第 ${from}-${to} 条 / 共 ${count} 条`}
+          labelRowsPerPage="每页条数"
+        />
       </Card>
 
       {/* 批量处理：选中的风险按同一状态逐条提交复核，服务端逐条校验租户归属 */}

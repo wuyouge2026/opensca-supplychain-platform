@@ -3,14 +3,14 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import RiskCenter, { BATCH_STATUS_OPTIONS, normalizeSeverity, findingCveId } from '../pages/RiskCenter';
-import { fetchFindings, bulkUpdateFindingStatus, getVexSummary, exportOpenVex, downloadWithAuth } from '../api/client';
+import { bulkUpdateFindingStatus, getVexSummary, exportOpenVex, downloadWithAuth } from '../api/client';
+import { searchFindings, fetchFindingsSummary } from '../api/findingSearch';
 
 vi.mock('../api/client', () => ({
   getActiveCustomerId: () => '',
   setActiveCustomerId: vi.fn(),
   ACTIVE_CUSTOMER_EVENT: 'activecustomerchanged',
   ACTIVE_CUSTOMER_KEY: 'activeCustomerId',
-  fetchFindings: vi.fn(),
   bulkUpdateFindingStatus: vi.fn(),
   getVexSummary: vi.fn(),
   exportOpenVex: vi.fn(),
@@ -19,15 +19,31 @@ vi.mock('../api/client', () => ({
   downloadWithAuth: vi.fn(),
 }))
 
-// 风险中心的「批量处理」和「导出」原本都是死按钮。
-// 批量处理契约：必须先勾选、逐条提交复核（服务端每条都会校验租户归属）、
-// 成功后清空选择并刷新列表；不勾选时按钮不可用。
-// 导出契约：把当前筛选结果导出成 CSV。
+vi.mock('../api/findingSearch', () => ({
+  searchFindings: vi.fn(),
+  fetchFindingsSummary: vi.fn(),
+}))
+
+// 风险中心的「批量处理」「导出」契约不变；列表已切服务端分页：
+// - 主列表走 GET /findings/search（page 从 1 开始，过滤参数进服务端，页码变化触发新请求）
+// - 统计卡走 GET /findings/summary（不再前端现算；severity 桶只含未关闭条目）
+// - 筛选变化必须回到第 1 页；空数据保留「暂无风险数据」空态
 
 const FINDINGS = [
   { id: 11, title: 'log4j RCE', severity: '极危', component_name: 'log4j-core', project_name: 'spring-app', status: 'OPEN', created_at: '2026-09-01T10:00:00Z' },
   { id: 12, title: 'lodash 原型污染', severity: '高危', component_name: 'lodash', project_name: 'web-app', status: 'OPEN', created_at: '2026-09-02T10:00:00Z' },
 ]
+
+const SUMMARY = {
+  total: 12,
+  open: 7,
+  bySeverity: { critical: 3, high: 4, medium: 2, low: 1, info: 2, unknown: 0 },
+  byStatus: {},
+}
+
+function mockSearchPage(items = FINDINGS, total = FINDINGS.length) {
+  searchFindings.mockResolvedValue({ items, total, page: 1, pageSize: 20 })
+}
 
 function renderPage() {
   return render(
@@ -37,10 +53,91 @@ function renderPage() {
   )
 }
 
+describe('风险中心 · 服务端分页列表', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockSearchPage()
+    fetchFindingsSummary.mockResolvedValue(SUMMARY)
+    getVexSummary.mockResolvedValue({ total: 2, exempted: 1, effective: 1, byStatus: { NOT_STARTED: 1, NOT_AFFECTED: 1 } })
+    URL.createObjectURL = vi.fn(() => 'blob:mock')
+    URL.revokeObjectURL = vi.fn()
+  })
+
+  it('首屏请求 /findings/search：page=1、pageSize=20，列表渲染当前页数据', async () => {
+    renderPage()
+
+    await waitFor(() => expect(screen.getByText('log4j-core')).toBeTruthy())
+    expect(searchFindings).toHaveBeenCalledTimes(1)
+    expect(searchFindings.mock.calls[0][0]).toMatchObject({ page: 1, pageSize: 20 })
+  })
+
+  it('点下一页触发 page=2 的新请求', async () => {
+    // 总数超过一页（20 条）时下一页按钮才可用
+    mockSearchPage(FINDINGS, 45)
+    renderPage()
+    await waitFor(() => expect(screen.getByText('log4j-core')).toBeTruthy())
+
+    fireEvent.click(screen.getByLabelText('下一页'))
+
+    await waitFor(() => expect(searchFindings).toHaveBeenCalledTimes(2))
+    expect(searchFindings.mock.calls[1][0]).toMatchObject({ page: 2, pageSize: 20 })
+  })
+
+  it('筛选变化回到第 1 页并把过滤参数交给服务端（severity 转英文码）', async () => {
+    renderPage()
+    await waitFor(() => expect(screen.getByText('log4j-core')).toBeTruthy())
+
+    fireEvent.mouseDown(screen.getByLabelText('严重程度'))
+    fireEvent.click(screen.getByRole('option', { name: '极危' }))
+
+    await waitFor(() => expect(searchFindings).toHaveBeenCalledTimes(2))
+    const filters = searchFindings.mock.calls[1][0]
+    expect(filters.page).toBe(1)
+    expect(filters.severity).toBe('critical')
+  })
+
+  it('统计卡来自 /findings/summary：四个严重度桶 + 信息桶 + 未关闭', async () => {
+    renderPage()
+
+    await waitFor(() => expect(fetchFindingsSummary).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.getByTestId('stat-critical').textContent).toBe('3'))
+    expect(screen.getByTestId('stat-high').textContent).toBe('4')
+    expect(screen.getByTestId('stat-medium').textContent).toBe('2')
+    expect(screen.getByTestId('stat-low').textContent).toBe('1')
+    expect(screen.getByTestId('stat-info').textContent).toBe('2')
+    expect(screen.getByTestId('stat-open').textContent).toBe('7')
+  })
+
+  it('summary 未返回时统计卡显示 -- 而不是伪装成 0', async () => {
+    fetchFindingsSummary.mockRejectedValue(new Error('统计暂不可用'))
+
+    renderPage()
+
+    await waitFor(() => expect(screen.getByTestId('stat-critical').textContent).toBe('--'))
+    await waitFor(() => expect(screen.getByText('log4j-core')).toBeTruthy())
+  })
+
+  it('空数据保留「暂无风险数据」空态', async () => {
+    mockSearchPage([], 0)
+    renderPage()
+
+    await waitFor(() => expect(screen.getByText('暂无风险数据')).toBeTruthy())
+  })
+
+  it('列表加载失败时展示可读错误', async () => {
+    searchFindings.mockRejectedValue(new Error('风险数据加载失败'))
+
+    renderPage()
+
+    await waitFor(() => expect(screen.getByText('风险数据加载失败')).toBeTruthy())
+  })
+})
+
 describe('风险中心 · 批量处理 / 导出', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    fetchFindings.mockResolvedValue(FINDINGS)
+    mockSearchPage()
+    fetchFindingsSummary.mockResolvedValue(SUMMARY)
     getVexSummary.mockResolvedValue({ total: 2, exempted: 1, effective: 1, byStatus: { NOT_STARTED: 1, NOT_AFFECTED: 1 } })
     URL.createObjectURL = vi.fn(() => 'blob:mock')
     URL.revokeObjectURL = vi.fn()
@@ -69,7 +166,7 @@ describe('风险中心 · 批量处理 / 导出', () => {
     await waitFor(() => expect(bulkUpdateFindingStatus).toHaveBeenCalledTimes(1))
     expect(bulkUpdateFindingStatus.mock.calls[0]).toEqual([[11], 'CONFIRMED', '已核对'])
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    await waitFor(() => expect(fetchFindings).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(searchFindings).toHaveBeenCalledTimes(2))
     expect(screen.getByText(/已处理 1 条风险/)).toBeTruthy()
   })
 
@@ -129,14 +226,6 @@ describe('风险中心 · 批量处理 / 导出', () => {
     expect(URL.createObjectURL).toHaveBeenCalledTimes(1)
   })
 
-  it('列表加载失败时展示可读错误', async () => {
-    fetchFindings.mockRejectedValue(new Error('风险数据加载失败'))
-
-    renderPage()
-
-    await waitFor(() => expect(screen.getByText('风险数据加载失败')).toBeTruthy())
-  })
-
   it('页头按双口径展示 VEX：含豁免与不含豁免必须同时给出', async () => {
     renderPage()
 
@@ -164,3 +253,4 @@ describe('风险中心 · 批量处理 / 导出', () => {
     expect(downloadWithAuth.mock.calls[0][0]).toBe('/api/findings/vex/appendix')
   })
 })
+

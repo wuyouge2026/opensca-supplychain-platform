@@ -3,7 +3,7 @@ import { render, screen, waitFor, fireEvent, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router-dom'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import SystemSetting from '../pages/SystemSetting'
-import { getSystemSettings, updateSystemSettings, listUsers, createUser, updateUser, getLibpackInfo } from '../api/client'
+import { getSystemSettings, updateSystemSettings, listUsers, createUser, updateUser, getLibpackInfo, fetchCustomers } from '../api/client'
 
 vi.mock('../api/client', () => ({
   getSystemSettings: vi.fn(),
@@ -12,6 +12,7 @@ vi.mock('../api/client', () => ({
   createUser: vi.fn(),
   updateUser: vi.fn(),
   getLibpackInfo: vi.fn(),
+  fetchCustomers: vi.fn(),
 }))
 
 // 系统设置页原来是写死的假数据（假用户、假密钥、点不动的按钮）。
@@ -19,8 +20,13 @@ vi.mock('../api/client', () => ({
 const SETTINGS = { token_hours: 24, audit_log_enabled: true, jwtSecretConfigured: true }
 const USERS = [
   { id: 2, username: 'admin', displayName: 'Administrator', role: 'ADMIN', roles: ['ADMIN'], enabled: true, createdAt: '2026-09-17T02:28:10Z' },
-  { id: 7, username: 'smoke', displayName: '冒烟用户', role: 'USER', roles: ['USER'], enabled: false, createdAt: '2026-09-18T03:00:29Z' },
+  { id: 7, username: 'smoke', displayName: '冒烟用户', role: 'USER', roles: ['USER'], enabled: false, createdAt: '2026-09-18T03:00:29Z', customerId: 3 },
   { id: 8, username: 'multi', displayName: '多角色用户', role: 'ADMIN', roles: ['ADMIN', 'USER'], enabled: true, createdAt: '2026-09-18T04:00:00Z' },
+]
+
+const CUSTOMERS = [
+  { id: 3, name: '华东制造集团' },
+  { id: 4, name: '南方银行' },
 ]
 
 /**
@@ -55,6 +61,7 @@ describe('系统设置 · 保存配置 / 用户管理', () => {
     getSystemSettings.mockResolvedValue(SETTINGS)
     listUsers.mockResolvedValue(USERS)
     getLibpackInfo.mockResolvedValue(LIBPACK)
+    fetchCustomers.mockResolvedValue(CUSTOMERS)
   })
 
   it('系统配置与用户列表都来自服务端', async () => {
@@ -242,5 +249,129 @@ describe('系统设置 · 保存配置 / 用户管理', () => {
     renderPage()
 
     await waitFor(() => expect(screen.getByText(/仅管理员可访问该接口/)).toBeTruthy())
+  })
+})
+
+describe('系统设置 · 用户绑定客户', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+    getSystemSettings.mockResolvedValue(SETTINGS)
+    listUsers.mockResolvedValue(USERS)
+    getLibpackInfo.mockResolvedValue(LIBPACK)
+    fetchCustomers.mockResolvedValue(CUSTOMERS)
+  })
+
+  function openUserDialog() {
+    renderPage()
+    return waitFor(() => expect(screen.getByText('admin')).toBeTruthy()).then(() => {
+      fireEvent.click(screen.getByLabelText('user-manage-open'))
+      return waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy())
+    })
+  }
+
+  it('创建表单提供 CUSTOMER（客户用户）角色与「绑定客户（可选）」下拉', async () => {
+    await openUserDialog()
+
+    expect(screen.getByLabelText('new-role-CUSTOMER')).toBeTruthy()
+    expect(screen.getByLabelText('绑定客户（可选）')).toBeTruthy()
+    // 已绑定用户在行内显示客户名（按 id 从客户列表解析）
+    expect(screen.getByText('客户: 华东制造集团')).toBeTruthy()
+  })
+
+  it('新建用户选择客户时提交 customerId；不选时请求体不带 customerId', async () => {
+    createUser.mockResolvedValue({ id: 9, username: 'cust-user' })
+    await openUserDialog()
+
+    fireEvent.change(screen.getByLabelText('用户名'), { target: { value: 'cust-user' } })
+    fireEvent.change(screen.getByLabelText('初始口令'), { target: { value: 'password123' } })
+    fireEvent.mouseDown(screen.getByLabelText('绑定客户（可选）'))
+    fireEvent.click(await screen.findByRole('option', { name: '华东制造集团' }))
+    fireEvent.click(screen.getByLabelText('user-create-submit'))
+
+    await waitFor(() => expect(createUser).toHaveBeenCalledTimes(1))
+    expect(createUser.mock.calls[0][0]).toEqual({
+      username: 'cust-user',
+      password: 'password123',
+      displayName: '',
+      roles: ['USER'],
+      customerId: 3,
+    })
+
+    // 换一个不绑定的用户：请求体不得出现 customerId 键（首次创建成功后表单已重置，需重填口令）
+    createUser.mockClear()
+    fireEvent.change(screen.getByLabelText('用户名'), { target: { value: 'plain-user' } })
+    fireEvent.change(screen.getByLabelText('初始口令'), { target: { value: 'password123' } })
+    fireEvent.mouseDown(screen.getByLabelText('绑定客户（可选）'))
+    fireEvent.click(await screen.findByRole('option', { name: '不绑定' }))
+    fireEvent.click(screen.getByLabelText('user-create-submit'))
+
+    await waitFor(() => expect(createUser).toHaveBeenCalledTimes(1))
+    expect(createUser.mock.calls[0][0]).not.toHaveProperty('customerId')
+  })
+
+  it('改绑：编辑弹窗展示当前绑定，选择其他客户后发送 customerId', async () => {
+    updateUser.mockResolvedValue({ id: 7 })
+    await openUserDialog()
+
+    fireEvent.click(screen.getByLabelText('user-customer-7'))
+    await waitFor(() => expect(screen.getByLabelText('user-customer-select')).toBeTruthy())
+    expect(screen.getByText(/当前绑定：华东制造集团/)).toBeTruthy()
+
+    fireEvent.mouseDown(screen.getByLabelText('user-customer-select'))
+    fireEvent.click(await screen.findByRole('option', { name: '南方银行' }))
+    fireEvent.click(screen.getByLabelText('user-customer-submit'))
+
+    await waitFor(() => expect(updateUser).toHaveBeenCalledWith(7, { customerId: 4 }))
+    // 绑定弹窗关闭（外层用户管理弹窗仍开着，只断言绑定弹窗自身）
+    await waitFor(() => expect(screen.queryByText(/绑定客户 · smoke/)).toBeNull())
+  })
+
+  it('解绑：只发送 clearCustomer，不携带 customerId', async () => {
+    updateUser.mockResolvedValue({ id: 7 })
+    await openUserDialog()
+
+    fireEvent.click(screen.getByLabelText('user-customer-7'))
+    await waitFor(() => expect(screen.getByLabelText('user-customer-unbind')).toBeTruthy())
+    fireEvent.click(screen.getByLabelText('user-customer-unbind'))
+
+    await waitFor(() => expect(updateUser).toHaveBeenCalledTimes(1))
+    expect(updateUser.mock.calls[0][1]).toEqual({ clearCustomer: true })
+    await waitFor(() => expect(screen.getByText(/已解除客户绑定/)).toBeTruthy())
+  })
+
+  it('后端 400 的可读消息在绑定弹窗内如实回显', async () => {
+    updateUser.mockRejectedValue(new Error('clearCustomer 与 customerId 不能同时设置；请只传其中一个'))
+    await openUserDialog()
+
+    fireEvent.click(screen.getByLabelText('user-customer-7'))
+    await waitFor(() => expect(screen.getByLabelText('user-customer-unbind')).toBeTruthy())
+    fireEvent.click(screen.getByLabelText('user-customer-unbind'))
+
+    await waitFor(() => expect(screen.getByText(/clearCustomer 与 customerId 不能同时设置/)).toBeTruthy())
+    // 弹窗保留，操作员可以改完再提交
+    expect(screen.getByRole('dialog')).toBeTruthy()
+  })
+
+  it('自己的行解绑按钮禁用并给出提示（后端会拒绝自解绑）', async () => {
+    localStorage.setItem('user', JSON.stringify({ username: 'admin', role: 'ADMIN', roles: ['ADMIN'] }))
+    await openUserDialog()
+
+    fireEvent.click(screen.getByLabelText('user-customer-2'))
+    await waitFor(() => expect(screen.getByLabelText('user-customer-unbind')).toBeTruthy())
+
+    expect(screen.getByLabelText('user-customer-unbind')).toBeDisabled()
+    expect(screen.getByText(/后端会拒绝自解绑/)).toBeTruthy()
+  })
+
+  it('未绑定客户的用户：解绑按钮禁用（无可解绑项），改绑仍可用', async () => {
+    await openUserDialog()
+
+    fireEvent.click(screen.getByLabelText('user-customer-8'))
+    await waitFor(() => expect(screen.getByLabelText('user-customer-select')).toBeTruthy())
+
+    expect(screen.getByLabelText('user-customer-unbind')).toBeDisabled()
+    expect(screen.getByLabelText('user-customer-submit')).not.toBeDisabled()
+    expect(screen.getByText(/当前绑定：未绑定/)).toBeTruthy()
   })
 })

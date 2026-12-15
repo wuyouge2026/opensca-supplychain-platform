@@ -175,6 +175,9 @@ services:
       # （api 的白名单声明见下方「服务间回调地址白名单」处；worker/beat 由本段透传）
       OPENSCA_SCM_TOKEN: ${OPENSCA_SCM_TOKEN:-}
       OPENSCA_SCM_USERNAME: ${OPENSCA_SCM_USERNAME:-}
+      # Chromium 浏览器缓存：构建期以 root 装到 /root/.cache/ms-playwright，
+      # 运行时 HOME=/app 会让 Playwright 找错路径——显式钉住（实测缺失时 PDF 报 launch 错误）
+      PLAYWRIGHT_BROWSERS_PATH: /opt/ms-playwright
       # 容器内 HOME 必须固定：宿主机 HOME 会渗进来（实测为 Windows 路径），导致引擎缓存路径错乱
       HOME: /app
       # 让挂载的源码优先于镜像内安装副本（否则 console script 会导入旧代码）
@@ -375,6 +378,9 @@ services:
       # （api 的白名单声明见下方「服务间回调地址白名单」处；worker/beat 由本段透传）
       OPENSCA_SCM_TOKEN: ${OPENSCA_SCM_TOKEN:-}
       OPENSCA_SCM_USERNAME: ${OPENSCA_SCM_USERNAME:-}
+      # Chromium 浏览器缓存：构建期以 root 装到 /root/.cache/ms-playwright，
+      # 运行时 HOME=/app 会让 Playwright 找错路径——显式钉住（实测缺失时 PDF 报 launch 错误）
+      PLAYWRIGHT_BROWSERS_PATH: /opt/ms-playwright
       # 容器内 HOME 必须固定：宿主机 HOME 会渗进来（实测为 Windows 路径），导致引擎缓存路径错乱
       HOME: /app
       # 让挂载的源码优先于镜像内安装副本（否则 console script 会导入旧代码）

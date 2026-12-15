@@ -215,6 +215,9 @@ ARG INSTALL_PDF_DEPS=true
 # Chromium 下载源：默认走 npmmirror（国内构建机实测 cdn.playwright.dev 限速明显，
 # 150MB 级下载会挂到超时）；海外构建可用 --build-arg PLAYWRIGHT_DOWNLOAD_HOST= 覆盖回官方源。
 ARG PLAYWRIGHT_DOWNLOAD_HOST="https://npmmirror.com/mirrors/playwright/"
+# 浏览器装到 /opt/ms-playwright（中性路径）：装到 /root/.cache 会被 700 权限挡住——
+# 运行进程是非 root，无法穿越 /root（实测 PDF 报 launch 失败，chmod 属临时手段不可进镜像）。
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 RUN set -eux; \
     if [ "${INSTALL_PDF_DEPS}" != "true" ]; then \
       echo "Skipping PDF deps; set INSTALL_PDF_DEPS=true to enable PDF report export."; \
@@ -229,6 +232,9 @@ RUN set -eux; \
       playwright && \
     python -m playwright install --with-deps chromium && \
     python -c "from playwright.sync_api import sync_playwright; print('playwright OK')"
+
+# 运行时同样指向 /opt/ms-playwright（构建期已把浏览器装在这里，见上方 ENV）
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 
 # ── 安装常用外部扫描 CLI（可通过 Compose 环境变量覆盖路径） ──
 ARG TARGETARCH

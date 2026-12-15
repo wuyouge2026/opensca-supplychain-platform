@@ -24,14 +24,18 @@ import TableHead from '@mui/material/TableHead'
 import TableRow from '@mui/material/TableRow'
 import Tabs from '@mui/material/Tabs'
 import Tab from '@mui/material/Tab'
+import Select from '@mui/material/Select'
+import MenuItem from '@mui/material/MenuItem'
+import FormControl from '@mui/material/FormControl'
+import InputLabel from '@mui/material/InputLabel'
 import SaveIcon from '@mui/icons-material/Save'
-import { getSystemSettings, updateSystemSettings, listUsers, createUser, updateUser, getLibpackInfo, getRulehubStatus, triggerRulehubUpdate } from '../api/client'
+import { getSystemSettings, updateSystemSettings, listUsers, createUser, updateUser, getLibpackInfo, getRulehubStatus, triggerRulehubUpdate, fetchCustomers } from '../api/client'
 import { formatBytes, formatDateTime } from '../utils'
 import { storedIdentity } from '../access/identity'
 import { RULE_UPDATE_INFO } from '../constants/toolOps'
 
-const ROLE_LABEL = { ADMIN: '管理员', USER: '业务用户' }
-const ROLE_CODES = ['ADMIN', 'USER']
+const ROLE_LABEL = { ADMIN: '管理员', USER: '业务用户', CUSTOMER: '客户用户' }
+const ROLE_CODES = ['ADMIN', 'USER', 'CUSTOMER']
 
 const EMPTY_NEW_USER = { username: '', password: '', displayName: '', roles: ['USER'] }
 
@@ -83,6 +87,16 @@ export default function SystemSetting() {
   const currentUsername = storedIdentity().username
   const isSelf = (user) => Boolean(currentUsername) && user?.username === currentUsername
 
+  // 客户绑定：客户列表来自 GET /customers（本租户）；绑定/解绑走 POST/PUT /system/users 的
+  // customerId / clearCustomer 字段（二者同时设置会被后端 400，前端按操作拆开，永不混传）
+  const [customers, setCustomers] = useState([])
+  const [customersError, setCustomersError] = useState('')
+  const [newUserCustomer, setNewUserCustomer] = useState('')
+  const [bindingEditUser, setBindingEditUser] = useState(null)
+  const [bindingCustomerId, setBindingCustomerId] = useState('')
+  const [bindingFormError, setBindingFormError] = useState('')
+  const [bindingSubmitting, setBindingSubmitting] = useState(false)
+
   const [libpack, setLibpack] = useState(null)
   const [libpackLoading, setLibpackLoading] = useState(true)
   const [libpackError, setLibpackError] = useState('')
@@ -125,6 +139,18 @@ export default function SystemSetting() {
     }
   }, [])
 
+  const loadCustomers = useCallback(async () => {
+    try {
+      const data = await fetchCustomers()
+      setCustomers(data || [])
+      setCustomersError('')
+    } catch (err) {
+      // 客户列表失败不拦住用户管理：绑定是可选能力，下拉只留"不绑定"并提示原因
+      setCustomers([])
+      setCustomersError(err.message || '客户列表加载失败')
+    }
+  }, [])
+
   const loadLibpack = useCallback(async () => {
     setLibpackLoading(true)
     try {
@@ -151,9 +177,10 @@ export default function SystemSetting() {
   useEffect(() => {
     loadSettings()
     loadUsers()
+    loadCustomers()
     loadLibpack()
     loadRulehubStatus()
-  }, [loadSettings, loadUsers, loadLibpack, loadRulehubStatus])
+  }, [loadSettings, loadUsers, loadCustomers, loadLibpack, loadRulehubStatus])
 
   // ── 人工触发在线更新：异步执行 + 轮询结果 ──────────────
   const stopPolling = useCallback(() => {
@@ -245,19 +272,23 @@ export default function SystemSetting() {
     }
     if (newUser.roles.length === 0) {
       // P3 的前端同口径拦截：后端也会 400，但先提示能少一次往返
-      setUserFormError('至少选择一个角色（ADMIN 或 USER）')
+      setUserFormError('至少选择一个角色（ADMIN / USER / CUSTOMER）')
       return
     }
     setUserSubmitting(true)
     setUserFormError('')
     try {
-      await createUser({
+      const payload = {
         username,
         password: newUser.password,
         displayName: newUser.displayName.trim(),
         roles: newUser.roles,
-      })
+      }
+      // 绑定客户是可选的：只有明确选择了客户才带 customerId（空串 = 不绑定）
+      if (newUserCustomer) payload.customerId = newUserCustomer
+      await createUser(payload)
       setNewUser(EMPTY_NEW_USER)
+      setNewUserCustomer('')
       setNotice(`用户「${username}」已创建`)
       await loadUsers()
     } catch (err) {
@@ -280,7 +311,7 @@ export default function SystemSetting() {
       return
     }
     if (editRoles.length === 0) {
-      setRoleFormError('不能清空用户的角色，至少选择一个角色（ADMIN 或 USER）')
+      setRoleFormError('不能清空用户的角色，至少选择一个角色（ADMIN / USER / CUSTOMER）')
       return
     }
     setRoleSubmitting(true)
@@ -306,6 +337,58 @@ export default function SystemSetting() {
       await loadUsers()
     } catch (err) {
       setUsersError(err.message || '更新用户状态失败')
+    }
+  }
+
+  /** 按 id 从客户列表解析客户名（列表缺失时退回显示 id，避免空名字让人误以为没绑定）。 */
+  const customerNameOf = (customerId) => {
+    const found = customers.find((c) => String(c.id) === String(customerId))
+    return found?.name || `客户 #${customerId}`
+  }
+
+  /** 打开绑定编辑：下拉预选当前绑定（未绑定 = 空串 = 「不绑定」）。 */
+  const openBindingEditor = (user) => {
+    setBindingFormError('')
+    setBindingEditUser(user)
+    setBindingCustomerId(user.customerId ?? '')
+  }
+
+  /** 改绑/绑定：只传 customerId（与 clearCustomer 互斥，由后端校验）。 */
+  const handleSaveBinding = async () => {
+    if (!bindingEditUser) return
+    if (!bindingCustomerId) {
+      // 下拉选"不绑定"也走显式解绑路径，语义与按钮一致
+      await handleUnbindCustomer()
+      return
+    }
+    setBindingSubmitting(true)
+    setBindingFormError('')
+    try {
+      await updateUser(bindingEditUser.id, { customerId: bindingCustomerId })
+      setNotice(`用户「${bindingEditUser.username}」的客户绑定已更新为「${customerNameOf(bindingCustomerId)}」`)
+      setBindingEditUser(null)
+      await loadUsers()
+    } catch (err) {
+      setBindingFormError(err.message || '更新客户绑定失败')
+    } finally {
+      setBindingSubmitting(false)
+    }
+  }
+
+  /** 解绑：只传 clearCustomer: true（后端幂等；自解绑会被后端拒绝，前端先禁掉）。 */
+  const handleUnbindCustomer = async () => {
+    if (!bindingEditUser) return
+    setBindingSubmitting(true)
+    setBindingFormError('')
+    try {
+      await updateUser(bindingEditUser.id, { clearCustomer: true })
+      setNotice(`用户「${bindingEditUser.username}」已解除客户绑定`)
+      setBindingEditUser(null)
+      await loadUsers()
+    } catch (err) {
+      setBindingFormError(err.message || '解绑客户失败')
+    } finally {
+      setBindingSubmitting(false)
     }
   }
 
@@ -784,6 +867,7 @@ export default function SystemSetting() {
                   <TableCell>用户名</TableCell>
                   <TableCell>显示名</TableCell>
                   <TableCell>角色</TableCell>
+                  <TableCell>绑定客户</TableCell>
                   <TableCell>状态</TableCell>
                   <TableCell align="center">操作</TableCell>
                 </TableRow>
@@ -811,6 +895,17 @@ export default function SystemSetting() {
                       )}
                     </TableCell>
                     <TableCell>
+                      {u.customerId ? (
+                        <Chip
+                          size="small"
+                          label={`客户: ${customerNameOf(u.customerId)}`}
+                          sx={{ height: 20, fontSize: 11, bgcolor: '#f6ffed', color: '#389e0d' }}
+                        />
+                      ) : (
+                        <Typography variant="caption" sx={{ color: 'text.secondary' }}>未绑定</Typography>
+                      )}
+                    </TableCell>
+                    <TableCell>
                       <Chip
                         label={u.enabled ? '启用' : '停用'}
                         size="small"
@@ -820,6 +915,9 @@ export default function SystemSetting() {
                     <TableCell align="center">
                       <Button size="small" aria-label={`user-roles-${u.id}`} onClick={() => openRoleEditor(u)} disabled={isSelf(u)} sx={{ textTransform: 'none' }}>
                         编辑角色
+                      </Button>
+                      <Button size="small" aria-label={`user-customer-${u.id}`} onClick={() => openBindingEditor(u)} sx={{ textTransform: 'none' }}>
+                        {u.customerId ? '改绑客户' : '绑定客户'}
                       </Button>
                       <Button size="small" aria-label={`user-toggle-${u.id}`} onClick={() => toggleUserEnabled(u)} sx={{ textTransform: 'none' }}>
                         {u.enabled ? '停用' : '启用'}
@@ -875,6 +973,25 @@ export default function SystemSetting() {
                   />
                 ))}
               </Box>
+            </Grid>
+            <Grid item xs={12} sm={6}>
+              <FormControl fullWidth size="small">
+                <InputLabel id="new-user-customer-label">绑定客户（可选）</InputLabel>
+                <Select
+                  labelId="new-user-customer-label"
+                  value={newUserCustomer}
+                  label="绑定客户（可选）"
+                  onChange={(e) => setNewUserCustomer(e.target.value)}
+                >
+                  <MenuItem value="">不绑定</MenuItem>
+                  {customers.map((c) => (
+                    <MenuItem key={c.id} value={c.id}>{c.name || `客户 #${c.id}`}</MenuItem>
+                  ))}
+                </Select>
+                <Typography variant="caption" sx={{ display: 'block', mt: 0.5, color: customersError ? 'error.main' : 'text.secondary' }}>
+                  {customersError || '绑定后该用户只能看到所属客户的数据（客户用户视角）'}
+                </Typography>
+              </FormControl>
             </Grid>
           </Grid>
         </DialogContent>
@@ -939,6 +1056,71 @@ export default function SystemSetting() {
             sx={{ textTransform: 'none', borderRadius: 2 }}
           >
             {roleSubmitting ? '保存中…' : '保存'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* 客户绑定：改绑只传 customerId、解绑只传 clearCustomer（二者同传会被后端 400）；
+          自己的行禁止解绑（后端拒绝自解绑），未绑定时解绑按钮也禁用 */}
+      <Dialog
+        open={Boolean(bindingEditUser)}
+        onClose={() => !bindingSubmitting && setBindingEditUser(null)}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle sx={{ fontWeight: 600 }}>
+          绑定客户{bindingEditUser ? ` · ${bindingEditUser.username}` : ''}
+        </DialogTitle>
+        <DialogContent>
+          {bindingFormError && <Alert severity="error" sx={{ mb: 2 }}>{bindingFormError}</Alert>}
+          <Typography variant="body2" sx={{ mb: 2 }}>
+            当前绑定：
+            {bindingEditUser?.customerId
+              ? customerNameOf(bindingEditUser.customerId)
+              : '未绑定'}
+          </Typography>
+          <FormControl fullWidth size="small" sx={{ mb: 1 }}>
+            <InputLabel>绑定客户</InputLabel>
+            <Select
+              inputProps={{ 'aria-label': 'user-customer-select' }}
+              value={bindingCustomerId}
+              label="绑定客户"
+              onChange={(e) => setBindingCustomerId(e.target.value)}
+            >
+              <MenuItem value="">不绑定</MenuItem>
+              {customers.map((c) => (
+                <MenuItem key={c.id} value={c.id}>{c.name || `客户 #${c.id}`}</MenuItem>
+              ))}
+            </Select>
+            <Typography variant="caption" sx={{ display: 'block', mt: 0.5, color: customersError ? 'error.main' : 'text.secondary' }}>
+              {customersError || '选择其他客户保存即改绑；解绑立即生效，由服务端校验归属。'}
+            </Typography>
+          </FormControl>
+          {bindingEditUser && isSelf(bindingEditUser) && (
+            <Typography variant="caption" sx={{ display: 'block', color: 'text.secondary' }}>
+              后端会拒绝自解绑：请由其他管理员操作。
+            </Typography>
+          )}
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={() => setBindingEditUser(null)} disabled={bindingSubmitting} sx={{ textTransform: 'none' }}>取消</Button>
+          <Button
+            color="warning"
+            aria-label="user-customer-unbind"
+            onClick={handleUnbindCustomer}
+            disabled={bindingSubmitting || !bindingEditUser?.customerId || Boolean(bindingEditUser && isSelf(bindingEditUser))}
+            sx={{ textTransform: 'none' }}
+          >
+            {bindingSubmitting ? '处理中…' : '解绑'}
+          </Button>
+          <Button
+            variant="contained"
+            aria-label="user-customer-submit"
+            onClick={handleSaveBinding}
+            disabled={bindingSubmitting}
+            sx={{ textTransform: 'none', borderRadius: 2 }}
+          >
+            {bindingSubmitting ? '保存中…' : '保存绑定'}
           </Button>
         </DialogActions>
       </Dialog>
