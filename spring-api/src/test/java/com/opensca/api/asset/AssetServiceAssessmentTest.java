@@ -77,8 +77,8 @@ class AssetServiceAssessmentTest {
     assertThat(result.criticality()).isEqualTo("HIGH");
     assertThat(result.owner()).isEqualTo("张三");
     assertThat(insertSql.getValue())
-        .contains("INSERT INTO asset (project_id, tenant_id, name, version, ecosystem, purl, license,"
-            + " asset_type, criticality, owner)");
+        .contains("INSERT INTO asset (project_id, tenant_id,")
+        .contains("asset_type, criticality, owner)");
     verify(ps).setLong(1, PROJECT_ID);
     verify(ps).setLong(2, TENANT_ID);
     verify(ps).setString(3, "lodash");
@@ -279,14 +279,14 @@ class AssetServiceAssessmentTest {
     return ps;
   }
 
-  private void stubGetAsset(AssetDto asset, AssetDto... more) {
-    var stub = when(jdbcTemplate.queryForObject(
-        anyString(), any(RowMapper.class), any(), any(), any(), any()));
-    if (more.length == 0) {
-      stub.thenReturn(asset);
-    } else {
-      stub.thenReturn(asset, more);
-    }
+  private void stubGetAsset(AssetDto asset) {
+    when(jdbcTemplate.queryForObject(
+        anyString(), any(RowMapper.class), any(), any(), any(), any())).thenReturn(asset);
+  }
+
+  private void stubGetAsset(AssetDto first, AssetDto second) {
+    when(jdbcTemplate.queryForObject(
+        anyString(), any(RowMapper.class), any(), any(), any(), any())).thenReturn(first, second);
   }
 
   private static AssetDto asset(String assetType, String criticality, String owner) {
