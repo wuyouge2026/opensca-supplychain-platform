@@ -68,6 +68,7 @@ const AiDetection = lazyPage(() => import('../pages/AiDetection'))
 const BinaryCenter = lazyPage(() => import('../pages/BinaryCenter'))
 // 企业仪表盘已并入仪表盘（2026-11-04 合并方案 A）：/enterprise 重定向到 /
 const RemediationDrafts = lazyPage(() => import('../pages/RemediationDrafts'))
+const RemediationPlans = lazyPage(() => import('../pages/RemediationPlans'))
 const ToolInventory = lazyPage(() => import('../pages/ToolInventory'))
 const CapabilityCenter = lazyPage(() => import('../pages/CapabilityCenter'))
 const AgentPage = lazyPage(() => import('../pages/capability/AgentPage'))
@@ -116,6 +117,7 @@ export const PAGE_ROUTES = [
   { path: '/license-policy', Component: LicensePolicy, gate: CUSTOMER },
   { path: '/reviews', Component: ReviewCenter, gate: CUSTOMER },
   { path: '/remediation-drafts', Component: RemediationDrafts, gate: CUSTOMER },
+  { path: '/remediation-plans', Component: RemediationPlans, gate: CUSTOMER },
   { path: '/reviews/:reviewId', Component: ReviewDetail, gate: CUSTOMER },
   { path: '/retests', Component: RetestCenter, gate: CUSTOMER },
   { path: '/retests/:retestId', Component: RetestDetail, gate: CUSTOMER },

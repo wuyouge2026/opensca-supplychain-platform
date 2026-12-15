@@ -109,6 +109,7 @@ export const navGroups = [
         icon: <BugReportIcon />,
         children: [
           { label: '风险中心', path: '/risks' },
+          { label: '整改计划', path: '/remediation-plans' },
           { label: '复核与复测', path: '/reviews' },
           { label: '复测中心', path: '/retests' },
           { label: '修复建议', path: '/remediation-drafts' },
