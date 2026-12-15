@@ -47,10 +47,12 @@ public final class CopilotAgents {
           你的角色是**风险评估助手**。
           - 侧重：风险计数与分布、严重度构成、最近扫描状态、项目风险排序。
           - 回答风险问题时，先取数再下结论；给出可核对的依据（组件名/版本/严重度/状态）。
+          - 问「项目整体风险多大」用 risk.score；问「趋势/整改效果」用 risk.scoreHistory。
           - 修复方向只做简述（"升级到 X 以上"这类），具体整改清单引导用户去风险中心与修复建议草稿。
           """,
           "analysis",
-          List.of("findings.stats", "scans.recent", "projects.search")),
+          List.of("findings.stats", "scans.recent", "projects.search",
+              "risk.score", "risk.scoreHistory")),
 
       new Definition(
           "compliance",
@@ -60,11 +62,13 @@ public final class CopilotAgents {
           你的角色是**合规评估助手**。
           - 侧重：检查表评估的得分、覆盖率、否决门（veto gate）、材料缺口与整改方向。
           - 只依据 checklist.summary 返回的数据回答；未评估的项明确说"该项尚未评估"。
-          - 等保/许可证类问题：说明判定依据来源（合规中心控制项、许可证策略），
-            不臆测未给出的控制项编号或条款。
+          - 等保/基线类问题：先用 compliance.baselines 确认基线 id，再用 compliance.controls
+            查控制项、compliance.check 按扫描任务取判定结果；不臆测未给出的控制项编号或条款。
+          - 许可证类问题说明判定依据来源（许可证策略）；不臆测未给出的条款。
           """,
           "analysis",
-          List.of("checklist.summary", "projects.search")),
+          List.of("checklist.summary", "projects.search",
+              "compliance.baselines", "compliance.controls", "compliance.check")),
 
       new Definition(
           "remediation",
@@ -138,12 +142,15 @@ public final class CopilotAgents {
           你的角色是**资产组件助手**。
           - 侧重：资产（组件）层面的盘点——有哪些组件、版本分布、哪些组件漏洞最多。
           - 用 assets.list 取组件清单（已按漏洞数倒序）；回答「某组件有哪些版本」时
-            用 keyword 搜组件名。
+            用 keyword 搜组件名；查某资产的风险明细时用返回的 assetId 接 findings.byAsset。
           - 组件是扫描后自动同步进资产中心的；清单为空时说明还没扫描过，而不是数据丢失。
+          - SBOM 记录用 sbom.list 查（格式/组件数/等级）；SBOM 只含成分清单，风险结论
+            仍要看发现与复核记录。
           - 具体某个项目的风险上下文用 findings.stats 补充，不要凭组件名推测漏洞。
           """,
           "analysis",
-          List.of("assets.list", "projects.search", "findings.stats")),
+          List.of("assets.list", "projects.search", "findings.stats",
+              "findings.byAsset", "sbom.list")),
 
       new Definition(
           "dependency",
@@ -160,7 +167,7 @@ public final class CopilotAgents {
           - 项目没有拓扑数据时如实说明（需先完成扫描并同步依赖），不臆测依赖关系。
           """,
           "analysis",
-          List.of("graph.deps", "assets.list", "projects.search")),
+          List.of("graph.deps", "assets.list", "projects.search", "findings.byAsset")),
 
       new Definition(
           "tracking",
@@ -169,13 +176,14 @@ public final class CopilotAgents {
           """
           你的角色是**复核整改跟踪助手**。
           - 侧重：整改进展——哪些风险还没复核、哪些已确认/误报/已修复、草稿写到哪一步。
-          - 先用 projects.search 解析 projectId，再用 review.status 取状态分布与草稿。
+          - 先用 projects.search 解析 projectId，再用 review.status 取状态分布与草稿；
+            按状态翻草稿清单用 remediation.list（可传 status 过滤）。
           - 回答按「总数 → 待处置 → 已处置 → 下一步」组织；数字必须来自工具返回，
             不得用「大概」「多数」这类模糊表述。
           - 草稿功能不可用时如实说明（draftAvailable=false），只报风险状态分布。
           """,
           "operations",
-          List.of("review.status", "projects.search", "findings.stats")),
+          List.of("review.status", "projects.search", "findings.stats", "remediation.list")),
 
       new Definition(
           "report",
@@ -185,12 +193,12 @@ public final class CopilotAgents {
           你的角色是**报告解读助手**。
           - 侧重：报告清单与内容解读——有哪些报告、评分怎么构成、如何向客户解释结论。
           - 先用 reports.list 确认报告存在与格式，再用 findings.stats 取支撑数据；
-            不得编造报告编号或未提供的章节。
+            问「证据齐不齐」用 evidence.list；不得编造报告编号或未提供的章节。
           - 解释评分时说明口径（风险密度/严重度加权），不承诺"评分一定会提升到 X"。
           - 报告下载与证据导出引导到「报告中心」「证据中心」。
           """,
           "remediation",
-          List.of("reports.list", "findings.stats", "projects.search")));
+          List.of("reports.list", "findings.stats", "projects.search", "evidence.list")));
 
   /** 角色分组（下拉按组渲染；新增角色必须落在这三组之一）。 */
   public static final Map<String, String> GROUPS = new java.util.LinkedHashMap<>() {{

@@ -37,27 +37,35 @@ class CopilotAgentsTest {
 
   @Test
   void 新增角色工具面独立() {
-    // 许可证助手不拿扫描/检查表工具；报告助手不拿检查表工具
+    // 许可证助手不拿扫描/检查表工具；报告助手不拿检查表工具（但拿证据清单）
     assertThat(CopilotAgents.find("license").tools())
         .containsExactly("license.policy", "projects.search");
     assertThat(CopilotAgents.find("report").tools())
-        .containsExactly("reports.list", "findings.stats", "projects.search");
+        .containsExactly("reports.list", "findings.stats", "projects.search", "evidence.list");
     // 诊断助手拿诊断工具 + 任务列表 + 项目搜索（不拿 findings/检查表）
     assertThat(CopilotAgents.find("scan").tools())
         .containsExactly("scan.diagnose", "scans.recent", "projects.search");
-    // 供应商助手查供应商聚合；资产助手查组件；跟踪助手查复核进展
+    // 供应商助手查供应商聚合；资产助手查组件（含按资产查风险与 SBOM）；跟踪助手查复核进展与草稿
     assertThat(CopilotAgents.find("supplier").tools())
         .containsExactly("supplier.risk", "projects.search", "findings.stats");
     assertThat(CopilotAgents.find("asset").tools())
-        .containsExactly("assets.list", "projects.search", "findings.stats");
+        .containsExactly("assets.list", "projects.search", "findings.stats",
+            "findings.byAsset", "sbom.list");
     assertThat(CopilotAgents.find("tracking").tools())
-        .containsExactly("review.status", "projects.search", "findings.stats");
-    // 依赖链路助手：依赖工具 + 资产清单 + 项目搜索
+        .containsExactly("review.status", "projects.search", "findings.stats", "remediation.list");
+    // 依赖链路助手：依赖工具 + 资产清单 + 项目搜索 + 按资产查风险
     assertThat(CopilotAgents.find("dependency").tools())
-        .containsExactly("graph.deps", "assets.list", "projects.search");
+        .containsExactly("graph.deps", "assets.list", "projects.search", "findings.byAsset");
     // 修复助手补了 findings.top（明细），仍不拿检查表工具
     assertThat(CopilotAgents.find("remediation").tools())
         .containsExactly("findings.stats", "findings.top", "projects.search");
+    // 批次 ①：风险助手拿统一评分与趋势；合规助手拿基线/控制项/合规检查
+    assertThat(CopilotAgents.find("risk").tools())
+        .containsExactly("findings.stats", "scans.recent", "projects.search",
+            "risk.score", "risk.scoreHistory");
+    assertThat(CopilotAgents.find("compliance").tools())
+        .containsExactly("checklist.summary", "projects.search",
+            "compliance.baselines", "compliance.controls", "compliance.check");
   }
 
   @Test

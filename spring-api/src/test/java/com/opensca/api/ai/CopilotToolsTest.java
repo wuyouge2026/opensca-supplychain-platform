@@ -3,9 +3,13 @@ package com.opensca.api.ai;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -13,7 +17,9 @@ import com.opensca.api.asset.AssetDto;
 import com.opensca.api.asset.AssetService;
 import com.opensca.api.checklist.ChecklistAssessmentService;
 import com.opensca.api.common.NotFoundException;
+import com.opensca.api.compliance.ComplianceService;
 import com.opensca.api.config.JsonSupport;
+import com.opensca.api.evidence.EvidenceService;
 import com.opensca.api.finding.FindingDto;
 import com.opensca.api.finding.FindingService;
 import com.opensca.api.project.ProjectDto;
@@ -23,6 +29,13 @@ import com.opensca.api.project.ProjectService;
 import com.opensca.api.report.ReportService;
 import com.opensca.api.scan.ScanService;
 import com.opensca.api.scan.ScanTaskDto;
+import com.opensca.api.score.ProjectRiskScoreDto;
+import com.opensca.api.score.ProjectRiskScoreHistoryDto;
+import com.opensca.api.score.ProjectRiskScoreService;
+import com.opensca.api.scanner.ScannerBusinessClient;
+import com.opensca.api.sbom.SbomDto;
+import com.opensca.api.sbom.SbomService;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -33,6 +46,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 /**
  * Copilot 工具层的契约测试。
@@ -55,6 +69,11 @@ class CopilotToolsTest {
   private AssetService assetService;
   private RemediationDraftService remediationDraftService;
   private GraphService graphService;
+  private ScannerBusinessClient scanner;
+  private ComplianceService complianceService;
+  private ProjectRiskScoreService riskScoreService;
+  private EvidenceService evidenceService;
+  private SbomService sbomService;
   private CopilotTools tools;
 
   @BeforeEach
@@ -68,10 +87,16 @@ class CopilotToolsTest {
     assetService = mock(AssetService.class);
     remediationDraftService = mock(RemediationDraftService.class);
     graphService = mock(GraphService.class);
+    scanner = mock(ScannerBusinessClient.class);
+    complianceService = mock(ComplianceService.class);
+    riskScoreService = mock(ProjectRiskScoreService.class);
+    evidenceService = mock(EvidenceService.class);
+    sbomService = mock(SbomService.class);
     // 用真实序列化：长度上限是按真实结果长度算的
     tools = new CopilotTools(findingService, scanService, assessmentService,
         projectService, licensePolicyService, reportService,
         assetService, remediationDraftService, graphService,
+        scanner, complianceService, riskScoreService, evidenceService, sbomService,
         new JsonSupport(new ObjectMapper()));
   }
 
@@ -199,7 +224,10 @@ class CopilotToolsTest {
   void toolNamesMatchDefinitions() {
     assertEquals(List.of("findings.stats", "checklist.summary", "scans.recent", "projects.search",
             "license.policy", "reports.list", "findings.top", "scan.diagnose",
-            "supplier.risk", "assets.list", "graph.deps", "review.status"),
+            "supplier.risk", "assets.list", "graph.deps", "review.status",
+            "compliance.baselines", "compliance.controls", "compliance.check",
+            "risk.score", "risk.scoreHistory", "sbom.list", "evidence.list",
+            "remediation.list", "findings.byAsset"),
         CopilotTools.names());
   }
 
@@ -513,6 +541,12 @@ class CopilotToolsTest {
       String argsText = String.valueOf(definition.get("args"));
       @SuppressWarnings("unchecked")
       Map<String, Object> properties = (Map<String, Object>) params(name).get("properties");
+      // args 文本标「无参数」的工具：schema 不得声明任何属性（两侧同守"没有参数"这一契约）
+      if (argsText.contains("无参数")) {
+        assertTrue(properties == null || properties.isEmpty(),
+            name + " 声明为无参数，schema 不得带属性");
+        continue;
+      }
       assertTrue(properties != null && !properties.isEmpty(), name + " 必须有结构化参数定义");
       assertEquals(paramNamesInArgsText(argsText), new LinkedHashSet<>(properties.keySet()),
           name + " 的 params 参数名必须与 args 文本提到的参数名完全一致");
@@ -561,10 +595,352 @@ class CopilotToolsTest {
   void openAiTools可按许可过滤() {
     List<Map<String, Object>> findingsOnly =
         CopilotTools.openAiTools(name -> name.startsWith("findings."));
-    assertEquals(2, findingsOnly.size());
-    assertEquals(List.of("findings_stats", "findings_top"),
+    // 批次 ① 补了 findings.byAsset：findings.* 现在有 3 个
+    assertEquals(3, findingsOnly.size());
+    assertEquals(List.of("findings_stats", "findings_top", "findings_byAsset"),
         findingsOnly.stream()
             .map(entry -> String.valueOf(((Map<?, ?>) entry.get("function")).get("name")))
             .toList());
+  }
+
+  // ── 安全作业扩展工具（批次 ①：合规 / 统一评分 / SBOM / 证据 / 草稿 / 资产风险）────
+
+  /** 每个新工具都能被 dispatcher 路由到实现：错误不含「未知工具」即说明路由命中。 */
+  @Test
+  void dispatcherRoutesAllNewTools() {
+    List<String> newTools = List.of("compliance.baselines", "compliance.controls",
+        "compliance.check", "risk.score", "risk.scoreHistory", "sbom.list",
+        "evidence.list", "remediation.list", "findings.byAsset");
+    for (String tool : newTools) {
+      Map<String, Object> result = tools.execute(tool, Map.of());
+      assertFalse(String.valueOf(result.get("error")).contains("未知工具"),
+          tool + " 应被路由到实现而不是未知工具");
+      assertEquals(tool, result.get("tool"), tool + " 失败时也要回写工具名");
+    }
+  }
+
+  @Test
+  void complianceBaselines代理扫描服务并按MAX_ROWS截断() {
+    List<Map<String, Object>> baselines = new ArrayList<>();
+    for (int i = 1; i <= 30; i++) {
+      baselines.add(Map.of("id", "b" + i, "name", "基线" + i));
+    }
+    when(scanner.getList("/compliance/baselines")).thenReturn(baselines);
+
+    Map<String, Object> result = tools.execute("compliance.baselines", Map.of());
+
+    assertEquals(Boolean.TRUE, result.get("ok"));
+    Map<?, ?> data = (Map<?, ?>) result.get("data");
+    assertEquals(30, data.get("total"));
+    assertEquals(CopilotTools.MAX_ROWS, data.get("returned"), "条数按全局上限封顶");
+    assertEquals(CopilotTools.MAX_ROWS, ((List<?>) data.get("baselines")).size(),
+        "返回行数不超上限");
+  }
+
+  @Test
+  void complianceControls缺省走等保通用基线且条数封顶71() {
+    List<Map<String, Object>> controls = new ArrayList<>();
+    for (int i = 1; i <= 80; i++) {
+      controls.add(Map.of("id", "c" + i, "name", "控制项" + i));
+    }
+    when(scanner.getList("/compliance/controls?baseline=dengbao_general")).thenReturn(controls);
+
+    Map<String, Object> result = tools.execute("compliance.controls", Map.of("limit", 100));
+
+    assertEquals(Boolean.TRUE, result.get("ok"));
+    Map<?, ?> data = (Map<?, ?>) result.get("data");
+    assertEquals("dengbao_general", data.get("baseline"), "缺省基线为 dengbao_general");
+    assertEquals(CopilotTools.MAX_CONTROL_ROWS, data.get("returned"), "上限 71");
+    assertTrue(String.valueOf(data.get("note")).contains("未覆盖"),
+        "要说明 61 条无映射控制项的「未覆盖」是预期设计");
+    verify(scanner).getList("/compliance/controls?baseline=dengbao_general");
+  }
+
+  @Test
+  void complianceControls显式基线透传含别名() {
+    when(scanner.getList("/compliance/controls?baseline=dbll")).thenReturn(List.of());
+
+    Map<String, Object> result = tools.execute("compliance.controls", Map.of("baseline", "dbll"));
+
+    assertEquals(Boolean.TRUE, result.get("ok"));
+    // 别名（dbll→dbll_v2 的归一）与未知基线的 400 都由上游按既有口径处理：工具只透传
+    verify(scanner).getList("/compliance/controls?baseline=dbll");
+  }
+
+  @Test
+  void complianceCheck把基线透传进请求体含别名() {
+    Map<String, Object> payload = new java.util.LinkedHashMap<>();
+    payload.put("findings", List.of(Map.of("rule_id", "MALICIOUS_001")));
+    when(complianceService.findingsPayloadForTenant(7L)).thenReturn(payload);
+    when(scanner.postMap(eq("/compliance/check-findings"), any())).thenReturn(Map.of());
+
+    Map<String, Object> result = tools.execute("compliance.check",
+        Map.of("scanTaskId", 7, "baseline", "dbll"));
+
+    assertEquals(Boolean.TRUE, result.get("ok"));
+    ArgumentCaptor<Object> body = ArgumentCaptor.forClass(Object.class);
+    verify(scanner).postMap(eq("/compliance/check-findings"), body.capture());
+    @SuppressWarnings("unchecked")
+    Map<String, Object> sent = (Map<String, Object>) body.getValue();
+    assertEquals("dbll", sent.get("baseline"), "基线（含别名）要透传给扫描服务");
+    verify(complianceService).findingsPayloadForTenant(7L);
+  }
+
+  @Test
+  void complianceCheck空白基线不写入请求体() {
+    when(complianceService.findingsPayloadForTenant(7L)).thenReturn(new java.util.LinkedHashMap<>());
+    when(scanner.postMap(eq("/compliance/check-findings"), any())).thenReturn(Map.of());
+
+    tools.execute("compliance.check", Map.of("scanTaskId", 7, "baseline", "  "));
+
+    ArgumentCaptor<Object> body = ArgumentCaptor.forClass(Object.class);
+    verify(scanner).postMap(eq("/compliance/check-findings"), body.capture());
+    assertFalse(((Map<?, ?>) body.getValue()).containsKey("baseline"),
+        "空白基线按缺省处理，不写入请求体");
+  }
+
+  @Test
+  void complianceCheck跨租户任务404可读且不调用扫描服务() {
+    when(complianceService.findingsPayloadForTenant(99L))
+        .thenThrow(new NotFoundException("扫描任务不存在: 99"));
+
+    Map<String, Object> result = tools.execute("compliance.check", Map.of("scanTaskId", 99));
+
+    assertEquals(Boolean.FALSE, result.get("ok"));
+    assertTrue(String.valueOf(result.get("error")).contains("99"));
+    // 不泄露存在性、不落栈：错误可读
+    assertFalse(String.valueOf(result.get("error")).contains("Exception"));
+    verify(scanner, never()).postMap(anyString(), any());
+  }
+
+  @Test
+  void complianceCheck结果超长即截断() {
+    when(complianceService.findingsPayloadForTenant(7L)).thenReturn(new java.util.LinkedHashMap<>());
+    when(scanner.postMap(eq("/compliance/check-findings"), any()))
+        .thenReturn(Map.of("detail", "x".repeat(6000)));
+
+    Map<String, Object> result = tools.execute("compliance.check", Map.of("scanTaskId", 7));
+
+    assertEquals(Boolean.TRUE, result.get("truncated"), "结果超长必须截断，不能撑爆模型上下文");
+    assertFalse(result.containsKey("data"), "截断后不回传正文");
+  }
+
+  private static ProjectRiskScoreDto scoreDto(long projectId, String score, String basis) {
+    return new ProjectRiskScoreDto(
+        projectId,
+        new BigDecimal(score),
+        "中风险",
+        basis,
+        new ProjectRiskScoreDto.Weights(new BigDecimal("0.6"), new BigDecimal("0.4")),
+        new ProjectRiskScoreDto.Technical(60,
+            new ProjectRiskScoreDto.SeverityCounts(1, 2, 3, 4), 5, 15),
+        new ProjectRiskScoreDto.Management(
+            new BigDecimal("40.00"), new BigDecimal("60.00"), 9L, "基本达标", Instant.now()),
+        Instant.now());
+  }
+
+  @Test
+  void riskScore返回统一分与两维度分解() {
+    when(riskScoreService.getProjectRiskScore(3L))
+        .thenReturn(scoreDto(3L, "55.00", "BOTH"));
+
+    Map<String, Object> result = tools.execute("risk.score", Map.of("projectId", 3));
+
+    assertEquals(Boolean.TRUE, result.get("ok"));
+    Map<?, ?> data = (Map<?, ?>) result.get("data");
+    assertEquals("55.00", String.valueOf(data.get("score")));
+    assertEquals("BOTH", data.get("basis"));
+    Map<?, ?> technical = (Map<?, ?>) data.get("technical");
+    assertEquals(1, ((Map<?, ?>) technical.get("counts")).get("critical"), "技术计数要展开");
+    Map<?, ?> management = (Map<?, ?>) data.get("management");
+    assertEquals("60.00", String.valueOf(management.get("scoreRate")), "管理得分率要回传");
+  }
+
+  @Test
+  void riskScore跨租户项目NotFound可读() {
+    when(riskScoreService.getProjectRiskScore(9L))
+        .thenThrow(new NotFoundException("项目不存在: 9"));
+
+    Map<String, Object> result = tools.execute("risk.score", Map.of("projectId", 9));
+
+    assertEquals(Boolean.FALSE, result.get("ok"));
+    assertEquals("项目不存在: 9", result.get("error"), "越权与不存在同一句话，不泄露存在性");
+  }
+
+  @Test
+  void riskScoreHistory缺省10条且上限200() {
+    when(riskScoreService.getProjectRiskScoreHistory(eq(3L), any()))
+        .thenReturn(new ProjectRiskScoreHistoryDto(3L, List.of()));
+
+    tools.execute("risk.scoreHistory", Map.of("projectId", 3));
+    verify(riskScoreService).getProjectRiskScoreHistory(3L, 10);
+
+    tools.execute("risk.scoreHistory", Map.of("projectId", 3, "limit", 500));
+    verify(riskScoreService).getProjectRiskScoreHistory(3L, 200);
+  }
+
+  @Test
+  void riskScoreHistory返回快照行() {
+    when(riskScoreService.getProjectRiskScoreHistory(eq(3L), any()))
+        .thenReturn(new ProjectRiskScoreHistoryDto(3L, List.of(
+            new ProjectRiskScoreHistoryDto.Item(
+                new BigDecimal("55.00"), "中风险", "BOTH",
+                new BigDecimal("60.00"), new BigDecimal("40.00"), Instant.parse("2026-12-15T00:00:00Z")))));
+
+    Map<String, Object> result = tools.execute("risk.scoreHistory", Map.of("projectId", 3));
+
+    assertEquals(Boolean.TRUE, result.get("ok"));
+    Map<?, ?> data = (Map<?, ?>) result.get("data");
+    assertEquals(1, data.get("total"));
+    Map<?, ?> row = (Map<?, ?>) ((List<?>) data.get("history")).get(0);
+    assertEquals("中风险", row.get("level"));
+    assertEquals("2026-12-15T00:00:00Z", row.get("computedAt"));
+  }
+
+  @Test
+  void sbomList按条数上限截断() {
+    List<SbomDto> sboms = new ArrayList<>();
+    for (long i = 1; i <= 30; i++) {
+      sboms.add(new SbomDto(i, 10L + i, 3L, "项目3", "v" + i, "cyclonedx",
+          "sbom/" + i + ".json", 120, "high", Instant.now(), Instant.now()));
+    }
+    when(sbomService.listSboms(eq(3L), isNull(), isNull())).thenReturn(sboms);
+
+    Map<String, Object> result = tools.execute("sbom.list", Map.of("projectId", 3, "limit", 100));
+
+    assertEquals(Boolean.TRUE, result.get("ok"));
+    Map<?, ?> data = (Map<?, ?>) result.get("data");
+    assertEquals(30, data.get("total"));
+    assertEquals(CopilotTools.MAX_ROWS, data.get("returned"), "limit 100 按上限 20 封顶");
+  }
+
+  private static Map<String, Object> evidenceProject(long projectId, String name, int reports, int sboms) {
+    Map<String, Object> project = new java.util.LinkedHashMap<>();
+    project.put("projectId", projectId);
+    project.put("projectName", name);
+    project.put("reportCount", reports);
+    project.put("sbomCount", sboms);
+    project.put("latestAt", "2026-12-15T00:00:00Z");
+    List<Map<String, Object>> reportRows = new ArrayList<>();
+    for (int i = 1; i <= reports; i++) {
+      Map<String, Object> report = new java.util.LinkedHashMap<>();
+      report.put("id", (long) i);
+      report.put("name", "报告-" + i);
+      report.put("format", "pdf");
+      report.put("createdAt", "2026-12-15T00:00:00Z");
+      reportRows.add(report);
+    }
+    project.put("reports", reportRows);
+    project.put("sboms", List.of());
+    return project;
+  }
+
+  @Test
+  void evidenceList按项目过滤并裁剪样例() {
+    when(evidenceService.summary()).thenReturn(List.of(
+        evidenceProject(1L, "项目1", 5, 2),
+        evidenceProject(2L, "项目2", 1, 0)));
+
+    Map<String, Object> result = tools.execute("evidence.list", Map.of("projectId", 1L));
+
+    assertEquals(Boolean.TRUE, result.get("ok"));
+    Map<?, ?> data = (Map<?, ?>) result.get("data");
+    assertEquals(1, data.get("total"), "按 projectId 过滤后只剩一个项目");
+    Map<?, ?> row = (Map<?, ?>) ((List<?>) data.get("projects")).get(0);
+    assertEquals(5, row.get("reportCount"));
+    // 样例最多 3 条：5 份报告只取前 3，避免撑上下文
+    assertEquals(3, ((List<?>) row.get("reports")).size());
+  }
+
+  @Test
+  void evidenceList跨租户项目视为无证据并给提示() {
+    when(evidenceService.summary()).thenReturn(List.of(evidenceProject(1L, "项目1", 2, 1)));
+
+    Map<String, Object> result = tools.execute("evidence.list", Map.of("projectId", 999L));
+
+    assertEquals(Boolean.TRUE, result.get("ok"));
+    Map<?, ?> data = (Map<?, ?>) result.get("data");
+    assertEquals(0, data.get("total"), "summary 只含当前租户项目：别人的 projectId 自然为空");
+    assertTrue(String.valueOf(data.get("hint")).contains("证据"),
+        "空态要给可操作提示而不是静默空列表");
+  }
+
+  @Test
+  void remediationList按项目过滤并透传状态() {
+    Map<String, Object> draftOfProject1 = new java.util.LinkedHashMap<>();
+    draftOfProject1.put("id", 1L);
+    draftOfProject1.put("projectId", 1L);
+    draftOfProject1.put("status", "DRAFT");
+    Map<String, Object> draftOfProject2 = new java.util.LinkedHashMap<>();
+    draftOfProject2.put("id", 2L);
+    draftOfProject2.put("projectId", 2L);
+    draftOfProject2.put("status", "DRAFT");
+    when(remediationDraftService.listDrafts(eq("DRAFT"), anyInt()))
+        .thenReturn(List.of(draftOfProject1, draftOfProject2));
+
+    Map<String, Object> result = tools.execute("remediation.list",
+        Map.of("projectId", 1, "status", "DRAFT"));
+
+    assertEquals(Boolean.TRUE, result.get("ok"));
+    Map<?, ?> data = (Map<?, ?>) result.get("data");
+    assertEquals(1, data.get("total"), "projectId 是工具侧附加过滤");
+    verify(remediationDraftService).listDrafts("DRAFT", 10);
+  }
+
+  @Test
+  void findingsByAsset按assetId走V26资产过滤() {
+    when(findingService.listFindings(isNull(), isNull(), isNull(), isNull(), isNull(), eq(5L)))
+        .thenReturn(List.of(finding("high", "OPEN", "trivy")));
+
+    Map<String, Object> result = tools.execute("findings.byAsset", Map.of("assetId", 5));
+
+    assertEquals(Boolean.TRUE, result.get("ok"));
+    Map<?, ?> data = (Map<?, ?>) result.get("data");
+    assertEquals(5L, data.get("assetId"));
+    assertEquals(1, data.get("total"));
+    verify(findingService).listFindings(null, null, null, null, null, 5L);
+  }
+
+  @Test
+  void findingsByAsset按projectId加组件名兜底过滤() {
+    when(findingService.listFindings(3L, null, null)).thenReturn(List.of(
+        finding("high", "OPEN", "trivy"),
+        new FindingDto(2L, 1L, 3L, null, "另一个组件", "low", "axios", "1.0.0", "OPEN",
+            null, null, null, null, null, Map.of(), List.of(), List.of(), null, null)));
+
+    Map<String, Object> result = tools.execute("findings.byAsset",
+        Map.of("projectId", 3, "componentName", "LODASH"));
+
+    assertEquals(Boolean.TRUE, result.get("ok"));
+    Map<?, ?> data = (Map<?, ?>) result.get("data");
+    assertEquals(1, data.get("total"), "组件名大小写不敏感包含匹配");
+    assertEquals("lodash", ((Map<?, ?>) ((List<?>) data.get("findings")).get(0)).get("componentName"));
+  }
+
+  @Test
+  void findingsByAsset缺少有效入参组合时拒绝并说明() {
+    Map<String, Object> result = tools.execute("findings.byAsset", Map.of("componentName", "lodash"));
+    assertEquals(Boolean.FALSE, result.get("ok"));
+    String error = String.valueOf(result.get("error"));
+    assertTrue(error.contains("assetId") && error.contains("projectId"),
+        "报错要说清两种入参组合");
+  }
+
+  @Test
+  void assetsList按项目过滤并可链findingsByAsset() {
+    AssetDto project1Asset = new AssetDto(1L, 1L, "lodash", "4.17.20", "npm",
+        "pkg:npm/lodash@4.17.20", "MIT", 3, 1, 80, Instant.now(), Instant.now());
+    AssetDto project2Asset = new AssetDto(2L, 2L, "minimist", "1.2.5", "npm",
+        "pkg:npm/minimist@1.2.5", "MIT", 10, 4, 80, Instant.now(), Instant.now());
+    when(assetService.listAssets(null)).thenReturn(List.of(project1Asset, project2Asset));
+
+    Map<String, Object> result = tools.execute("assets.list", Map.of("projectId", 2));
+
+    assertEquals(Boolean.TRUE, result.get("ok"));
+    Map<?, ?> data = (Map<?, ?>) result.get("data");
+    assertEquals(1, data.get("matched"));
+    Map<?, ?> row = (Map<?, ?>) ((List<?>) data.get("assets")).get(0);
+    assertEquals("minimist", row.get("name"));
+    assertEquals(2L, row.get("assetId"), "行内要带 assetId 供 findings.byAsset 链式查询");
   }
 }

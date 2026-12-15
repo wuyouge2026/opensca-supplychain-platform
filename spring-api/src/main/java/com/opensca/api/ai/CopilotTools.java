@@ -3,7 +3,9 @@ package com.opensca.api.ai;
 import com.opensca.api.asset.AssetDto;
 import com.opensca.api.asset.AssetService;
 import com.opensca.api.checklist.ChecklistAssessmentService;
+import com.opensca.api.compliance.ComplianceService;
 import com.opensca.api.config.JsonSupport;
+import com.opensca.api.evidence.EvidenceService;
 import com.opensca.api.finding.FindingDto;
 import com.opensca.api.finding.FindingService;
 import com.opensca.api.project.ProjectDto;
@@ -14,6 +16,13 @@ import com.opensca.api.report.ReportDto;
 import com.opensca.api.report.ReportService;
 import com.opensca.api.scan.ScanService;
 import com.opensca.api.scan.ScanTaskDto;
+import com.opensca.api.score.ProjectRiskScoreDto;
+import com.opensca.api.score.ProjectRiskScoreHistoryDto;
+import com.opensca.api.score.ProjectRiskScoreService;
+import com.opensca.api.sbom.SbomDto;
+import com.opensca.api.sbom.SbomService;
+import com.opensca.api.scanner.ScannerBusinessClient;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -21,6 +30,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import org.springframework.stereotype.Component;
+import org.springframework.web.util.UriUtils;
 
 /**
  * Copilot 的只读查询工具（白名单）。
@@ -129,11 +139,13 @@ public class CopilotTools {
               List.of())),
       Map.of(
           "name", "assets.list",
-          "args", "customerId（可选）、keyword（可选：组件名/生态/许可证片段）、limit（可选，默认 10，上限 20）",
+          "args", "customerId（可选）、projectId（可选）、keyword（可选：组件名/生态/许可证片段）、limit（可选，默认 10，上限 20）",
           "desc", "资产（组件）清单：名称/版本/生态/许可证 + 该组件的漏洞数、严重数、评分；"
-              + "按漏洞数倒序，用于回答「哪些组件风险最高」「某组件有哪些版本」",
+              + "按漏洞数倒序，行内含 assetId（可接 findings.byAsset 查该资产的风险明细）；"
+              + "用于回答「哪些组件风险最高」「某组件有哪些版本」",
           "params", schema(props(
               "customerId", integer("按客户 id 过滤（可选）"),
+              "projectId", integer("按项目 id 过滤（可选）"),
               "keyword", string("组件名 / 生态 / 许可证片段（可选）"),
               "limit", integer("返回条数（默认 10，上限 20）")),
               List.of())),
@@ -155,6 +167,86 @@ public class CopilotTools {
           "params", schema(props(
               "projectId", integer("项目 id（可选；不带则只看整改草稿）"),
               "limit", integer("整改草稿返回条数（默认 10，上限 20）")),
+              List.of())),
+      Map.of(
+          "name", "compliance.baselines",
+          "args", "无参数",
+          "desc", "可选合规基线清单（id/名称/描述）：compliance.controls 与 compliance.check "
+              + "的 baseline 取值先从这里确认，不要凭空猜基线 id",
+          "params", schema(props(), List.of())),
+      Map.of(
+          "name", "compliance.controls",
+          "args", "baseline（可选：基线 id，缺省为等保通用基线）、limit（可选，默认 20，上限 71）",
+          "desc", "某合规基线的控制项清单（id/名称/严重度/状态/说明）：回答「这条基线查什么」"
+              + "时用本工具；约 61 条控制项无扫描器自动映射，状态「未覆盖」属预期设计而非数据缺失",
+          "params", schema(props(
+              "baseline", string("基线 id（可由 compliance.baselines 查得；缺省 dengbao_general）"),
+              "limit", integer("返回条数（默认 20，上限 71）")),
+              List.of())),
+      Map.of(
+          "name", "compliance.check",
+          "args", "scanTaskId（必填：本平台扫描任务 id，可由 scans.recent 取得）、baseline（可选：基线 id）",
+          "desc", "对某次扫描执行合规检查：按基线逐项判定并返回符合/不符合/未覆盖结果；"
+              + "判定读持久化发现，历史扫描同样可用",
+          "params", schema(props(
+              "scanTaskId", integer("本平台扫描任务 id（可由 scans.recent 取得）"),
+              "baseline", string("基线 id（可由 compliance.baselines 查得；缺省用扫描服务默认）")),
+              List.of("scanTaskId"))),
+      Map.of(
+          "name", "risk.score",
+          "args", "projectId（必填）",
+          "desc", "项目统一风险评分：0-100 分（越大越危险）、等级、评分依据（BOTH/TECHNICAL_ONLY/"
+              + "MANAGEMENT_ONLY/NONE）与技术（发现加权）、管理（检查表得分率反转）两维度分解；"
+              + "回答「这个项目风险多大」用本工具",
+          "params", schema(props(
+              "projectId", integer("项目 id（可由 projects.search 解析）")),
+              List.of("projectId"))),
+      Map.of(
+          "name", "risk.scoreHistory",
+          "args", "projectId（必填）、limit（可选，默认 10，上限 200）",
+          "desc", "项目统一风险评分的历史趋势（最近 N 次评分快照，时间倒序）；"
+              + "回答「风险在变好还是变坏」「整改有没有效果」用本工具",
+          "params", schema(props(
+              "projectId", integer("项目 id（可由 projects.search 解析）"),
+              "limit", integer("返回快照条数（默认 10，上限 200）")),
+              List.of("projectId"))),
+      Map.of(
+          "name", "sbom.list",
+          "args", "projectId（可选）、limit（可选，默认 10，上限 20）",
+          "desc", "SBOM 记录清单：id、格式、组件数、风险等级、所属项目与生成时间；"
+              + "回答「有没有 SBOM」「SBOM 是什么格式」时用本工具",
+          "params", schema(props(
+              "projectId", integer("按项目 id 过滤（可选）"),
+              "limit", integer("返回条数（默认 10，上限 20）")),
+              List.of())),
+      Map.of(
+          "name", "evidence.list",
+          "args", "projectId（可选）、limit（可选，默认 10，上限 20）",
+          "desc", "证据清单：按项目汇总已产出的报告与 SBOM（数量 + 最新时间 + 样例）；"
+              + "不带 projectId 时列最近有证据的项目；回答「证据齐不齐」「能不能交付」用本工具",
+          "params", schema(props(
+              "projectId", integer("按项目 id 过滤（可选）"),
+              "limit", integer("返回项目数（默认 10，上限 20）")),
+              List.of())),
+      Map.of(
+          "name", "remediation.list",
+          "args", "projectId（可选）、status（可选：DRAFT/APPROVED/REJECTED/SUPERSEDED）、limit（可选，默认 10，上限 20）",
+          "desc", "AI 修复建议草稿清单（仅本人可见）：组件/严重度/标题/状态，可按状态过滤；"
+              + "回答「修复建议写了哪些」「草稿采纳了没有」用本工具",
+          "params", schema(props(
+              "projectId", integer("按项目 id 过滤（可选）"),
+              "status", string("草稿状态过滤（可选：DRAFT/APPROVED/REJECTED/SUPERSEDED）"),
+              "limit", integer("返回条数（默认 10，上限 20）")),
+              List.of())),
+      Map.of(
+          "name", "findings.byAsset",
+          "args", "assetId（可选：资产 id，可由 assets.list 取得）、projectId（可选）、componentName（可选：组件名片段）",
+          "desc", "某个资产（组件）关联的风险明细：优先传 assetId（由 assets.list 取得，比按组件名"
+              + "过滤更准）；没有 assetId 时改传 projectId+componentName 组合",
+          "params", schema(props(
+              "assetId", integer("资产 id（可由 assets.list 取得）"),
+              "projectId", integer("项目 id（与 componentName 搭配，替代 assetId）"),
+              "componentName", string("组件名片段（与 projectId 搭配，替代 assetId）")),
               List.of())));
 
   private final FindingService findingService;
@@ -166,6 +258,11 @@ public class CopilotTools {
   private final AssetService assetService;
   private final RemediationDraftService remediationDraftService;
   private final GraphService graphService;
+  private final ScannerBusinessClient scanner;
+  private final ComplianceService complianceService;
+  private final ProjectRiskScoreService riskScoreService;
+  private final EvidenceService evidenceService;
+  private final SbomService sbomService;
   private final JsonSupport json;
 
   public CopilotTools(
@@ -178,6 +275,11 @@ public class CopilotTools {
       AssetService assetService,
       RemediationDraftService remediationDraftService,
       GraphService graphService,
+      ScannerBusinessClient scanner,
+      ComplianceService complianceService,
+      ProjectRiskScoreService riskScoreService,
+      EvidenceService evidenceService,
+      SbomService sbomService,
       JsonSupport json) {
     this.findingService = findingService;
     this.scanService = scanService;
@@ -188,6 +290,11 @@ public class CopilotTools {
     this.assetService = assetService;
     this.remediationDraftService = remediationDraftService;
     this.graphService = graphService;
+    this.scanner = scanner;
+    this.complianceService = complianceService;
+    this.riskScoreService = riskScoreService;
+    this.evidenceService = evidenceService;
+    this.sbomService = sbomService;
     this.json = json;
   }
 
@@ -297,6 +404,15 @@ public class CopilotTools {
         case "assets.list" -> assetsList(safeArgs);
         case "review.status" -> reviewStatus(safeArgs);
         case "graph.deps" -> graphDeps(safeArgs);
+        case "compliance.baselines" -> complianceBaselines(safeArgs);
+        case "compliance.controls" -> complianceControls(safeArgs);
+        case "compliance.check" -> complianceCheck(safeArgs);
+        case "risk.score" -> riskScore(safeArgs);
+        case "risk.scoreHistory" -> riskScoreHistory(safeArgs);
+        case "sbom.list" -> sbomList(safeArgs);
+        case "evidence.list" -> evidenceList(safeArgs);
+        case "remediation.list" -> remediationList(safeArgs);
+        case "findings.byAsset" -> findingsByAsset(safeArgs);
         default -> fail(tool, "未知工具；可用：" + String.join("、", names()));
       };
     } catch (RuntimeException e) {
@@ -678,11 +794,13 @@ public class CopilotTools {
    */
   private Map<String, Object> assetsList(Map<String, Object> args) {
     Long customerId = asLong(args.get("customerId"));
+    Long projectId = asLong(args.get("projectId"));
     String keyword = textOrEmpty(args.get("keyword"));
     int limit = limit(args.get("limit"));
     List<AssetDto> assets = assetService.listAssets(customerId);
 
     List<AssetDto> filtered = assets.stream()
+        .filter(a -> projectId == null || projectId.equals(a.projectId()))
         .filter(a -> keyword.isEmpty() || String.valueOf(a.name()).toLowerCase(Locale.ROOT).contains(keyword.toLowerCase(Locale.ROOT))
             || String.valueOf(a.ecosystem()).toLowerCase(Locale.ROOT).contains(keyword.toLowerCase(Locale.ROOT))
             || String.valueOf(a.license()).toLowerCase(Locale.ROOT).contains(keyword.toLowerCase(Locale.ROOT)))
@@ -780,9 +898,367 @@ public class CopilotTools {
     }
   }
 
+  // ── 安全作业扩展工具（批次 ①，全部只读）─────────────────────────────
+
+  /**
+   * 可选合规基线清单。原样代理扫描服务（静态定义，不含租户数据）；
+   * 上游不可用时经 execute 统一转成可读失败。
+   */
+  private Map<String, Object> complianceBaselines(Map<String, Object> args) {
+    List<Map<String, Object>> baselines = scanner.getList("/compliance/baselines");
+    Map<String, Object> data = new LinkedHashMap<>();
+    data.put("total", baselines.size());
+    data.put("returned", Math.min(baselines.size(), MAX_ROWS));
+    data.put("baselines", baselines.stream().limit(MAX_ROWS).toList());
+    return ok("compliance.baselines", data);
+  }
+
+  /**
+   * 某基线的控制项清单（代理扫描服务，条数截断）。
+   *
+   * <p>为什么不逐字段裁剪：控制项的形状由扫描服务定义（不同基线字段有差异），
+   * 原样透传 + 条数/长度截断最不容易把上游新字段丢掉。
+   */
+  private Map<String, Object> complianceControls(Map<String, Object> args) {
+    String baseline = textOrEmpty(args.get("baseline"));
+    String effective = baseline.isEmpty() ? DEFAULT_COMPLIANCE_BASELINE : baseline;
+    int limit = controlLimit(args.get("limit"));
+    List<Map<String, Object>> controls =
+        scanner.getList("/compliance/controls?baseline="
+            + UriUtils.encodeQueryParam(effective, StandardCharsets.UTF_8));
+    List<Map<String, Object>> rows = controls.stream().limit(limit).toList();
+    Map<String, Object> data = new LinkedHashMap<>();
+    data.put("baseline", effective);
+    data.put("total", controls.size());
+    data.put("returned", rows.size());
+    data.put("limit", limit);
+    data.put("controls", rows);
+    data.put("note", "约 " + UNMAPPED_CONTROLS + " 条控制项无扫描器自动映射，"
+        + "状态「未覆盖」属预期设计，不代表扫描遗漏");
+    return ok("compliance.controls", data);
+  }
+
+  /**
+   * 对某次扫描执行合规检查（与 ComplianceController.check 同一条取数路径）。
+   *
+   * <p>复用 Spring 侧持久化路径：{@link ComplianceService#findingsPayloadForTenant} 先按
+   * 租户校验任务再读持久化 finding（历史扫描也能判定），baseline 透传给扫描服务
+   * （别名如 dbll→dbll_v2、未知基线的 400 都由上游按既有口径处理）。任务跨租户/不存在
+   * 时服务层抛 NotFoundException → execute 统一转 ok=false，不泄露存在性。
+   */
+  private Map<String, Object> complianceCheck(Map<String, Object> args) {
+    Long scanTaskId = asLong(args.get("scanTaskId"));
+    if (scanTaskId == null) {
+      return fail("compliance.check", "缺少必填参数 scanTaskId（可先用 scans.recent 取任务 id）");
+    }
+    String baseline = textOrEmpty(args.get("baseline"));
+    Map<String, Object> payload = complianceService.findingsPayloadForTenant(scanTaskId);
+    if (!baseline.isEmpty()) {
+      payload.put("baseline", baseline);
+    }
+    Map<String, Object> result = scanner.postMap("/compliance/check-findings", payload);
+    Map<String, Object> data = new LinkedHashMap<>();
+    data.put("scanTaskId", scanTaskId);
+    data.put("baseline", baseline);
+    data.put("result", result);
+    return ok("compliance.check", data);
+  }
+
+  /** 项目统一风险评分（复用 {@link ProjectRiskScoreService}，租户校验在服务层）。 */
+  private Map<String, Object> riskScore(Map<String, Object> args) {
+    Long projectId = asLong(args.get("projectId"));
+    if (projectId == null) {
+      return fail("risk.score", "缺少必填参数 projectId（可先用 projects.search 解析）");
+    }
+    ProjectRiskScoreDto dto = riskScoreService.getProjectRiskScore(projectId);
+    Map<String, Object> data = new LinkedHashMap<>();
+    data.put("projectId", dto.projectId());
+    data.put("score", dto.score());
+    data.put("level", dto.level());
+    data.put("basis", dto.basis());
+    if (dto.technical() != null) {
+      Map<String, Object> technical = new LinkedHashMap<>();
+      technical.put("score", dto.technical().score());
+      technical.put("counts", Map.of(
+          "critical", dto.technical().counts().critical(),
+          "high", dto.technical().counts().high(),
+          "medium", dto.technical().counts().medium(),
+          "low", dto.technical().counts().low()));
+      technical.put("resolved", dto.technical().resolved());
+      technical.put("total", dto.technical().total());
+      data.put("technical", technical);
+    }
+    if (dto.management() != null) {
+      Map<String, Object> management = new LinkedHashMap<>();
+      management.put("score", dto.management().score());
+      management.put("scoreRate", dto.management().scoreRate());
+      management.put("assessmentId", dto.management().assessmentId());
+      management.put("conclusion", dto.management().conclusion() == null ? "" : dto.management().conclusion());
+      data.put("management", management);
+    }
+    return ok("risk.score", data);
+  }
+
+  /**
+   * 项目统一风险评分历史趋势。
+   *
+   * <p>为什么不用服务层默认条数：服务默认 30、本工具口径是 10（趋势问题 usually
+   * 看最近几次就够，省 token），缺省时显式传 10，不依赖服务默认。
+   */
+  private Map<String, Object> riskScoreHistory(Map<String, Object> args) {
+    Long projectId = asLong(args.get("projectId"));
+    if (projectId == null) {
+      return fail("risk.scoreHistory", "缺少必填参数 projectId（可先用 projects.search 解析）");
+    }
+    int limit = historyLimit(args.get("limit"));
+    ProjectRiskScoreHistoryDto dto =
+        riskScoreService.getProjectRiskScoreHistory(projectId, limit);
+    List<Map<String, Object>> rows = dto.items().stream()
+        .map(item -> {
+          Map<String, Object> row = new LinkedHashMap<>();
+          row.put("score", item.score());
+          row.put("level", item.level());
+          row.put("basis", item.basis());
+          row.put("technicalScore", item.technicalScore());
+          row.put("managementScore", item.managementScore());
+          row.put("computedAt", item.computedAt() == null ? "" : item.computedAt().toString());
+          return row;
+        })
+        .toList();
+    Map<String, Object> data = new LinkedHashMap<>();
+    data.put("projectId", dto.projectId());
+    data.put("total", rows.size());
+    data.put("limit", limit);
+    data.put("history", rows);
+    if (rows.isEmpty()) {
+      data.put("hint", "该项目还没有评分快照：首次查看评分/重新计算后会出现趋势点");
+    }
+    return ok("risk.scoreHistory", data);
+  }
+
+  /** SBOM 记录清单（租户/客户范围由 {@link SbomService#listSboms} 内部完成）。 */
+  private Map<String, Object> sbomList(Map<String, Object> args) {
+    Long projectId = asLong(args.get("projectId"));
+    int limit = limitOf(args.get("limit"), DEFAULT_ROWS * 2);
+    List<SbomDto> sboms = sbomService.listSboms(projectId, null, null);
+    List<Map<String, Object>> rows = sboms.stream()
+        .limit(limit)
+        .map(s -> {
+          Map<String, Object> row = new LinkedHashMap<>();
+          row.put("id", s.id());
+          row.put("projectId", s.projectId());
+          row.put("project", s.project());
+          row.put("scanTaskId", s.scanTaskId());
+          row.put("format", s.format());
+          row.put("components", s.components());
+          row.put("level", s.level());
+          row.put("createdAt", s.createdAt() == null ? "" : s.createdAt().toString());
+          return row;
+        })
+        .toList();
+    Map<String, Object> data = new LinkedHashMap<>();
+    data.put("projectId", projectId);
+    data.put("total", sboms.size());
+    data.put("returned", rows.size());
+    data.put("limit", limit);
+    data.put("sboms", rows);
+    if (rows.isEmpty()) {
+      data.put("hint", "没有 SBOM 记录：SBOM 随扫描产出或由 SBOM 中心上传，先完成扫描/上传");
+    }
+    return ok("sbom.list", data);
+  }
+
+  /**
+   * 证据清单（复用 {@link EvidenceService#summary()} 的租户过滤与汇总口径）。
+   *
+   * <p>为什么按项目聚合而不是逐条列报告：证据中心的语义就是「每个项目齐不齐」，
+   * 逐条明细报告/报告清单已覆盖；这里给计数 + 样例（各取前 3 条，省 token）。
+   */
+  private Map<String, Object> evidenceList(Map<String, Object> args) {
+    Long projectId = asLong(args.get("projectId"));
+    int limit = limitOf(args.get("limit"), DEFAULT_ROWS * 2);
+    List<Map<String, Object>> summary = evidenceService.summary();
+    List<Map<String, Object>> matched = summary.stream()
+        .filter(p -> projectId == null || projectId.equals(p.get("projectId")))
+        .toList();
+    List<Map<String, Object>> rows = matched.stream()
+        .limit(limit)
+        .map(CopilotTools::evidenceRow)
+        .toList();
+    Map<String, Object> data = new LinkedHashMap<>();
+    data.put("projectId", projectId);
+    data.put("total", matched.size());
+    data.put("returned", rows.size());
+    data.put("limit", limit);
+    data.put("projects", rows);
+    if (rows.isEmpty()) {
+      data.put("hint", projectId == null
+          ? "当前还没有任何证据产出：完成扫描并在报告中心生成报告后这里会有内容"
+          : "该项目当前没有可用的证据（报告与 SBOM 都未产出）；先完成扫描再生成报告");
+    }
+    return ok("evidence.list", data);
+  }
+
+  /** 证据行裁剪：计数 + 最新时间 + 每类样例前 3 条（去掉 objectKey 等长字段）。 */
+  private static Map<String, Object> evidenceRow(Map<String, Object> project) {
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("projectId", project.get("projectId"));
+    row.put("projectName", project.get("projectName"));
+    row.put("reportCount", project.get("reportCount"));
+    row.put("sbomCount", project.get("sbomCount"));
+    row.put("latestAt", project.get("latestAt"));
+    row.put("reports", sampleOf(project.get("reports")));
+    row.put("sboms", sampleOf(project.get("sboms")));
+    return row;
+  }
+
+  /** 取样例列表前 3 条，只保留 id/name/format/createdAt 四个短字段。 */
+  private static List<Map<String, Object>> sampleOf(Object items) {
+    if (!(items instanceof List<?> list)) {
+      return List.of();
+    }
+    return list.stream()
+        .limit(3)
+        .map(item -> {
+          if (!(item instanceof Map<?, ?> map)) {
+            return Map.<String, Object>of();
+          }
+          Map<String, Object> slim = new LinkedHashMap<>();
+          for (String key : List.of("id", "name", "format", "createdAt")) {
+            if (map.containsKey(key)) {
+              slim.put(key, map.get(key));
+            }
+          }
+          return slim;
+        })
+        .toList();
+  }
+
+  /**
+   * AI 修复建议草稿清单（复用 {@link RemediationDraftService#listDrafts}：仅本人可见，
+   * 状态过滤与功能开关校验都在服务层）。projectId 是工具侧的附加过滤（草稿查询本身
+   * 按 tenant+user 圈定范围），非法 status 抛出的异常由 execute 统一转可读失败。
+   */
+  private Map<String, Object> remediationList(Map<String, Object> args) {
+    Long projectId = asLong(args.get("projectId"));
+    String status = text(args.get("status"));
+    int limit = limitOf(args.get("limit"), DEFAULT_ROWS * 2);
+    List<Map<String, Object>> drafts = remediationDraftService.listDrafts(status, limit);
+    List<Map<String, Object>> matched = drafts.stream()
+        .filter(d -> projectId == null || projectId.equals(d.get("projectId")))
+        .limit(limit)
+        .toList();
+    Map<String, Object> data = new LinkedHashMap<>();
+    data.put("projectId", projectId);
+    data.put("status", status == null ? "" : status);
+    data.put("total", matched.size());
+    data.put("returned", matched.size());
+    data.put("limit", limit);
+    data.put("drafts", matched);
+    if (matched.isEmpty()) {
+      data.put("hint", projectId == null
+          ? "没有" + (status == null || status.isBlank() ? "" : status + " ")
+              + "状态的修复建议草稿；草稿在风险详情页由 AI 生成"
+          : "该项目没有修复建议草稿；草稿仅创建者本人可见");
+    }
+    return ok("remediation.list", data);
+  }
+
+  /**
+   * 资产关联的风险明细。
+   *
+   * <p>优先 assetId（{@link FindingService} 的 V26 资产过滤，比组件名比对更准且
+   * 租户范围在服务层已限定）；没有 assetId 时退回 projectId+componentName 组合
+   * （组件名大小写不敏感的包含匹配）。两种入参都不给时直接拒绝并说清要求。
+   */
+  private Map<String, Object> findingsByAsset(Map<String, Object> args) {
+    Long assetId = asLong(args.get("assetId"));
+    Long projectId = asLong(args.get("projectId"));
+    String componentName = textOrEmpty(args.get("componentName"));
+    if (assetId == null && (projectId == null || componentName.isEmpty())) {
+      return fail("findings.byAsset", "缺少参数：传 assetId，或同时传 projectId 与 componentName");
+    }
+    List<FindingDto> findings = assetId != null
+        ? findingService.listFindings(null, null, null, null, null, assetId)
+        : findingService.listFindings(projectId, null, null).stream()
+            .filter(f -> componentNameMatches(f.componentName(), componentName))
+            .toList();
+    List<Map<String, Object>> rows = findings.stream()
+        .limit(MAX_ROWS)
+        .map(f -> {
+          Map<String, Object> row = new LinkedHashMap<>();
+          row.put("id", f.id());
+          row.put("title", f.title());
+          row.put("severity", f.severity());
+          row.put("componentName", f.componentName());
+          row.put("componentVersion", f.componentVersion());
+          row.put("status", f.status());
+          return row;
+        })
+        .toList();
+    Map<String, Object> data = new LinkedHashMap<>();
+    if (assetId != null) {
+      data.put("assetId", assetId);
+    }
+    if (projectId != null) {
+      data.put("projectId", projectId);
+    }
+    if (!componentName.isEmpty()) {
+      data.put("componentName", componentName);
+    }
+    data.put("total", findings.size());
+    data.put("returned", rows.size());
+    data.put("findings", rows);
+    if (rows.isEmpty()) {
+      data.put("hint", "该资产没有关联的风险发现：可能是未检出问题，或发现尚未关联到资产"
+          + "（文件/配置级发现没有资产归属）");
+    }
+    return ok("findings.byAsset", data);
+  }
+
+  /** 组件名匹配：大小写不敏感的包含匹配；空模式视为不匹配（避免退化成全量）。 */
+  private static boolean componentNameMatches(String actual, String wanted) {
+    if (actual == null || wanted == null || wanted.isEmpty()) {
+      return false;
+    }
+    return actual.toLowerCase(Locale.ROOT).contains(wanted.toLowerCase(Locale.ROOT));
+  }
+
+  /** 控制项清单的默认基线（与扫描服务历史默认映射一致）。 */
+  static final String DEFAULT_COMPLIANCE_BASELINE = "dengbao_general";
+
+  /** 控制项清单的单次返回上限（任务说明：默认 20，最大 71）。 */
+  static final int MAX_CONTROL_ROWS = 71;
+
+  /** 无扫描器自动映射的控制项数量口径（写进返回说明，避免模型误判为数据缺失）。 */
+  static final int UNMAPPED_CONTROLS = 61;
+
+  /** 评分历史快照的返回上限（与 ProjectRiskScoreService 的 MAX_HISTORY_LIMIT 一致）。 */
+  static final int MAX_HISTORY_ROWS = 200;
+
+  /** 控制项条数：缺省 20，夹取 1~71。 */
+  private static int controlLimit(Object value) {
+    Long requested = asLong(value);
+    int resolved = requested == null ? 20 : requested.intValue();
+    return Math.max(1, Math.min(MAX_CONTROL_ROWS, resolved));
+  }
+
+  /** 评分历史条数：缺省 10，夹取 1~200。 */
+  private static int historyLimit(Object value) {
+    Long requested = asLong(value);
+    int resolved = requested == null ? 10 : requested.intValue();
+    return Math.max(1, Math.min(MAX_HISTORY_ROWS, resolved));
+  }
+
+  /** 通用条数：缺省 defaultRows，夹取 1~MAX_ROWS。 */
+  private static int limitOf(Object value, int defaultRows) {
+    Long requested = asLong(value);
+    int resolved = requested == null ? defaultRows : requested.intValue();
+    return Math.max(1, Math.min(MAX_ROWS, resolved));
+  }
+
   /** 严重度排序权重（数值越小越严重）。未知值排在最后。 */
-  private static int severityRank(String severity) {
-    String key = severity == null ? "" : severity.trim().toLowerCase(Locale.ROOT);
+  private static int severityRank(String severity) {    String key = severity == null ? "" : severity.trim().toLowerCase(Locale.ROOT);
     return switch (key) {
       case "critical" -> 0;
       case "high" -> 1;
