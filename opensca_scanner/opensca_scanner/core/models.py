@@ -154,3 +154,13 @@ class Report(BaseModel):
             "否则用户会把「没查」读成「没问题」。"
         ),
     )
+    engine_coverage: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description=(
+            "引擎阶段运行覆盖（复测有效性门禁，P0-3）：每项 "
+            "{stage, ran, findings, error}。ran=False 时 error 给出未运行原因"
+            "（未启用/引擎不可用/前置条件不满足/扫描或合并异常）。"
+            "为什么需要：复测只凭「新扫描是否再现该 finding」判定了已修复，"
+            "若产出基线 finding 的引擎本次根本没跑，finding 消失会被误判成已修复。"
+        ),
+    )

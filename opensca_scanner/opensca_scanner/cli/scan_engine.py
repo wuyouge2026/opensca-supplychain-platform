@@ -842,13 +842,13 @@ class ScanEngine:
         all_findings = stage_ctx.all_findings
         enhanced_components = stage_ctx.enhanced_components
         logger.info(
-            "外部引擎阶段执行完成：启用 %d 个，新增 %d 条发现",
+            "外部引擎阶段执行完成：运行 %d 个，新增 %d 条发现",
             sum(1 for item in engine_summary if item.get("ran")),
             sum(int(item.get("findings") or 0) for item in engine_summary),
         )
         for item in engine_summary:
-            if item.get("error"):
-                logger.warning("引擎阶段 %s 异常: %s", item["stage"], item["error"])
+            if not item.get("ran") and item.get("error") and item["error"] != "未启用":
+                logger.warning("引擎阶段 %s 未运行: %s", item["stage"], item["error"])
 
         # 4a. Finding 级别去重（P1.1 / P1.3 — 受 dedup_strategy 控制）
         if self.dedup_strategy != "none":
@@ -957,6 +957,9 @@ class ScanEngine:
         #     "未启用 / 不可用 / 启用但零命中"在界面上都是 0 条，必须能区分，
         #     否则用户会把"没查"读成"没问题"。同时带上数据文件就绪情况与降级记录。
         report.detector_status = self._build_detector_status(pipeline, license_stats)
+        # 复测有效性门禁（P0-3）：每个引擎阶段是否真的运行必须随报告/回调摘要传给平台，
+        # 否则复测任务里某引擎跳过会被读成“问题已消失 → FIXED”。
+        report.engine_coverage = list(engine_summary)
 
         # 5a. 生成执行摘要（可选）— 附加到已构建的 Report 对象
         if self.enable_summary:

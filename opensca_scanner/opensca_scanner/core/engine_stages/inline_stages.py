@@ -38,11 +38,13 @@ class CodeCloneStage:
             )
             if not cc_engine.is_available():
                 logger.warning("代码克隆检测引擎不可用，已跳过")
+                self.skip_reason = "代码克隆检测引擎不可用"
                 return None
             logger.info("正在执行代码克隆检测...")
             return cc_engine.analyze(self.ctx.project_path)
         except Exception as e:  # noqa: BLE001
             logger.warning(f"代码克隆检测失败: {e}")
+            self.skip_reason = f"代码克隆检测失败: {e}"
             return None
 
     def merge(self, results: Any, ctx) -> None:

@@ -43,6 +43,10 @@ class EngineStage:
     name: str = ""
     #: False = 串行执行（纯 Python CPU 密集受 GIL 限制，或依赖前序阶段产物）
     parallel: bool = True
+    #: 本次 run_stages 中该阶段是否因“启用但不可用/前置条件不满足”而跳过。
+    #: 编排器读取它，把 ran 记为 False 并带上原因——否则“启用但静默跳过”会
+    #: 被当成 ran=true / 0 发现，复测就会把消失的 finding 误判为已修复。
+    skip_reason: str | None = None
 
     def __init__(self, ctx: StageContext) -> None:
         self.ctx = ctx

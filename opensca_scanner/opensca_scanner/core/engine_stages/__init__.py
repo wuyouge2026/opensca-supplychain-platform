@@ -85,13 +85,15 @@ def _report(
         logger.debug("阶段进度回调异常（已忽略）")
 
 
-def _scan_one(stage: EngineStage) -> Any:
-    """执行单个阶段的 scan（失败返回 None，不抛）。"""
+def _scan_one(stage: EngineStage) -> tuple[Any, str | None]:
+    """执行单个阶段的 scan（失败返回 ``(None, error)``，不抛）。"""
     try:
-        return stage.scan()
+        # 每次执行前清掉上一轮的跳过标记，避免状态串轮
+        stage.skip_reason = None
+        return stage.scan(), None
     except Exception as exc:  # noqa: BLE001 - 单引擎失败不阻断主扫描
         logger.warning("阶段 %s 扫描失败: %s", stage.name, exc)
-        return None
+        return None, f"扫描异常: {exc}"
 
 
 def run_stages(
@@ -112,8 +114,9 @@ def run_stages(
         max_workers: 并行上限
 
     Returns:
-        每阶段摘要：``[{stage, ran, findings?, reason?, error?}]``——让"某个引擎到底
-        跑没跑"可查，而不是只看到一个总数。
+        每阶段摘要：``[{stage, ran, findings, error}]``——让"某个引擎到底
+        跑没跑"可查，而不是只看到一个总数。``ran=False`` 时 ``error`` 带原因
+        （未启用 / 启用但引擎不可用或前置条件不满足 / 扫描异常 / 合并异常）。
     """
     summary: list[dict] = []
     active: list[EngineStage] = []
@@ -125,11 +128,18 @@ def run_stages(
         except Exception as exc:  # noqa: BLE001
             logger.warning("阶段 %s 的启用判定失败，按禁用处理: %s", stage.name, exc)
             summary.append(
-                {"stage": stage.name, "ran": False, "reason": f"should_run 异常: {exc}"}
+                {
+                    "stage": stage.name,
+                    "ran": False,
+                    "findings": 0,
+                    "error": f"should_run 异常: {exc}",
+                }
             )
             continue
         if not enabled:
-            summary.append({"stage": stage.name, "ran": False, "reason": "未启用"})
+            summary.append(
+                {"stage": stage.name, "ran": False, "findings": 0, "error": "未启用"}
+            )
             continue
         active.append(stage)
 
@@ -137,12 +147,16 @@ def run_stages(
         return summary
 
     results: dict[str, Any] = {}
+    scan_errors: dict[str, str] = {}
     total = len(active)
     done = 0
 
     # 2) 串行阶段先跑（parallel=False：CPU 密集或依赖前序产物）
     for stage in [s for s in active if not s.parallel]:
-        results[stage.name] = _scan_one(stage)
+        result, error = _scan_one(stage)
+        results[stage.name] = result
+        if error:
+            scan_errors[stage.name] = error
         done += 1
         _report(
             progress_callback,
@@ -160,7 +174,10 @@ def run_stages(
             futures = {pool.submit(_scan_one, stage): stage for stage in parallel}
             for future in as_completed(futures):
                 stage = futures[future]
-                results[stage.name] = future.result()
+                result, error = future.result()
+                results[stage.name] = result
+                if error:
+                    scan_errors[stage.name] = error
                 done += 1
                 _report(
                     progress_callback,
@@ -170,17 +187,38 @@ def run_stages(
 
     # 4) 合并：严格按注册顺序串行执行（共享 ctx，零竞争）
     for stage in active:
+        # scan 抛异常，或阶段自身报告“启用但跳过”（引擎不可用/无 IaC 文件等）：
+        # 都如实记为 ran=False + error，不进入 merge。
+        failure = scan_errors.get(stage.name) or getattr(stage, "skip_reason", None)
+        if failure:
+            summary.append(
+                {
+                    "stage": stage.name,
+                    "ran": False,
+                    "findings": 0,
+                    "error": str(failure),
+                }
+            )
+            logger.info("阶段 %s 未运行：%s", stage.name, failure)
+            continue
         before = len(stage.ctx.all_findings)
         try:
             stage.merge(results.get(stage.name), stage.ctx)
         except Exception as exc:  # noqa: BLE001 - 合并失败不阻断其它引擎
             logger.warning("阶段 %s 合并失败: %s", stage.name, exc)
             summary.append(
-                {"stage": stage.name, "ran": True, "findings": 0, "error": str(exc)}
+                {
+                    "stage": stage.name,
+                    "ran": False,
+                    "findings": 0,
+                    "error": f"合并异常: {exc}",
+                }
             )
             continue
         added = len(stage.ctx.all_findings) - before
-        summary.append({"stage": stage.name, "ran": True, "findings": added})
+        summary.append(
+            {"stage": stage.name, "ran": True, "findings": added, "error": ""}
+        )
         logger.info("阶段 %s 合并完成：新增 %d 条发现", stage.name, added)
 
     skipped = [item["stage"] for item in summary if not item["ran"]]

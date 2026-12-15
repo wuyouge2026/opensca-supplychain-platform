@@ -126,7 +126,13 @@ class TestFailureIsolation:
 
         assert disabled.scanned is False
         assert enabled.scanned is True
-        assert {"stage": "off", "ran": False, "reason": "未启用"} in summary
+        # P0-3：coverage 统一形状 {stage, ran, findings, error}；未启用时 ran=False 且带原因
+        assert {
+            "stage": "off",
+            "ran": False,
+            "findings": 0,
+            "error": "未启用",
+        } in summary
 
     def test_scan_exception_does_not_break_others(self):
         ctx = _ctx()
@@ -137,7 +143,11 @@ class TestFailureIsolation:
 
         assert good.merged is True
         assert [f["stage"] for f in ctx.all_findings] == ["good"]
-        assert any(s["stage"] == "bad" and s["ran"] for s in summary)
+        # P0-3：scan 抛异常意味着该引擎没有成功产出，必须 ran=False 且带 error，
+        # 否则复测会把“引擎崩了导致 finding 消失”误判为 FIXED。
+        bad_entry = next(s for s in summary if s["stage"] == "bad")
+        assert bad_entry["ran"] is False
+        assert bad_entry.get("error"), "扫描异常必须进入摘要，不能静默"
 
     def test_merge_exception_is_recorded(self):
         ctx = _ctx()

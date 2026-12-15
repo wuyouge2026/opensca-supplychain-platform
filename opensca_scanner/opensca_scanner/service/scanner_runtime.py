@@ -265,6 +265,10 @@ class ScannerRuntime:
                     "overall_level": report.overall_level,
                     "total_components": report.total_components,
                     "total_findings": len(report.all_findings),
+                    # 复测有效性门禁（P0-3）：随回调 summary 进入 scan_task.summary_json，
+                    # Spring 侧据此判断基线 finding 的引擎本次是否真的运行。
+                    # getattr 兼容旧/测试替身报告对象（无该字段时为空列表）。
+                    "engine_coverage": getattr(report, "engine_coverage", []),
                 },
                 result_object_key=result_object.key,
                 report_object_keys=report_object_keys,

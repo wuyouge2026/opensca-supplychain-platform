@@ -34,6 +34,7 @@ class TrivyStage(EngineStage):
             )
             if not trivy.is_available():
                 logger.warning(f"Trivy CLI 不可用，已跳过: {self.engine.trivy_path}")
+                self.skip_reason = f"Trivy CLI 不可用: {self.engine.trivy_path}"
                 return None
             logger.info("正在执行 Trivy 扫描...")
             if self.engine.trivy_scan_type == "image":
@@ -41,6 +42,7 @@ class TrivyStage(EngineStage):
             return trivy.scan_fs(self.project_path)
         except Exception as e:  # noqa: BLE001 —— 单引擎失败不阻断主扫描
             logger.warning(f"Trivy 扫描失败: {e}")
+            self.skip_reason = f"Trivy 扫描失败: {e}"
             return None
 
     def merge(self, results: Any, ctx) -> None:
@@ -84,11 +86,13 @@ class SemgrepStage(EngineStage):
             )
             if not semgrep.is_available():
                 logger.warning(f"Semgrep CLI 不可用，已跳过: {self.engine.semgrep_path}")
+                self.skip_reason = f"Semgrep CLI 不可用: {self.engine.semgrep_path}"
                 return None
             logger.info("正在执行 Semgrep 扫描...")
             return semgrep.scan(self.project_path)
         except Exception as e:  # noqa: BLE001
             logger.warning(f"Semgrep 扫描失败: {e}")
+            self.skip_reason = f"Semgrep 扫描失败: {e}"
             return None
 
     def merge(self, results: Any, ctx) -> None:
@@ -131,11 +135,13 @@ class DepreachStage(EngineStage):
             depreach = DepReachEngine(depreach_path=self.engine.depreach_path)
             if not depreach.is_available():
                 logger.warning(f"DepReach 模块不可用，已跳过: {self.engine.depreach_path}")
+                self.skip_reason = f"DepReach 模块不可用: {self.engine.depreach_path}"
                 return None
             logger.info("正在执行 DepReach 扫描...")
             return depreach.scan(self.project_path)
         except Exception as e:  # noqa: BLE001
             logger.warning(f"DepReach 扫描失败: {e}")
+            self.skip_reason = f"DepReach 扫描失败: {e}"
             return None
 
     def merge(self, results: Any, ctx) -> None:
@@ -180,11 +186,13 @@ class OsvscannerStage(EngineStage):
             )
             if not osvscanner.is_available():
                 logger.warning(f"OSV-Scanner CLI 不可用，已跳过: {self.engine.osvscanner_path}")
+                self.skip_reason = f"OSV-Scanner CLI 不可用: {self.engine.osvscanner_path}"
                 return None
             logger.info("正在执行 OSV-Scanner 扫描...")
             return osvscanner.scan(self.project_path)
         except Exception as e:  # noqa: BLE001
             logger.warning(f"OSV-Scanner 扫描失败: {e}")
+            self.skip_reason = f"OSV-Scanner 扫描失败: {e}"
             return None
 
     def merge(self, results: Any, ctx) -> None:
@@ -228,11 +236,13 @@ class JellyStage(EngineStage):
             )
             if not jelly.is_available():
                 logger.warning(f"Jelly CLI 不可用，已跳过: {self.engine.jelly_path}")
+                self.skip_reason = f"Jelly CLI 不可用: {self.engine.jelly_path}"
                 return None
             logger.info("正在执行 Jelly 扫描...")
             return jelly.scan(self.project_path)
         except Exception as e:  # noqa: BLE001
             logger.warning(f"Jelly 扫描失败: {e}")
+            self.skip_reason = f"Jelly 扫描失败: {e}"
             return None
 
     def merge(self, results: Any, ctx) -> None:
@@ -284,6 +294,7 @@ class DastStage(EngineStage):
                     "warning",
                 )
                 logger.warning(f"DAST 工具不可用，已跳过: {self.engine.dast_path}")
+                self.skip_reason = "DAST 工具不可用（本地 CLI 与 Docker 均不可用）"
                 return None
             logger.info(f"正在执行 DAST 扫描: {self.engine.dast_url}")
             return dast.scan()
@@ -292,6 +303,7 @@ class DastStage(EngineStage):
                 "dast", "DAST 执行失败，本次无动态测试结果", str(e), "error"
             )
             logger.warning(f"DAST 扫描失败: {e}")
+            self.skip_reason = f"DAST 执行失败: {e}"
             return None
 
     def merge(self, results: Any, ctx) -> None:
@@ -321,11 +333,13 @@ class SecretStage(EngineStage):
             secret_engine = SecretEngine()
             if not secret_engine.is_available():
                 logger.warning("Secret 扫描引擎不可用，已跳过")
+                self.skip_reason = "Secret 扫描引擎不可用"
                 return None
             logger.info("正在执行 Secret 扫描...")
             return secret_engine.scan(self.project_path)
         except Exception as e:  # noqa: BLE001
             logger.warning(f"Secret 扫描失败: {e}")
+            self.skip_reason = f"Secret 扫描失败: {e}"
             return None
 
     def merge(self, results: Any, ctx) -> None:
@@ -357,11 +371,13 @@ class ProvenanceStage(EngineStage):
             provenance_engine = ProvenanceEngine()
             if not provenance_engine.is_available():
                 logger.warning("来源证明检查引擎不可用，已跳过")
+                self.skip_reason = "来源证明检查引擎不可用"
                 return None
             logger.info("正在执行来源证明检查...")
             return provenance_engine.scan(self.project_path)
         except Exception as e:  # noqa: BLE001
             logger.warning(f"来源证明检查失败: {e}")
+            self.skip_reason = f"来源证明检查失败: {e}"
             return None
 
     def merge(self, results: Any, ctx) -> None:
@@ -397,15 +413,18 @@ class MisconfigStage(EngineStage):
                 logger.info(
                     "未发现 IaC/镜像配置文件（Dockerfile/K8s/Terraform），跳过 trivy config 扫描"
                 )
+                self.skip_reason = "未发现 IaC/镜像配置文件（Dockerfile/K8s/Terraform）"
                 return None
             trivy_config_engine = TrivyEngine(trivy_path=self.engine.trivy_path)
             if not trivy_config_engine.is_available():
                 logger.warning("Trivy CLI 不可用，已跳过 IaC/镜像配置合规扫描")
+                self.skip_reason = "Trivy CLI 不可用，IaC/镜像配置合规扫描未执行"
                 return None
             logger.info("正在执行 IaC/镜像配置合规扫描...")
             return trivy_config_engine.scan_config(self.project_path)
         except Exception as e:  # noqa: BLE001 —— 配置扫描失败不阻断主扫描
             logger.warning(f"IaC/镜像配置合规扫描失败: {e}")
+            self.skip_reason = f"IaC/镜像配置合规扫描失败: {e}"
             return None
 
     def merge(self, results: Any, ctx) -> None:
@@ -443,11 +462,13 @@ class ZizmorStage(EngineStage):
             zizmor_engine = ZizmorEngine(zizmor_path=self.engine.zizmor_path)
             if not zizmor_engine.is_available():
                 logger.warning("zizmor 不可用，已跳过 CI/CD 工作流安全检测")
+                self.skip_reason = "zizmor 不可用"
                 return None
             logger.info("正在执行 CI/CD 工作流安全检测...")
             return zizmor_engine.scan(self.project_path)
         except Exception as e:  # noqa: BLE001
             logger.warning(f"CI/CD 工作流安全检测失败: {e}")
+            self.skip_reason = f"CI/CD 工作流安全检测失败: {e}"
             return None
 
     def merge(self, results: Any, ctx) -> None:
