@@ -14,7 +14,7 @@ import Alert from '@mui/material/Alert'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import { formatDateTime } from '../utils'
 import request from '../sdk/request'
-import { fetchProjectRiskScore } from '../api/score'
+import { fetchProjectRiskScore, fetchProjectRiskScoreHistory } from '../api/score'
 
 const BASIS_LABELS = {
   BOTH: '技术 + 管理',
@@ -29,6 +29,15 @@ const LEVEL_COLORS = {
   中风险: 'warning',
   较高风险: 'warning',
   高风险: 'error',
+}
+
+/** 趋势行时间：MM-DD HH:mm（本机时区；无效时间原样不显示）。 */
+function formatTrendTime(iso) {
+  if (!iso) return '--'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return '--'
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
 function formatScore(value) {
@@ -52,6 +61,9 @@ export default function ProjectDetail() {
   const [riskScore, setRiskScore] = useState(null)
   const [riskLoading, setRiskLoading] = useState(true)
   const [riskError, setRiskError] = useState('')
+  // 评分历史趋势：独立加载，失败只降级为细微提示，不影响主评分卡
+  const [riskHistory, setRiskHistory] = useState([])
+  const [riskHistoryError, setRiskHistoryError] = useState('')
 
   useEffect(() => {
     let mounted = true
@@ -77,6 +89,16 @@ export default function ProjectDetail() {
         }
       })
       .finally(() => { if (mounted) setRiskLoading(false) })
+    return () => { mounted = false }
+  }, [projectId])
+
+  // 历史趋势独立加载：快照只在 basis != NONE 时存在，无快照 = 暂无历史（空态而非错误）
+  useEffect(() => {
+    let mounted = true
+    setRiskHistoryError('')
+    fetchProjectRiskScoreHistory(projectId, 10)
+      .then(data => { if (mounted) setRiskHistory(data.items || []) })
+      .catch(err => { if (mounted) setRiskHistoryError(err.message || '趋势历史加载失败') })
     return () => { mounted = false }
   }, [projectId])
 
@@ -206,6 +228,38 @@ export default function ProjectDetail() {
                 </Typography>
               </Grid>
             </Grid>
+          )}
+          {/* 历史趋势：快照只在有评分（basis != NONE）时存在；失败降级为细微提示，不弹错误 */}
+          {!riskLoading && !riskError && hasRiskScore && (
+            <Box sx={{ mt: 2 }} data-testid="risk-trend">
+              <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+                风险分趋势（越高越危险）
+              </Typography>
+              {riskHistory.length === 0 ? (
+                <Typography variant="caption" sx={{ display: 'block', mt: 0.5, color: 'text.secondary' }}>
+                  {riskHistoryError || '暂无历史'}
+                </Typography>
+              ) : (
+                <Box sx={{ display: 'flex', flexDirection: 'column', mt: 0.5 }}>
+                  {riskHistory.map((item, index) => (
+                    <Box key={item.computedAt || index} sx={{ display: 'flex', alignItems: 'center', gap: 1.5, py: 0.25 }}>
+                      <Typography variant="caption" sx={{ color: 'text.secondary', minWidth: 90 }}>
+                        {formatTrendTime(item.computedAt)}
+                      </Typography>
+                      <Typography variant="body2" sx={{ fontWeight: 600, minWidth: 36 }}>
+                        {formatScore(item.score)}
+                      </Typography>
+                      {item.level && (
+                        <Chip size="small" label={item.level} color={LEVEL_COLORS[item.level] || 'default'} />
+                      )}
+                      <Typography variant="caption" sx={{ color: 'text.disabled' }}>
+                        技术 {formatScore(item.technicalScore)} / 管理 {formatScore(item.managementScore)}
+                      </Typography>
+                    </Box>
+                  ))}
+                </Box>
+              )}
+            </Box>
           )}
         </CardContent>
       </Card>

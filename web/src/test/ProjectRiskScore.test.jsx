@@ -134,4 +134,76 @@ describe('项目详情 · 统一风险评分卡', () => {
     expect(screen.getByText('风险评分测试项目')).toBeTruthy()
     expect(screen.queryByText('暂无评估数据')).toBeNull()
   })
+
+  it('有历史快照时在评分卡内渲染「风险分趋势」行（MM-DD HH:mm 分数 等级）', async () => {
+    fetchProjectRiskScore.mockResolvedValue({
+      projectId: 7,
+      score: 43.4,
+      level: '中风险',
+      basis: 'BOTH',
+      weights: WEIGHTS,
+      technical: { score: 39, counts: { critical: 1, high: 1, medium: 1, low: 1 }, resolved: 2, total: 6 },
+      management: { score: 50, scoreRate: 50, conclusion: '不达标' },
+      generatedAt: '2026-12-15T05:00:00Z',
+    })
+    fetchProjectRiskScoreHistory.mockResolvedValue({
+      projectId: 7,
+      items: [
+        { score: 43.4, level: '中风险', basis: 'BOTH', technicalScore: 39, managementScore: 50, computedAt: '2026-12-15T10:00:00' },
+        { score: 55, level: '较高风险', basis: 'TECHNICAL_ONLY', technicalScore: 55, managementScore: null, computedAt: '2026-12-14T09:30:00' },
+      ],
+    })
+
+    renderPage()
+
+    expect(await screen.findByText('43.4 / 100')).toBeTruthy()
+    expect(screen.getByTestId('risk-trend')).toBeTruthy()
+    // 分数 0-100 越高越危险，必须标明口径
+    expect(screen.getByText('风险分趋势（越高越危险）')).toBeTruthy()
+    expect(screen.getByText('12-15 10:00')).toBeTruthy()
+    expect(screen.getByText('12-14 09:30')).toBeTruthy()
+    expect(fetchProjectRiskScoreHistory).toHaveBeenCalledWith('7', 10)
+    expect(screen.queryByText('暂无历史')).toBeNull()
+  })
+
+  it('无历史快照时展示「暂无历史」提示（不是错误）', async () => {
+    fetchProjectRiskScore.mockResolvedValue({
+      projectId: 7,
+      score: 35.0,
+      level: '中低风险',
+      basis: 'TECHNICAL_ONLY',
+      weights: WEIGHTS,
+      technical: { score: 35, counts: { critical: 1, high: 1, medium: 0, low: 0 }, resolved: 0, total: 2 },
+      management: null,
+      generatedAt: '2026-12-15T05:00:00Z',
+    })
+
+    renderPage()
+
+    expect(await screen.findByText('35 / 100')).toBeTruthy()
+    expect(screen.getByText('暂无历史')).toBeTruthy()
+  })
+
+  it('历史接口失败不影响主评分卡，只在趋势处给细微提示', async () => {
+    fetchProjectRiskScore.mockResolvedValue({
+      projectId: 7,
+      score: 43.4,
+      level: '中风险',
+      basis: 'BOTH',
+      weights: WEIGHTS,
+      technical: { score: 39, counts: { critical: 1, high: 1, medium: 1, low: 1 }, resolved: 2, total: 6 },
+      management: { score: 50, scoreRate: 50, conclusion: '不达标' },
+      generatedAt: '2026-12-15T05:00:00Z',
+    })
+    fetchProjectRiskScoreHistory.mockRejectedValue(new Error('趋势历史加载失败'))
+
+    renderPage()
+
+    // 主评分卡不受影响
+    expect(await screen.findByText('43.4 / 100')).toBeTruthy()
+    expect(screen.getByText('结论: 不达标')).toBeTruthy()
+    // 趋势处只降级为细微提示，不弹错误 Alert
+    expect(screen.getByText('趋势历史加载失败')).toBeTruthy()
+    expect(screen.queryByTestId('risk-trend-error')).toBeNull()
+  })
 })

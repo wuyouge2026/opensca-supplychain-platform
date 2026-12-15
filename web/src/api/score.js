@@ -35,3 +35,21 @@ export async function fetchProjectRiskScore(projectId) {
     url: `/projects/${encodeURIComponent(projectId)}/risk-score`,
   })
 }
+
+/**
+ * GET /projects/:projectId/risk-score/history?limit=N — 项目风险分历史快照（按时间倒序）。
+ *
+ * 只有 basis != NONE 的评分会落快照，无快照时 items 为空数组（不是错误）。
+ *
+ * @param {string|number} projectId 项目 ID
+ * @param {number} limit 最多返回的快照条数（默认 10）
+ * @returns {Promise<object>} { projectId, items: [{ score, level, basis, technicalScore, managementScore, computedAt }] }
+ */
+export async function fetchProjectRiskScoreHistory(projectId, limit = 10) {
+  const data = await scoreRequest({
+    method: 'get',
+    url: `/projects/${encodeURIComponent(projectId)}/risk-score/history`,
+    params: { limit },
+  })
+  return { ...data, items: Array.isArray(data?.items) ? data.items : [] }
+}
