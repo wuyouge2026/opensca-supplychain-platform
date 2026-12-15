@@ -21,6 +21,31 @@ import EnginePanels from '../components/EnginePanels'
 
 echarts.use([PieChart, BarChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer])
 
+/** 引擎覆盖里的 stage → 展示名（与扫描器 engine_coverage.stage 对应）。 */
+const ENGINE_COVERAGE_LABELS = {
+  dast_precheck: 'DAST 预检',
+  trivy: 'Trivy',
+  semgrep: 'Semgrep',
+  depreach: 'Depreach',
+  osvscanner: 'OSV-Scanner',
+  jelly: 'Jelly',
+  dast: 'DAST 动态扫描',
+  iast: 'IAST 运行时',
+  fuzzing: '模糊测试',
+  code_clone: '代码克隆',
+  secret: '密钥检测',
+  provenance: 'provenance',
+  misconfig: '配置检查',
+  zizmor: 'CI 工作流',
+  activityCheck: '维护活跃度评分',
+  containerCheck: '容器配置检查',
+  versionPolicy: '版本策略检测',
+}
+
+function coverageLabel(stage) {
+  return ENGINE_COVERAGE_LABELS[stage] || stage || '未知引擎'
+}
+
 export default function ScanResult() {
   const { scanId } = useParams()
   const navigate = useNavigate()
@@ -97,6 +122,9 @@ export default function ScanResult() {
   const sevMedium = summary.medium ?? summary.medium_count ?? 0
   const sevLow = summary.low ?? summary.low_count ?? 0
   const hasActualData = sevCritical > 0 || sevHigh > 0 || sevMedium > 0 || sevLow > 0
+  // 引擎覆盖（P0-3 上报，P1-4 展示）：区分「已运行/未运行/未启用」，
+  // 避免把「引擎没数据源而 0 条」读成「没问题」。
+  const engineCoverage = Array.isArray(summary.engine_coverage) ? summary.engine_coverage : []
 
   const severityPieOption = {
     tooltip: { trigger: 'item' },
@@ -164,6 +192,40 @@ export default function ScanResult() {
           </Card>
         </Grid>
       </Grid>
+      {engineCoverage.length > 0 && (
+        <Card sx={{ borderRadius: 2, mt: 2.5 }} data-testid="engine-coverage">
+          <CardContent>
+            <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>引擎覆盖</Typography>
+            <Grid container spacing={1}>
+              {engineCoverage.map((item, index) => {
+                const ran = Boolean(item?.ran)
+                const findings = Number(item?.findings) || 0
+                const reason = typeof item?.error === 'string' ? item.error : ''
+                const disabled = !ran && reason === '未启用'
+                return (
+                  <Grid item xs={12} sm={6} md={4} key={`${item?.stage || 'stage'}-${index}`}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.75 }}>
+                      <Chip size="small" label={coverageLabel(item?.stage)} variant="outlined" />
+                      <Typography
+                        variant="body2"
+                        color={ran ? 'success.main' : disabled ? 'text.secondary' : 'warning.main'}
+                      >
+                        {ran ? `已运行 · ${findings} 条` : disabled ? '未启用' : '未运行'}
+                      </Typography>
+                      {!ran && !disabled && reason ? (
+                        <Typography variant="caption" color="text.secondary">{reason}</Typography>
+                      ) : null}
+                      {ran && item?.note ? (
+                        <Typography variant="caption" color="text.secondary">{item.note}</Typography>
+                      ) : null}
+                    </Box>
+                  </Grid>
+                )
+              })}
+            </Grid>
+          </CardContent>
+        </Card>
+      )}
     </Box>
   )
 }
