@@ -173,6 +173,74 @@ function reviewStatusLabel(status) {
 }
 
 /**
+ * 只有批次①的 finding 动作能用「条 / 上限 5 / 标记为该状态」这套文案：
+ * 其余动作（报告、扫描、建档、修复建议）的 targetCount 恒为 1，也没有「复核状态」。
+ */
+const FINDING_ACTION_IDS = new Set(['finding.review', 'finding.retest'])
+
+/** 批次②③动作的预览字段 → 中文标签（后端 preview 冻结的是英文请求字段）。 */
+const PREVIEW_FIELD_LABELS = {
+  name: '名称',
+  code: '编号',
+  version: '版本',
+  projectId: '项目',
+  projectName: '项目',
+  customerId: '客户ID',
+  customerName: '客户',
+  repoUrl: '仓库',
+  repoBranch: '分支',
+  formats: '格式',
+  reportType: '报告类型',
+  assessmentId: '评估作业',
+  scanTaskId: '扫描任务',
+  status: '状态',
+  preview: '预览',
+  description: '描述',
+  severity: '严重级别',
+  title: '标题',
+  comment: '备注',
+}
+
+/**
+ * 预览值 → 可读文本；空值返回空串（调用方据此跳过整个字段，而不是渲染「编号：」）。
+ *
+ * 数组（如 formats）用顿号连接；布尔说人话；对象不猜结构——宁可不显示，
+ * 也不要把 [object Object] 摆给用户。
+ */
+function formatPreviewValue(value) {
+  if (value == null) return ''
+  if (typeof value === 'string') return value.trim()
+  if (typeof value === 'boolean') return value ? '是' : '否'
+  if (typeof value === 'number') return Number.isFinite(value) ? String(value) : ''
+  if (Array.isArray(value)) return value.map(formatPreviewValue).filter(Boolean).join('、')
+  return ''
+}
+
+/**
+ * 预览行 → 一行可读文本，覆盖后端三种形状：
+ * - finding 行（finding.review / finding.retest / remediation.generate）：保持原有「级别 组件 标题」；
+ * - 字段行（report.generate / scan.* / *.create 的 {name, code} 等）：「名称：X  编号：Y」；
+ * - 纯字符串行：原样展示。
+ */
+function describePreviewRow(item) {
+  if (typeof item === 'string') return item.trim()
+  if (typeof item === 'number') return String(item)
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return ''
+  if (item.findingId != null) {
+    return `${item.severity ?? ''} ${item.componentName ?? ''} ${item.title ?? ''}`.trim()
+  }
+  return Object.entries(item)
+    .map(([key, value]) => {
+      const shown = formatPreviewValue(value)
+      if (!shown) return ''
+      const label = PREVIEW_FIELD_LABELS[key] || key
+      return `${label}：${key.endsWith('Id') ? `#${shown}` : shown}`
+    })
+    .filter(Boolean)
+    .join('  ')
+}
+
+/**
  * 动作确认卡片：把 /chat 返回的 proposedAction 变成「看得到影响面、再点确认」的一步。
  *
  * 措辞必须是「将要执行」而不是「已执行」：卡片出现时数据还没有变化，让用户误以为
@@ -195,7 +263,7 @@ export function CopilotActionCard({ proposal, onOutcome }) {
 
   // 没有 id 的提案无法确认/取消，宁可不渲染也不能给出一张点了必然 404 的卡片。
   if (!proposal || !proposal.proposalId) return null
-  const { proposalId, actionName, targetCount, preview, expiresAt } = proposal
+  const { proposalId, actionId, actionName, targetCount, summary, preview, expiresAt } = proposal
 
   const outcome = proposal.outcome || localOutcome
   const phase = busyPhase || outcome?.phase || 'idle'
@@ -207,6 +275,15 @@ export function CopilotActionCard({ proposal, onOutcome }) {
   // 409 后提案已失效：剩余有效期不再有意义，直接标明「已失效」。
   const expiryHint = expired ? '已过期' : phase === 'conflict' ? '已失效' : formatExpiresIn(expiresAt)
   const statusLabel = reviewStatusLabel(proposal.status)
+  // summary 是批次②③动作的唯一「到底要做什么」说明；没有时保持旧卡片布局（不渲染空行）。
+  const summaryText = typeof summary === 'string' ? summary.trim() : ''
+  // 旧载荷可能没有 actionId：此时只有「没有 summary」才按批次①的 finding 文案渲染；
+  // 其余未知动作用中性文案，绝不冒称「上限 5」或「标记为该状态」。
+  const isFindingAction = FINDING_ACTION_IDS.has(actionId) || (!actionId && !summaryText)
+  // 预览行先转成文本再过滤：空对象/空值字段不留空白项目符号。
+  const previewRows = (Array.isArray(preview) ? preview : [])
+    .map((item) => ({ item, text: describePreviewRow(item) }))
+    .filter((row) => row.text)
 
   /** 把终态同时留在本地（单独渲染卡片时可用）和消息对象上（关闭/重开后仍在）。 */
   const finish = (next) => {
@@ -278,7 +355,9 @@ export function CopilotActionCard({ proposal, onOutcome }) {
         sx={{ px: 2, py: 1.25, borderRadius: 2, width: '100%', bgcolor: 'action.hover' }}
       >
         <Typography data-testid="copilot-action-result" sx={{ fontSize: 13.5, fontWeight: 500, lineHeight: 1.7 }}>
-          已执行：{executedCount ?? targetCount} 条风险已标记为该状态
+          {isFindingAction
+            ? `已执行：${executedCount ?? targetCount} 条风险已标记为该状态`
+            : `已执行：${actionName || actionId || '该动作'}（${executedCount ?? targetCount} 项）`}
         </Typography>
       </Paper>
     )
@@ -307,8 +386,22 @@ export function CopilotActionCard({ proposal, onOutcome }) {
       <Typography sx={{ fontSize: 14, fontWeight: 600, lineHeight: 1.5 }}>
         ⚠ 将要执行：{actionName}
       </Typography>
+      {summaryText ? (
+        <Typography
+          data-testid="copilot-action-summary"
+          sx={{
+            fontSize: 14,
+            fontWeight: 500,
+            lineHeight: 1.7,
+            mt: 0.75,
+            wordBreak: 'break-word',
+          }}
+        >
+          {summaryText}
+        </Typography>
+      ) : null}
       <Typography sx={{ fontSize: 12.5, color: 'text.secondary', mt: 0.5 }}>
-        影响 {targetCount} 条（上限 5）
+        {isFindingAction ? `影响 ${targetCount} 条（上限 5）` : `本次执行 ${targetCount} 项`}
       </Typography>
       {statusLabel ? (
         <Typography sx={{ fontSize: 12.5, color: 'text.secondary', mt: 0.25 }}>
@@ -325,18 +418,20 @@ export function CopilotActionCard({ proposal, onOutcome }) {
           备注：{proposal.comment}
         </Typography>
       ) : null}
-      <Box component="ul" sx={{ m: 0, mt: 0.75, pl: 2.25, color: 'text.secondary' }}>
-        {(Array.isArray(preview) ? preview : []).map((item, index) => (
-          <Typography
-            component="li"
-            key={`${item?.findingId ?? 'item'}-${index}`}
-            data-testid="copilot-action-preview-item"
-            sx={{ fontSize: 12.5, lineHeight: 1.7, wordBreak: 'break-word' }}
-          >
-            {`${item?.severity ?? ''} ${item?.componentName ?? ''} ${item?.title ?? ''}`.trim()}
-          </Typography>
-        ))}
-      </Box>
+      {previewRows.length > 0 ? (
+        <Box component="ul" sx={{ m: 0, mt: 0.75, pl: 2.25, color: 'text.secondary' }}>
+          {previewRows.map((row, index) => (
+            <Typography
+              component="li"
+              key={`${row.item?.findingId ?? 'item'}-${index}`}
+              data-testid="copilot-action-preview-item"
+              sx={{ fontSize: 12.5, lineHeight: 1.7, wordBreak: 'break-word' }}
+            >
+              {row.text}
+            </Typography>
+          ))}
+        </Box>
+      ) : null}
 
       {message ? (
         <Alert

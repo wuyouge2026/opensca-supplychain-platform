@@ -45,6 +45,23 @@ function proposal(overrides = {}) {
   }
 }
 
+/**
+ * 批次②③动作（报告/扫描/建档/修复建议）的提案：与 /chat 契约同形，
+ * 都下发一句人类可读的 summary，targetCount 恒为 1，preview 是字段行而非 finding 行。
+ */
+function newActionProposal(overrides = {}) {
+  return {
+    proposalId: 'p-customer',
+    actionId: 'customer.create',
+    actionName: '创建客户',
+    targetCount: 1,
+    summary: '将创建客户「星海科技」（编号 CUST-001）。',
+    preview: [{ name: '星海科技', code: 'CUST-001' }],
+    expiresAt: futureIso(),
+    ...overrides,
+  }
+}
+
 describe('Copilot 动作确认卡片', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -412,5 +429,139 @@ describe('Copilot 动作确认卡片', () => {
     // 列表为空时不渲染附加区块，空态布局不受影响
     expect(screen.queryByText(/待确认的动作提案/)).toBeNull()
     expect(screen.getByText('可以帮你解答')).toBeTruthy()
+  })
+
+  // ── 批次②③动作（生成报告/发起扫描/建档/修复建议）──────────
+  // 这一族动作的预览行没有 findingId，且都靠后端下发的 summary 说明「要做什么」。
+  // 卡片不显示 summary 时，用户只看到动作名与一个确认按钮，却在点下去后真的写库。
+
+  it('批次②③动作展示后端下发的 summary', () => {
+    render(<CopilotActionCard proposal={newActionProposal()} />)
+
+    expect(screen.getByTestId('copilot-action-summary').textContent).toBe(
+      '将创建客户「星海科技」（编号 CUST-001）。',
+    )
+  })
+
+  it('复核动作没有 summary 时不渲染摘要行', () => {
+    render(<CopilotActionCard proposal={proposal()} />)
+
+    expect(screen.queryByTestId('copilot-action-summary')).toBeNull()
+  })
+
+  it('建档预览行显示名称与编号，而不是空白项目符号', () => {
+    render(<CopilotActionCard proposal={newActionProposal()} />)
+
+    const rows = screen.getAllByTestId('copilot-action-preview-item')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].textContent).toContain('名称：星海科技')
+    expect(rows[0].textContent).toContain('编号：CUST-001')
+  })
+
+  it('非复核动作不说「上限 5」，执行后也不说「标记为该状态」', async () => {
+    confirmCopilotAction.mockResolvedValue({ executed: true, targetCount: 1, results: [] })
+
+    render(<CopilotActionCard proposal={newActionProposal()} />)
+    expect(screen.getByText('本次执行 1 项')).toBeTruthy()
+    expect(screen.queryByText(/上限 5/)).toBeNull()
+
+    fireEvent.click(screen.getByLabelText('copilot-action-confirm'))
+
+    await waitFor(() => expect(screen.getByText('已执行：创建客户（1 项）')).toBeTruthy())
+    expect(screen.queryByText(/上限 5/)).toBeNull()
+    expect(screen.queryByText(/标记为该状态/)).toBeNull()
+  })
+
+  it('复核动作的条数与结果文案保持原文案（回归保护）', async () => {
+    confirmCopilotAction.mockResolvedValue({ executed: true, targetCount: 3, results: [] })
+
+    render(<CopilotActionCard proposal={proposal()} />)
+    expect(screen.getByText('影响 3 条（上限 5）')).toBeTruthy()
+
+    fireEvent.click(screen.getByLabelText('copilot-action-confirm'))
+    await waitFor(() => expect(screen.getByText('已执行：3 条风险已标记为该状态')).toBeTruthy())
+  })
+
+  it('报告/扫描/项目/资产的预览行按字段名展示，空值不占位', () => {
+    const cases = [
+      {
+        actionId: 'report.generate',
+        actionName: '生成报告',
+        summary: '将基于项目「支付平台」最近一次已完成的扫描生成 HTML/JSON 标准报告。',
+        preview: [{ projectId: 7, reportType: 'standard', formats: ['html', 'json'] }],
+        expected: ['项目：#7', '报告类型：standard', '格式：html、json'],
+        absent: [],
+      },
+      {
+        actionId: 'scan.create.repo',
+        actionName: '发起仓库扫描',
+        summary: '将对项目「支付平台」发起仓库扫描（https://git.example.com/a.git，分支 main）。',
+        preview: [{
+          projectId: 7,
+          repoUrl: 'https://git.example.com/a.git',
+          repoBranch: 'main',
+          preview: false,
+        }],
+        expected: ['仓库：https://git.example.com/a.git', '分支：main', '预览：否'],
+        absent: [],
+      },
+      {
+        actionId: 'scan.cancel',
+        actionName: '取消扫描',
+        summary: '将取消项目「支付平台」的扫描任务 #88（当前状态 RUNNING）。',
+        preview: [{ scanTaskId: 88, status: 'RUNNING', projectName: '支付平台' }],
+        expected: ['扫描任务：#88', '状态：RUNNING', '项目：支付平台'],
+        absent: [],
+      },
+      {
+        actionId: 'project.create',
+        actionName: '创建项目',
+        summary: '将创建项目「新项目」并挂到客户「星海科技」下。',
+        // code 为空：不能渲染成「编号：」这种空值占位
+        preview: [{ name: '新项目', code: '', customerId: 3, customerName: '星海科技' }],
+        expected: ['名称：新项目', '客户ID：#3', '客户：星海科技'],
+        absent: ['编号'],
+      },
+      {
+        actionId: 'asset.create',
+        actionName: '创建资产',
+        summary: '将在项目「支付平台」下创建资产「lodash@4.17.21」。',
+        preview: [{ projectId: 7, name: 'lodash', version: '4.17.21' }],
+        expected: ['名称：lodash', '版本：4.17.21'],
+        absent: [],
+      },
+    ]
+
+    for (const item of cases) {
+      const view = render(<CopilotActionCard proposal={newActionProposal({
+        proposalId: `p-${item.actionId}`,
+        actionId: item.actionId,
+        actionName: item.actionName,
+        summary: item.summary,
+        preview: item.preview,
+      })} />)
+      const rows = screen.getAllByTestId('copilot-action-preview-item')
+      expect(rows).toHaveLength(1)
+      for (const text of item.expected) expect(rows[0].textContent).toContain(text)
+      for (const text of item.absent) expect(rows[0].textContent).not.toContain(text)
+      view.unmount()
+    }
+  })
+
+  it('修复建议沿用 finding 形状预览行，纯字符串行原样展示', () => {
+    render(<CopilotActionCard proposal={newActionProposal({
+      actionId: 'remediation.generate',
+      actionName: '生成修复建议草稿',
+      summary: '将为风险「原型污染漏洞」（#11）生成 AI 修复建议草稿。',
+      preview: [
+        { findingId: 11, title: '原型污染漏洞', severity: 'high' },
+        '人工确认后进入草稿箱',
+      ],
+    })} />)
+
+    // finding 形状仍是「严重级别 组件 标题」；文本归一化后不应出现空占位
+    expect(screen.getByText('high 原型污染漏洞')).toBeTruthy()
+    expect(screen.getByText('人工确认后进入草稿箱')).toBeTruthy()
+    expect(screen.getAllByTestId('copilot-action-preview-item')).toHaveLength(2)
   })
 })
