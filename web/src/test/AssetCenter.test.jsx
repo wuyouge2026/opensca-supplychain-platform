@@ -28,9 +28,9 @@ vi.mock('../api/client', () => ({
 // 资产中心两个按钮原本都是死按钮：导出 CSV（前端生成）、许可证分析（现场统计）。
 
 const ASSETS = [
-  { id: 1, projectId: 50, name: 'lodash', version: '4.17.21', ecosystem: 'npm', purl: 'pkg:npm/lodash@4.17.21', vulns: 5, critical: 2, score: 92, license: 'MIT' },
-  { id: 2, projectId: 50, name: 'log4j-core', version: '2.14.1', ecosystem: 'Java', vulns: 8, critical: 4, score: 95, license: 'Apache 2.0' },
-  { id: 3, projectId: 50, name: 'x', version: '1.0.0', ecosystem: 'npm', vulns: 1, critical: 0, score: 10, license: 'MIT' },
+  { id: 1, projectId: 50, name: 'lodash', version: '4.17.21', ecosystem: 'npm', purl: 'pkg:npm/lodash@4.17.21', vulns: 5, critical: 2, score: 92, license: 'MIT', assetType: 'COMPONENT', criticality: 'CRITICAL', owner: '张三' },
+  { id: 2, projectId: 50, name: 'log4j-core', version: '2.14.1', ecosystem: 'Java', vulns: 8, critical: 4, score: 95, license: 'Apache 2.0', assetType: 'SYSTEM', criticality: 'HIGH', owner: '李四' },
+  { id: 3, projectId: 50, name: 'x', version: '1.0.0', ecosystem: 'npm', vulns: 1, critical: 0, score: 10, license: 'MIT', assetType: 'APPLICATION', criticality: 'LOW', owner: '赵六' },
 ]
 
 const PROJECTS = [{ id: 50, name: 'OpenSCA 平台自身（自评）' }]
@@ -100,6 +100,48 @@ describe('资产中心 · 许可证分析 / 导出 CSV', () => {
 
     await waitFor(() => expect(screen.getByText('资产数据加载失败')).toBeTruthy())
   })
+
+  it('列表渲染类型/关键度/负责人的中文标签', async () => {
+    renderPage()
+    await waitFor(() => expect(screen.getByText('lodash')).toBeTruthy())
+
+    expect(screen.getByText('组件')).toBeTruthy()
+    expect(screen.getByText('信息系统')).toBeTruthy()
+    expect(screen.getByText('应用')).toBeTruthy()
+    expect(screen.getByText('严重')).toBeTruthy()
+    expect(screen.getByText('高')).toBeTruthy()
+    expect(screen.getByText('低')).toBeTruthy()
+    expect(screen.getByText('张三')).toBeTruthy()
+    expect(screen.getByText('李四')).toBeTruthy()
+    expect(screen.getByText('赵六')).toBeTruthy()
+  })
+
+  it('列表覆盖全部枚举中文标签（服务/其他/中）', async () => {
+    fetchAssets.mockResolvedValue([
+      { id: 11, projectId: 50, name: 'svc', version: '1', ecosystem: 'npm', assetType: 'SERVICE', criticality: 'MEDIUM', owner: '钱七', vulns: 0, critical: 0, score: 0, license: 'MIT' },
+      { id: 12, projectId: 50, name: 'oth', version: '1', ecosystem: 'npm', assetType: 'OTHER', criticality: 'LOW', owner: '', vulns: 0, critical: 0, score: 0, license: 'MIT' },
+    ])
+
+    renderPage()
+    await waitFor(() => expect(screen.getByText('svc')).toBeTruthy())
+
+    expect(screen.getByText('服务')).toBeTruthy()
+    expect(screen.getByText('其他')).toBeTruthy()
+    expect(screen.getByText('中')).toBeTruthy()
+    expect(screen.getByText('钱七')).toBeTruthy()
+  })
+
+  it('未知枚举值原样渲染，不吞掉', async () => {
+    fetchAssets.mockResolvedValue([
+      { id: 13, projectId: 50, name: 'weird', version: '1', ecosystem: 'npm', assetType: 'WEAPON', criticality: 'EXTREME', owner: '孙八', vulns: 0, critical: 0, score: 0, license: 'MIT' },
+    ])
+
+    renderPage()
+    await waitFor(() => expect(screen.getByText('weird')).toBeTruthy())
+
+    expect(screen.getByText('WEAPON')).toBeTruthy()
+    expect(screen.getByText('EXTREME')).toBeTruthy()
+  })
 })
 
 describe('资产中心 · 建档（新建/编辑/删除）', () => {
@@ -139,9 +181,40 @@ describe('资产中心 · 建档（新建/编辑/删除）', () => {
       ecosystem: 'npm',
       purl: 'pkg:npm/left-pad@1.3.0',
       license: 'MIT',
+      assetType: 'COMPONENT',
+      criticality: 'MEDIUM',
+      owner: '',
     }))
     // 保存成功后重新拉列表，界面不靠内存里的假数据
     expect(fetchAssets).toHaveBeenCalledTimes(2)
+  })
+
+  it('新建资产：可填写类型/关键度/负责人并随 POST 提交', async () => {
+    await openCreate()
+    expect(screen.getByLabelText('资产类型').textContent).toContain('组件')
+    expect(screen.getByLabelText('关键度').textContent).toContain('中')
+
+    fireEvent.mouseDown(screen.getByLabelText('所属项目'))
+    fireEvent.click(await screen.findByRole('option', { name: /#50/ }))
+    fireEvent.change(screen.getByLabelText(/资产名称/), { target: { value: 'left-pad' } })
+    fireEvent.mouseDown(screen.getByLabelText('资产类型'))
+    fireEvent.click(await screen.findByRole('option', { name: '信息系统' }))
+    fireEvent.mouseDown(screen.getByLabelText('关键度'))
+    fireEvent.click(await screen.findByRole('option', { name: '高' }))
+    fireEvent.change(screen.getByLabelText('负责人'), { target: { value: '张三' } })
+    fireEvent.click(screen.getByLabelText('asset-form-submit'))
+
+    await waitFor(() => expect(upsertAsset).toHaveBeenCalledWith({
+      projectId: 50,
+      name: 'left-pad',
+      version: '',
+      ecosystem: '',
+      purl: '',
+      license: '',
+      assetType: 'SYSTEM',
+      criticality: 'HIGH',
+      owner: '张三',
+    }))
   })
 
   it('编辑资产：预填当前值并按 id 调用 updateAsset', async () => {
@@ -151,8 +224,12 @@ describe('资产中心 · 建档（新建/编辑/删除）', () => {
     fireEvent.click((await screen.findAllByLabelText('asset-edit'))[0])
     expect(screen.getByLabelText(/资产名称/).value).toBe('lodash')
     expect(screen.getByLabelText('版本').value).toBe('4.17.21')
+    expect(screen.getByLabelText('资产类型').textContent).toContain('组件')
+    expect(screen.getByLabelText('关键度').textContent).toContain('严重')
+    expect(screen.getByLabelText('负责人').value).toBe('张三')
 
     fireEvent.change(screen.getByLabelText('版本'), { target: { value: '4.17.22' } })
+    fireEvent.change(screen.getByLabelText('负责人'), { target: { value: '王五' } })
     fireEvent.click(screen.getByLabelText('asset-form-submit'))
 
     await waitFor(() => expect(updateAsset).toHaveBeenCalledWith(1, {
@@ -162,6 +239,9 @@ describe('资产中心 · 建档（新建/编辑/删除）', () => {
       ecosystem: 'npm',
       purl: 'pkg:npm/lodash@4.17.21',
       license: 'MIT',
+      assetType: 'COMPONENT',
+      criticality: 'CRITICAL',
+      owner: '王五',
     }))
   })
 

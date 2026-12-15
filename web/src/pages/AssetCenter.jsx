@@ -53,6 +53,37 @@ export function summarizeLicenses(assets) {
   return [...buckets.values()].sort((a, b) => b.components - a.components || a.license.localeCompare(b.license))
 }
 
+/** 类型/关键度枚举的中文标签；未知值原样返回，避免静默吞掉后端新枚举。 */
+const ASSET_TYPE_LABELS = {
+  COMPONENT: '组件',
+  SYSTEM: '信息系统',
+  APPLICATION: '应用',
+  SERVICE: '服务',
+  OTHER: '其他',
+}
+
+const CRITICALITY_LABELS = {
+  CRITICAL: '严重',
+  HIGH: '高',
+  MEDIUM: '中',
+  LOW: '低',
+}
+
+const CRITICALITY_COLOR_KEYS = {
+  CRITICAL: 'critical',
+  HIGH: 'high',
+  MEDIUM: 'medium',
+  LOW: 'low',
+}
+
+function assetTypeLabel(value) {
+  return ASSET_TYPE_LABELS[value] || value || '--'
+}
+
+function criticalityLabel(value) {
+  return CRITICALITY_LABELS[value] || value || '--'
+}
+
 function normalizeAsset(asset) {
   return {
     id: asset.id || asset.asset_id || `${asset.name || 'asset'}:${asset.version || ''}:${asset.ecosystem || ''}`,
@@ -65,18 +96,31 @@ function normalizeAsset(asset) {
     critical: asset.critical ?? asset.critical_count ?? 0,
     score: Math.round(asset.score ?? asset.risk_score ?? 0),
     license: asset.license || asset.license_name || asset.license_spdx_id || '--',
+    assetType: asset.assetType || 'COMPONENT',
+    criticality: asset.criticality || 'MEDIUM',
+    owner: asset.owner || '',
   }
 }
 
 /**
  * 新建/编辑资产的空表单。字段与后端 `AssetController.UpsertAssetRequest` 一一对应
- * （projectId / name / version / ecosystem / purl / license）。
+ * （projectId / name / version / ecosystem / purl / license / assetType / criticality / owner）。
  *
  * 为什么 projectId 必填：资产行的可见性、租户隔离都挂在项目上（`listAssets` 按
  * `a.project_id` 过滤；`getAsset` 也要求项目属于本租户）。不选项目建出来的资产
  * 落库后任何列表都看不到，等于写了一条不可达数据。
  */
-const EMPTY_ASSET_FORM = { projectId: '', name: '', version: '', ecosystem: '', purl: '', license: '' }
+const EMPTY_ASSET_FORM = {
+  projectId: '',
+  name: '',
+  version: '',
+  ecosystem: '',
+  purl: '',
+  license: '',
+  assetType: 'COMPONENT',
+  criticality: 'MEDIUM',
+  owner: '',
+}
 
 /** 列表的占位符（'--' / '其他'）回填表单时要还原成空串，否则会把占位符存回后端。 */
 function editableValue(value) {
@@ -144,6 +188,9 @@ export default function AssetCenter() {
       ecosystem: editableValue(asset.ecosystem),
       purl: asset.purl || '',
       license: editableValue(asset.license),
+      assetType: asset.assetType || 'COMPONENT',
+      criticality: asset.criticality || 'MEDIUM',
+      owner: asset.owner || '',
     })
     setFormError('')
     setDialogOpen(true)
@@ -169,6 +216,9 @@ export default function AssetCenter() {
       ecosystem: form.ecosystem.trim(),
       purl: form.purl.trim(),
       license: form.license.trim(),
+      assetType: form.assetType,
+      criticality: form.criticality,
+      owner: form.owner.trim(),
     }
     try {
       if (editingId != null) {
@@ -253,6 +303,9 @@ export default function AssetCenter() {
                 <TableCell>组件名称</TableCell>
                 <TableCell>版本</TableCell>
                 <TableCell>生态</TableCell>
+                <TableCell>类型</TableCell>
+                <TableCell>关键度</TableCell>
+                <TableCell>负责人</TableCell>
                 <TableCell>漏洞总数</TableCell>
                 <TableCell>严重漏洞</TableCell>
                 <TableCell>风险评分</TableCell>
@@ -263,21 +316,21 @@ export default function AssetCenter() {
             <TableBody>
               {loading && (
                 <TableRow>
-                  <TableCell colSpan={8} align="center" sx={{ py: 4 }}>
+                  <TableCell colSpan={11} align="center" sx={{ py: 4 }}>
                     <CircularProgress size={24} />
                   </TableCell>
                 </TableRow>
               )}
               {!loading && error && (
                 <TableRow>
-                  <TableCell colSpan={8}>
+                  <TableCell colSpan={11}>
                     <Alert severity="error">{error}</Alert>
                   </TableCell>
                 </TableRow>
               )}
               {!loading && !error && filtered.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={8} align="center" sx={{ py: 4, color: 'text.secondary' }}>
+                  <TableCell colSpan={11} align="center" sx={{ py: 4, color: 'text.secondary' }}>
                     暂无资产数据
                   </TableCell>
                 </TableRow>
@@ -285,11 +338,15 @@ export default function AssetCenter() {
               {!loading && !error && filtered.map((a) => {
                 const riskLevel = a.score >= 80 ? 'critical' : a.score >= 60 ? 'high' : a.score >= 30 ? 'medium' : 'low'
                 const rc = RISK_COLORS[riskLevel] || {}
+                const cc = RISK_COLORS[CRITICALITY_COLOR_KEYS[a.criticality]] || RISK_COLORS.none
                 return (
                   <TableRow key={a.id} hover sx={{ cursor: 'pointer' }} onClick={() => navigate(`/assets/${a.id}`)}>
                     <TableCell><Typography variant="body2" sx={{ fontWeight: 500 }}>{a.name}</Typography></TableCell>
                     <TableCell><Typography variant="caption">{a.version}</Typography></TableCell>
                     <TableCell><Chip label={a.ecosystem} size="small" variant="outlined" sx={{ fontSize: 11 }} /></TableCell>
+                    <TableCell><Chip label={assetTypeLabel(a.assetType)} size="small" variant="outlined" sx={{ fontSize: 11 }} /></TableCell>
+                    <TableCell><Chip label={criticalityLabel(a.criticality)} size="small" sx={{ bgcolor: cc.bg, color: cc.text, fontWeight: 600, fontSize: 11 }} /></TableCell>
+                    <TableCell><Typography variant="caption">{a.owner || '--'}</Typography></TableCell>
                     <TableCell><Typography sx={{ fontWeight: 600, color: a.vulns > 5 ? '#F5222D' : 'inherit' }}>{a.vulns}</Typography></TableCell>
                     <TableCell><Typography sx={{ fontWeight: 700, color: a.critical > 0 ? '#F5222D' : 'inherit' }}>{a.critical}</Typography></TableCell>
                     <TableCell><Chip label={a.score} size="small" sx={{ bgcolor: rc.bg, color: rc.text, fontWeight: 600, fontSize: 12 }} /></TableCell>
@@ -395,6 +452,38 @@ export default function AssetCenter() {
             fullWidth size="small" label="生态" helperText="如 npm / Maven / PyPI" sx={{ mb: 2 }}
             value={form.ecosystem}
             onChange={(e) => setForm({ ...form, ecosystem: e.target.value })}
+          />
+          <FormControl fullWidth size="small" sx={{ mb: 2 }}>
+            <InputLabel id="asset-type-label">资产类型</InputLabel>
+            <Select
+              labelId="asset-type-label"
+              label="资产类型"
+              value={form.assetType}
+              onChange={(e) => setForm({ ...form, assetType: e.target.value })}
+            >
+              {Object.entries(ASSET_TYPE_LABELS).map(([value, label]) => (
+                <MenuItem key={value} value={value}>{label}</MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+          <FormControl fullWidth size="small" sx={{ mb: 2 }}>
+            <InputLabel id="asset-criticality-label">关键度</InputLabel>
+            <Select
+              labelId="asset-criticality-label"
+              label="关键度"
+              value={form.criticality}
+              onChange={(e) => setForm({ ...form, criticality: e.target.value })}
+            >
+              {Object.entries(CRITICALITY_LABELS).map(([value, label]) => (
+                <MenuItem key={value} value={value}>{label}</MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+          <TextField
+            fullWidth size="small" label="负责人" helperText="可留空，最多 120 字符" sx={{ mb: 2 }}
+            inputProps={{ maxLength: 120 }}
+            value={form.owner}
+            onChange={(e) => setForm({ ...form, owner: e.target.value })}
           />
           <TextField
             fullWidth size="small" label="PURL" helperText="package URL，可留空" sx={{ mb: 2 }}
