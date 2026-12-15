@@ -125,4 +125,24 @@ class CopilotPromptSizeTest {
           .isLessThan(PROMPT_CAP);
     }
   }
+
+  /**
+   * 分工清单必须在提示里。
+   *
+   * <p>回归的是一个实测缺口：在「风险评估助手」（工具只有 findings/scans/projects/risk）里问
+   * 「有哪些合规基线可选」，模型答「当前数据不足，我不能凭猜测列出」——它没撒谎，但用户被卡住了，
+   * 而合规三件套就在「合规评估助手」手里。清单进了提示，越界问题才能变成「请切到某某助手」。
+   */
+  @Test
+  void 系统提示包含助手分工清单() {
+    service(scanner, aiConfigService).chat("/", "none", "", null, "有哪些合规基线可选", "risk");
+
+    assertThat(systemContent())
+        .as("缺了分工清单，越界问题只会得到「数据不足」")
+        .contains("平台助手分工")
+        .contains("合规评估助手")
+        .contains("许可证合规助手")
+        .contains("修复建议助手")
+        .contains("风险评估助手");
+  }
 }

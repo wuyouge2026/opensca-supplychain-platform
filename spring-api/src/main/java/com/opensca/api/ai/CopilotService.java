@@ -144,6 +144,34 @@ public class CopilotService {
       - AI 能力：AI 大模型配置（LLM 开关/Endpoint/Key）、模型管理（数据集 → 训练 → 启用模型）
       """;
 
+  /**
+   * 平台助手分工清单（拼进每个角色的同时提示）。
+   *
+   * <p>为什么需要它：10 个角色各持一部分工具（合规三件套只在「合规评估助手」、许可证口径只在
+   * 「许可证合规助手」…）。用户在默认的「风险评估助手」里问合规基线时会怎样？实测结果是模型
+   * 如实答「当前数据不足，我不能凭猜测列出」——**不算错，但用户被卡住了**：他不知道该切到哪个助手，
+   * 而平台明明有这个能力。把分工写进提示后，越界问题会变成「这个请到『合规评估助手』问」。
+   *
+   * <p>为什么静态生成一次：{@link CopilotAgents#all()} 是编译期常量表，拼装结果不随请求变化，
+   * 放在 static 字段里避免每次请求重复拼字符串（每个请求都会拼系统提示）。
+   *
+   * <p>体积代价：10 个角色 × 约 55 字 ≈ 550 字符，仍在 {@code CopilotPromptSizeTest} 的 12000 上限内。
+   */
+  private static final String AGENT_ROSTER = buildAgentRoster();
+
+  private static String buildAgentRoster() {
+    StringBuilder sb = new StringBuilder("## 平台助手分工（越界问题必须指路，不要只答「数据不足」）\n");
+    sb.append(
+        "你只持有本条消息里声明的工具。若用户问题需要你工具以外的能力，按下面两步回答：\n"
+            + "1) 用一句话点名应由哪个助手处理，并请用户在助手选择器里切换；"
+            + "2) 再给不依赖未取到数据的通用口径（平台已有的概念性说明可以讲，具体数字不能编）。\n"
+            + "只有平台确实没有对应助手时，才回复「当前数据不足」。\n");
+    for (Map<String, Object> a : CopilotAgents.all()) {
+      sb.append("- ").append(a.get("name")).append("：").append(a.get("description")).append('\n');
+    }
+    return sb.toString().stripTrailing();
+  }
+
   private final ScannerBusinessClient scanner;
   private final FindingService findingService;
   private final ProjectService projectService;
@@ -180,9 +208,12 @@ public class CopilotService {
     String focus = agent == null ? "" : agent.focus();
     String content = SYSTEM_PROMPT + "\n\n" + focus + "\n\n" + knowledge.text()
         + "\n\n" + toolProtocol(agent, structured);
-    // 关闭态 / 角色无授权动作时 actionProtocol 返回空串：system 内容与改造前逐字节一致
+    // 关闭态 / 角色无授权动作时 actionProtocol 返回空串：动作段落不出现（与改造前一致）。
     String actions = actionProtocol(agent, structured);
-    return actions.isEmpty() ? content : content + "\n\n" + actions;
+    String withActions = actions.isEmpty() ? content : content + "\n\n" + actions;
+    // 分工清单放最后：模型对提示末尾的约束最敏感。实测放在中段时，默认助手仍会答
+    // 「我这边没有查询合规基线的工具」而不点名该切哪个助手——用户还是被卡住。
+    return withActions + "\n\n" + AGENT_ROSTER;
   }
 
   /** XML 信封：带 {@code <tool_call>} 外壳（线上快照的形态）。锚点保证「整段占满」。 */
