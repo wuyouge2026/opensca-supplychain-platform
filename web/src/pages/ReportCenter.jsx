@@ -29,16 +29,15 @@ import RadioGroup from '@mui/material/RadioGroup'
 import FormControlLabel from '@mui/material/FormControlLabel'
 import FormGroup from '@mui/material/FormGroup'
 import Checkbox from '@mui/material/Checkbox'
-import Switch from '@mui/material/Switch'
 import CircularProgress from '@mui/material/CircularProgress'
 import FileDownloadIcon from '@mui/icons-material/FileDownload'
 import AddIcon from '@mui/icons-material/Add'
 import VisibilityIcon from '@mui/icons-material/Visibility'
 import { useNavigate } from 'react-router-dom';
-import { fetchReports, fetchCustomers, fetchProjects, getReportDownloadUrl, downloadWithAuth, generateCompositeReport, fetchChecklistAssessments } from '../api/client';
+import { fetchReports, fetchCustomers, fetchProjects, getReportDownloadUrl, downloadWithAuth, generateCompositeReport, generateProjectReport, fetchChecklistAssessments } from '../api/client';
 import { formatDateTime } from '../utils';
 
-const steps = ['选择项目', '选择格式', '配置选项']
+const steps = ['选择项目', '选择格式']
 
 export default function ReportCenter() {
   const navigate = useNavigate()
@@ -88,31 +87,64 @@ export default function ReportCenter() {
   const [activeStep, setActiveStep] = useState(0)
   const [selectedProject, setSelectedProject] = useState('')
   const [formats, setFormats] = useState({ HTML: false, PDF: false, JSON: false })
-  const [includeSbom, setIncludeSbom] = useState(true)
-  const [includeSast, setIncludeSast] = useState(false)
-  const [includeAi, setIncludeAi] = useState(false)
+  const [generating, setGenerating] = useState(false)
+  const [wizardError, setWizardError] = useState('')
+  // 生成成功但后端有部分格式失败（如 PDF 缺 Playwright）：离开对话框后仍在页面顶部可见
+  const [generateNotice, setGenerateNotice] = useState('')
 
-  const handleNext = () => {
-    if (activeStep < 2) setActiveStep(prev => prev + 1)
-    else handleGenerate()
-  }
-  const handleBack = () => setActiveStep(prev => prev - 1)
-
-  const handleGenerate = () => {
-    const formatKeys = Object.entries(formats).filter(([, v]) => v).map(([k]) => k).join(', ')
-    setReports(prev => [{
-      name: `${selectedProject} 安全报告`,
-      generated: new Date().toISOString().replace('T', ' ').slice(0, 16),
-      format: formatKeys || 'HTML',
-      status: '生成中',
-    }, ...prev])
-    setDialogOpen(false)
+  const resetWizard = () => {
     setActiveStep(0)
     setSelectedProject('')
     setFormats({ HTML: false, PDF: false, JSON: false })
-    setIncludeSbom(true)
-    setIncludeSast(false)
-    setIncludeAi(false)
+    setWizardError('')
+  }
+
+  const openWizard = () => {
+    resetWizard()
+    setGenerateNotice('')
+    setDialogOpen(true)
+  }
+
+  const handleNext = () => {
+    if (activeStep < 1) setActiveStep(prev => prev + 1)
+    else handleGenerate()
+  }
+  const handleBack = () => setActiveStep(prev => Math.max(0, prev - 1))
+
+  const handleGenerate = async () => {
+    if (generating) return
+    const selectedFormats = Object.entries(formats)
+      .filter(([, checked]) => checked)
+      .map(([key]) => key.toLowerCase())
+    if (!selectedProject || selectedFormats.length === 0) return
+    setGenerating(true)
+    setWizardError('')
+    setGenerateNotice('')
+    try {
+      // 真接口：POST /projects/{projectId}/reports；报告行由后端登记，列表刷新后可见
+      const res = await generateProjectReport(selectedProject, { formats: selectedFormats })
+      const failures = Array.isArray(res?.failures) ? res.failures : []
+      if (failures.length > 0) {
+        // 部分失败必须显式告知用户：哪些格式没生成、为什么
+        const detail = failures
+          .map(f => `${String(f.format || '').toUpperCase()}（${f.reason || '原因未知'}）`)
+          .join('、')
+        setGenerateNotice(`以下格式未生成：${detail}`)
+      }
+      setDialogOpen(false)
+      resetWizard()
+      try {
+        const fresh = await reloadReports()
+        if (fresh) setReports(fresh)
+      } catch (err) {
+        setError(err.message || '刷新报告列表失败')
+      }
+    } catch (err) {
+      // 保持对话框打开并展示后端可读错误，不伪装成功
+      setWizardError(err.message || '生成报告失败')
+    } finally {
+      setGenerating(false)
+    }
   }
 
   // ── 综合报告（技术检测 × 检测表）：选择评估作业 → POST /projects/{id}/reports/composite ──
@@ -209,7 +241,7 @@ export default function ReportCenter() {
           <Button variant="outlined" onClick={openComposite} sx={{ textTransform: 'none' }}>
             生成综合报告
           </Button>
-          <Button variant="contained" startIcon={<AddIcon />} onClick={() => setDialogOpen(true)} sx={{ textTransform: 'none' }}>
+          <Button variant="contained" startIcon={<AddIcon />} onClick={openWizard} sx={{ textTransform: 'none' }}>
             生成报告
           </Button>
         </Box>
@@ -218,6 +250,12 @@ export default function ReportCenter() {
       {compositeSuccess && (
         <Alert severity="success" onClose={() => setCompositeSuccess('')} sx={{ mb: 2 }}>
           {compositeSuccess}
+        </Alert>
+      )}
+
+      {generateNotice && (
+        <Alert severity="warning" onClose={() => setGenerateNotice('')} sx={{ mb: 2 }}>
+          {generateNotice}
         </Alert>
       )}
 
@@ -327,20 +365,26 @@ export default function ReportCenter() {
         </DialogActions>
       </Dialog>
 
-      {/* Generate Report Wizard */}
-      <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="sm" fullWidth>
+      {/* Generate Report Wizard：选择真实项目 → 选择格式（2 步） */}
+      <Dialog open={dialogOpen} onClose={() => !generating && setDialogOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle sx={{ fontWeight: 600 }}>生成报告</DialogTitle>
         <DialogContent>
           <Stepper activeStep={activeStep} sx={{ my: 2 }}>
             {steps.map(label => <Step key={label}><StepLabel>{label}</StepLabel></Step>)}
           </Stepper>
 
+          {wizardError && <Alert severity="error" sx={{ mb: 2 }}>{wizardError}</Alert>}
+
           {activeStep === 0 && (
-            <RadioGroup value={selectedProject} onChange={(e) => setSelectedProject(e.target.value)}>
-              {['spring-boot-app', 'react-frontend', 'node-api-service', 'python-ml-pipeline', 'go-micro-service'].map(p => (
-                <FormControlLabel key={p} value={p} control={<Radio />} label={p} />
-              ))}
-            </RadioGroup>
+            projects.length === 0 ? (
+              <Typography variant="body2" sx={{ color: 'text.secondary', px: 2 }}>暂无可选项目</Typography>
+            ) : (
+              <RadioGroup value={selectedProject} onChange={(e) => setSelectedProject(e.target.value)}>
+                {projects.map(p => (
+                  <FormControlLabel key={p.id} value={String(p.id)} control={<Radio />} label={p.name} />
+                ))}
+              </RadioGroup>
+            )
           )}
 
           {activeStep === 1 && (
@@ -348,32 +392,28 @@ export default function ReportCenter() {
               {['HTML', 'PDF', 'JSON'].map(f => (
                 <FormControlLabel
                   key={f}
-                  control={<Checkbox checked={formats[f]} onChange={(e) => setFormats(prev => ({ ...prev, [f]: e.target.checked }))} />}
+                  control={<Checkbox checked={formats[f]} disabled={generating} onChange={(e) => setFormats(prev => ({ ...prev, [f]: e.target.checked }))} />}
                   label={f}
                 />
               ))}
             </FormGroup>
           )}
-
-          {activeStep === 2 && (
-            <Box sx={{ px: 2 }}>
-              <FormControlLabel control={<Switch checked={includeSbom} onChange={(e) => setIncludeSbom(e.target.checked)} />} label="包含 SBOM" sx={{ display: 'flex', mb: 1 }} />
-              <FormControlLabel control={<Switch checked={includeSast} onChange={(e) => setIncludeSast(e.target.checked)} />} label="包含 SAST 分析" sx={{ display: 'flex', mb: 1 }} />
-              <FormControlLabel control={<Switch checked={includeAi} onChange={(e) => setIncludeAi(e.target.checked)} />} label="包含 AI 分析" sx={{ display: 'flex' }} />
-            </Box>
-          )}
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2 }}>
-          {activeStep > 0 && <Button onClick={handleBack} sx={{ textTransform: 'none' }}>上一步</Button>}
+          {activeStep > 0 && <Button onClick={handleBack} disabled={generating} sx={{ textTransform: 'none' }}>上一步</Button>}
           <Box sx={{ flexGrow: 1 }} />
-          <Button onClick={() => setDialogOpen(false)} sx={{ textTransform: 'none' }}>取消</Button>
+          <Button onClick={() => setDialogOpen(false)} disabled={generating} sx={{ textTransform: 'none' }}>取消</Button>
           <Button
             variant="contained"
             onClick={handleNext}
-            disabled={activeStep === 0 && !selectedProject || activeStep === 1 && !Object.values(formats).some(Boolean)}
+            disabled={
+              generating
+              || (activeStep === 0 && !selectedProject)
+              || (activeStep === 1 && !Object.values(formats).some(Boolean))
+            }
             sx={{ textTransform: 'none' }}
           >
-            {activeStep < 2 ? '下一步' : '生成'}
+            {generating ? <CircularProgress size={18} color="inherit" /> : (activeStep < 1 ? '下一步' : '生成')}
           </Button>
         </DialogActions>
       </Dialog>

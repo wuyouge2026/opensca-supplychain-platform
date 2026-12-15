@@ -17,6 +17,7 @@ const api = {
   downloadWithAuth: vi.fn(),
   fetchChecklistAssessments: vi.fn(),
   generateCompositeReport: vi.fn(),
+  generateProjectReport: vi.fn(),
   fetchCustomers: vi.fn(),
   fetchProjects: vi.fn(),
 }

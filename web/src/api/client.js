@@ -1434,6 +1434,17 @@ export async function generateCompositeReport(projectId, payload) {
   return request(`/projects/${encodeURIComponent(projectId)}/reports/composite`, { method: 'POST', body: payload })
 }
 
+/**
+ * POST /projects/{id}/reports — 按该项目最近一次已完成扫描生成标准报告。
+ *
+ * 请求体：{ formats: ['html', 'json', ...] }。后端对失败格式返回 failures（例如
+ * PDF 缺 Playwright），其余成功项照常登记；前端必须把 failures 展示给用户，
+ * 不能把部分失败当成功。报告行下载复用 getReportDownloadUrl。
+ */
+export async function generateProjectReport(projectId, payload) {
+  return request(`/projects/${encodeURIComponent(projectId)}/reports`, { method: 'POST', body: payload })
+}
+
 export async function fetchCustomers() {
   const data = await request('/customers')
   return data || []

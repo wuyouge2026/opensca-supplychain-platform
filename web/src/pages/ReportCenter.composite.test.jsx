@@ -21,6 +21,7 @@ const api = {
   downloadWithAuth: vi.fn(),
   fetchChecklistAssessments: vi.fn(),
   generateCompositeReport: vi.fn(),
+  generateProjectReport: vi.fn(),
 }
 
 vi.mock('../api/client', () => api)
