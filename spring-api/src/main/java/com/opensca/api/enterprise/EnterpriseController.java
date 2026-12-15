@@ -3,8 +3,11 @@ package com.opensca.api.enterprise;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.stream.Collectors;
 import com.opensca.api.customer.CustomerScope;
+import com.opensca.api.finding.FindingService;
 import com.opensca.api.security.TenantScope;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -15,6 +18,18 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/enterprise")
 public class EnterpriseController {
+  /**
+   * 已关闭发现的唯一口径：直接由 {@link FindingService#RESOLVED_STATUSES} 派生并转小写，
+   * LOWER(status) 兼容库里历史行的大小写混用。
+   *
+   * <p>注意：CONFIRMED 是“已确认漏洞”，仍是开放风险，绝不能算进合规/已关闭。
+   */
+  private static final String RESOLVED_STATUS_SQL =
+      FindingService.RESOLVED_STATUSES.stream()
+          .sorted()
+          .map(status -> "'" + status.toLowerCase(Locale.ROOT) + "'")
+          .collect(Collectors.joining(",", "LOWER(status) IN (", ")"));
+
   private final JdbcTemplate jdbcTemplate;
   private final TenantScope tenantScope;
   private final CustomerScope customerScope;
@@ -103,15 +118,24 @@ public class EnterpriseController {
         LIMIT 10
         """).formatted(selfWhere), fp);
 
-    // Compliance rate — approximate: findings with status=FIXED or CONFIRMED as "compliant"
+    // Compliance rate = 已关闭发现 / 全部发现；已关闭口径与 FindingService.RESOLVED_STATUSES
+    // 一致（FIXED / FALSE_POSITIVE / WONT_FIX，大小写不敏感）。CONFIRMED 是开放风险，不计入。
     int totalResolved = getCount(
         ("""
         SELECT COUNT(*) FROM finding
-        WHERE status IN ('FIXED','CONFIRMED','FALSE_POSITIVE','WONT_FIX')
+        WHERE %s
+          AND %s
+        """).formatted(RESOLVED_STATUS_SQL, inProject),
+        fp);
+    int totalFixed = getCount(
+        ("""
+        SELECT COUNT(*) FROM finding
+        WHERE LOWER(status) = 'fixed'
           AND %s
         """).formatted(inProject),
         fp);
     double complianceRate = totalFindings > 0 ? Math.round((double) totalResolved / totalFindings * 100.0) : 100.0;
+    double fixRate = totalFindings > 0 ? Math.round((double) totalFixed / totalFindings * 100.0) : 100.0;
 
     Map<String, Object> result = new LinkedHashMap<>();
     result.put("kpi", Map.of(
@@ -120,7 +144,8 @@ public class EnterpriseController {
         "total_assets", totalAssets,
         "total_findings", totalFindings,
         "overall_avg_score", avgScore != null ? Math.round(avgScore * 10.0) / 10.0 : 0,
-        "compliance_rate", complianceRate));
+        "compliance_rate", complianceRate,
+        "fix_rate", fixRate));
     result.put("severity_distribution", severityRows);
     result.put("trend", trend);
     result.put("top_risk_projects", topRiskProjects);

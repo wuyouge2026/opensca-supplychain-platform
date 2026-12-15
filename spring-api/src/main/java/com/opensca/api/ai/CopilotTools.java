@@ -854,13 +854,22 @@ public class CopilotTools {
         bump(byStatus, finding.status());
       }
       int pending = byStatus.getOrDefault("OPEN", 0);
+      // 未关闭口径：CONFIRMED（已确认漏洞）仍是开放风险，不能因为 pendingReview=0
+      // 就向用户宣称“都已处置完毕”。已关闭集合复用 FindingService.RESOLVED_STATUSES。
+      int unresolved = (int) findings.stream()
+          .map(f -> f.status() == null ? "" : f.status().trim().toUpperCase(Locale.ROOT))
+          .filter(status -> !FindingService.RESOLVED_STATUSES.contains(status))
+          .count();
       data.put("projectId", projectId);
       data.put("total", findings.size());
       data.put("byStatus", byStatus);
       data.put("pendingReview", pending);
+      data.put("unresolved", unresolved);
       data.put("hint", pending > 0
           ? "还有 " + pending + " 条风险未复核：到「风险中心」逐条确认/误报/已修复，再发起复测"
-          : "该项目的风险都已处置完毕");
+          : unresolved > 0
+              ? "还有 " + unresolved + " 条风险未关闭（已确认/复测中等），请到「风险中心」推进整改与复测"
+              : "该项目的风险都已关闭（已修复/误报/不修复）");
     }
 
     // 整改草稿（可选能力：未启用时不阻断整轮回答）

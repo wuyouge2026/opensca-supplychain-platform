@@ -432,6 +432,20 @@ class CopilotToolsTest {
   }
 
   @Test
+  void reviewStatusDoesNotTreatConfirmedAsHandled() {
+    when(findingService.listFindings(5L, null, null)).thenReturn(List.of(
+        finding("high", "CONFIRMED", "trivy")));
+
+    @SuppressWarnings("unchecked")
+    Map<String, Object> data = (Map<String, Object>) tools.execute(
+        "review.status", Map.of("projectId", 5)).get("data");
+
+    assertEquals(1, data.get("unresolved"));
+    assertTrue(String.valueOf(data.get("hint")).contains("未关闭"));
+    assertFalse(String.valueOf(data.get("hint")).contains("都已处置完毕"));
+  }
+
+  @Test
   void reviewStatusDegradesWhenDraftsDisabled() {
     when(findingService.listFindings(5L, null, null)).thenReturn(List.of());
     // limit 默认是 DEFAULT_ROWS：用 isNull + anyInt 匹配，避免参数不匹配导致

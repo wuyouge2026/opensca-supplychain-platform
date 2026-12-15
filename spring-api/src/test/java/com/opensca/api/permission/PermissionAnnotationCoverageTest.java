@@ -8,6 +8,7 @@ import com.opensca.api.ai.RemediationDraftController;
 import com.opensca.api.asset.AssetController;
 import com.opensca.api.finding.FindingController;
 import com.opensca.api.project.ProjectController;
+import com.opensca.api.remediation.RemediationPlanController;
 import com.opensca.api.scan.ScanController;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -31,8 +32,9 @@ import org.springframework.web.bind.annotation.PutMapping;
  * 静态事实，不需要容器。真正跑一遍拦截器由 {@code AuthInterceptorPermissionTest} 覆盖，
  * 这里守的是另一件事——<b>本轮的这几个控制器里，有没有人新加写接口却忘了标注</b>。
  *
- * <p>范围要说清楚：{@code CONTROLLERS} 是一份**硬编码清单**，只含 v1 纳入动作权限的 7 个
- * 控制器。新增一个控制器类不会自动进入这里——那种漏网要靠在评审/后续扩展清单时补类名，
+ * <p>范围要说清楚：{@code CONTROLLERS} 是一份**硬编码清单**，含 v1 纳入动作权限的控制器
+ * 与 V32 整改计划；其它控制器由既有规则管。新增一个控制器类不会自动进入这里——那种漏网
+ * 要靠在评审/后续扩展清单时补类名，
  * 本测试不声称能发现它。清单内"新加写方法"，以及把写方法上的注解搬走，都会被这里拦住。
  *
  * <p>四个断言各自对应一种失败：
@@ -42,14 +44,14 @@ import org.springframework.web.bind.annotation.PutMapping;
  *   <li>漏标（写端点既无 {@link RequirePermission} 也无 {@link NoPermissionRequired}）→ 静默放行
  *   <li>双标（两个注解同时出现）→ 运行期已被拦截器 fail-closed 拒绝，这里让它在 CI 就红
  *   <li>权限串与端点对不上（拼错、或把两个端点的码互换）→ 前者全员 403，后者是"关错了门"，
- *       单看"是否是已知的 7 个码之一"都发现不了
+ *       单看"是否是已知的权限码之一"都发现不了
  * </ul>
  */
 class PermissionAnnotationCoverageTest {
 
   /**
-   * 本轮纳入动作权限的 7 个控制器（v1 范围）；其它控制器由 {@code AuthInterceptor.ADMIN_ENDPOINTS}
-   * 等既有规则管。新增类要进这里才受本测试保护。
+   * 本轮纳入动作权限的控制器（v1 范围的 7 个 + V32 整改计划）；其它控制器由
+   * {@code AuthInterceptor.ADMIN_ENDPOINTS} 等既有规则管。新增类要进这里才受本测试保护。
    */
   private static final List<Class<?>> CONTROLLERS =
       List.of(
@@ -58,11 +60,12 @@ class PermissionAnnotationCoverageTest {
           ProjectController.class,
           AssetController.class,
           RemediationDraftController.class,
+          RemediationPlanController.class,
           AiController.class,
           CopilotController.class);
 
   /**
-   * 本轮 7 个动作权限码，与 {@code V23__role_permission.sql} 的种子逐字一致。
+   * 已知动作权限码：V23 种子的 7 个 + V32 新增的 {@code remediation:manage}。
    *
    * <p>刻意写成字面量而不是引用常量：注解的 {@code value()} 是字符串，引用常量会让"改常量就
    * 悄悄改了端点要求"变得可能；这里列死，改权限模型必须同时改这张表，改动可见。
@@ -72,19 +75,20 @@ class PermissionAnnotationCoverageTest {
           "finding:review",
           "finding:retest",
           "remediation:draft",
+          "remediation:manage",
           "scan:create",
           "scan:cancel",
           "project:edit",
           "asset:edit");
 
-  /** 写端点总数：7 个控制器 × 各自的 POST/PUT/DELETE/PATCH。见下方基线用例。 */
-  private static final int WRITE_ENDPOINT_COUNT = 26;
+  /** 写端点总数：8 个控制器 × 各自的 POST/PUT/DELETE/PATCH。见下方基线用例。 */
+  private static final int WRITE_ENDPOINT_COUNT = 29;
 
   /** "本端点显式不需要动作权限"在期望表里的取值（Map 不允许 null 值）。 */
   private static final String NO_PERMISSION = "NO_PERMISSION_REQUIRED";
 
   /**
-   * 每个写端点**应挂**哪个权限码。这张表是本次修复的核心：只断言"是 7 个已知码之一"时，
+   * 每个写端点**应挂**哪个权限码。这张表是本次修复的核心：只断言"是已知码之一"时，
    * 把 {@code finding:review} 与 {@code finding:retest} 互换仍会全绿——那正是"关错了门"。
    *
    * <p>键是 {@code Controller#method}（本清单里没有同名重载）。显式豁免的端点也列出来，
@@ -111,6 +115,9 @@ class PermissionAnnotationCoverageTest {
           Map.entry("RemediationDraftController#update", "remediation:draft"),
           Map.entry("RemediationDraftController#review", "remediation:draft"),
           Map.entry("RemediationDraftController#delete", "remediation:draft"),
+          Map.entry("RemediationPlanController#create", "remediation:manage"),
+          Map.entry("RemediationPlanController#update", "remediation:manage"),
+          Map.entry("RemediationPlanController#changeStatus", "remediation:manage"),
           Map.entry("AiController#suggestion", NO_PERMISSION),
           Map.entry("AiController#createRemediationDraft", "remediation:draft"),
           // CopilotController：对话只调模型 + 写审计（不改业务数据），删除自己的会话也不属于
@@ -150,7 +157,7 @@ class PermissionAnnotationCoverageTest {
     assertThat(actual)
         .as(
             "端点 → 权限码必须逐条对得上：把 finding:review 与 finding:retest 互换、把"
-                + "remediation:draft 挂到只读端点，都能通过「只检查已知 7 个码」的弱断言。"
+                + "remediation:draft 挂到只读端点，都能通过「只检查已知码」的弱断言。"
                 + "实际映射：%s",
             actual)
         .containsExactlyInAnyOrderEntriesOf(EXPECTED_ENDPOINT_CODES);
@@ -193,7 +200,7 @@ class PermissionAnnotationCoverageTest {
   }
 
   @Test
-  void 每个要求权限的端点都使用已知的七个权限码() {
+  void 每个要求权限的端点都使用已知的权限码() {
     List<String> unknown = new ArrayList<>();
     for (Method method : writeMethods()) {
       RequirePermission required = method.getAnnotation(RequirePermission.class);
@@ -204,13 +211,13 @@ class PermissionAnnotationCoverageTest {
 
     assertThat(unknown)
         .as(
-            "权限串必须是 V23 种子里的 7 个码之一；拼错一个字符不是笔误，是"
+            "权限串必须是 V23/V32 种子里的已知码之一；拼错一个字符不是笔误，是"
                 + "「要求一个不存在的权限」——除 ADMIN 外全员 403。未知取值清单"
                 + "（Controller#method -> 实际值）：")
         .isEmpty();
   }
 
-  /** 7 个控制器里所有的写方法（POST/PUT/DELETE/PATCH）。 */
+  /** 8 个控制器里所有的写方法（POST/PUT/DELETE/PATCH）。 */
   private static List<Method> writeMethods() {
     List<Method> writes = new ArrayList<>();
     for (Class<?> controller : CONTROLLERS) {

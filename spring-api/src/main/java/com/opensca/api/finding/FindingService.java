@@ -83,8 +83,13 @@ public class FindingService {
   /** 风险分页搜索的每页条数上限：超出按此值夹取（契约见 {@link FindingSearchDto}）。 */
   static final int MAX_PAGE_SIZE = 200;
 
-  /** 已解决状态：不进统计的 open / bySeverity 口径（与统一评分一致，大小写不敏感）。 */
-  private static final Set<String> RESOLVED_STATUSES = Set.of("FIXED", "FALSE_POSITIVE", "WONT_FIX");
+  /**
+   * 已解决状态：不进统计的 open / bySeverity 口径（与统一评分一致，大小写不敏感）。
+   *
+   * <p>公开给仪表板等聚合口径复用，作为“已关闭 = FIXED/FALSE_POSITIVE/WONT_FIX”的
+   * 单一事实来源；CONFIRMED（已确认漏洞）是开放风险，不在此集合内。
+   */
+  public static final Set<String> RESOLVED_STATUSES = Set.of("FIXED", "FALSE_POSITIVE", "WONT_FIX");
 
   /**
    * 列表与分页搜索共用的 WHERE 构建器：租户/客户范围、任务鉴权锚点、各过滤维度与

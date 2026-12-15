@@ -31,6 +31,11 @@ public class AuditService {
   /** 风险复核（页面与 AI 提案共用同一服务方法）。 */
   public static final String ACTION_REVIEW_FINDING = "REVIEW_FINDING";
 
+  /** 整改计划创建/编辑/状态推进（P1-2）。 */
+  public static final String ACTION_REMEDIATION_PLAN_CREATED = "REMEDIATION_PLAN_CREATED";
+  public static final String ACTION_REMEDIATION_PLAN_UPDATED = "REMEDIATION_PLAN_UPDATED";
+  public static final String ACTION_REMEDIATION_PLAN_STATUS_CHANGED = "REMEDIATION_PLAN_STATUS_CHANGED";
+
   /** 检查表模板导入/发布（设计文档 §4.5）：动作名集中在这里，与既有约定一致。 */
   public static final String ACTION_CHECKLIST_TEMPLATE_IMPORT = "CHECKLIST_TEMPLATE_IMPORT";
 
