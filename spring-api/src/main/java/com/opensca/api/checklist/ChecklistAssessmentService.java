@@ -770,8 +770,18 @@ public class ChecklistAssessmentService {
     return factAssembler.assemble(tenantId, assessment.projectId(), scanTaskId, manualFacts);
   }
 
-  /** 综合报告与检测表报告共用的引擎负载（装配链同源，见 plan.md CON-1）。 */
-  public record EnginePayload(long assessmentId, long projectId, long templateVersionId,
+  /**
+   * 综合报告与检测表报告共用的引擎负载（装配链同源，见 plan.md CON-1）。
+   *
+   * <p>{@code projectId} 是<b>可选上下文</b>：客户级管理评估（{@code scope=CUSTOMER}）按客户只做
+   * 一次，{@code checklist_assessment.project_id} 就是 {@code NULL}（V20），因此这里是
+   * {@link Long} 而不是 {@code long}——拆箱会把"没有项目"当成故障炸掉整条装配链
+   * （2026-12-15 P0-1：id=10 的客户级作业 /autofill 与 /report 双 500）。
+   *
+   * <p>下游只读 {@code items/facts/blocks}；项目级报告要用的 {@code projectId} 由调用方
+   * 自己判空（见 {@code ReportCompositeService}），不得直接拆箱。
+   */
+  public record EnginePayload(long assessmentId, Long projectId, long templateVersionId,
                               Long scanTaskId, List<Map<String, Object>> items,
                               ChecklistFacts facts, Map<String, Object> blocks) {}
 

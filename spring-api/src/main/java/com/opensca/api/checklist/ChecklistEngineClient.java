@@ -120,16 +120,24 @@ public class ChecklistEngineClient {
    * <p>为什么连冲突消解与得分也要它算：那是口径（设计 §D.9 的边界清单），
    * 在 Java 再实现一遍就是两份口径，必然漂移。
    *
-   * @param projectId 项目 ID（用于把证据里的 {@code {projectId}} 占位换成真实项目）
+   * <p>项目是**可选上下文**：规则判据只吃 {@code facts}（扫描服务侧 {@code _rule_*} 全部是
+   * {@code Facts -> AutoFillResult}），{@code projectId} 只用于把证据里的 {@code {projectId}}
+   * 占位换成真实项目。客户级管理评估没有项目（{@code project_id = NULL}），此时
+   * <b>整个键都不发</b>——扫描服务侧按 {@code payload.get("projectId")} 取，缺键即"没有项目"，
+   * 占位原样保留（不猜）；发一个 {@code "projectId": null} 只会是噪音，对严格模型就是 400。
+   *
+   * @param projectId 项目 ID（可空：客户级评估没有项目）
    * @param facts 事实快照（Java 侧聚合产出，字段名与扫描服务侧同契约）
    * @param items 逐条请求：{@code {itemNo, autoRuleCode, manualVerdict?}}
    * @return {@code {filled, skipped[], responses[], autoRulesStatus}}
    * @throws IllegalArgumentException 载荷被拒（4xx）
    * @throws IllegalStateException 凭据未配置或扫描服务不可用
    */
-  public Map<String, Object> autofill(long projectId, Object facts, List<Map<String, Object>> items) {
+  public Map<String, Object> autofill(Long projectId, Object facts, List<Map<String, Object>> items) {
     Map<String, Object> body = new LinkedHashMap<>();
-    body.put("projectId", projectId);
+    if (projectId != null) {
+      body.put("projectId", projectId);
+    }
     body.put("facts", facts);
     body.put("items", items);
     return postJson(AUTOFILL_PATH, body);

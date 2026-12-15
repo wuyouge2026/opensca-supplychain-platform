@@ -99,7 +99,10 @@ public class ReportCompositeService {
 
     ChecklistAssessmentService.EnginePayload payload =
         assessmentService.assembleEnginePayload(assessmentId, null, mergedParams);
-    if (payload.projectId() != projectId) {
+    // payload.projectId() 可空（客户级管理评估没有项目）：先判空/比 Long 再走，
+    // 绝不写 `payload.projectId() != projectId`——那会拆箱 NPE（2026-12-15 P0-1 同型）。
+    // 客户级作业本来就不属于任何项目，返回与"项目不符"同一个 404，而不是 500。
+    if (!Long.valueOf(projectId).equals(payload.projectId())) {
       throw new NotFoundException("作业不属于当前项目: " + projectId);
     }
 
