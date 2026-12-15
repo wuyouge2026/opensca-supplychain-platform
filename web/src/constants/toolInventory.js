@@ -179,7 +179,9 @@ export const TOOL_INVENTORY = [
   {
     key: 'provenance',
     name: 'SLSA 构建溯源',
-    kind: 'platform',
+    // 2026-12-15 修正：它由 ProvenanceStage 执行并产出 finding（source='provenance'），
+    // 是内置检测器而非「不参与扫描的平台能力」——原来标 platform 与 emits 自相矛盾。
+    kind: 'detector',
     backendEngine: null,
     emits: ['provenance'],
     panels: ['provenance'],

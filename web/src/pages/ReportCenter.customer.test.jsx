@@ -16,6 +16,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const api = {
   fetchReports: vi.fn(),
   fetchCustomers: vi.fn(),
+  fetchProjects: vi.fn(),
   getReportDownloadUrl: vi.fn((id) => `/api/reports/${id}/download`),
   downloadWithAuth: vi.fn(),
   fetchChecklistAssessments: vi.fn(),
@@ -54,6 +55,7 @@ async function pickCustomer(name) {
 beforeEach(() => {
   vi.clearAllMocks()
   api.fetchCustomers.mockResolvedValue(CUSTOMERS)
+  api.fetchProjects.mockResolvedValue([])
   api.fetchReports.mockImplementation(async (filters = {}) => (
     filters.customerId
       ? REPORTS.filter((r) => String(r.customerId) === String(filters.customerId))

@@ -35,7 +35,7 @@ import FileDownloadIcon from '@mui/icons-material/FileDownload'
 import AddIcon from '@mui/icons-material/Add'
 import VisibilityIcon from '@mui/icons-material/Visibility'
 import { useNavigate } from 'react-router-dom';
-import { fetchReports, fetchCustomers, getReportDownloadUrl, downloadWithAuth, generateCompositeReport, fetchChecklistAssessments } from '../api/client';
+import { fetchReports, fetchCustomers, fetchProjects, getReportDownloadUrl, downloadWithAuth, generateCompositeReport, fetchChecklistAssessments } from '../api/client';
 import { formatDateTime } from '../utils';
 
 const steps = ['选择项目', '选择格式', '配置选项']
@@ -48,8 +48,16 @@ export default function ReportCenter() {
   // 客户维度筛选（R2）：三类报告（技术/综合/整体）混排，按客户聚合查看
   const [customers, setCustomers] = useState([])
   const [customerFilter, setCustomerFilter] = useState('')
+  // 项目筛选（B2）：报告表无 project_id，后端经 scan_task / checklist_assessment 归属项目
+  const [projects, setProjects] = useState([])
+  const [projectFilter, setProjectFilter] = useState('')
 
-  const reportFilters = () => (customerFilter ? { customerId: customerFilter } : {})
+  const reportFilters = () => {
+    const f = {}
+    if (customerFilter) f.customerId = customerFilter
+    if (projectFilter) f.projectId = projectFilter
+    return f
+  }
 
   const reloadReports = () => fetchReports(reportFilters())
 
@@ -57,6 +65,10 @@ export default function ReportCenter() {
     fetchCustomers()
       .then(list => setCustomers(Array.isArray(list) ? list : []))
       .catch(() => setCustomers([])) // 客户列表失败不阻塞报告列表（降级为“全部客户”）
+    // 项目列表失败同理：降级为「全部项目」
+    fetchProjects()
+      .then(list => setProjects(Array.isArray(list) ? list : []))
+      .catch(() => setProjects([]))
   }, [])
 
   useEffect(() => {
@@ -71,7 +83,7 @@ export default function ReportCenter() {
       if (!cancelled) setLoading(false)
     })
     return () => { cancelled = true }
-  }, [customerFilter])
+  }, [customerFilter, projectFilter])
   const [dialogOpen, setDialogOpen] = useState(false)
   const [activeStep, setActiveStep] = useState(0)
   const [selectedProject, setSelectedProject] = useState('')
@@ -175,6 +187,22 @@ export default function ReportCenter() {
               <MenuItem value="">全部客户</MenuItem>
               {customers.map(c => (
                 <MenuItem key={c.id} value={String(c.id)}>{c.name}</MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+          <FormControl size="small" sx={{ minWidth: 180 }}>
+            <InputLabel id="report-project-filter-label">项目</InputLabel>
+            <Select
+              labelId="report-project-filter-label"
+              label="项目"
+              displayEmpty
+              value={projectFilter}
+              onChange={(e) => setProjectFilter(e.target.value)}
+              SelectDisplayProps={{ 'data-testid': 'report-project-filter' }}
+            >
+              <MenuItem value="">全部项目</MenuItem>
+              {projects.map(p => (
+                <MenuItem key={p.id} value={String(p.id)}>{p.name}</MenuItem>
               ))}
             </Select>
           </FormControl>

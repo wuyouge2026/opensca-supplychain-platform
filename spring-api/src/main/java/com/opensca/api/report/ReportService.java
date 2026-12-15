@@ -12,6 +12,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.dao.EmptyResultDataAccessException;
@@ -74,25 +75,44 @@ public class ReportService {
       """;
 
   public List<ReportDto> listReports(Long scanTaskId, Long customerId) {
+    return listReports(scanTaskId, customerId, null);
+  }
+
+  /**
+   * 报告列表（支持按项目过滤）。
+   *
+   * <p>报告表没有 project_id 列（B2）：技术报告经 {@code scan_task.project_id} 归属项目，
+   * 综合/整体报告经 {@code checklist_assessment.project_id} 归属项目。所以按项目过滤必须
+   * 同时看这两条链，不能只滤 {@code st.project_id}。
+   *
+   * @param projectId 项目 id；null 表示不按项目过滤
+   */
+  public List<ReportDto> listReports(Long scanTaskId, Long customerId, Long projectId) {
     Long tenantId = tenantScope.requireTenantId();
-    String sql = REPORT_SELECT;
+    StringBuilder sql = new StringBuilder(REPORT_SELECT);
+    List<Object> params = new ArrayList<>();
+    params.add(tenantId);
+    params.add(tenantId);
+    params.add(tenantId);
     if (customerId != null) {
-      sql += " AND (r.customer_id = ? OR ca.customer_id = ? OR ap.customer_id = ? OR p.customer_id = ?)";
+      sql.append(" AND (r.customer_id = ? OR ca.customer_id = ? OR ap.customer_id = ? OR p.customer_id = ?)");
+      params.add(customerId);
+      params.add(customerId);
+      params.add(customerId);
+      params.add(customerId);
     }
-    if (scanTaskId == null) {
-      if (customerId != null) {
-        return jdbcTemplate.query(sql + " ORDER BY r.id DESC", mapper(),
-            tenantId, tenantId, tenantId, customerId, customerId, customerId, customerId);
-      }
-      return jdbcTemplate.query(sql + " ORDER BY r.id DESC", mapper(),
-          tenantId, tenantId, tenantId);
+    if (scanTaskId != null) {
+      sql.append(" AND r.scan_task_id = ?");
+      params.add(scanTaskId);
     }
-    if (customerId != null) {
-      return jdbcTemplate.query(sql + " AND r.scan_task_id = ? ORDER BY r.id DESC", mapper(),
-          tenantId, tenantId, tenantId, customerId, customerId, customerId, customerId, scanTaskId);
+    if (projectId != null) {
+      // 两条归属链：技术报告看 scan_task.st（已 JOIN 为 st），综合报告看 checklist_assessment ca
+      sql.append(" AND (st.project_id = ? OR ca.project_id = ?)");
+      params.add(projectId);
+      params.add(projectId);
     }
-    return jdbcTemplate.query(sql + " AND r.scan_task_id = ? ORDER BY r.id DESC", mapper(),
-        tenantId, tenantId, tenantId, scanTaskId);
+    sql.append(" ORDER BY r.id DESC");
+    return jdbcTemplate.query(sql.toString(), mapper(), params.toArray());
   }
 
   public ReportDto getReport(long id) {

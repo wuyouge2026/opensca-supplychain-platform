@@ -18,6 +18,7 @@ const api = {
   fetchChecklistAssessments: vi.fn(),
   generateCompositeReport: vi.fn(),
   fetchCustomers: vi.fn(),
+  fetchProjects: vi.fn(),
 }
 
 vi.mock('../api/client', () => api)
@@ -38,6 +39,7 @@ beforeEach(() => {
   api.fetchChecklistAssessments.mockResolvedValue(ASSESSMENTS)
   api.generateCompositeReport.mockResolvedValue({ reportId: 201, objectKey: 'composite-reports/1/8/x.docx', sizeBytes: 12345 })
   api.fetchCustomers.mockResolvedValue([])
+    api.fetchProjects.mockResolvedValue([])
 })
 
 async function openDialog() {

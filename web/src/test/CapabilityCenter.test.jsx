@@ -51,7 +51,7 @@ describe('能力中心', () => {
   it('引擎能力清单渲染 TOOL_INVENTORY 的 engines/rules 项', async () => {
     renderPage()
     await waitFor(() => expect(screen.getByText('Trivy 漏洞扫描')).toBeTruthy())
-    expect(screen.getAllByText(/21 项/).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/22 项/).length).toBeGreaterThan(0)
   })
 
   it('RuleHub 通道状态渲染（已同步/待更新标签）', async () => {

@@ -16,6 +16,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const api = {
   fetchReports: vi.fn(),
   fetchCustomers: vi.fn(),
+  fetchProjects: vi.fn(),
   getReportDownloadUrl: vi.fn((id) => `/api/reports/${id}/download`),
   downloadWithAuth: vi.fn(),
   fetchChecklistAssessments: vi.fn(),
@@ -46,6 +47,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   api.fetchReports.mockResolvedValue(REPORTS)
   api.fetchCustomers.mockResolvedValue([])
+  api.fetchProjects.mockResolvedValue([])
   api.fetchChecklistAssessments.mockResolvedValue(ASSESSMENTS)
   api.generateCompositeReport.mockResolvedValue({ reportId: 201, objectKey: 'composite-reports/1/8/x.docx', sizeBytes: 12345 })
 })
