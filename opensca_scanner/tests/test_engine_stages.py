@@ -62,6 +62,7 @@ def test_registry_returns_all_default_stages_in_documented_order():
         "dast_precheck", "trivy", "semgrep", "depreach", "osvscanner",
         "jelly", "dast", "iast", "fuzzing", "code_clone",
         "secret", "provenance", "misconfig", "zizmor",
+        "activityCheck", "containerCheck", "versionPolicy",
     ]
 
 

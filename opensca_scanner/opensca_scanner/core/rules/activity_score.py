@@ -238,12 +238,19 @@ class ActivityScoreRule(BaseRule):
         self.github_token = github_token or os.environ.get("GITHUB_TOKEN", "")
         self.enable_api = enable_api and bool(self.github_token)
         self._snapshot, self._snapshot_data_date = self._load_snapshot(snapshot_path)
-
         if not cache_path:
             cache_path = str(Path.home() / ".opensca" / "activity_cache.sqlite")
         self._cache_path = cache_path
         self._cache_conn: sqlite3.Connection | None = None
         self._init_cache()
+
+    def has_data_source(self) -> bool:
+        """是否存在能产出真实结论的数据源（离线快照或已启用的 GitHub API）。
+
+        内置样例表 / SQLite 缓存只是兜底，不算「已配置数据源」——否则
+        没有快照和 token 时覆盖摘要仍会报 ran=true，用户会把 0 条误读成没风险。
+        """
+        return bool(self._snapshot) or (self.enable_api and bool(self.github_token))
 
     @staticmethod
     def _load_snapshot(snapshot_path: str) -> tuple[dict[str, dict[str, Any]], str]:
@@ -277,8 +284,8 @@ class ActivityScoreRule(BaseRule):
 
     def _init_cache(self) -> None:
         """初始化 SQLite 缓存。"""
-        os.makedirs(os.path.dirname(self._cache_path), exist_ok=True)
         try:
+            os.makedirs(os.path.dirname(self._cache_path), exist_ok=True)
             self._cache_conn = sqlite3.connect(self._cache_path, timeout=5)
             self._cache_conn.execute(
                 "CREATE TABLE IF NOT EXISTS activity_cache ("

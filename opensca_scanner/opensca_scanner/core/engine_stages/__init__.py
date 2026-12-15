@@ -29,9 +29,12 @@ from opensca_scanner.core.engine_stages.external_engines import (
     ZizmorStage,
 )
 from opensca_scanner.core.engine_stages.inline_stages import (
+    ActivityCheckStage,
     CodeCloneStage,
+    ContainerCheckStage,
     FuzzingStage,
     IastStage,
+    VersionPolicyStage,
 )
 
 logger = logging.getLogger(__name__)
@@ -51,7 +54,8 @@ def build_default_stages(ctx: StageContext) -> list:
 
     顺序 = 拆分前 run() 的引擎块顺序逐一对齐：
     DAST 预检 → trivy → semgrep → depreach → osv → jelly → dast → IAST →
-    fuzzing → 代码克隆 → secret → provenance → misconfig → zizmor。
+    fuzzing → 代码克隆 → secret → provenance → misconfig → zizmor → 管线规则探针
+    （activityCheck / containerCheck / versionPolicy）。
     （并行阶段只重排 scan 时序，merge 次序由本表决定，保证发现次序不变。）
     """
     stages: list[EngineStage] = [
@@ -69,6 +73,10 @@ def build_default_stages(ctx: StageContext) -> list:
         ProvenanceStage(ctx),
         MisconfigStage(ctx),
         ZizmorStage(ctx),
+        # 管线规则型引擎（规则在 pipeline.run 里执行，这里只做覆盖探针，P1-4）
+        ActivityCheckStage(ctx),
+        ContainerCheckStage(ctx),
+        VersionPolicyStage(ctx),
     ]
     return stages
 
@@ -114,8 +122,8 @@ def run_stages(
         max_workers: 并行上限
 
     Returns:
-        每阶段摘要：``[{stage, ran, findings, error}]``——让"某个引擎到底
-        跑没跑"可查，而不是只看到一个总数。``ran=False`` 时 ``error`` 带原因
+        每阶段摘要：``[{stage, ran, findings, error}]``（可选 ``note``）——让"某个
+        引擎到底跑没跑"可查，而不是只看到一个总数。``ran=False`` 时 ``error`` 带原因
         （未启用 / 启用但引擎不可用或前置条件不满足 / 扫描异常 / 合并异常）。
     """
     summary: list[dict] = []
@@ -216,9 +224,26 @@ def run_stages(
             )
             continue
         added = len(stage.ctx.all_findings) - before
-        summary.append(
-            {"stage": stage.name, "ran": True, "findings": added, "error": ""}
-        )
+        # 管线规则型引擎的 finding 在 pipeline.run 阶段已进入 all_findings，
+        # merge 不再新增；允许阶段自行回报归属发现数（默认仍用增量）。
+        counter = getattr(stage, "coverage_findings", None)
+        if callable(counter):
+            try:
+                counted = counter(results.get(stage.name), stage.ctx)
+            except Exception:  # noqa: BLE001 - 计数失败退回增量，不影响扫描
+                counted = None
+            if isinstance(counted, int) and counted >= 0:
+                added = counted
+        entry = {"stage": stage.name, "ran": True, "findings": added, "error": ""}
+        noter = getattr(stage, "coverage_note", None)
+        if callable(noter):
+            try:
+                note = noter(results.get(stage.name), stage.ctx)
+            except Exception:  # noqa: BLE001 - 说明失败不影响覆盖结论
+                note = None
+            if note:
+                entry["note"] = str(note)
+        summary.append(entry)
         logger.info("阶段 %s 合并完成：新增 %d 条发现", stage.name, added)
 
     skipped = [item["stage"] for item in summary if not item["ran"]]

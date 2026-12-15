@@ -35,6 +35,7 @@ class StageContext:
     all_findings: list = field(default_factory=list)
     enhanced_components: list = field(default_factory=list)
     calculator: Any = None
+    pipeline: Any = None              # 管线对象：供规则型引擎阶段读取规则是否加载
 
 
 class EngineStage:
@@ -69,3 +70,16 @@ class EngineStage:
     def merge(self, results: Any, ctx: StageContext) -> None:
         """合并阶段：把 scan 结果转成 Finding 并写入 ctx。失败在编排器侧兜底。"""
         raise NotImplementedError
+
+    def coverage_findings(self, results: Any, ctx: StageContext) -> int | None:
+        """覆盖摘要里的命中数（可选钩子）。
+
+        默认 ``None``：编排器用 merge 前后 ``all_findings`` 的增量计算。
+        管线规则型引擎的 finding 在 ``pipeline.run()`` 阶段就已进入 all_findings，
+        它们的 merge 不再新增，需要自己回报归属的发现数，否则会恒为 0。
+        """
+        return None
+
+    def coverage_note(self, results: Any, ctx: StageContext) -> str | None:
+        """覆盖摘要里的附加说明（可选钩子，如“规则已加载，未命中”）。"""
+        return None

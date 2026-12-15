@@ -385,11 +385,13 @@ def create_default_pipeline(
     # 组件维护活跃度评分规则（默认关闭，需显式启用 enable_activity_check）
     if enable_activity_check:
         from opensca_scanner.core.rules.activity_score import ActivityScoreRule
-        # 取数：实时 GitHub API 需 token，默认关闭（enable_api=False）；
-        # 断网现场靠 platform/activity-snapshot.json（带 dataDate）出数，两者都没命中就不产出结论
+        # 取数：断网现场靠 platform/activity-snapshot.json（带 dataDate）出数；
+        # 配了 GITHUB_TOKEN 才启用实时 GitHub API（没 token 时 API 无意义，保持关闭）。
+        # 两者都没有时引擎不产出结论，覆盖摘要会如实报 ran=false（P1-4）。
+        activity_token = os.environ.get("GITHUB_TOKEN", "")
         pipeline.register_rule(ActivityScoreRule(
-            github_token=os.environ.get("GITHUB_TOKEN", ""),
-            enable_api=False,
+            github_token=activity_token,
+            enable_api=bool(activity_token),
             snapshot_path=data_files["activity_snapshot"],
         ))
         logger.debug("组件维护活跃度评分已注册")

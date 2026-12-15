@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -163,3 +164,203 @@ def test_callback_payload_forwards_engine_coverage(monkeypatch):
     )
 
     assert captured["payload"]["summary"]["engine_coverage"] == coverage
+
+
+# ── P1-4：三个「开启却永远 0 条」的管线规则型引擎必须如实报告覆盖 ──
+
+
+def _stage_entry(stage_cls, pipeline, *, enhanced_components=None, findings=None):
+    ctx = StageContext(
+        engine=SimpleNamespace(),
+        project_path="/tmp/project",
+        pipeline=pipeline,
+        enhanced_components=enhanced_components or [],
+        all_findings=findings or [],
+        calculator=ScoreCalculator(),
+    )
+    summary = run_stages([stage_cls(ctx)])
+    return next(item for item in summary if item["stage"] == stage_cls.name)
+
+
+def _activity_pipeline(tmp_path, snapshot=None, token=""):
+    from opensca_scanner.core.pipeline import Pipeline
+    from opensca_scanner.core.rules.activity_score import ActivityScoreRule
+
+    snapshot_path = ""
+    if snapshot is not None:
+        path = tmp_path / "activity-snapshot.json"
+        path.write_text(json.dumps(snapshot, ensure_ascii=False), encoding="utf-8")
+        snapshot_path = str(path)
+    pipeline = Pipeline()
+    pipeline.register_rule(
+        ActivityScoreRule(
+            github_token=token,
+            enable_api=bool(token),
+            cache_path=str(tmp_path / "activity-cache.sqlite"),
+            snapshot_path=snapshot_path,
+        )
+    )
+    return pipeline
+
+
+def test_activity_check_without_data_source_is_reported_not_run(tmp_path):
+    from opensca_scanner.core.engine_stages.inline_stages import ActivityCheckStage
+
+    entry = _stage_entry(ActivityCheckStage, _activity_pipeline(tmp_path))
+
+    assert entry["ran"] is False
+    assert entry["findings"] == 0
+    assert entry["error"] == (
+        "未配置活动度数据源（缺少 activity-snapshot.json 或 GITHUB_TOKEN）"
+    )
+
+
+def test_activity_check_runs_when_snapshot_is_loaded(tmp_path):
+    from opensca_scanner.core.engine_stages.inline_stages import ActivityCheckStage
+
+    snapshot = {
+        "dataDate": "2026-12-01",
+        "repos": {
+            "acme/app": {
+                "stars": 1,
+                "last_commit_days": 900,
+                "open_issues": 1,
+                "archived": True,
+                "recent_releases_180d": 0,
+            }
+        },
+    }
+    entry = _stage_entry(ActivityCheckStage, _activity_pipeline(tmp_path, snapshot=snapshot))
+
+    assert entry["ran"] is True
+    assert entry["error"] == ""
+
+
+def test_activity_check_runs_with_github_token(tmp_path):
+    from opensca_scanner.core.engine_stages.inline_stages import ActivityCheckStage
+
+    entry = _stage_entry(
+        ActivityCheckStage, _activity_pipeline(tmp_path, token="ghp_test_token")
+    )
+
+    assert entry["ran"] is True
+    assert entry["error"] == ""
+
+
+def test_container_check_without_component_dockerfile_is_reported_not_run():
+    from opensca_scanner.core.engine_stages.inline_stages import ContainerCheckStage
+    from opensca_scanner.core.models import Component, EnhancedComponent
+    from opensca_scanner.core.pipeline import Pipeline
+    from opensca_scanner.core.rules.container_config import ContainerConfigRule
+
+    pipeline = Pipeline()
+    pipeline.register_rule(ContainerConfigRule())
+    component = Component(name="app", version="1.0.0", paths=["pom.xml", "src/App.java"])
+
+    entry = _stage_entry(
+        ContainerCheckStage,
+        pipeline,
+        enhanced_components=[EnhancedComponent(component=component)],
+    )
+
+    assert entry["ran"] is False
+    assert entry["findings"] == 0
+    assert entry["error"] == "未发现容器配置文件（Dockerfile 等）"
+
+
+def test_container_check_runs_when_component_path_has_dockerfile():
+    from opensca_scanner.core.engine_stages.inline_stages import ContainerCheckStage
+    from opensca_scanner.core.models import Component, EnhancedComponent
+    from opensca_scanner.core.pipeline import Pipeline
+    from opensca_scanner.core.rules.container_config import ContainerConfigRule
+
+    pipeline = Pipeline()
+    pipeline.register_rule(ContainerConfigRule())
+    component = Component(name="app", version="1.0.0", paths=["/repo/Dockerfile"])
+
+    entry = _stage_entry(
+        ContainerCheckStage,
+        pipeline,
+        enhanced_components=[EnhancedComponent(component=component)],
+    )
+
+    assert entry["ran"] is True
+    assert entry["error"] == ""
+
+
+def test_version_policy_rule_loaded_zero_matches_still_counts_as_ran():
+    from opensca_scanner.core.engine_stages.inline_stages import VersionPolicyStage
+    from opensca_scanner.core.pipeline import Pipeline
+    from opensca_scanner.core.rules.version_policy import VersionPolicyRule
+
+    pipeline = Pipeline()
+    pipeline.register_rule(VersionPolicyRule())
+
+    entry = _stage_entry(VersionPolicyStage, pipeline)
+
+    assert entry["ran"] is True
+    assert entry["error"] == ""
+    assert entry["note"] == "规则已加载，未命中"
+
+
+def test_version_policy_reports_match_count():
+    from opensca_scanner.core.engine_stages.inline_stages import VersionPolicyStage
+    from opensca_scanner.core.models import Finding
+    from opensca_scanner.core.pipeline import Pipeline
+    from opensca_scanner.core.rules.version_policy import VersionPolicyRule
+
+    pipeline = Pipeline()
+    pipeline.register_rule(VersionPolicyRule())
+    finding = Finding(
+        rule_id="VERSION_POLICY_001",
+        rule_name="版本策略检测",
+        category="version_policy",
+        severity="medium",
+        description="unpinned",
+    )
+
+    entry = _stage_entry(VersionPolicyStage, pipeline, findings=[finding])
+
+    assert entry["ran"] is True
+    assert entry["findings"] == 1
+    assert "note" not in entry
+
+
+def test_pipeline_rule_engine_is_reported_disabled_when_rule_absent():
+    from opensca_scanner.core.engine_stages.inline_stages import VersionPolicyStage
+    from opensca_scanner.core.pipeline import Pipeline
+
+    entry = _stage_entry(VersionPolicyStage, Pipeline())
+
+    assert entry["ran"] is False
+    assert entry["error"] == "未启用"
+
+
+def test_scan_report_marks_unavailable_rule_engines(tmp_path, monkeypatch):
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    rules_dir = tmp_path / "rules"
+    rules_dir.mkdir()
+    monkeypatch.setenv("OPENSCA_RULES_DIR", str(rules_dir))
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".env").write_text(SECRET_LINE, encoding="utf-8")
+    out = tmp_path / "out"
+    out.mkdir()
+
+    engine = ScanEngine(
+        mock=True,
+        enable_secret_scan=True,
+        enable_activity_check=True,
+        enable_container_check=True,
+        enable_version_policy=True,
+        trivy_path=str(tmp_path / "no-such-trivy"),
+    )
+    report = engine.run(str(project), ["json"], str(out))
+
+    coverage = {item["stage"]: item for item in report.engine_coverage}
+    assert coverage["activityCheck"]["ran"] is False
+    assert "activity-snapshot.json" in coverage["activityCheck"]["error"]
+    assert coverage["containerCheck"]["ran"] is False
+    assert "Dockerfile" in coverage["containerCheck"]["error"]
+    assert coverage["versionPolicy"]["ran"] is True
+    assert coverage["versionPolicy"]["error"] == ""

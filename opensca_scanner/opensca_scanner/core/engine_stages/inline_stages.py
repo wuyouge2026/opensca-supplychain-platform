@@ -158,6 +158,129 @@ class FuzzingStage:
             logger.warning(f"Fuzzing 发现合并失败: {e}")
 
 
+class _PipelineRuleStage:
+    """管线规则型引擎的覆盖探针（P1-4）。
+
+    这三个引擎（活跃度/容器配置/版本策略）不是外部 CLI 阶段，规则在
+    ``pipeline.run()`` 里逐组件执行，发现早已进入 ``ctx.all_findings``。
+    但它们同样是用户可勾选的"检测引擎"：启用却没有任何数据源/命中对象时
+    必须如实报 ``ran=False`` + 原因，而不是静默 0 条。
+
+    探针只查「规则是否已注册 + 数据源/前置条件是否成立」，不重复执行规则；
+    命中数由 ``coverage_findings`` 按 rule_id 回填。
+    """
+
+    parallel = False
+    name = ""
+    rule_id = ""
+    skip_reason: str | None = None
+
+    def __init__(self, ctx) -> None:
+        self.ctx = ctx
+        self.skip_reason = None
+
+    def _rule(self):
+        pipeline = getattr(self.ctx, "pipeline", None)
+        if pipeline is None:
+            return None
+        for rule in getattr(pipeline, "rules", []) or []:
+            if getattr(rule, "rule_id", None) == self.rule_id:
+                return rule
+        return None
+
+    def should_run(self) -> bool:
+        return self._rule() is not None
+
+    def scan(self) -> Any:
+        rule = self._rule()
+        if rule is None:
+            self.skip_reason = "未启用"
+            return None
+        reason = self._unavailable_reason(rule)
+        # 规则若已经产出了发现（如活跃度命中内置样例/缓存），就不能说它没运行；
+        # 只有「前置条件不成立且 0 命中」才是用户会误读成“没风险”的情形。
+        if reason and self._count_findings() == 0:
+            self.skip_reason = reason
+            return None
+        return {"rule_loaded": True}
+
+    def merge(self, results: Any, ctx) -> None:
+        return None
+
+    def coverage_findings(self, results: Any, ctx) -> int:
+        return self._count_findings()
+
+    def _count_findings(self) -> int:
+        count = 0
+        for finding in getattr(self.ctx, "all_findings", []) or []:
+            rule_id = (
+                finding.get("rule_id")
+                if isinstance(finding, dict)
+                else getattr(finding, "rule_id", "")
+            )
+            if self._matches(str(rule_id or "")):
+                count += 1
+        return count
+
+    def _matches(self, rule_id: str) -> bool:
+        return rule_id == self.rule_id
+
+    def _unavailable_reason(self, rule) -> str | None:
+        return None
+
+
+class ActivityCheckStage(_PipelineRuleStage):
+    """维护活跃度评分：没有任何可用数据源时如实标记未运行。"""
+
+    name = "activityCheck"
+    rule_id = "ACTIVITY_SCORE_001"
+
+    def _unavailable_reason(self, rule) -> str | None:
+        has_source = getattr(rule, "has_data_source", None)
+        if callable(has_source) and not has_source():
+            return "未配置活动度数据源（缺少 activity-snapshot.json 或 GITHUB_TOKEN）"
+        return None
+
+
+class ContainerCheckStage(_PipelineRuleStage):
+    """容器配置合规：规则只在组件 paths 里找容器配置文件（不在项目目录找）。"""
+
+    name = "containerCheck"
+    rule_id = "CONTAINER-CONFIG-001"
+
+    def _matches(self, rule_id: str) -> bool:
+        return rule_id.startswith("CONTAINER-")
+
+    def _unavailable_reason(self, rule) -> str | None:
+        finder = getattr(rule, "_find_dockerfiles", None)
+        if not callable(finder):
+            return None
+        components = [
+            getattr(ec, "component", None)
+            for ec in getattr(self.ctx, "enhanced_components", []) or []
+        ]
+        if not any(comp is not None for comp in components):
+            # 兜底：直接跑 pipeline 时组件在 last_context 里
+            pipeline = getattr(self.ctx, "pipeline", None)
+            last = getattr(pipeline, "last_context", {}) or {}
+            components = list(last.get("components") or [])
+        if not any(comp is not None and finder(comp) for comp in components):
+            return "未发现容器配置文件（Dockerfile 等）"
+        return None
+
+
+class VersionPolicyStage(_PipelineRuleStage):
+    """版本策略检测：纯规则，只要已加载且评估过就算运行（0 命中也是结论）。"""
+
+    name = "versionPolicy"
+    rule_id = "VERSION_POLICY_001"
+
+    def coverage_note(self, results: Any, ctx) -> str | None:
+        if self._count_findings() == 0:
+            return "规则已加载，未命中"
+        return None
+
+
 def _run_serial_stage(stage) -> Any:
     """串行阶段执行（scan 可能含子进程，但主线程直接调用）。"""
     try:

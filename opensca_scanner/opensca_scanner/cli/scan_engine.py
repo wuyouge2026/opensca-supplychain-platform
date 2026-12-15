@@ -833,6 +833,7 @@ class ScanEngine:
             all_findings=all_findings,
             enhanced_components=enhanced_components,
             calculator=calculator,
+            pipeline=pipeline,
         )
         engine_summary = run_stages(
             build_default_stages(stage_ctx),
