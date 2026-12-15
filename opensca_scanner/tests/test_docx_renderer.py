@@ -106,7 +106,7 @@ class TestComplianceBaselines:
     def test_baseline_dbll_controls(self):
         controls = self.checker._load_baseline_controls("dbll_v2")
         assert len(controls) == 6
-        assert controls[0]["id"] == "8.1.1"
+        assert controls[0]["id"] == "SC.1"
 
     def test_baseline_financial_controls(self):
         controls = self.checker._load_baseline_controls("financial_2024")
@@ -123,7 +123,7 @@ class TestComplianceBaselines:
         matched = [r for r in results if r["matched_rules"]]
         assert len(matched) >= 2
 
-        c813 = next((r for r in results if r["id"] == "8.1.3"), None)
+        c813 = next((r for r in results if r["id"] == "SC.3"), None)
         assert c813 is not None
         assert "CN_VULN" in c813["matched_rules"]
 

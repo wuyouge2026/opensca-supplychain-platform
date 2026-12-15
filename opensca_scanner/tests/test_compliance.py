@@ -90,3 +90,11 @@ class TestComplianceChecker:
         sev_map = {m["id"]: m["severity"] for m in mapping}
         assert sev_map["8.1.4"] == "critical"  # 入侵防范
         assert sev_map["8.1.6"] == "low"  # 剩余信息保护
+
+    def test_check_default_returns_chinese_severity_labels(self):
+        """缺省 check() 输出沿用旧映射路径的中文严重度标签。"""
+        checker = ComplianceChecker()
+        results = checker.check([])
+        sev = {r["id"]: r["severity"] for r in results}
+        assert sev["8.1.4"] == "严重"  # 入侵防范
+        assert sev["8.1.6"] == "低危"  # 剩余信息保护

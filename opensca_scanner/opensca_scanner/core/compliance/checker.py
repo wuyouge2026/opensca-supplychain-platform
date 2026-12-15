@@ -1,21 +1,55 @@
 """等保 2.0 合规检查器。
 
-支持多种行业基线（等保 2.0、金融行业、基础评估），
+支持多种行业基线（等保 2.0 通用要求、供应链安全专项、金融行业、基础评估），
 根据扫描发现的 Finding 自动匹配合规控制项。
+
+注意：本模块**只有一份数据源** —— ``compliance_baselines.json``。历史上等保通用
+要求放在 ``dbd_mapping.yaml``，而供应链专项在 JSON 里也使用 8.1.1–8.1.6 这组
+GB/T 22239-2019 条款号，导致同一个 id 有两种含义、同一扫描在不同查询形式下结论
+不同。现已拆成两个基线，切勿再合并：
+
+- ``dengbao_general``：「等保 2.0 通用要求」，id 8.1.1–8.1.6 是真实 GB/T 22239-2019
+  8.1 条款号；不传 baseline 参数时的默认基线就是它。
+- ``dbll_v2``：「供应链安全专项」，产品自定义控制项，id 为 SC.1–SC.6（不是 GB 条款号；
+  2026-12-15 从 8.1.x 改为 SC.x）。``dbd_mapping.yaml`` 已删除，``load_mapping()`` 从
+  ``dengbao_general`` 基线读取以兼容旧接口。
 """
 
 import json
 import logging
 from pathlib import Path
 
-import yaml
-
 logger = logging.getLogger(__name__)
 
-# 内置基线映射
+# 不传 baseline 时的默认基线：等保 2.0 通用要求（沿用旧 YAML 的内容）。
+DEFAULT_BASELINE_ID = "dengbao_general"
+
+# 旧接口 load_mapping() 读取的基线。
+MAPPING_BASELINE_ID = "dengbao_general"
+
+# 基线 JSON 用英文严重度；check() 对外统一输出中文标签（沿用旧 YAML 路径的输出）。
+SEVERITY_LABELS = {
+    "critical": "严重",
+    "high": "高危",
+    "medium": "中危",
+    "low": "低危",
+}
+_SEVERITY_VALUES = set(SEVERITY_LABELS.values())
+
+
+def _severity_label(value: str) -> str:
+    """把英文严重度或已转换的中文标签统一成中文标签。"""
+    if value in SEVERITY_LABELS:
+        return SEVERITY_LABELS[value]
+    if value in _SEVERITY_VALUES:
+        return value
+    return "中危"
+
+# 内置基线映射（均来自同一份 compliance_baselines.json）
 BASELINE_REGISTRY: dict[str, str] = {
-    "dbll": "compliance_baselines.json",
-    "financial": "compliance_baselines.json",
+    "dengbao_general": "compliance_baselines.json",
+    "dbll_v2": "compliance_baselines.json",
+    "financial_2024": "compliance_baselines.json",
     "basic": "compliance_baselines.json",
 }
 
@@ -23,39 +57,36 @@ BASELINE_REGISTRY: dict[str, str] = {
 class ComplianceChecker:
     """合规检查器。
 
-    支持等保 2.0 / 金融行业 / 基础评估等多种行业基线。
+    支持等保 2.0 通用要求 / 供应链安全专项 / 金融行业 / 基础评估等多种基线。
     """
 
-    def __init__(self, mapping_path: str = "", baseline_id: str = "dbll"):
+    def __init__(self, mapping_path: str = "", baseline_id: str = DEFAULT_BASELINE_ID):
         self.mapping_path = mapping_path or str(
-            Path(__file__).parent / "dbd_mapping.yaml"
+            Path(__file__).parent / "compliance_baselines.json"
         )
         self.baseline_id = baseline_id
         self._mapping = None
         self._baselines: dict = {}
 
     def load_mapping(self) -> list[dict]:
-        """加载等保映射配置（兼容旧接口）。"""
+        """加载等保通用要求控制项（兼容旧接口）。
+
+        单一数据源：优先从 ``compliance_baselines.json`` 的 ``dengbao_general``
+        基线读取；``mapping_path`` 指向不存在的文件时返回空列表。
+        """
         if self._mapping is not None:
             return self._mapping
 
-        path = Path(self.mapping_path)
-        if not path.exists():
-            logger.warning(f"等保映射文件不存在: {path}")
-            self._mapping = []
-            return self._mapping
-
-        with open(path, encoding="utf-8") as f:
-            data = yaml.safe_load(f)
-
-        self._mapping = data.get("items", [])
+        self._mapping = self._load_baseline_controls(MAPPING_BASELINE_ID)
+        if not self._mapping:
+            logger.warning(f"等保映射基线不存在或为空: {MAPPING_BASELINE_ID}")
         return self._mapping
 
     def list_baselines(self) -> list[dict[str, str]]:
         """列出所有可用的行业基线。
 
         Returns:
-            [{"id": "dbll", "name": "等保 2.0", "description": "..."}, ...]
+            [{"id": "dengbao_general", "name": "等保 2.0 通用要求", "description": "..."}, ...]
         """
         baselines = self._load_baselines()
         return [
@@ -68,32 +99,34 @@ class ComplianceChecker:
 
         Args:
             all_findings: 所有 Finding 对象列表
-            baseline_id: 基线 ID（dbll/financial/basic），为空则使用构造函数指定的
+            baseline_id: 基线 ID（dengbao_general/dbll_v2/financial_2024/basic），
+                为空则使用构造函数指定的（默认 dengbao_general）
 
         Returns:
             每个合规控制项的评估结果
         """
         baseline_id = baseline_id or self.baseline_id
 
-        # 尝试从 baselines JSON 加载
+        # 从 baselines JSON 加载
         controls = self._load_baseline_controls(baseline_id)
         if not controls:
-            # 回退到旧 YAML 映射
-            logger.info(f"基线 '{baseline_id}' 未找到，回退到旧映射")
+            # 未知基线回退到等保通用要求（HTTP 层已做 400 校验，这里只兜底内部调用）
+            logger.info(f"基线 '{baseline_id}' 未找到，回退到 {DEFAULT_BASELINE_ID}")
             mapping = self.load_mapping()
             if not mapping:
                 return []
-            controls = []
-            for item in mapping:
-                severity_map = {"critical": "严重", "high": "高危", "medium": "中危", "low": "低危"}
-                controls.append({
+            severity_map = SEVERITY_LABELS
+            controls = [
+                {
                     "id": item["id"],
                     "name": item["name"],
                     "description": item.get("description", ""),
                     "evaluation_items": item.get("evaluation_items", []),
                     "related_rules": item.get("related_rules", []),
                     "severity": severity_map.get(item.get("severity", "medium"), "中危"),
-                })
+                }
+                for item in mapping
+            ]
 
         # 按 rule_id 前缀分组 Finding
         finding_rules = set()
@@ -136,7 +169,7 @@ class ComplianceChecker:
                 "evaluation_items": item.get("evaluation_items", []),
                 "matched_rules": matched,
                 "status": status,
-                "severity": item.get("severity", "中危"),
+                "severity": _severity_label(item.get("severity", "medium")),
             })
 
         return results
@@ -146,7 +179,7 @@ class ComplianceChecker:
         if self._baselines:
             return self._baselines.get("baselines", [])
 
-        path = Path(__file__).parent / "compliance_baselines.json"
+        path = Path(self.mapping_path)
         if not path.exists():
             logger.warning(f"基线文件不存在: {path}")
             return []

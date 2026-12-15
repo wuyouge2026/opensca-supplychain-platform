@@ -1,16 +1,29 @@
 {
   "baselines": [
     {
-      "id": "dbll_v2",
-      "name": "等保 2.0",
-      "description": "等级保护 2.0 供应链安全相关控制项",
+      "id": "dengbao_general",
+      "name": "等保 2.0 通用要求",
+      "description": "GB/T 22239-2019《信息安全技术 网络安全等级保护基本要求》8.1 安全通用要求（身份鉴别、访问控制、安全审计、入侵防范、数据完整性、剩余信息保护）；控制项 id 8.1.1–8.1.6 为真实 GB 条款号。",
       "controls": [
-        {"id": "8.1.1", "name": "供应链安全策略", "description": "应制定供应链安全管理制度，明确供应链各环节的安全要求。", "related_rules": ["SOURCE_RISK", "MALICIOUS"], "severity": "high"},
-        {"id": "8.1.2", "name": "供应商选择", "description": "应对供应商进行安全评估，选择符合安全要求的供应商。", "related_rules": ["SOURCE_RISK", "PROVENANCE"], "severity": "high"},
-        {"id": "8.1.3", "name": "组件安全检测", "description": "应对采购的软件组件进行安全检测，包括漏洞扫描和恶意代码检测。", "related_rules": ["CN_VULN", "TRIVY", "OSVSCANNER", "MALICIOUS", "AI_MALICIOUS"], "severity": "high"},
-        {"id": "8.1.4", "name": "漏洞管理", "description": "应建立漏洞管理机制，及时跟踪和修复已知漏洞。", "related_rules": ["CN_VULN", "TRIVY", "OSVSCANNER", "DEPREACH"], "severity": "critical"},
-        {"id": "8.1.5", "name": "许可证合规", "description": "应确保使用的开源组件符合许可证要求，避免许可证冲突。", "related_rules": ["LICENSE_CHECK", "LICENSE_COMPAT"], "severity": "medium"},
-        {"id": "8.1.6", "name": "供应链连续性", "description": "应评估供应商的持续性风险，建立替代供应方案。", "related_rules": ["ACTIVITY", "LIFECYCLE"], "severity": "medium"}
+        {"id": "8.1.1", "name": "身份鉴别", "description": "应对登录用户进行身份标识和鉴别", "related_rules": ["MALICIOUS", "CN_VULN"], "severity": "high", "evaluation_items": ["应采用口令、密码技术、生物技术等两种或以上组合进行身份鉴别", "应提供身份标识和鉴别失败处理功能"]},
+        {"id": "8.1.2", "name": "访问控制", "description": "应对用户和数据实施访问控制", "related_rules": ["MALICIOUS", "SOURCE_RISK"], "severity": "high", "evaluation_items": ["应授予不同账户所需的最小权限", "应提供对重要信息资源的访问控制功能"]},
+        {"id": "8.1.3", "name": "安全审计", "description": "应提供安全审计功能，记录重要安全事件", "related_rules": ["CN_VULN", "VERSION"], "severity": "medium", "evaluation_items": ["应记录用户操作和重要安全事件", "审计记录应包括日期、时间、类型、主体标识等"]},
+        {"id": "8.1.4", "name": "入侵防范", "description": "应检测和防范恶意代码和攻击行为", "related_rules": ["MALICIOUS", "AI_MALICIOUS"], "severity": "critical", "evaluation_items": ["应能够检测恶意代码和未知攻击", "应能够对关键程序进行完整性检测"]},
+        {"id": "8.1.5", "name": "数据完整性", "description": "应确保重要数据在传输和存储过程中的完整性", "related_rules": ["LICENSE", "MALICIOUS"], "severity": "high", "evaluation_items": ["应采用校验技术保证数据传输完整性", "应具备数据完整性验证机制"]},
+        {"id": "8.1.6", "name": "剩余信息保护", "description": "应保护信息在释放或重用前的安全性", "related_rules": ["LICENSE"], "severity": "low", "evaluation_items": ["应确保存储空间被释放或重用前得到完全清除", "应确保文件目录等资源被释放前得到清除"]}
+      ]
+    },
+    {
+      "id": "dbll_v2",
+      "name": "供应链安全专项",
+      "description": "产品自定义的供应链安全专项控制项；控制项 id（SC.1–SC.6）由产品定义，不是 GB/T 22239-2019 条款号。原 8.1.1–8.1.6 已于 2026-12-15 改为 SC.1–SC.6，避免与等保通用要求同 id 异义。",
+      "controls": [
+        {"id": "SC.1", "name": "供应链安全策略", "description": "应制定供应链安全管理制度，明确供应链各环节的安全要求。", "related_rules": ["SOURCE_RISK", "MALICIOUS"], "severity": "high"},
+        {"id": "SC.2", "name": "供应商选择", "description": "应对供应商进行安全评估，选择符合安全要求的供应商。", "related_rules": ["SOURCE_RISK", "PROVENANCE"], "severity": "high"},
+        {"id": "SC.3", "name": "组件安全检测", "description": "应对采购的软件组件进行安全检测，包括漏洞扫描和恶意代码检测。", "related_rules": ["CN_VULN", "TRIVY", "OSVSCANNER", "MALICIOUS", "AI_MALICIOUS"], "severity": "high"},
+        {"id": "SC.4", "name": "漏洞管理", "description": "应建立漏洞管理机制，及时跟踪和修复已知漏洞。", "related_rules": ["CN_VULN", "TRIVY", "OSVSCANNER", "DEPREACH"], "severity": "critical"},
+        {"id": "SC.5", "name": "许可证合规", "description": "应确保使用的开源组件符合许可证要求，避免许可证冲突。", "related_rules": ["LICENSE_CHECK", "LICENSE_COMPAT"], "severity": "medium"},
+        {"id": "SC.6", "name": "供应链连续性", "description": "应评估供应商的持续性风险，建立替代供应方案。", "related_rules": ["ACTIVITY", "LIFECYCLE"], "severity": "medium"}
       ]
     },
     {

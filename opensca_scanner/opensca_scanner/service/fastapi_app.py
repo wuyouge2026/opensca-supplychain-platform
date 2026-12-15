@@ -1603,6 +1603,18 @@ _COMPLIANCE_SEVERITY_LABELS = {
     "low": "低危",
 }
 
+# 对外统一输出中文严重度标签；已转换过的中文标签原样保留。
+_COMPLIANCE_SEVERITY_VALUES = set(_COMPLIANCE_SEVERITY_LABELS.values())
+
+
+def _compliance_severity_label(value: str) -> str:
+    """把基线 JSON 的英文严重度或已转换的中文标签统一成中文标签。"""
+    if value in _COMPLIANCE_SEVERITY_LABELS:
+        return _COMPLIANCE_SEVERITY_LABELS[value]
+    if value in _COMPLIANCE_SEVERITY_VALUES:
+        return value
+    return "中危"
+
 
 def _compliance_checker():
     """构造合规检查器（延迟导入，避免服务启动时加载核心依赖）。"""
@@ -1625,8 +1637,8 @@ _BASELINE_ALIASES: dict[str, str] = {
 def _resolve_baseline(checker, baseline: str) -> str:
     """把基线 id（含历史别名）解析成规范 id；未知值 400 并列出可用 id。
 
-    为什么要显式拒绝：`ComplianceChecker.check()` 对未知基线会静默回退到旧 YAML 映射，
-    若不校验，用户传错 id 会拿到一份「看起来正常」但不属于该基线的控制项。
+    为什么要显式拒绝：`ComplianceChecker.check()` 对未知基线会静默回退到默认基线
+    （dengbao_general），若不校验，用户传错 id 会拿到一份「看起来正常」但不属于该基线的控制项。
     """
     if not baseline:
         return ""
@@ -1662,31 +1674,16 @@ def list_compliance_controls(
     """获取合规控制项定义列表。
 
     Args:
-        baseline: 可选基线 id（见 ``GET /compliance/baselines``）。缺省时沿用旧等保
-            YAML 映射，响应与历史版本一致。
+        baseline: 可选基线 id（见 ``GET /compliance/baselines``）。缺省时使用默认基线
+            ``dengbao_general``（等保 2.0 通用要求），响应与历史版本一致。
 
     Raises:
         HTTPException: 基线 id 未知时返回 400 并列出可用 id。
     """
     checker = _compliance_checker()
-    if baseline:
-        controls = checker.check([], baseline_id=_resolve_baseline(checker, baseline))
-        return [
-            ComplianceControlItem(
-                id=item["id"],
-                name=item["name"],
-                description=item.get("description", ""),
-                evaluation_items=item.get("evaluation_items", []),
-                status="未覆盖",
-                severity=_COMPLIANCE_SEVERITY_LABELS.get(
-                    item.get("severity", "medium"), "中危"
-                ),
-            )
-            for item in controls
-        ]
-
-    mapping = checker.load_mapping()
-    severity_map = {"critical": "严重", "high": "高危", "medium": "中危", "low": "低危"}
+    # 缺省与显式 dengbao_general 走同一条取数路径，保证响应逐字节一致。
+    resolved = _resolve_baseline(checker, baseline) or checker.baseline_id
+    controls = checker.check([], baseline_id=resolved)
     return [
         ComplianceControlItem(
             id=item["id"],
@@ -1694,9 +1691,11 @@ def list_compliance_controls(
             description=item.get("description", ""),
             evaluation_items=item.get("evaluation_items", []),
             status="未覆盖",
-            severity=severity_map.get(item.get("severity", "medium"), "中危"),
+            severity=_compliance_severity_label(
+                item.get("severity", "medium")
+            ),
         )
-        for item in mapping
+        for item in controls
     ]
 
 
@@ -1710,7 +1709,7 @@ def check_compliance(
 
     Args:
         scan_id: 扫描任务 ID
-        baseline: 可选基线 id；缺省时沿用历史默认（旧等保 YAML 映射）
+        baseline: 可选基线 id；缺省时使用默认基线 ``dengbao_general``（等保 2.0 通用要求）
 
     Returns:
         合规检查结果
@@ -1736,14 +1735,15 @@ def check_compliance(
         if f.get("scan_id") == scan_id
     ]
 
-    # 执行合规检查（显式基线先校验，避免静默回退到旧映射）
+    # 执行合规检查（显式基线先校验，避免静默回退到默认基线）
     checker = _compliance_checker()
-    if baseline:
-        controls = checker.check(
-            stored_findings, baseline_id=_resolve_baseline(checker, baseline)
-        )
-    else:
-        controls = checker.check(stored_findings)
+    resolved = _resolve_baseline(checker, baseline) or checker.baseline_id
+    controls = checker.check(stored_findings, baseline_id=resolved)
+    # 与 /controls 一致：对外统一输出中文严重度标签。
+    controls = [
+        {**c, "severity": _compliance_severity_label(c.get("severity", "medium"))}
+        for c in controls
+    ]
 
     # 统计
     compliant = sum(1 for c in controls if c["status"] == "符合")
