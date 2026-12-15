@@ -17,16 +17,23 @@ vi.mock('../api/client', () => ({
   fetchScanTasks: vi.fn(),
 }))
 
+// A1 之后：等保通用要求独立成 dengbao_general（8.1.x 国标条款号），
+// 供应链专项改用自定义编号 SC.x（不再冒用国标条款号）。
 const BASELINES = [
-  { id: 'dbll_v2', name: '等保 2.0', description: '等级保护 2.0 供应链安全相关控制项' },
+  { id: 'dengbao_general', name: '等保 2.0 通用要求', description: 'GB/T 22239-2019 安全通用要求 8.1 节' },
+  { id: 'dbll_v2', name: '供应链安全专项', description: '供应链安全专项控制项（本产品自定义编号 SC.x）' },
   { id: 'financial_2024', name: '金融行业', description: '金融行业供应链安全评估基线（参照 JR/T 0197-2024）' },
   { id: 'basic', name: '基础评估', description: '通用基础供应链安全评估基线' },
 ]
 
 const CONTROLS = {
+  dengbao_general: [
+    { id: '8.1.1', name: '身份鉴别', severity: '高危', status: '未覆盖', matched_rules: [], evaluation_items: [] },
+    { id: '8.1.4', name: '入侵防范', severity: '严重', status: '未覆盖', matched_rules: [], evaluation_items: [] },
+  ],
   dbll_v2: [
-    { id: '8.1.1', name: '供应链安全策略', severity: '高危', status: '未覆盖', matched_rules: [], evaluation_items: [] },
-    { id: '8.1.4', name: '漏洞管理', severity: '严重', status: '未覆盖', matched_rules: [], evaluation_items: [] },
+    { id: 'SC.1', name: '供应链安全策略', severity: '高危', status: '未覆盖', matched_rules: [], evaluation_items: [] },
+    { id: 'SC.4', name: '漏洞管理', severity: '严重', status: '未覆盖', matched_rules: [], evaluation_items: [] },
   ],
   financial_2024: [
     { id: 'F1', name: '开源组件管理', severity: '高危', status: '未覆盖', matched_rules: [], evaluation_items: [] },
@@ -79,28 +86,30 @@ describe('合规中心 · 基线选择器', () => {
   it('默认选中第一条基线，控制项与合规判定都用它，并展示描述', async () => {
     renderPage()
 
-    await waitFor(() => expect(fetchComplianceControls).toHaveBeenCalledWith('dbll_v2'))
-    expect(await screen.findByText('供应链安全策略')).toBeTruthy()
+    await waitFor(() => expect(fetchComplianceControls).toHaveBeenCalledWith('dengbao_general'))
+    expect(await screen.findByText('身份鉴别')).toBeTruthy()
     expect(screen.getByTestId('baseline-description').textContent)
-      .toContain('等级保护 2.0 供应链安全相关控制项')
+      .toContain('GB/T 22239-2019 安全通用要求')
     // 合规判定必须与控制项列表同一基线
-    await waitFor(() => expect(checkCompliance).toHaveBeenCalledWith(11, 'dbll_v2'))
+    await waitFor(() => expect(checkCompliance).toHaveBeenCalledWith(11, 'dengbao_general'))
   })
 
-  it('选择器渲染三条基线选项', async () => {
+  it('选择器渲染四条基线选项', async () => {
     renderPage()
-    await screen.findByText('供应链安全策略')
+    await screen.findByText('身份鉴别')
     await waitFor(() => expect(screen.getByText(/demo-project/)).toBeTruthy())
 
     fireEvent.mouseDown(screen.getByLabelText('合规基线'))
 
     const options = await screen.findAllByRole('option')
-    expect(options.map((o) => o.textContent)).toEqual(['等保 2.0', '金融行业', '基础评估'])
+    expect(options.map((o) => o.textContent)).toEqual(
+      ['等保 2.0 通用要求', '供应链安全专项', '金融行业', '基础评估'],
+    )
   })
 
   it('切换基线会按新基线重载控制项与合规判定', async () => {
     renderPage()
-    await screen.findByText('供应链安全策略')
+    await screen.findByText('身份鉴别')
     // 等初始基线的判定结果落地，避免旧请求的 setState 落在切换动作之后
     await waitFor(() => expect(screen.getByText(/demo-project/)).toBeTruthy())
 
@@ -118,7 +127,7 @@ describe('合规中心 · 基线选择器', () => {
     fetchScanTasks.mockResolvedValue([{ id: 3, status: 'FAILED' }])
 
     renderPage()
-    await screen.findByText('供应链安全策略')
+    await screen.findByText('身份鉴别')
 
     expect(checkCompliance).not.toHaveBeenCalled()
     expect(screen.getByText(/暂无可判定的已完成扫描/)).toBeTruthy()
