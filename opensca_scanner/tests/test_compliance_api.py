@@ -218,3 +218,140 @@ class TestComplianceCheckBaseline:
         )
         assert resp.status_code == 400
         assert "dbll_v2" in resp.json()["detail"]
+
+
+# `POST /compliance/check-findings` 的 findings 条数上限（与实现保持一致）。
+_COMPLIANCE_FINDINGS_CAP = 10_000
+
+# 扫描器持久化的原始 Finding 形状（JSONRenderer 产出；Spring raw_json 即此形状）：
+# 只有 severity，没有 severity_raw，extra_data.source 承载引擎来源。
+_RAW_FINDING = {
+    "schemaVersion": 1,
+    "rule_id": "MALICIOUS_001",
+    "rule_name": "恶意组件",
+    "category": "malicious",
+    "severity": "high",
+    "description": "命中恶意组件规则",
+    "recommendation": "移除该组件",
+    "extra_data": {"source": "malicious"},
+    "component_name": "pkg-bad",
+    "component_version": "1.0.0",
+    "status": "open",
+}
+
+
+def _post_check_findings(
+    findings: list[dict],
+    *,
+    baseline: str | None = None,
+    project_name: str = "demo",
+    scan_id: str = "scan-1",
+):
+    body = {
+        "findings": findings,
+        "project_name": project_name,
+        "scan_id": scan_id,
+    }
+    if baseline is not None:
+        body["baseline"] = baseline
+    return client.post(f"{API}/compliance/check-findings", json=body)
+
+
+class TestComplianceCheckFindings:
+    """`POST /compliance/check-findings`：不依赖扫描服务内存结果库的合规判定。"""
+
+    def test_post_matches_get_for_same_findings(self, monkeypatch):
+        """同一批 findings，POST 与 GET 的响应形状与内容一致。"""
+        stored_finding = {
+            "id": "scan-1:1",
+            "scan_id": "scan-1",
+            "cveId": "MALICIOUS_001",
+            "title": "命中恶意组件规则",
+            "severity": "高危",
+            "severity_raw": "high",
+            "component": "pkg-bad",
+            "component_version": "1.0.0",
+            "status": "待确认",
+            "type": "恶意组件",
+            "category": "malicious",
+            "rule_id": "MALICIOUS_001",
+            "rule_name": "恶意组件",
+            "extra_data": {"source": "malicious"},
+        }
+
+        class _StorageWithFindings(_FakeStorage):
+            def list_findings(self):
+                return [stored_finding]
+
+        monkeypatch.setattr(fastapi_app, "_storage", _StorageWithFindings())
+        get_resp = client.get(f"{API}/compliance/check/scan-1")
+        post_resp = _post_check_findings([stored_finding])
+        assert get_resp.status_code == 200, get_resp.text
+        assert post_resp.status_code == 200, post_resp.text
+        assert post_resp.json() == get_resp.json()
+        assert set(post_resp.json()) == {
+            "project_name",
+            "scan_id",
+            "controls",
+            "compliant_count",
+            "partial_count",
+            "non_compliant_count",
+            "uncovered_count",
+            "total_count",
+            "overall_status",
+        }
+
+    def test_post_accepts_persisted_raw_json_shape(self):
+        """raw_json 形状（severity 英文、无 severity_raw）也能驱动高/严重判定。"""
+        resp = _post_check_findings([_RAW_FINDING])
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert data["non_compliant_count"] > 0
+        assert data["overall_status"] == "不符合"
+        by_id = {c["id"]: c for c in data["controls"]}
+        assert by_id["8.1.4"]["status"] == "不符合"
+        assert data["project_name"] == "demo"
+        assert data["scan_id"] == "scan-1"
+
+    def test_post_resolves_history_baseline_aliases(self):
+        """dbll/financial 别名与规范 id 等价。"""
+        for alias, canonical in (("dbll", "dbll_v2"), ("financial", "financial_2024")):
+            alias_resp = _post_check_findings([], baseline=alias)
+            canonical_resp = _post_check_findings([], baseline=canonical)
+            assert alias_resp.status_code == 200, alias_resp.text
+            assert alias_resp.json() == canonical_resp.json()
+        assert [c["id"] for c in _post_check_findings([], baseline="dbll").json()["controls"]] == [
+            "SC.1",
+            "SC.2",
+            "SC.3",
+            "SC.4",
+            "SC.5",
+            "SC.6",
+        ]
+
+    def test_post_rejects_unknown_baseline(self):
+        resp = _post_check_findings([], baseline="no_such")
+        assert resp.status_code == 400
+        assert "dbll_v2" in resp.json()["detail"]
+
+    def test_post_empty_findings_all_uncovered(self):
+        """空 findings 合法：控制项全部未覆盖。"""
+        resp = _post_check_findings([])
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert data["total_count"] == len(DENGBAO_CONTROL_IDS)
+        assert all(c["status"] == "未覆盖" for c in data["controls"])
+        assert data["uncovered_count"] == data["total_count"]
+        assert data["compliant_count"] == 0
+        assert data["partial_count"] == 0
+        assert data["non_compliant_count"] == 0
+        assert data["overall_status"] == "未覆盖"
+
+    def test_post_oversized_findings_rejected_with_readable_400(self):
+        resp = _post_check_findings(
+            [{} for _ in range(_COMPLIANCE_FINDINGS_CAP + 1)]
+        )
+        assert resp.status_code == 400
+        detail = resp.json()["detail"]
+        assert "上限" in detail
+        assert str(_COMPLIANCE_FINDINGS_CAP) in detail

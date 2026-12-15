@@ -79,6 +79,7 @@ from opensca_scanner.service.schemas import (
     AssetUpsertRequest,
     BulkFindingStatusUpdate,
     ComplianceBaselineItem,
+    ComplianceCheckFindingsRequest,
     ComplianceCheckResponse,
     ComplianceControlItem,
     FindingRetestRequest,
@@ -679,13 +680,13 @@ def _persist_report_evidence(scan_id: str, req: ScanRequest, report: Report) -> 
 
 def _finding_dict_to_object(data: dict[str, Any]) -> Finding:
     return Finding(
-        rule_id=data.get("rule_id", data.get("cveId", "")),
+        rule_id=data.get("rule_id") or data.get("cveId") or "",
         rule_name=data.get("rule_name", data.get("title", "")),
         category=data.get("category", data.get("type", "vulnerability")),
-        severity=data.get("severity_raw", "medium"),
+        severity=data.get("severity_raw") or data.get("severity") or "medium",
         description=data.get("title", ""),
         recommendation=data.get("recommendation", ""),
-        extra_data=data.get("extra_data", {}),
+        extra_data=data.get("extra_data") or {},
         component_name=data.get("component", ""),
         component_version=data.get("component_version", ""),
         status=data.get("status", "open"),
@@ -1735,10 +1736,33 @@ def check_compliance(
         if f.get("scan_id") == scan_id
     ]
 
+    return _build_compliance_check_response(
+        stored_findings,
+        baseline=baseline,
+        project_name=result.get("project_name", ""),
+        scan_id=scan_id,
+    )
+
+
+# POST /compliance/check-findings 的单次请求 findings 上限。
+# 为什么有上限：载荷来自外部调用方，超大批量会放大 CPU/内存（每个 finding 都会进入
+# 每条控制项的匹配循环）。10000 条与 Spring 侧从 finding 表读取的上限一致，覆盖正常
+# 项目全量历史发现，同时拒绝明显滥用；超限返回可读 400。
+_MAX_COMPLIANCE_CHECK_FINDINGS = 10_000
+
+
+def _build_compliance_check_response(
+    findings: list[Finding],
+    *,
+    baseline: str,
+    project_name: str,
+    scan_id: str,
+) -> ComplianceCheckResponse:
+    """按基线执行合规检查并组装响应（GET/POST 两个入口共用，保证响应一致）。"""
     # 执行合规检查（显式基线先校验，避免静默回退到默认基线）
     checker = _compliance_checker()
     resolved = _resolve_baseline(checker, baseline) or checker.baseline_id
-    controls = checker.check(stored_findings, baseline_id=resolved)
+    controls = checker.check(findings, baseline_id=resolved)
     # 与 /controls 一致：对外统一输出中文严重度标签。
     controls = [
         {**c, "severity": _compliance_severity_label(c.get("severity", "medium"))}
@@ -1762,7 +1786,7 @@ def check_compliance(
         overall_status = "未覆盖"
 
     return ComplianceCheckResponse(
-        project_name=result.get("project_name", ""),
+        project_name=project_name,
         scan_id=scan_id,
         controls=[ComplianceControlItem(**c) for c in controls],
         compliant_count=compliant,
@@ -1771,6 +1795,44 @@ def check_compliance(
         uncovered_count=uncovered,
         total_count=len(controls),
         overall_status=overall_status,
+    )
+
+
+@_api_router.post(
+    "/compliance/check-findings", response_model=ComplianceCheckResponse
+)
+def check_compliance_findings(
+    req: ComplianceCheckFindingsRequest,
+    user: dict[str, Any] | None = Depends(_auth_when_enabled),
+) -> ComplianceCheckResponse:
+    """按调用方传入的 finding 列表执行合规检查。
+
+    为什么需要：扫描服务的内存结果库 ``_storage`` 不是持久的，历史扫描会查不到。
+    Spring 从自己的持久化 ``finding`` 表构建本请求体，即可对历史扫描重新判定。
+
+    Args:
+        req: findings（原始 Finding 字典列表）、可选 baseline、project_name、scan_id
+
+    Returns:
+        与 ``GET /compliance/check/{scan_id}`` 相同形状的合规检查结果
+
+    Raises:
+        HTTPException: findings 数量超过上限（400）或基线 id 未知（400）。
+    """
+    if len(req.findings) > _MAX_COMPLIANCE_CHECK_FINDINGS:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"findings 数量超过上限: {len(req.findings)} > "
+                f"{_MAX_COMPLIANCE_CHECK_FINDINGS}"
+            ),
+        )
+    findings = [_finding_dict_to_object(f) for f in req.findings]
+    return _build_compliance_check_response(
+        findings,
+        baseline=req.baseline,
+        project_name=req.project_name,
+        scan_id=req.scan_id,
     )
 
 

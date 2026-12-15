@@ -169,6 +169,18 @@ class ComplianceCheckResponse(BaseModel):
     overall_status: str = "未检查"
 
 
+class ComplianceCheckFindingsRequest(BaseModel):
+    """按调用方传入的 finding 列表执行合规检查（不读扫描服务内存结果库）。
+
+    findings 为扫描器产出的原始 Finding 字典（JSONRenderer 形状或结果存储形状均可）。
+    """
+
+    findings: list[dict[str, Any]] = Field(default_factory=list)
+    baseline: str = ""
+    project_name: str = ""
+    scan_id: str = ""
+
+
 class FindingStatusUpdate(BaseModel):
     """风险发现状态更新请求。"""
 
