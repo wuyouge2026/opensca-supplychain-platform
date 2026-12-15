@@ -101,26 +101,30 @@ class CopilotActionEndpointTest {
     verify(actionService).pending();
   }
 
+  /**
+   * 三个动作端点不再挂静态 {@code @RequirePermission}：同一端点按提案的 action_id 分发到不同
+   * 权限码（finding:review / report:export / scan:create / scan:cancel），注解表达不了「按动作变」。
+   * 真正的判权在 {@code CopilotActionService.confirm} 内逐动作执行（{@code PermissionGuard.allows}，
+   * ADMIN 放行口径与拦截器一致），由 {@code CopilotActionServiceConfirmTest} 与批次②测试锁定。
+   */
   @Test
-  void 三个动作端点都要求findingReview权限() throws Exception {
-    assertRequiresReview("confirmAction", String.class);
-    assertRequiresReview("cancelAction", String.class);
-    assertRequiresReview("pendingActions");
+  void 动作端点静态豁免权限_逐动作判权移入服务层() throws Exception {
+    assertNoStaticPermission("confirmAction", String.class);
+    assertNoStaticPermission("cancelAction", String.class);
+    assertNoStaticPermission("pendingActions");
   }
 
   // --- helpers ---
 
-  private void assertRequiresReview(String methodName, Class<?>... parameterTypes)
+  private void assertNoStaticPermission(String methodName, Class<?>... parameterTypes)
       throws Exception {
     Method method = CopilotController.class.getMethod(methodName, parameterTypes);
-    RequirePermission required = method.getAnnotation(RequirePermission.class);
-    assertThat(required)
-        .as("%s 会展示或执行写动作，必须挂 @RequirePermission(\"finding:review\")", methodName)
-        .isNotNull();
-    assertThat(required.value()).isEqualTo("finding:review");
+    assertThat(method.getAnnotation(RequirePermission.class))
+        .as("%s 的权限码随提案动作而变，静态注解表达不了；判权必须在 CopilotActionService 内完成", methodName)
+        .isNull();
     assertThat(method.isAnnotationPresent(NoPermissionRequired.class))
-        .as("%s 是受权限保护的动作端点，不能再标成显式豁免（双标会被拦截器拒绝）", methodName)
-        .isFalse();
+        .as("%s 必须显式声明豁免：既不挂 @RequirePermission 又不声明豁免会被结构覆盖测试拦下", methodName)
+        .isTrue();
   }
 
   private static void assertNotFound(Executable call, String endpoint) {

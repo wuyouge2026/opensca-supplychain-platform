@@ -42,6 +42,19 @@ class CopilotPromptSizeTest {
   /** scanner 的单条消息上限，与 {@code llm_gateway.MAX_MESSAGE_CHARS} 一致。 */
   private static final int SCANNER_MAX_MESSAGE_CHARS = 20_000;
 
+  /**
+   * 系统提示的实测上限（断言用），低于 scanner 硬上限。
+   *
+   * <p><b>为什么从 9000 提到 12000（批次②，2026-12-15）：</b>批次②给 scan / report 角色追加了
+   * 三个写动作（report.generate / scan.create.repo / scan.cancel），动作协议随动作数线性增长
+   * （每个动作一条 id + 中文说明 + JSON 参数 schema，约 300~500 字符）。收紧既有描述省不出
+   * 这个量级——动作的参数说明是模型正确填参的唯一来源，删了就会出现「提案总是缺参数」。
+   * 取 12000 的依据：scanner 的 20000 是**单条消息**硬上限，系统提示只是其中一条，仍需给
+   * 对话历史、本轮用户消息与工具回灌留余量；12000 ≈ 硬上限的 60%，与工具结果 8000 截断
+   * 同一量级，改动后实测值见下方打印（仍留有 8000 字符的缓冲）。
+   */
+  static final int PROMPT_CAP = 12_000;
+
   private ScannerBusinessClient scanner;
   private AiConfigService aiConfigService;
 
@@ -86,16 +99,24 @@ class CopilotPromptSizeTest {
 
   @Test
   void 系统提示长度不超过scanner单条上限() {
-    service(scanner, aiConfigService).chat("/", "none", "", null, "你好", "remediation");
-
-    int length = systemContent().length();
-    // 打印实测值：报告里要给出改动后的准确长度（改动前 8523）
-    System.out.println("[CopilotPromptSizeTest] remediation system prompt length = " + length);
-    assertThat(length)
-        .as("系统提示是单条最长消息，超过 scanner 的 20000 字符上限会让整轮对话 400")
-        .isLessThan(SCANNER_MAX_MESSAGE_CHARS);
-    assertThat(length)
-        .as("提示词只该变短：结构化 tool calling 用工具定义取代了「教模型手写 JSON/XML」的长段")
-        .isLessThan(9_000);
+    // 最坏情况分布：remediation（只读工具最多 + 两个写动作）、scan（工具 + 批次②两个扫描动作）、
+    // report（工具 + 批次②报告动作）。三个都要测：动作清单按角色过滤，最长的角色会随动作
+    // 增删而漂移，只钉一个角色挡不住下一次增长。
+    for (String agent : List.of("remediation", "scan", "report")) {
+      // 每个角色用一套新 mock：systemContent() 里 verify(scanner) 只允许一次调用
+      scanner = mock(ScannerBusinessClient.class);
+      when(scanner.postMap(anyString(), any())).thenReturn(Map.of("answer", "好的。"));
+      service(scanner, aiConfigService).chat("/", "none", "", null, "你好", agent);
+      int length = systemContent().length();
+      // 打印实测值：报告里要给出改动后的准确长度
+      System.out.println(
+          "[CopilotPromptSizeTest] " + agent + " system prompt length = " + length);
+      assertThat(length)
+          .as("agent=%s 的系统提示超过 scanner 的 20000 字符上限会让整轮对话 400", agent)
+          .isLessThan(SCANNER_MAX_MESSAGE_CHARS);
+      assertThat(length)
+          .as("agent=%s 的系统提示超过实测上限（12000）——若是有意放宽，请同步更新 PROMPT_CAP 的注释依据", agent)
+          .isLessThan(PROMPT_CAP);
+    }
   }
 }

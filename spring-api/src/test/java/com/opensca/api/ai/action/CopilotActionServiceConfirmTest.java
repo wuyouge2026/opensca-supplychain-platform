@@ -96,7 +96,11 @@ class CopilotActionServiceConfirmTest {
     service =
         new CopilotActionService(
             jdbcTemplate, findingService, projectService, json, auditService, permissionService,
-        conversationService);
+            conversationService,
+            mock(com.opensca.api.scan.ScanService.class),
+            mock(com.opensca.api.report.ReportGenerationService.class),
+            mock(com.opensca.api.report.ReportCompositeService.class),
+            mock(com.opensca.api.checklist.ChecklistAssessmentService.class));
   }
 
   @AfterEach

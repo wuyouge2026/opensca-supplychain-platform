@@ -2,7 +2,6 @@ package com.opensca.api.ai;
 
 import com.opensca.api.ai.action.CopilotActionService;
 import com.opensca.api.permission.NoPermissionRequired;
-import com.opensca.api.permission.RequirePermission;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -138,18 +137,25 @@ public class CopilotController {
   /**
    * 确认执行一份待确认提案（执行的是提案行里冻结的参数，不是模型再给的参数）。
    *
-   * <p>与页面复核共用 {@code finding:review}：动作最终落到的就是同一条复核写入路径，权限模型
-   * 不应因为「入口是 AI」而放宽。执行时重新校验当前用户权限（由拦截器读注解完成），因此
-   * 权限被降级后，旧提案也不能再被确认执行。
+   * <p><b>权限：不再挂静态 {@code @RequirePermission}（批次②）。</b>同一端点按提案的
+   * {@code action_id} 分发到不同权限码（finding:review / report:export / scan:create /
+   * scan:cancel），注解表达不了「按动作变」；静态挂 {@code finding:review} 会让有
+   * scan:cancel 而无 finding:review 的用户连自己合法的提案都确认不了。真正的判权在
+   * {@link CopilotActionService#confirm} 内逐动作执行（{@code PermissionGuard.allows}，
+   * ADMIN 恒定放行、授权按角色集合取并集，与拦截器完全同口径），由
+   * {@code CopilotActionService*Test} 与 {@code PermissionAnnotationCoverageTest} 锁定。
+   * 执行时重新校验当前用户权限，因此权限被降级后，旧提案也不能再被确认执行。
    *
    * @param proposalId 提案 id（来自用户点击的卡片，不来自模型）
    * @return {@code {executed: true, targetCount, results}}
    * @throws ResponseStatusException 动作开关关闭时 404（看起来不存在，而不是 403）
+   * @throws com.opensca.api.common.ForbiddenException 当前用户没有该动作的权限码（403）
    * @throws com.opensca.api.common.NotFoundException 提案不存在或不属于当前用户（统一 404）
-   * @throws com.opensca.api.common.StateConflictException 已执行 / 已取消 / 已过期
+   * @throws com.opensca.api.common.StateConflictException 已执行 / 已取消 / 已过期 /
+   *     扫描已终态无法取消
    */
   @PostMapping("/actions/{proposalId}/confirm")
-  @RequirePermission("finding:review")
+  @NoPermissionRequired
   public Map<String, Object> confirmAction(@PathVariable("proposalId") String proposalId) {
     requireActionsEnabled();
     return actionService.confirm(proposalId);
@@ -158,13 +164,17 @@ public class CopilotController {
   /**
    * 取消一份待确认提案（仅改提案状态，不动业务数据）。
    *
+   * <p>同样静态豁免：端点本身不改任何业务数据，真正的写发生在确认（那里逐动作判权）。
+   * 取消只是撤回一次尚未执行的授权，归属隔离（仅本人）由 {@code CopilotActionService.cancel}
+   * 的 SQL 收窄保证。
+   *
    * @param proposalId 提案 id
    * @throws ResponseStatusException 动作开关关闭时 404
    * @throws com.opensca.api.common.NotFoundException 提案不存在或不属于当前用户（统一 404）
    * @throws com.opensca.api.common.StateConflictException 已不是 PENDING
    */
   @PostMapping("/actions/{proposalId}/cancel")
-  @RequirePermission("finding:review")
+  @NoPermissionRequired
   @ResponseStatus(HttpStatus.NO_CONTENT)
   public void cancelAction(@PathVariable("proposalId") String proposalId) {
     requireActionsEnabled();
@@ -174,13 +184,14 @@ public class CopilotController {
   /**
    * 当前用户待确认的提案（刷新页面后重绘确认卡片）。
    *
-   * <p>虽是 GET，权限与两个写端点一致：列表会暴露「将要改哪些风险」，能看就等于能改的前一步。
+   * <p>虽是 GET，仍要求登录；静态豁免是因为列表会混含多个动作的卡片，权限码无法静态表达，
+   * 而列表只返回本人提案（归属隔离同上），看卡片本身不构成越权——越权边界在确认执行。
    *
    * @return {@code {items: [...]}}；没有待确认提案时 items 为空
    * @throws ResponseStatusException 动作开关关闭时 404
    */
   @GetMapping("/actions")
-  @RequirePermission("finding:review")
+  @NoPermissionRequired
   public Map<String, Object> pendingActions() {
     requireActionsEnabled();
     // pending 比上限多取一条：这里裁到 20 并把「还有更多」暴露给界面

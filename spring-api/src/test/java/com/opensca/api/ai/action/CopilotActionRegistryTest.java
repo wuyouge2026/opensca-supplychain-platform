@@ -29,17 +29,98 @@ import org.junit.jupiter.api.Test;
 class CopilotActionRegistryTest {
 
   @Test
-  void v2有两个动作_review与retest() {
+  void 批次2共有五个动作_review_retest与报告扫描三动作() {
     assertThat(CopilotActionRegistry.all())
-        .as("v2 的动作白名单：review（复核）与 retest（复测）")
+        .as("批次②新增 report.generate / scan.create.repo / scan.cancel（上传扫描不可提案）")
         .extracting(ActionDef::id)
-        .containsExactly("finding.review", "finding.retest");
+        .containsExactly(
+            "finding.review", "finding.retest", "report.generate", "scan.create.repo", "scan.cancel");
     assertThat(CopilotActionRegistry.all().get(0).riskLevel())
         .as("finding.review 是低风险动作（只改复核状态，可再次复核覆盖）")
         .isEqualTo("LOW");
     assertThat(CopilotActionRegistry.all().get(1).riskLevel())
         .as("finding.retest 同样是低风险（复测只是发起验证，可撤销重发）")
         .isEqualTo("LOW");
+    assertThat(CopilotActionRegistry.all().get(2).riskLevel())
+        .as("report.generate 是低风险（只生成报告文件，不改业务数据）")
+        .isEqualTo("LOW");
+    assertThat(CopilotActionRegistry.all().get(3).riskLevel())
+        .as("scan.create.repo 消耗扫描器资源（clone + 全量检测），标 MEDIUM 提醒模型谨慎")
+        .isEqualTo("MEDIUM");
+    assertThat(CopilotActionRegistry.all().get(4).riskLevel())
+        .as("scan.cancel 终止运行中的任务，标 MEDIUM")
+        .isEqualTo("MEDIUM");
+  }
+
+  @Test
+  void 批次2动作的权限码与确认端点同一口径() {
+    assertThat(CopilotActionRegistry.find("finding.review").permission()).isEqualTo("finding:review");
+    assertThat(CopilotActionRegistry.find("finding.retest").permission()).isEqualTo("finding:retest");
+    assertThat(CopilotActionRegistry.find("report.generate").permission()).isEqualTo("report:export");
+    assertThat(CopilotActionRegistry.find("scan.create.repo").permission()).isEqualTo("scan:create");
+    assertThat(CopilotActionRegistry.find("scan.cancel").permission()).isEqualTo("scan:cancel");
+  }
+
+  @Test
+  void 批次2动作的角色收敛() {
+    assertThat(CopilotActionRegistry.belongsToAgent("report", "report.generate")).isTrue();
+    assertThat(CopilotActionRegistry.belongsToAgent("scan", "scan.create.repo")).isTrue();
+    assertThat(CopilotActionRegistry.belongsToAgent("scan", "scan.cancel")).isTrue();
+
+    // 上传扫描不可提案（聊天上下文没有文件上传），也不存在 scan.create 动作 id
+    assertThat(CopilotActionRegistry.find("scan.create")).isNull();
+
+    // 其余角色不得提案这三个动作：跨域写操作（报告助手取消扫描等）会把「解释」误变成「改数据」
+    List<String> others = List.of("risk", "compliance", "license", "supplier", "asset", "dependency");
+    assertThat(others)
+        .allSatisfy(
+            agent ->
+                assertThat(CopilotActionRegistry.belongsToAgent(agent, "report.generate"))
+                    .as("非报告角色 %s 不得提案 report.generate", agent)
+                    .isFalse());
+    assertThat(List.of("risk", "remediation", "tracking", "report"))
+        .allSatisfy(
+            agent ->
+                assertThat(CopilotActionRegistry.belongsToAgent(agent, "scan.cancel"))
+                    .as("非扫描诊断角色 %s 不得提案 scan.cancel", agent)
+                    .isFalse());
+  }
+
+  @Test
+  void 报告格式白名单与默认值() {
+    // 缺省与报告中心默认一致：html + json
+    assertThat(CopilotActionRegistry.normalizeFormats(null)).containsExactly("html", "json");
+    assertThat(CopilotActionRegistry.normalizeFormats(List.of())).containsExactly("html", "json");
+    // 大小写不敏感、逐个规范化（下游渲染服务按小写格式名分派）
+    assertThat(CopilotActionRegistry.normalizeFormats(List.of("HTML", "PDF")))
+        .containsExactly("html", "pdf");
+    // 模型可能把数组写成 CSV 字符串：接受并拆分
+    assertThat(CopilotActionRegistry.normalizeFormats("html,json")).containsExactly("html", "json");
+
+    assertThatThrownBy(() -> CopilotActionRegistry.normalizeFormats(List.of("xlsx")))
+        .as("非法格式必须在提案阶段拒绝并说清支持哪些，而不是确认后由渲染服务报错")
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("xlsx")
+        .hasMessageContaining("html/json/pdf");
+    assertThatThrownBy(() -> CopilotActionRegistry.normalizeFormats(List.of("html", "")))
+        .as("空串不是格式：不能被静默丢掉或当成默认")
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  void 批次2动作的schema与argsSchema一致() {
+    JsonSupport json = new JsonSupport(new ObjectMapper());
+    for (String id :
+        List.of("report.generate", "scan.create.repo", "scan.cancel")) {
+      ActionDef action = CopilotActionRegistry.find(id);
+      Map<String, Object> schema = json.readMap(action.argsSchema());
+      @SuppressWarnings("unchecked")
+      Map<String, Object> properties = (Map<String, Object>) action.params().get("properties");
+      assertThat(properties.keySet())
+          .as("%s 的 params 必须与 argsSchema 的 properties 同名，否则模型会按另一个名字填参数", id)
+          .isEqualTo(((Map<String, Object>) schema.get("properties")).keySet());
+      assertThat((List<?>) action.params().get("required")).isEqualTo(schema.get("required"));
+    }
   }
 
   @Test
@@ -116,11 +197,16 @@ class CopilotActionRegistryTest {
   @Test
   void 动作openAiTools给出结构化参数schema() {
     List<Map<String, Object>> entries = CopilotActionRegistry.openAiTools();
-    assertThat(entries).as("两个动作都要作为函数提供给模型").hasSize(2);
+    assertThat(entries).as("五个动作都要作为函数提供给模型").hasSize(5);
     assertThat(entries)
         .extracting(entry -> String.valueOf(((Map<?, ?>) entry.get("function")).get("name")))
         .as("动作 id 的点号要换成下划线（OpenAI function name 规范）")
-        .containsExactly("finding_review", "finding_retest");
+        .containsExactly(
+            "finding_review",
+            "finding_retest",
+            "report_generate",
+            "scan_create_repo",
+            "scan_cancel");
 
     for (Map<String, Object> entry : entries) {
       assertThat(entry).containsEntry("type", "function");

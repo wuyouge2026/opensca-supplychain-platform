@@ -5,6 +5,8 @@ import org.slf4j.LoggerFactory;
 import com.opensca.api.ai.CopilotConversationService;
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.auth.AuthService;
+import com.opensca.api.checklist.ChecklistAssessmentService;
+import com.opensca.api.common.ForbiddenException;
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.common.StateConflictException;
 import com.opensca.api.config.JsonSupport;
@@ -14,6 +16,11 @@ import com.opensca.api.permission.PermissionGuard;
 import com.opensca.api.permission.PermissionService;
 import com.opensca.api.project.ProjectDto;
 import com.opensca.api.project.ProjectService;
+import com.opensca.api.report.ReportCompositeService;
+import com.opensca.api.report.ReportGenerationService;
+import com.opensca.api.scan.ScanController;
+import com.opensca.api.scan.ScanService;
+import com.opensca.api.scan.ScanTaskDto;
 import com.opensca.api.security.TenantContext;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -60,13 +67,12 @@ public class CopilotActionService {
   private static final Duration PROPOSAL_TTL = Duration.ofMinutes(10);
 
   /**
-   * 提案所需动作权限码：与确认端点 {@code CopilotController#confirmAction} 上的
-   * {@code @RequirePermission("finding:review")} 是同一个码。
-   *
-   * <p>为什么提案阶段也要查：{@code /chat} 标了 {@code @NoPermissionRequired}，只按智能体角色收敛
-   * 拦不住「用户没有复核权」。不查就会给出一张点下去必然 403 的卡片——死路只有点到才知道。
+   * 提案所需动作权限码：按动作取自 {@link CopilotActionRegistry.ActionDef#permission()}，
+   * 不再是单个常量——批次②起同一服务要处理 finding:review / report:export / scan:create /
+   * scan:cancel 四种码，确认端点也随之改为在 {@link #confirm} 内逐动作判权
+   * （见 CopilotController#confirmAction 的注释）。提案与确认必须同一口径，
+   * 都走 {@code PermissionGuard.allows}（ADMIN 恒定放行）。
    */
-  private static final String REQUIRED_PERMISSION = "finding:review";
 
   /**
    * 落库语句。{@code args_json} / {@code preview_json} 用 {@code CAST(? AS JSON)} 显式转换，
@@ -86,6 +92,10 @@ public class CopilotActionService {
   private final JsonSupport json;
   private final AuditService auditService;
   private final PermissionService permissionService;
+  private final ScanService scanService;
+  private final ReportGenerationService reportGenerationService;
+  private final ReportCompositeService reportCompositeService;
+  private final ChecklistAssessmentService assessmentService;
 
   /**
    * 执行后往会话历史补一条记录。
@@ -103,7 +113,11 @@ public class CopilotActionService {
       JsonSupport json,
       AuditService auditService,
       PermissionService permissionService,
-      CopilotConversationService conversationService) {
+      CopilotConversationService conversationService,
+      ScanService scanService,
+      ReportGenerationService reportGenerationService,
+      ReportCompositeService reportCompositeService,
+      ChecklistAssessmentService assessmentService) {
     this.jdbcTemplate = jdbcTemplate;
     this.findingService = findingService;
     this.projectService = projectService;
@@ -111,6 +125,10 @@ public class CopilotActionService {
     this.auditService = auditService;
     this.permissionService = permissionService;
     this.conversationService = conversationService;
+    this.scanService = scanService;
+    this.reportGenerationService = reportGenerationService;
+    this.reportCompositeService = reportCompositeService;
+    this.assessmentService = assessmentService;
   }
 
   /**
@@ -120,17 +138,16 @@ public class CopilotActionService {
    * <ol>
    *   <li>{@link CopilotActionRegistry#find(String)} —— 未知动作直接拒绝（不回退默认动作）；</li>
    *   <li>{@link CopilotActionRegistry#belongsToAgent(String, String)} —— 角色收敛，失败时不碰库；</li>
-   *   <li>{@link CopilotActionRegistry#requireValidReviewStatus(String)} —— 状态白名单。
-   *       状态原样传入、<b>不 trim</b>：校验器刻意不规范化首尾空白（下游 switch 会静默落空），
-   *       服务层若先 trim 就等于放行一次静默失败；</li>
-   *   <li>当前用户是否被授予 {@code finding:review}（{@link PermissionGuard#allows}）：{@code /chat}
-   *       本身不需要权限，而确认端点需要。提案阶段不查，用户就会拿到一张点下去必然 403 的卡片；</li>
-   *   <li>{@code projectId} 优先；否则用 {@code projectKeyword} 走 {@link ProjectService#searchProjects}
-   *       解析。命中 0 个或多个项目都拒绝——写操作不能靠猜挑一个项目；</li>
-   *   <li>{@link FindingService#listFindings(Long, String, String)} 取候选；
-   *       0 条拒绝；超过 {@link CopilotActionRegistry.ActionDef#maxBatch()} <b>立即拒绝、不截断</b>；</li>
-   *   <li>把解析后的 {@code findingIds}、状态与备注冻结成 {@code args_json}（不留关键词），
-   *       把每条目标的 {@code findingId/title/severity/componentName} 冻结成 {@code preview_json}；</li>
+   *   <li>当前用户是否被授予该动作的权限码（{@link CopilotActionRegistry.ActionDef#permission()}，
+   *       经 {@link PermissionGuard#allows}）：{@code /chat} 本身不需要权限，而确认端点需要。
+   *       提案阶段不查，用户就会拿到一张点下去必然 403 的卡片；</li>
+   *   <li>按动作分派解析（各 {@code proposeXxx}）：复核/复测把 {@code projectId}（或
+   *       {@code projectKeyword}）解析成候选并冻结 {@code findingIds}，命中 0 条拒绝、超过
+   *       上限<b>立即拒绝、不截断</b>；报告生成冻结 formats 与（综合报告的）assessmentId
+   *       ——没给就解析项目最新作业，一个都没有则可读拒绝；仓库扫描冻结 repoUrl/分支/preview；
+   *       取消扫描冻结 scanTaskId 与提案时状态（租户校验就是 {@code getTask} 的租户过滤）；</li>
+   *   <li>把解析后的参数冻结成 {@code args_json}（不留关键词），逐目标写 {@code preview_json}，
+   *       批次②动作另冻结一句人话 {@code summary}（确认卡片与执行记录共用）；</li>
    *   <li>写入提案行，{@code expires_at = now + 10min}。</li>
    * </ol>
    *
@@ -140,10 +157,12 @@ public class CopilotActionService {
    * @param conversationId 关联会话 id（可空：无会话的批量/脚本入口）
    * @param actionId 模型给出的动作 id
    * @param rawArgs 模型给出的原始参数
-   * @return {@code {proposalId, actionId, actionName, targetCount, projectName, status, comment,
-   *     preview, expiresAt}}
-   * @throws IllegalArgumentException 动作不存在 / 角色无权 / 当前用户没有 {@code finding:review} /
-   *     状态非法 / 项目无法唯一解析 / 命中 0 条 / 命中超过单批上限
+   * @return {@code {proposalId, actionId, actionName, targetCount, projectName, summary,
+   *     status?, comment?, preview, expiresAt}}（status/comment 仅复核动作；summary 仅批次②动作）
+   * @throws IllegalArgumentException 动作不存在 / 角色无权 / 当前用户没有该动作的权限码 /
+   *     状态或格式非法 / 项目无法唯一解析 / 命中 0 条 / 命中超过单批上限 / 缺 repoUrl 或
+   *     scanTaskId / 综合报告无可用评估作业
+   * @throws com.opensca.api.common.NotFoundException 取消扫描的任务不属于当前租户或不存在
    * @throws IllegalStateException 无登录态或账号无租户归属（不应由 HTTP 路径触发）
    */
   public Map<String, Object> propose(
@@ -162,16 +181,7 @@ public class CopilotActionService {
           "当前智能体（" + agentId + "）无权提案动作 " + action.id() + "；请换用修复助手或跟踪助手");
     }
 
-    // 3. 状态白名单。原样传入：requireValidReviewStatus 不做 trim，服务层也不做。
-    //    仅复核动作有「复核状态」；复测没有状态可言，对它传 status 属于参数错误，直接跳过。
-    String status = CopilotActionRegistry.FINDING_REVIEW.equals(actionId)
-        ? text(args.get("status"))
-        : null;  // 复测没有状态；后续引用都在 FINDING_REVIEW 分支内
-    if (CopilotActionRegistry.FINDING_REVIEW.equals(actionId)) {
-      CopilotActionRegistry.requireValidReviewStatus(status);
-    }
-
-    // 4. 身份与租户：提案必须能独立校验「属于当前租户 / 当前用户」。
+    // 3. 身份与租户：提案必须能独立校验「属于当前租户 / 当前用户」。
     AuthService.SessionUser actor = TenantContext.get();
     if (actor == null) {
       throw new IllegalStateException("未登录，无法创建动作提案");
@@ -181,20 +191,59 @@ public class CopilotActionService {
       throw new NoTenantException("当前账号没有租户归属，无法创建动作提案");
     }
 
-    // 5. 权限前置：/chat 不需要动作权限，若这里不查，「角色有权但用户没权」的用户会拿到一张
-    //    点下去必然 403 的卡片。用 PermissionGuard 而不是直接 contains：确认端点的拦截器就是
-    //    PermissionGuard.allows（ADMIN 恒定放行），提案与确认必须同一口径，否则管理员会出现
-    //    「能确认、不能提案」的不对称。仍在任何业务数据查询之前，越权意图不触发查库。
-    //    迁移后按**角色集合**判定：多角色用户的授权是并集，只取主角色会漏掉第二个角色给的权限。
+    // 4. 权限前置：/chat 不需要动作权限，若这里不查，「角色有权但用户没权」的用户会拿到一张
+    //    点下去必然 403 的卡片。按动作取权限码（批次②起不再只有 finding:review），
+    //    与确认端点同一口径：PermissionGuard.allows（ADMIN 恒定放行）。仍在任何业务数据
+    //    查询之前，越权意图不触发查库。迁移后按**角色集合**判定：多角色用户的授权是并集，
+    //    只取主角色会漏掉第二个角色给的权限。
     if (!PermissionGuard.allows(
-        actor.roles(), REQUIRED_PERMISSION, permissionService.grantedTo(actor.roles()))) {
+        actor.roles(), action.permission(), permissionService.grantedTo(actor.roles()))) {
       throw new IllegalArgumentException(
-          "当前账号没有风险复核权限（"
-              + REQUIRED_PERMISSION
-              + "），无法创建动作提案；请联系管理员授予该权限，或到风险中心直接复核");
+          "当前账号没有「"
+              + action.name()
+              + "」权限（"
+              + action.permission()
+              + "），无法创建动作提案；请联系管理员授予该权限，或到对应页面直接操作");
     }
 
-    // 6. 解析目标项目与候选风险。
+    // 5. 按动作分派解析与冻结：每个动作自己决定「参数怎么解析、目标怎么冻结」，
+    //    但身份/角色/权限校验只有上面这一份——分叉的只能是参数处理，不能是安全边界。
+    return switch (action.id()) {
+      case CopilotActionRegistry.FINDING_REVIEW, CopilotActionRegistry.FINDING_RETEST ->
+          proposeFinding(action, conversationId, tenantId, actor, args);
+      case CopilotActionRegistry.REPORT_GENERATE ->
+          proposeReport(action, conversationId, tenantId, actor, args);
+      case CopilotActionRegistry.SCAN_CREATE_REPO ->
+          proposeRepoScan(action, conversationId, tenantId, actor, args);
+      case CopilotActionRegistry.SCAN_CANCEL ->
+          proposeScanCancel(action, conversationId, tenantId, actor, args);
+      default -> throw new IllegalArgumentException(
+          "不支持的动作：" + actionId + "；请刷新页面后重试");
+    };
+  }
+
+  /**
+   * 复核 / 复测提案：解析目标项目与候选风险、按上限拒绝而不是截断、冻结 findingIds。
+   *
+   * <p>流程与批次①逐字一致（含状态白名单在落库前的拦截、关键词不进执行参数），只是搬进了
+   * 按动作分派的方法里。改动前先读 {@link #propose} 的顺序注释。
+   */
+  private Map<String, Object> proposeFinding(
+      CopilotActionRegistry.ActionDef action,
+      Long conversationId,
+      Long tenantId,
+      AuthService.SessionUser actor,
+      Map<String, Object> args) {
+    // 状态白名单。原样传入：requireValidReviewStatus 不做 trim，服务层也不做。
+    //    仅复核动作有「复核状态」；复测没有状态可言，对它传 status 属于参数错误，直接跳过。
+    String status = CopilotActionRegistry.FINDING_REVIEW.equals(action.id())
+        ? text(args.get("status"))
+        : null;  // 复测没有状态；后续引用都在 FINDING_REVIEW 分支内
+    if (CopilotActionRegistry.FINDING_REVIEW.equals(action.id())) {
+      CopilotActionRegistry.requireValidReviewStatus(status);
+    }
+
+    // 解析目标项目与候选风险。
     long projectId = resolveProjectId(args);
     String severity = text(args.get("severity"));
     List<FindingDto> candidates = findingService.listFindings(projectId, severity, null);
@@ -208,7 +257,7 @@ public class CopilotActionService {
               + "；请放宽筛选条件后重试");
     }
 
-    // 7. 批次上限：拒绝而不是截断。静默截断会让用户以为全部生效。
+    // 批次上限：拒绝而不是截断。静默截断会让用户以为全部生效。
     int cap = action.maxBatch();
     if (candidates.size() > cap) {
       throw new IllegalArgumentException(
@@ -221,7 +270,7 @@ public class CopilotActionService {
               + " 条，请缩小范围（例如指定 severity）后重试");
     }
 
-    // 8. 冻结：只留具体 id，绝不把 projectKeyword 写进执行参数。
+    // 冻结：只留具体 id，绝不把 projectKeyword 写进执行参数。
     List<Long> findingIds = candidates.stream().map(FindingDto::id).toList();
     String comment = text(args.get("comment"));
     // 项目名是展示字段，但必须在提案时**连同参数一起冻结**：刷新恢复的卡片读快照，
@@ -236,7 +285,7 @@ public class CopilotActionService {
     // R8：校验对大小写不敏感，冻结值统一上浮。下游 submitReview 只把 finding.status 上浮成大写，
     // 却把原值写进 finding_review.status——不归一的话复核历史里会出现 fixed/FIXED 两种读法。
     // 只上浮、不 trim：带空白的状态在校验器那里已经被拒绝，这里 trim 会重新放行静默失败。
-    if (CopilotActionRegistry.FINDING_REVIEW.equals(actionId)) {
+    if (CopilotActionRegistry.FINDING_REVIEW.equals(action.id())) {
       frozen.put("status", status.toUpperCase(Locale.ROOT));
     }
     frozen.put("comment", comment == null ? "" : comment);
@@ -254,21 +303,8 @@ public class CopilotActionService {
                 })
             .toList();
 
-    String proposalId = UUID.randomUUID().toString();
-    Instant expiresAt = Instant.now().plus(PROPOSAL_TTL);
-
-    // 9. 落库。target_count 用冻结 id 的数量，不用筛选条件的"预期条数"。
-    jdbcTemplate.update(
-        INSERT_PROPOSAL,
-        proposalId,
-        tenantId,
-        actor.id(),
-        conversationId,
-        action.id(),
-        json.write(frozen),
-        json.write(preview),
-        findingIds.size(),
-        Timestamp.from(expiresAt));
+    String proposalId = insertProposal(
+        conversationId, tenantId, actor, action.id(), frozen, preview, findingIds.size());
 
     Map<String, Object> result = new LinkedHashMap<>();
     result.put("proposalId", proposalId);
@@ -277,13 +313,272 @@ public class CopilotActionService {
     result.put("targetCount", findingIds.size());
     // 确认卡片要能回答「改成什么状态、哪个项目、什么备注」；只加字段，不动前面的校验与冻结。
     result.put("projectName", projectName);
-    if (CopilotActionRegistry.FINDING_REVIEW.equals(actionId)) {
+    if (CopilotActionRegistry.FINDING_REVIEW.equals(action.id())) {
       result.put("status", status.toUpperCase(Locale.ROOT));
     }
     result.put("comment", comment == null ? "" : comment);
     result.put("preview", preview);
-    result.put("expiresAt", expiresAt.toString());
+    result.put("expiresAt", expiresAt().toString());
     return result;
+  }
+
+  /**
+   * 报告生成提案：冻结 projectId、formats 与（综合报告的）assessmentId。
+   *
+   * <p>路由：{@code reportType=composite}（或显式给了 assessmentId）走综合报告，
+   * 否则标准报告。综合报告需要检查表评估作业 id——用户没给就解析该项目**最新**作业并冻结，
+   * 一个作业都没有时给可读拒绝：沉默降级成标准报告等于替用户换了货。
+   */
+  private Map<String, Object> proposeReport(
+      CopilotActionRegistry.ActionDef action,
+      Long conversationId,
+      Long tenantId,
+      AuthService.SessionUser actor,
+      Map<String, Object> args) {
+    long projectId = resolveProjectId(args);
+    String reportType = normalizeReportType(text(args.get("reportType")));
+    List<String> formats = CopilotActionRegistry.normalizeFormats(args.get("formats"));
+    Long assessmentId = asLong(args.get("assessmentId"));
+    String projectName = resolveProjectName(projectId);
+
+    String summary;
+    if ("composite".equals(reportType)) {
+      if (assessmentId == null) {
+        List<Map<String, Object>> assessments = assessmentService.list(projectId);
+        if (assessments.isEmpty()) {
+          String subject = projectName.isBlank() ? "项目 " + projectId : "项目「" + projectName + "」";
+          throw new IllegalArgumentException(
+              subject
+                  + "还没有检查表评估作业，无法生成综合报告；请先在合规中心创建评估作业，"
+                  + "或改用标准报告（reportType=standard）");
+        }
+        Object id = assessments.get(0).get("assessmentId");
+        if (!(id instanceof Number number)) {
+          // 作业行的 assessmentId 不是数字属于坏数据：拒绝而不是拿它去执行
+          throw new IllegalArgumentException("评估作业数据异常，无法解析最新作业 id；请人工核对后重试");
+        }
+        assessmentId = number.longValue();
+      }
+      summary =
+          "将基于项目「"
+              + orEmpty(projectName)
+              + "」的检查表评估作业 #"
+              + assessmentId
+              + " 生成综合报告（Word）。";
+    } else {
+      summary =
+          "将基于项目「"
+              + orEmpty(projectName)
+              + "」最近一次已完成的扫描生成 "
+              + formatLabel(formats)
+              + " 标准报告（报告须有已完成的扫描与 report.json）。";
+    }
+
+    Map<String, Object> frozen = new LinkedHashMap<>();
+    frozen.put("projectId", projectId);
+    frozen.put("projectName", projectName);
+    frozen.put("reportType", reportType);
+    frozen.put("formats", formats);
+    if ("composite".equals(reportType)) {
+      frozen.put("assessmentId", assessmentId);
+    }
+    frozen.put("summary", summary);
+
+    Map<String, Object> previewRow = new LinkedHashMap<>();
+    previewRow.put("projectId", projectId);
+    previewRow.put("reportType", reportType);
+    if ("composite".equals(reportType)) {
+      previewRow.put("assessmentId", assessmentId);
+    } else {
+      previewRow.put("formats", formats);
+    }
+    List<Map<String, Object>> preview = List.of(previewRow);
+
+    String proposalId =
+        insertProposal(conversationId, tenantId, actor, action.id(), frozen, preview, 1);
+
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("proposalId", proposalId);
+    result.put("actionId", action.id());
+    result.put("actionName", action.name());
+    result.put("targetCount", 1);
+    result.put("projectName", projectName);
+    result.put("reportType", reportType);
+    if ("composite".equals(reportType)) {
+      result.put("assessmentId", assessmentId);
+    }
+    result.put("summary", summary);
+    result.put("preview", preview);
+    result.put("expiresAt", expiresAt().toString());
+    return result;
+  }
+
+  /**
+   * 仓库扫描提案：冻结 repoUrl / 分支 / preview，摘要带配额与白名单提示。
+   *
+   * <p>为什么摘要必须带提示：仓库扫描是三个新动作里唯一会「确认后必然失败」的——项目并发
+   * 超限（429）或内网地址不在扫描器白名单。这两条失败模式只有用户确认前看到，提示才有价值。
+   */
+  private Map<String, Object> proposeRepoScan(
+      CopilotActionRegistry.ActionDef action,
+      Long conversationId,
+      Long tenantId,
+      AuthService.SessionUser actor,
+      Map<String, Object> args) {
+    long projectId = resolveProjectId(args);
+    String repoUrl = text(args.get("repoUrl"));
+    if (repoUrl == null || repoUrl.isBlank()) {
+      throw new IllegalArgumentException(
+          "缺少仓库地址：请提供 repoUrl（https/git 地址，扫描器将 clone 该仓库）");
+    }
+    String repoBranch = text(args.get("repoBranch"));
+    boolean preview = Boolean.TRUE.equals(asBoolean(args.get("preview")));
+    List<String> formats = CopilotActionRegistry.normalizeFormats(args.get("formats"));
+    String projectName = resolveProjectName(projectId);
+
+    String summary =
+        "将对项目「"
+            + orEmpty(projectName)
+            + "」发起仓库扫描（"
+            + repoUrl
+            + (repoBranch == null || repoBranch.isBlank() ? "" : "，分支 " + repoBranch)
+            + "）：每项目并发仓库扫描 ≤ 2（超出会返回 429），内网仓库地址需在扫描器白名单内，"
+            + "否则扫描器会拒绝 clone；结果默认计入风险统计"
+            + (preview ? "，本次已按预览（preview）处理" : "")
+            + "。";
+
+    Map<String, Object> frozen = new LinkedHashMap<>();
+    frozen.put("projectId", projectId);
+    frozen.put("projectName", projectName);
+    frozen.put("repoUrl", repoUrl);
+    frozen.put("repoBranch", repoBranch == null ? "" : repoBranch);
+    frozen.put("preview", preview);
+    frozen.put("formats", formats);
+    frozen.put("summary", summary);
+
+    Map<String, Object> previewRow = new LinkedHashMap<>();
+    previewRow.put("projectId", projectId);
+    previewRow.put("repoUrl", repoUrl);
+    previewRow.put("repoBranch", repoBranch == null ? "" : repoBranch);
+    previewRow.put("preview", preview);
+    List<Map<String, Object>> previewRows = List.of(previewRow);
+
+    String proposalId =
+        insertProposal(conversationId, tenantId, actor, action.id(), frozen, previewRows, 1);
+
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("proposalId", proposalId);
+    result.put("actionId", action.id());
+    result.put("actionName", action.name());
+    result.put("targetCount", 1);
+    result.put("projectName", projectName);
+    result.put("summary", summary);
+    result.put("preview", previewRows);
+    result.put("expiresAt", expiresAt().toString());
+    return result;
+  }
+
+  /**
+   * 取消扫描提案：冻结 scanTaskId 与提案时的任务状态。
+   *
+   * <p>租户校验就是 {@link ScanService#getTask} 本身（SQL 按 tenant_id 收窄）：他人的任务
+   * 查不到，提案直接失败。提案时先读状态是为了让用户确认前就知道「要取消的是什么状态」；
+   * 确认时终态与否以执行那一刻为准（见 {@link #confirm} 的 SCAN_CANCEL 分支）。
+   */
+  private Map<String, Object> proposeScanCancel(
+      CopilotActionRegistry.ActionDef action,
+      Long conversationId,
+      Long tenantId,
+      AuthService.SessionUser actor,
+      Map<String, Object> args) {
+    Long scanTaskId = asLong(args.get("scanTaskId"));
+    if (scanTaskId == null) {
+      throw new IllegalArgumentException(
+          "缺少要取消的扫描任务 id：请提供 scanTaskId（可用 scans.recent 工具查询）");
+    }
+    ScanTaskDto task = scanService.getTask(scanTaskId);
+    String summary =
+        "将取消项目「"
+            + orEmpty(task.projectName())
+            + "」的扫描任务 #"
+            + task.id()
+            + "（当前状态 "
+            + task.status()
+            + "；仅排队中/运行中的任务可取消）。";
+
+    Map<String, Object> frozen = new LinkedHashMap<>();
+    frozen.put("scanTaskId", scanTaskId);
+    frozen.put("scanStatus", task.status());
+    frozen.put("projectName", task.projectName());
+    frozen.put("summary", summary);
+
+    Map<String, Object> previewRow = new LinkedHashMap<>();
+    previewRow.put("scanTaskId", task.id());
+    previewRow.put("status", task.status());
+    previewRow.put("projectName", task.projectName());
+    List<Map<String, Object>> preview = List.of(previewRow);
+
+    String proposalId =
+        insertProposal(conversationId, tenantId, actor, action.id(), frozen, preview, 1);
+
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("proposalId", proposalId);
+    result.put("actionId", action.id());
+    result.put("actionName", action.name());
+    result.put("targetCount", 1);
+    result.put("projectName", task.projectName());
+    result.put("summary", summary);
+    result.put("preview", preview);
+    result.put("expiresAt", expiresAt().toString());
+    return result;
+  }
+
+  /**
+   * 提案行落库（各动作共用）：expires_at = now + 10min。
+   *
+   * @return 提案 id
+   */
+  private String insertProposal(
+      Long conversationId,
+      Long tenantId,
+      AuthService.SessionUser actor,
+      String actionId,
+      Map<String, Object> frozen,
+      List<Map<String, Object>> preview,
+      int targetCount) {
+    String proposalId = UUID.randomUUID().toString();
+    jdbcTemplate.update(
+        INSERT_PROPOSAL,
+        proposalId,
+        tenantId,
+        actor.id(),
+        conversationId,
+        actionId,
+        json.write(frozen),
+        json.write(preview),
+        targetCount,
+        Timestamp.from(expiresAt()));
+    return proposalId;
+  }
+
+  /** 报告格式的中文标签（摘要用）：["html","json"] → "HTML/JSON"。 */
+  private static String formatLabel(List<String> formats) {
+    return formats.stream()
+        .map(format -> format.toUpperCase(Locale.ROOT))
+        .collect(Collectors.joining("/"));
+  }
+
+  /** reportType 规范化：小写、白名单（standard/composite），空值回退 standard。 */
+  private static String normalizeReportType(String raw) {
+    if (raw == null || raw.isBlank()) {
+      return "standard";
+    }
+    String key = raw.strip().toLowerCase(Locale.ROOT);
+    if (!"standard".equals(key) && !"composite".equals(key)) {
+      throw new IllegalArgumentException(
+          "不支持的报告类型：\"" + raw + "\"，仅支持 standard（标准报告）/ composite（综合报告）");
+    }
+    return key;
   }
 
   /**
@@ -368,6 +663,20 @@ public class CopilotActionService {
     } catch (NumberFormatException e) {
       return null;
     }
+  }
+
+  /** 取布尔参数：Boolean 原样返回，字符串按 "true" 判定，其余视为未提供（false）。 */
+  private static boolean asBoolean(Object value) {
+    if (value instanceof Boolean bool) {
+      return bool;
+    }
+    String raw = text(value);
+    return raw != null && "true".equalsIgnoreCase(raw.strip());
+  }
+
+  /** 提案有效期统一入口：now + 10min。 */
+  private static Instant expiresAt() {
+    return Instant.now().plus(PROPOSAL_TTL);
   }
 
   // ── 确认执行 / 取消 / 待确认列表（Task 4）──────────────────────
@@ -457,12 +766,27 @@ public class CopilotActionService {
     AuthService.SessionUser actor = requireActor();
     Map<String, Object> proposal = requireOwned(proposalId, actor);
 
-    // 存量提案的动作可能已在 v2 被下架：确认时仍按注册表校验，
+    // 存量提案的动作可能已在后续版本被下架：确认时仍按注册表校验，
     // 否则「下架动作」只挡得住新提案，挡不住存量提案被执行
     String actionId = String.valueOf(proposal.get("actionId"));
-    if (CopilotActionRegistry.find(actionId) == null) {
+    CopilotActionRegistry.ActionDef action = CopilotActionRegistry.find(actionId);
+    if (action == null) {
       throw new StateConflictException(
           "该提案使用的动作（" + actionId + "）已不再支持，无法执行；请重新发起提案");
+    }
+
+    // 逐动作判权（批次②）：确认端点不再挂静态 @RequirePermission——同一端点按 action_id
+    // 分发到不同权限码，注解表达不了「按动作变」。这里就是替代的判权点，口径与拦截器
+    // 完全一致（PermissionGuard.allows，ADMIN 恒定放行，授权按角色集合取并集）。
+    // 判权放在状态检查之前：无权用户不该从 409 文案里学到提案的状态机细节。
+    if (!PermissionGuard.allows(
+        actor.roles(), action.permission(), permissionService.grantedTo(actor.roles()))) {
+      throw new ForbiddenException(
+          "当前账号没有「"
+              + action.name()
+              + "」权限（"
+              + action.permission()
+              + "），无法确认执行该提案；请联系管理员授予该权限");
     }
 
     String state = text(proposal.get("status"));
@@ -476,6 +800,60 @@ public class CopilotActionService {
     }
 
     Map<String, Object> frozen = json.readMap(text(proposal.get("argsJson")));
+
+    // 按动作分派执行：执行的都是冻结快照里的参数，任何动作都不在确认时重新解析模型参数。
+    // detail 是本次执行的审计内容（公共字段 + 各动作自己的目标字段）。
+    Map<String, Object> detail = new LinkedHashMap<>();
+    detail.put("source", "copilot");
+    detail.put("proposalId", proposalId);
+    detail.put("actionId", actionId);
+
+    int targetCount;
+    List<Map<String, Object>> results;
+    switch (actionId) {
+      case CopilotActionRegistry.FINDING_REVIEW, CopilotActionRegistry.FINDING_RETEST ->
+          results = executeFinding(actionId, frozen, actor.username(), detail);
+      case CopilotActionRegistry.REPORT_GENERATE -> results = executeReport(frozen, detail);
+      case CopilotActionRegistry.SCAN_CREATE_REPO -> results = executeRepoScan(frozen, detail);
+      case CopilotActionRegistry.SCAN_CANCEL -> results = executeScanCancel(frozen, detail);
+      default -> throw new StateConflictException(
+          "该提案使用的动作（" + actionId + "）已不再支持，无法执行；请重新发起提案");
+    }
+    targetCount = results.size();
+    detail.put("targetCount", targetCount);
+
+    int updated =
+        jdbcTemplate.update(
+            MARK_EXECUTED, Timestamp.from(Instant.now()), proposalId, actor.tenantId(), actor.id());
+    if (updated == 0) {
+      // 读的时候还是 PENDING，写的时候不是了：另一个请求先确认成功。明确失败，不静默当成功。
+      throw new StateConflictException("提案在确认期间已被处理，请刷新后重试");
+    }
+
+    auditService.record(
+        actor.username(), AUDIT_ACTION_EXECUTE, PROPOSAL_TARGET_TYPE, proposalId, detail);
+
+    // 往发起提案的那个会话补一条记录，让「我批准过什么」在聊天历史里留痕（设计已定结论 #4）。
+    // 写历史**不能影响执行结果**：数据已经改了、审计已经落了，历史只是便利性记录——
+    // 让它抛异常回滚掉一次成功的写操作是本末倒置。所以这里吞异常 + WARN。
+    appendExecutionNote(proposal, actionId);
+
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("executed", true);
+    result.put("targetCount", targetCount);
+    result.put("results", results);
+    return result;
+  }
+
+  /**
+   * 执行复核 / 复测提案：状态白名单自检 + 逐条 submit。
+   *
+   * <p>与批次①逐字同义（含冻结状态非法的 fail-closed 拒绝），只是搬进按动作分派的方法。
+   *
+   * @return 逐条执行结果（确认卡片的 results）
+   */
+  private List<Map<String, Object>> executeFinding(
+      String actionId, Map<String, Object> frozen, String reviewer, Map<String, Object> detail) {
     String status = text(frozen.get("status"));
     try {
       CopilotActionRegistry.requireValidReviewStatus(status);
@@ -490,11 +868,9 @@ public class CopilotActionService {
     }
     String comment = text(frozen.get("comment"));
     // reviewer 只能来自登录态：模型给的值（哪怕被冻结进 args_json）都不能决定「谁复核的」。
-    String reviewer = actor.username();
 
     List<Map<String, Object>> results = new ArrayList<>(findingIds.size());
     for (Long findingId : findingIds) {
-      // 按 action 分派：v2 加动作时结构不变，只加一个 case
       if (CopilotActionRegistry.FINDING_RETEST.equals(actionId)) {
         findingService.submitRetest(findingId, null, comment);
       } else {
@@ -506,33 +882,156 @@ public class CopilotActionService {
       results.add(row);
     }
 
-    int updated =
-        jdbcTemplate.update(
-            MARK_EXECUTED, Timestamp.from(Instant.now()), proposalId, actor.tenantId(), actor.id());
-    if (updated == 0) {
-      // 读的时候还是 PENDING，写的时候不是了：另一个请求先确认成功。明确失败，不静默当成功。
-      throw new StateConflictException("提案在确认期间已被处理，请刷新后重试");
-    }
-
-    Map<String, Object> detail = new LinkedHashMap<>();
-    detail.put("source", "copilot");
-    detail.put("proposalId", proposalId);
-    detail.put("actionId", text(proposal.get("actionId")));
     detail.put("findingIds", findingIds);
-    detail.put("targetCount", findingIds.size());
-    auditService.record(
-        reviewer, AUDIT_ACTION_EXECUTE, PROPOSAL_TARGET_TYPE, proposalId, detail);
+    return results;
+  }
 
-    // 往发起提案的那个会话补一条记录，让「我批准过什么」在聊天历史里留痕（设计已定结论 #4）。
-    // 写历史**不能影响执行结果**：数据已经改了、审计已经落了，历史只是便利性记录——
-    // 让它抛异常回滚掉一次成功的写操作是本末倒置。所以这里吞异常 + WARN。
-    appendExecutionNote(proposal, actionId, findingIds);
+  /**
+   * 执行报告生成提案：standard 走 ReportGenerationService，composite 走 ReportCompositeService。
+   *
+   * <p>冻结参数自检：projectId / formats / assessmentId（综合报告）缺一即拒绝——坏数据不能
+   * 变成「标记已执行但什么也没改」。部分格式失败不视为整体失败：ReportGenerationService 的
+   * {@code failures} 列表原样透出（HTML 成功、PDF 失败仍是一次有产出的执行）。
+   */
+  private List<Map<String, Object>> executeReport(
+      Map<String, Object> frozen, Map<String, Object> detail) {
+    Long projectId = asLong(frozen.get("projectId"));
+    if (projectId == null) {
+      throw new StateConflictException("提案冻结的 projectId 非法，不会执行；请重新发起提案");
+    }
+    List<String> formats;
+    try {
+      formats = CopilotActionRegistry.normalizeFormats(frozen.get("formats"));
+    } catch (IllegalArgumentException ex) {
+      throw new StateConflictException(
+          "提案冻结的报告格式非法（" + ex.getMessage() + "），不会执行；请重新发起提案");
+    }
+    detail.put("projectId", projectId);
+    detail.put("formats", formats);
 
-    Map<String, Object> result = new LinkedHashMap<>();
-    result.put("executed", true);
-    result.put("targetCount", findingIds.size());
-    result.put("results", results);
-    return result;
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("ok", true);
+    List<Map<String, Object>> results = new ArrayList<>(1);
+    if ("composite".equals(text(frozen.get("reportType")))) {
+      Long assessmentId = asLong(frozen.get("assessmentId"));
+      if (assessmentId == null) {
+        throw new StateConflictException(
+            "综合报告提案没有冻结评估作业 id，不会执行；请重新发起提案");
+      }
+      Map<String, Object> generated = reportCompositeService.generate(projectId, assessmentId, Map.of());
+      row.put("reportType", "composite");
+      row.put("assessmentId", assessmentId);
+      row.put("reportId", generated.get("reportId"));
+      row.put("objectKey", generated.get("objectKey"));
+      detail.put("assessmentId", assessmentId);
+      detail.put("reportId", generated.get("reportId"));
+    } else {
+      Map<String, Object> generated = reportGenerationService.generate(projectId, formats);
+      row.put("reportType", "standard");
+      row.put("scanTaskId", generated.get("scanTaskId"));
+      row.put("reports", generated.get("reports"));
+      row.put("failures", generated.get("failures"));
+      detail.put("scanTaskId", generated.get("scanTaskId"));
+    }
+    results.add(row);
+    return results;
+  }
+
+  /**
+   * 执行仓库扫描提案：调 {@link ScanService#createRepoTask}，结果回显创建出的任务 id。
+   *
+   * <p>配额 429（{@code ResponseStatusException}）与租户 403 从底层服务**原样透出**：
+   * 那是可读的业务结果（确认卡片/异常处理器都能展示），包装成 500 反而丢失语义。
+   * 抛错时提案保持 PENDING（{@code @Transactional} 回滚），可换个时间重试。
+   */
+  private List<Map<String, Object>> executeRepoScan(
+      Map<String, Object> frozen, Map<String, Object> detail) {
+    Long projectId = asLong(frozen.get("projectId"));
+    String repoUrl = text(frozen.get("repoUrl"));
+    if (projectId == null || repoUrl == null || repoUrl.isBlank()) {
+      throw new StateConflictException(
+          "提案冻结的仓库扫描参数不完整（projectId/repoUrl），不会执行；请重新发起提案");
+    }
+    String repoBranch = text(frozen.get("repoBranch"));
+    boolean preview = Boolean.TRUE.equals(asBoolean(frozen.get("preview")));
+    // CreateRepoScanRequest 的 formats 是 CSV 字符串；冻结列表按缺省口径规范化后拼接
+    String formats = String.join(",", CopilotActionRegistry.normalizeFormats(frozen.get("formats")));
+    String projectName = text(frozen.get("projectName"));
+
+    ScanController.ScanFlags flags = scanFlagsForCopilot();
+    ScanTaskDto task =
+        scanService.createRepoTask(
+            new ScanController.CreateRepoScanRequest(
+                projectId,
+                projectName,
+                repoUrl,
+                repoBranch == null || repoBranch.isBlank() ? null : repoBranch,
+                formats,
+                null,           // reportTemplate：跟随平台默认模板
+                false,          // enableAi：聊天侧不默认开 AI 增强分析
+                null,           // enabledEngines：全引擎
+                flags,
+                null, null,     // dastUrl/dastPath：仓库扫描不做 DAST
+                false, null, null,   // IAST
+                false, null, null,   // fuzzing
+                "all",          // scanScope：仓库扫描默认全量（G-17）
+                preview));
+    detail.put("projectId", projectId);
+    detail.put("scanTaskId", task.id());
+
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("ok", true);
+    row.put("scanTaskId", task.id());
+    row.put("businessTaskId", task.businessTaskId());
+    row.put("status", task.status());
+    return List.of(row);
+  }
+
+  /**
+   * 执行取消扫描提案：调 {@link ScanService#cancelTask}。
+   *
+   * <p>终态任务的 {@code StateConflictException} 重新包一层人话（「已结束，无法取消」）：
+   * 底层消息「任务状态不允许取消: COMPLETED」对聊天用户不够直白。提案保持 PENDING，
+   * 用户可点「取消」撤回这张已无意义的卡片。
+   */
+  private List<Map<String, Object>> executeScanCancel(
+      Map<String, Object> frozen, Map<String, Object> detail) {
+    Long scanTaskId = asLong(frozen.get("scanTaskId"));
+    if (scanTaskId == null) {
+      throw new StateConflictException(
+          "提案没有冻结要取消的扫描任务 id，不会执行；请重新发起提案");
+    }
+    ScanTaskDto task;
+    try {
+      task = scanService.cancelTask(scanTaskId);
+    } catch (StateConflictException ex) {
+      throw new StateConflictException(
+          "扫描任务 #"
+              + scanTaskId
+              + " 已结束，无法取消（"
+              + ex.getMessage()
+              + "）；该提案已无意义，可点「取消」撤回");
+    }
+    detail.put("scanTaskId", scanTaskId);
+    detail.put("scanStatusBefore", text(frozen.get("scanStatus")));
+    detail.put("scanStatusAfter", task.status());
+
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("ok", true);
+    row.put("scanTaskId", scanTaskId);
+    row.put("status", task.status());
+    return List.of(row);
+  }
+
+  /**
+   * Copilot 仓库扫描的规则/引擎开关：与上传扫描的缺省一致（全开）。
+   *
+   * <p>ScanService 的 DEFAULT_FLAGS 是私有的；聊天入口没有 UI 开关，沿用同一缺省口径，
+   * 不在这里发明第二份默认值。
+   */
+  private static ScanController.ScanFlags scanFlagsForCopilot() {
+    return new ScanController.ScanFlags(
+        true, true, true, true, true, true, true, true, true, true, true, true, true);
   }
 
   /**
@@ -599,6 +1098,8 @@ public class CopilotActionService {
       item.put("projectName", orEmpty(text(frozen.get("projectName"))));
       item.put("status", orEmpty(text(frozen.get("status"))));
       item.put("comment", orEmpty(text(frozen.get("comment"))));
+      // 批次②动作没有 status/comment（卡片主体是摘要）；旧提案没有 summary 时退化为空串
+      item.put("summary", orEmpty(text(frozen.get("summary"))));
       item.put("preview", json.readList(text(row.get("previewJson"))));
       item.put("expiresAt", String.valueOf(row.get("expiresAt")));
       item.put("createdAt", String.valueOf(row.get("createdAt")));
@@ -643,18 +1144,20 @@ public class CopilotActionService {
   /**
    * 往提案所属会话补一条「已执行」记录。
    *
-   * <p>文案只写人话（动作、条数、目标状态、项目），<b>不写原始 JSON</b>——历史是给人看的，
+   * <p>文案只写人话（动作、目标、结果），<b>不写原始 JSON</b>——历史是给人看的，
    * 也是模型下一轮的输入，塞 JSON 等于把协议泄漏给它。
+   *
+   * <p>批次②动作的冻结参数自带摘要（propose 时生成，见各 proposeXxx 方法）：
+   * 去掉开头的「将」直接接在「已执行：」后面，同一句话在确认前是预告、确认后是结果。
+   * 复核/复测沿用批次①的逐条文案。
    *
    * <p>所有「要不要写」的分支（会话 id 为空、历史关闭、消息数达上限）由
    * {@link CopilotConversationService#appendMessage} 判断并返回 false；此处只兜异常。
    *
    * @param proposal 提案行（含 conversationId / args_json）
    * @param actionId 动作 id
-   * @param findingIds 本次实际执行的目标 id（已冻结，不重新解析）
    */
-  private void appendExecutionNote(
-      Map<String, Object> proposal, String actionId, List<Long> findingIds) {
+  private void appendExecutionNote(Map<String, Object> proposal, String actionId) {
     Object conversationId = proposal.get("conversationId");
     if (conversationId == null) {
       return; // 无会话入口（批量/脚本）发起的提案，没有历史可写
@@ -663,24 +1166,51 @@ public class CopilotActionService {
       Map<String, Object> frozen = json.readMap(text(proposal.get("argsJson")));
       CopilotActionRegistry.ActionDef action = CopilotActionRegistry.find(actionId);
       String actionName = action == null ? actionId : action.name();
-      String projectName = orEmpty(text(frozen.get("projectName")));
-      String subject = projectName.isBlank() ? "" : "「" + projectName + "」";
-      StringBuilder note =
-          new StringBuilder("已执行：")
-              .append(subject)
-              .append(findingIds.size())
-              .append(" 条风险已按「")
-              .append(actionName)
-              .append("」处理");
-      if (CopilotActionRegistry.FINDING_REVIEW.equals(actionId)) {
-        note.append("，目标状态「").append(reviewStatusLabel(text(frozen.get("status")))).append("」");
+      String note;
+      if (isBatch2Action(actionId)) {
+        String summary = orEmpty(text(frozen.get("summary")));
+        if (summary.startsWith("将")) {
+          summary = summary.substring(1);
+        }
+        note = "已执行：" + summary;
+      } else {
+        List<Long> findingIds = new ArrayList<>();
+        Object raw = frozen.get("findingIds");
+        if (raw instanceof List<?> items) {
+          for (Object item : items) {
+            if (item instanceof Number number) {
+              findingIds.add(number.longValue());
+            }
+          }
+        }
+        String projectName = orEmpty(text(frozen.get("projectName")));
+        String subject = projectName.isBlank() ? "" : "「" + projectName + "」";
+        StringBuilder builder =
+            new StringBuilder("已执行：")
+                .append(subject)
+                .append(findingIds.size())
+                .append(" 条风险已按「")
+                .append(actionName)
+                .append("」处理");
+        if (CopilotActionRegistry.FINDING_REVIEW.equals(actionId)) {
+          builder.append("，目标状态「")
+              .append(reviewStatusLabel(text(frozen.get("status")))).append("」");
+        }
+        builder.append("。");
+        note = builder.toString();
       }
-      note.append("。");
       conversationService.appendMessage(
           ((Number) conversationId).longValue(), "assistant", note.toString());
     } catch (RuntimeException ex) {
       log.warn("执行记录写入会话失败（不影响已执行的数据变更）：proposalId={}", proposal.get("id"), ex);
     }
+  }
+
+  /** 批次②的三个动作：冻结参数自带摘要，执行记录直接复用。 */
+  private static boolean isBatch2Action(String actionId) {
+    return CopilotActionRegistry.REPORT_GENERATE.equals(actionId)
+        || CopilotActionRegistry.SCAN_CREATE_REPO.equals(actionId)
+        || CopilotActionRegistry.SCAN_CANCEL.equals(actionId);
   }
 
   /** 复核状态码 → 中文（历史文案用；未知码原样返回，不吞信息）。 */

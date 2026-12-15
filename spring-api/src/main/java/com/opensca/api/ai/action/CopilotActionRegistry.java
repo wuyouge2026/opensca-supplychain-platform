@@ -43,9 +43,39 @@ public final class CopilotActionRegistry {
   private static final Set<String> FINDING_RETEST_AGENTS =
       Set.of("remediation", "tracking");
 
+  /** 报告生成动作 id（批次②）：标准报告 / 综合报告共用一个动作，按 reportType 路由。 */
+  public static final String REPORT_GENERATE = "report.generate";
+
+  /**
+   * 允许提案报告生成的角色：报告解读助手。
+   *
+   * <p>为什么只给 report：报告属于「解读/产出证据」的职责面，风险/合规助手提案报告会把
+   * 「解释评分」误变成「生成文件」；上传扫描没有对应的动作（聊天上下文没有文件上传），
+   * 综合报告的评估作业也只在报告助手的工具清单里有 reports.list 可解析。
+   */
+  private static final Set<String> REPORT_GENERATE_AGENTS = Set.of("report");
+
+  /** 按仓库发起扫描动作 id（批次②）：上传扫描不可提案——聊天上下文没有文件上传通道。 */
+  public static final String SCAN_CREATE_REPO = "scan.create.repo";
+
+  /** 允许提案仓库扫描的角色：扫描诊断助手（本就负责 scans.recent / scan.diagnose）。 */
+  private static final Set<String> SCAN_CREATE_REPO_AGENTS = Set.of("scan");
+
+  /** 取消扫描动作 id（批次②）。 */
+  public static final String SCAN_CANCEL = "scan.cancel";
+
+  /** 允许提案取消扫描的角色：扫描诊断助手。 */
+  private static final Set<String> SCAN_CANCEL_AGENTS = Set.of("scan");
+
   /** 合法复核状态：与 FindingService.submitReview 的四个 case 严格对应。 */
   private static final Set<String> VALID_REVIEW_STATUSES =
       Set.of("CONFIRMED", "FALSE_POSITIVE", "FIXED", "WONT_FIX");
+
+  /** 合法报告格式：与 ReportGenerationService（html/json/pdf）以及扫描器渲染服务一致。 */
+  private static final Set<String> VALID_REPORT_FORMATS = Set.of("html", "json", "pdf");
+
+  /** 不指定 formats 时的默认值：与报告中心 POST /api/projects/{id}/reports 的默认一致。 */
+  private static final List<String> DEFAULT_REPORT_FORMATS = List.of("html", "json");
 
   /** 单批最多影响的条数：超出即拒绝，不截断（截断会让用户误以为全部改完）。 */
   private static final int MAX_BATCH = 5;
@@ -92,6 +122,73 @@ public final class CopilotActionRegistry {
           "comment", stringProperty("复测说明（可选）")),
       "required", List.of("projectId"));
 
+  /** 报告生成动作的参数说明（随动作清单进系统提示）。 */
+  private static final String REPORT_GENERATE_ARGS_SCHEMA =
+      """
+      {"type":"object","properties":{
+        "projectKeyword":{"type":"string","description":"项目名关键字，与 projectId 二选一"},
+        "projectId":{"type":"integer","description":"项目 id，与 projectKeyword 二选一"},
+        "formats":{"type":"array","items":{"type":"string","enum":["html","json","pdf"]},"description":"报告格式，缺省 html+json"},
+        "reportType":{"type":"string","enum":["standard","composite"],"description":"standard=标准报告（默认）；composite=综合报告（基于检查表评估作业）"},
+        "assessmentId":{"type":"integer","description":"综合报告的检查表评估作业 id；reportType=composite 且未给时自动取该项目最新作业"}
+      },"required":[]}
+      """;
+
+  /** 报告生成动作的结构化参数 schema。 */
+  private static final Map<String, Object> REPORT_GENERATE_PARAMS = Map.of(
+      "type", "object",
+      "properties", orderedMap(
+          "projectKeyword", stringProperty("项目名关键字，与 projectId 二选一"),
+          "projectId", integerProperty("项目 id，与 projectKeyword 二选一"),
+          "formats", arrayProperty(
+              List.of("html", "json", "pdf"), "报告格式，缺省 html+json"),
+          "reportType", enumProperty(
+              List.of("standard", "composite"),
+              "standard=标准报告（默认）；composite=综合报告（基于检查表评估作业）"),
+          "assessmentId", integerProperty(
+              "综合报告的检查表评估作业 id；reportType=composite 且未给时自动取该项目最新作业")),
+      "required", List.of());
+
+  /** 仓库扫描动作的参数说明（随动作清单进系统提示）。 */
+  private static final String SCAN_CREATE_REPO_ARGS_SCHEMA =
+      """
+      {"type":"object","properties":{
+        "projectKeyword":{"type":"string","description":"项目名关键字，与 projectId 二选一"},
+        "projectId":{"type":"integer","description":"项目 id，与 projectKeyword 二选一"},
+        "repoUrl":{"type":"string","description":"仓库地址（https/git，扫描器将 clone 该仓库）"},
+        "repoBranch":{"type":"string","description":"分支，缺省用仓库默认分支"},
+        "preview":{"type":"boolean","description":"true=PR/分支预览扫描，不计入风险统计（可选）"},
+        "formats":{"type":"array","items":{"type":"string","enum":["html","json","pdf"]},"description":"报告格式（可选）"}
+      },"required":["repoUrl"]}
+      """;
+
+  /** 仓库扫描动作的结构化参数 schema。 */
+  private static final Map<String, Object> SCAN_CREATE_REPO_PARAMS = Map.of(
+      "type", "object",
+      "properties", orderedMap(
+          "projectKeyword", stringProperty("项目名关键字，与 projectId 二选一"),
+          "projectId", integerProperty("项目 id，与 projectKeyword 二选一"),
+          "repoUrl", stringProperty("仓库地址（https/git，扫描器将 clone 该仓库）"),
+          "repoBranch", stringProperty("分支，缺省用仓库默认分支"),
+          "preview", booleanProperty("true=PR/分支预览扫描，不计入风险统计（可选）"),
+          "formats", arrayProperty(List.of("html", "json", "pdf"), "报告格式（可选）")),
+      "required", List.of("repoUrl"));
+
+  /** 取消扫描动作的参数说明（随动作清单进系统提示）。 */
+  private static final String SCAN_CANCEL_ARGS_SCHEMA =
+      """
+      {"type":"object","properties":{
+        "scanTaskId":{"type":"integer","description":"要取消的扫描任务 id（可由 scans.recent 查询）"}
+      },"required":["scanTaskId"]}
+      """;
+
+  /** 取消扫描动作的结构化参数 schema。 */
+  private static final Map<String, Object> SCAN_CANCEL_PARAMS = Map.of(
+      "type", "object",
+      "properties", orderedMap(
+          "scanTaskId", integerProperty("要取消的扫描任务 id（可由 scans.recent 查询）")),
+      "required", List.of("scanTaskId"));
+
   /**
    * 动作定义。
    *
@@ -99,6 +196,7 @@ public final class CopilotActionRegistry {
    * @param name 展示名（确认卡片标题）
    * @param riskLevel 风险等级：LOW / MEDIUM（进入提示词，帮助模型谨慎使用）
    * @param maxBatch 单批最多影响的条数
+   * @param permission 确认执行所需的动作权限码（permission 表的 code；提案与确认同码）
    * @param description 给模型看的语义说明
    * @param argsSchema 参数说明（进入提示词，人读）
    * @param params 结构化参数 schema（JSON Schema object，进入 {@code tools[].function.parameters}）
@@ -108,6 +206,7 @@ public final class CopilotActionRegistry {
       String name,
       String riskLevel,
       int maxBatch,
+      String permission,
       String description,
       String argsSchema,
       Map<String, Object> params) {}
@@ -119,6 +218,7 @@ public final class CopilotActionRegistry {
               "风险复核",
               "LOW",
               MAX_BATCH,
+              "finding:review",
               "把符合筛选条件的一批风险复核为确认 / 误报 / 已修复 / 不修复，并附备注；"
                   + "单批最多 5 条，超出应缩小范围而不是自动截断。",
               FINDING_REVIEW_ARGS_SCHEMA,
@@ -128,10 +228,41 @@ public final class CopilotActionRegistry {
               "发起复测",
               "LOW",
               MAX_BATCH,
+              "finding:retest",
               "对一批已处置的风险发起复测验证（复测中心跟踪进度）；单批最多 5 条。"
                   + "只能对已处置（确认/已修复/不修复）的风险发起，未处置的会被跳过。",
               "{projectId（必填）、severity（可选）、comment（可选：复测说明）}",
-              FINDING_RETEST_PARAMS));
+              FINDING_RETEST_PARAMS),
+          new ActionDef(
+              REPORT_GENERATE,
+              "生成报告",
+              "LOW",
+              1,
+              "report:export",
+              "基于项目最近一次已完成的扫描生成报告；reportType=composite 时改为按检查表评估"
+                  + "作业生成综合报告（作业 id 不给就自动取该项目最新作业）。每次一个项目一份。",
+              REPORT_GENERATE_ARGS_SCHEMA,
+              REPORT_GENERATE_PARAMS),
+          new ActionDef(
+              SCAN_CREATE_REPO,
+              "发起仓库扫描",
+              "MEDIUM",
+              1,
+              "scan:create",
+              "按仓库地址发起一次代码扫描（扫描器 clone 仓库；上传制品扫描不在此列，请到扫描中心上传）。"
+                  + "注意：每项目并发仓库扫描上限 2（超限 429），内网仓库地址需在扫描器白名单内。",
+              SCAN_CREATE_REPO_ARGS_SCHEMA,
+              SCAN_CREATE_REPO_PARAMS),
+          new ActionDef(
+              SCAN_CANCEL,
+              "取消扫描",
+              "MEDIUM",
+              1,
+              "scan:cancel",
+              "取消一个排队中/运行中的扫描任务；已结束（完成/失败/已取消）的任务不可取消。"
+                  + "任务 id 可用 scans.recent 工具查询。",
+              SCAN_CANCEL_ARGS_SCHEMA,
+              SCAN_CANCEL_PARAMS));
 
   private CopilotActionRegistry() {}
 
@@ -210,6 +341,21 @@ public final class CopilotActionRegistry {
     return property;
   }
 
+  private static Map<String, Object> booleanProperty(String description) {
+    Map<String, Object> property = new LinkedHashMap<>();
+    property.put("type", "boolean");
+    property.put("description", description);
+    return property;
+  }
+
+  private static Map<String, Object> arrayProperty(List<String> values, String description) {
+    Map<String, Object> property = new LinkedHashMap<>();
+    property.put("type", "array");
+    property.put("items", Map.of("type", "string", "enum", values));
+    property.put("description", description);
+    return property;
+  }
+
   /**
    * 全部动作定义（供提示词与 /status 暴露）。
    *
@@ -261,8 +407,57 @@ public final class CopilotActionRegistry {
     Set<String> allowed =
         FINDING_REVIEW.equals(key) ? FINDING_REVIEW_AGENTS
         : FINDING_RETEST.equals(key) ? FINDING_RETEST_AGENTS
+        : REPORT_GENERATE.equals(key) ? REPORT_GENERATE_AGENTS
+        : SCAN_CREATE_REPO.equals(key) ? SCAN_CREATE_REPO_AGENTS
+        : SCAN_CANCEL.equals(key) ? SCAN_CANCEL_AGENTS
         : null;
     return allowed != null && allowed.contains(agentId.trim().toLowerCase(Locale.ROOT));
+  }
+
+  /**
+   * 规范化报告格式参数：接受数组 / CSV 字符串 / null，统一成小写列表并校验白名单。
+   *
+   * <p>为什么在这里而不是服务层校验：这是纯值域问题（html/json/pdf 之外没有第五种格式），
+   * 与项目、租户无关，纯静态可测；而且必须在提案阶段拦住——确认后才发现格式非法，用户会
+   * 拿到一张点下去必然失败的卡片。
+   *
+   * @param raw 模型给出的 formats 参数；null / 空串 / 空数组都按缺省（html+json）处理
+   * @return 规范化后的小写格式列表（不含空白，不含重复）
+   * @throws IllegalArgumentException 出现白名单之外的格式（错误信息列出合法取值）
+   */
+  public static List<String> normalizeFormats(Object raw) {
+    List<String> requested = new ArrayList<>();
+    if (raw instanceof String value && !value.isBlank()) {
+      // 模型可能把数组写成 CSV 字符串："html,json"（XML 协议/兜底 JSON 都会出现这种形态）
+      for (String part : value.split("[,，]")) {
+        if (!part.isBlank()) {
+          requested.add(part.strip());
+        }
+      }
+    } else if (raw instanceof List<?> items) {
+      for (Object item : items) {
+        if (item == null || String.valueOf(item).isBlank()) {
+          throw new IllegalArgumentException(
+              "报告格式不能为空，仅支持 html/json/pdf");
+        }
+        requested.add(String.valueOf(item).strip());
+      }
+    }
+    if (requested.isEmpty()) {
+      return DEFAULT_REPORT_FORMATS;
+    }
+    List<String> normalized = new ArrayList<>(requested.size());
+    for (String format : requested) {
+      String key = format.toLowerCase(Locale.ROOT);
+      if (!VALID_REPORT_FORMATS.contains(key)) {
+        throw new IllegalArgumentException(
+            "不支持的报告格式：\"" + format + "\"，仅支持 html/json/pdf");
+      }
+      if (!normalized.contains(key)) {
+        normalized.add(key);
+      }
+    }
+    return normalized;
   }
 
   /**

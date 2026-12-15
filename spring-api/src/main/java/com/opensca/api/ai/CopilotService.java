@@ -1159,6 +1159,13 @@ public class CopilotService {
    * （不是模型给的关键词——那可能对不上任何项目，也可能对应多个）；没有时退回「你」。
    */
   private static String proposalAnswer(Map<String, Object> proposal, Map<String, Object> args) {
+    // 批次②动作自带服务端摘要（propose 冻结）：直接用它作答，不再按「N 条风险」造句——
+    // 报告/扫描提案说「准备 1 条风险的提案」是错的
+    Object summary = proposal.get("summary");
+    if (summary != null && !String.valueOf(summary).isBlank()) {
+      String actionName = String.valueOf(proposal.getOrDefault("actionName", "动作"));
+      return "已准备好「" + actionName + "」提案：" + summary + " 请在界面上确认后执行。";
+    }
     int count = proposal.get("targetCount") instanceof Number number ? number.intValue() : 0;
     String actionName = String.valueOf(proposal.getOrDefault("actionName", "动作"));
     String projectName = String.valueOf(proposal.getOrDefault("projectName", ""));

@@ -114,12 +114,15 @@ class PermissionAnnotationCoverageTest {
           Map.entry("AiController#suggestion", NO_PERMISSION),
           Map.entry("AiController#createRemediationDraft", "remediation:draft"),
           // CopilotController：对话只调模型 + 写审计（不改业务数据），删除自己的会话也不属于
-          // 7 个业务动作；两个动作确认端点会改风险状态，与页面复核复用 finding:review。
+          // 业务动作。两个动作确认端点静态豁免（NO_PERMISSION_REQUIRED）：权限码随提案的
+          // action_id 而变（finding:review / report:export / scan:create / scan:cancel），
+          // 注解表达不了「按动作变」，逐动作判权在 CopilotActionService.confirm 内完成
+          // （PermissionGuard.allows，与拦截器同口径）——由 CopilotActionService*Test 锁定。
           Map.entry("CopilotController#chat", NO_PERMISSION),
           Map.entry("CopilotController#deleteConversation", NO_PERMISSION),
           Map.entry("CopilotController#clearConversations", NO_PERMISSION),
-          Map.entry("CopilotController#confirmAction", "finding:review"),
-          Map.entry("CopilotController#cancelAction", "finding:review"));
+          Map.entry("CopilotController#confirmAction", NO_PERMISSION),
+          Map.entry("CopilotController#cancelAction", NO_PERMISSION));
 
   @Test
   void 写端点基线数量发生变化时必须在清单里显式同步() {
