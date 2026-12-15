@@ -45,12 +45,14 @@ class ScanServiceDispatchConfigTest {
   private JdbcTemplate jdbcTemplate;
   private ScannerClient scannerClient;
   private JsonSupport json;
+  private AuditService auditService;
   private ScanService scanService;
 
   @BeforeEach
   void setUp() {
     jdbcTemplate = mock(JdbcTemplate.class);
     scannerClient = mock(ScannerClient.class);
+    auditService = mock(AuditService.class);
     TenantScope tenantScope = mock(TenantScope.class);
     when(tenantScope.requireTenantId()).thenReturn(1L);
     AiConfigService aiConfigService = mock(AiConfigService.class);
@@ -69,7 +71,7 @@ class ScanServiceDispatchConfigTest {
             mock(MinioClient.class),
             new AppProperties(),
             mock(FindingService.class),
-            mock(AuditService.class),
+            auditService,
             tenantScope,
             aiConfigService,
             mock(AssetService.class));
@@ -231,5 +233,79 @@ class ScanServiceDispatchConfigTest {
     assertThat(sent.scan_scope()).isEqualTo("direct_only");
     assertThat(sent.enabled_engines()).containsExactly("trivy", "semgrep");
     assertThat(sent.formats()).containsExactly("json", "html");
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void createObjectTask_recordsScanCreatedAudit() {
+    ScanController.CreateObjectScanRequest request =
+        new ScanController.CreateObjectScanRequest(
+            50L,
+            "Demo",
+            "uploads/biz/x.zip",
+            "x.zip",
+            "json",
+            "default",
+            false,
+            null,
+            new ScanController.ScanFlags(
+                true, true, true, true, true, false, false, false, false, false, false, false, true));
+
+    scanService.createObjectTask(request);
+
+    ArgumentCaptor<Map<String, Object>> detail = ArgumentCaptor.forClass(Map.class);
+    verify(auditService).record(
+        any(),
+        eq(AuditService.ACTION_SCAN_CREATED),
+        eq("scan_task"),
+        eq("7"),
+        detail.capture());
+    assertThat(detail.getValue())
+        .containsEntry("scanTaskId", 7L)
+        .containsEntry("projectId", 50L)
+        .containsEntry("source", "artifact")
+        .containsEntry("formats", List.of("json"));
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void createRepoTask_recordsScanCreatedAudit() {
+    ScanController.CreateRepoScanRequest request =
+        new ScanController.CreateRepoScanRequest(
+            50L,
+            "Demo",
+            "https://gitlab.example.com/g/p.git",
+            "main",
+            "json,html",
+            "default",
+            false,
+            null,
+            new ScanController.ScanFlags(
+                true, true, true, true, true, false, false, false, false, false, false, false, true),
+            "",
+            "",
+            false,
+            "",
+            "",
+            false,
+            "",
+            "",
+            "all",
+            false);
+
+    scanService.createRepoTask(request);
+
+    ArgumentCaptor<Map<String, Object>> detail = ArgumentCaptor.forClass(Map.class);
+    verify(auditService).record(
+        any(),
+        eq(AuditService.ACTION_SCAN_CREATED),
+        eq("scan_task"),
+        eq("7"),
+        detail.capture());
+    assertThat(detail.getValue())
+        .containsEntry("scanTaskId", 7L)
+        .containsEntry("projectId", 50L)
+        .containsEntry("source", "repo")
+        .containsEntry("formats", List.of("json", "html"));
   }
 }

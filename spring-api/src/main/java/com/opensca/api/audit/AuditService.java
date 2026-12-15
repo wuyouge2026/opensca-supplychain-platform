@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Service;
@@ -24,6 +25,26 @@ public class AuditService {
    * <p>否则会出现“谁把审计关了”这件事本身没有记录的死角——而关掉审计正是最需要留痕的动作。
    */
   public static final String ACTION_UPDATE_SYSTEM_CONFIG = "UPDATE_SYSTEM_CONFIG";
+  /** 认证事件：即使运行时审计开关关闭，登录成功/失败也必须留痕。 */
+  public static final String ACTION_AUTH_LOGIN_SUCCESS = "AUTH_LOGIN_SUCCESS";
+  public static final String ACTION_AUTH_LOGIN_FAILED = "AUTH_LOGIN_FAILED";
+  /** 扫描任务创建（上传/对象/仓库/复测）。 */
+  public static final String ACTION_SCAN_CREATED = "SCAN_CREATED";
+  /** 报告文件下载。 */
+  public static final String ACTION_REPORT_DOWNLOADED = "REPORT_DOWNLOADED";
+
+  /**
+   * 不受运行时审计开关影响的动作。
+   *
+   * <p>开关本身、登录成功与登录失败永远写库：关掉审计开关不能让“谁登录了、谁把开关关了”
+   * 这类认证与配置事件消失。普通业务事件仍受开关控制（保持既有运行时配置语义）。
+   */
+  private static final Set<String> ALWAYS_RECORDED_ACTIONS =
+      Set.of(
+          ACTION_UPDATE_SYSTEM_CONFIG,
+          ACTION_AUTH_LOGIN_SUCCESS,
+          ACTION_AUTH_LOGIN_FAILED);
+
   /** Copilot 提案执行（唯一的 AI 发起写路径）。 */
   public static final String ACTION_COPILOT_ACTION_EXECUTE = "COPILOT_ACTION_EXECUTE";
   /** 角色权限矩阵保存。 */
@@ -127,8 +148,9 @@ public class AuditService {
 
   @Transactional
   public void record(String actor, String action, String targetType, String targetId, Map<String, Object> detail) {
-    // 显式关闭审计后不再写库；但审计开关自身的变更必须留痕（见 ACTION_UPDATE_SYSTEM_CONFIG）
-    if (!ACTION_UPDATE_SYSTEM_CONFIG.equals(action) && !settingsService.auditLogEnabled()) {
+    // 显式关闭审计后不再写普通业务事件；但认证事件与审计开关自身变更不受开关屏蔽
+    if ((action == null || !ALWAYS_RECORDED_ACTIONS.contains(action))
+        && !settingsService.auditLogEnabled()) {
       return;
     }
     jdbcTemplate.update(

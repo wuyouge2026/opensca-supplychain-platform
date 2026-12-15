@@ -28,7 +28,11 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        # prometheus 必须暴露，否则 /actuator/prometheus 为 404（依赖已在 pom.xml）。
+        # 安全边界：actuator 与业务共用 8080，不在 AuthInterceptor 的 /api/** 范围内；
+        # 公网入口 nginx 不得代理 /actuator/**（只允许内网 Prometheus 抓取），
+        # 主机端口保持绑定 127.0.0.1:9000（见 docker-compose.yml）。
+        include: health,info,prometheus
   endpoint:
     health:
       probes:

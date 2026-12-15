@@ -1,5 +1,7 @@
 package com.opensca.api.auth;
 
+import com.opensca.api.audit.AuditService;
+import com.opensca.api.common.InvalidCredentialsException;
 import com.opensca.api.config.AppProperties;
 import com.opensca.api.permission.RoleService;
 import com.opensca.api.system.SystemSettingsService;
@@ -14,13 +16,20 @@ import java.util.Set;
 import javax.crypto.SecretKey;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class AuthServiceTest {
@@ -32,6 +41,7 @@ class AuthServiceTest {
   private PasswordEncoder passwordEncoder;
   private AppProperties properties;
   private RoleService roleService;
+  private AuditService auditService;
   private AuthService service;
 
   @BeforeEach
@@ -39,6 +49,7 @@ class AuthServiceTest {
     jdbcTemplate = mock(JdbcTemplate.class);
     passwordEncoder = mock(PasswordEncoder.class);
     roleService = mock(RoleService.class);
+    auditService = mock(AuditService.class);
     properties = new AppProperties();
     // AuthService 对缺失/过短的 JWT 密钥 fail-fast，单测必须提供合法密钥
     properties.getAuth().setJwtSecret(SECRET);
@@ -61,7 +72,7 @@ class AuthServiceTest {
     // 读不到配置会回落 properties，符合“配置读不到不影响登录”的预期
     SystemSettingsService settingsService = new SystemSettingsService(jdbcTemplate, properties);
     service = new AuthService(jdbcTemplate, passwordEncoder, properties, settingsService,
-        new LoginThrottle(LoginThrottleTest.mockRedis()), roleService);
+        new LoginThrottle(LoginThrottleTest.mockRedis()), roleService, auditService);
   }
 
   @Test
@@ -71,6 +82,88 @@ class AuthServiceTest {
     assertThat(response.user().get("username")).isEqualTo("admin");
     // 租户随令牌下发：服务层据此做资源归属判定
     assertThat(response.user().get("tenantId")).isEqualTo(7L);
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void loginSuccess_auditsUsernameAndUserIdWithoutSecrets() {
+    service.login("admin", "admin123");
+
+    ArgumentCaptor<Map<String, Object>> detail = ArgumentCaptor.forClass(Map.class);
+    verify(auditService).record(
+        eq("admin"),
+        eq(AuditService.ACTION_AUTH_LOGIN_SUCCESS),
+        eq("sys_user"),
+        eq("1"),
+        detail.capture());
+    assertThat(detail.getValue())
+        .containsEntry("username", "admin")
+        .containsEntry("userId", 1L)
+        .doesNotContainKeys("password", "token");
+    assertThat(detail.getValue().toString())
+        .doesNotContain("admin123")
+        .doesNotContain("Bearer");
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void wrongPassword_auditsFailureWithoutLeakingPasswordOrToken() {
+    when(passwordEncoder.matches("wrong-pass", HASH)).thenReturn(false);
+
+    assertThatThrownBy(() -> service.login("admin", "wrong-pass"))
+        .isInstanceOf(InvalidCredentialsException.class)
+        .hasMessage("用户名或密码错误");
+
+    ArgumentCaptor<Map<String, Object>> detail = ArgumentCaptor.forClass(Map.class);
+    verify(auditService).record(
+        eq("admin"),
+        eq(AuditService.ACTION_AUTH_LOGIN_FAILED),
+        eq("sys_user"),
+        eq("1"),
+        detail.capture());
+    assertThat(detail.getValue())
+        .containsEntry("username", "admin")
+        .containsEntry("userId", 1L)
+        .doesNotContainKeys("password", "token");
+    assertThat(detail.getValue().toString())
+        .doesNotContain("wrong-pass")
+        .doesNotContain("admin123")
+        .doesNotContain("Bearer");
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void unknownUser_auditsAttemptedUsernameOnly() {
+    when(jdbcTemplate.queryForMap(
+            "SELECT id, username, password_hash, display_name, role, enabled, tenant_id FROM sys_user WHERE username = ?",
+            "ghost"))
+        .thenThrow(new EmptyResultDataAccessException(1));
+
+    assertThatThrownBy(() -> service.login("ghost", "whatever"))
+        .isInstanceOf(InvalidCredentialsException.class)
+        .hasMessage("用户名或密码错误");
+
+    ArgumentCaptor<Map<String, Object>> detail = ArgumentCaptor.forClass(Map.class);
+    verify(auditService).record(
+        eq("ghost"),
+        eq(AuditService.ACTION_AUTH_LOGIN_FAILED),
+        eq("sys_user"),
+        eq(""),
+        detail.capture());
+    // 未知账号不写 userId，也不写密码/令牌：审计里只能看到尝试的用户名
+    assertThat(detail.getValue()).containsExactly(Map.entry("username", "ghost"));
+  }
+
+  @Test
+  void auditFailure_doesNotBreakSuccessfulLogin() {
+    doThrow(new RuntimeException("audit db down"))
+        .when(auditService).record(any(), anyString(), anyString(), anyString(), any());
+
+    AuthController.LoginResponse response =
+        assertDoesNotThrow(() -> service.login("admin", "admin123"));
+
+    assertThat(response.token()).isNotBlank();
+    assertThat(response.user().get("username")).isEqualTo("admin");
   }
 
   @Test

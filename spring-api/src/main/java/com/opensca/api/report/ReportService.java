@@ -1,5 +1,6 @@
 package com.opensca.api.report;
 
+import com.opensca.api.audit.AuditService;
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.config.AppProperties;
 import com.opensca.api.security.TenantScope;
@@ -13,7 +14,10 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.MediaType;
@@ -27,12 +31,29 @@ public class ReportService {
   private final MinioClient minioClient;
   private final AppProperties properties;
   private final TenantScope tenantScope;
+  private final AuditService auditService;
 
-  public ReportService(JdbcTemplate jdbcTemplate, MinioClient minioClient, AppProperties properties, TenantScope tenantScope) {
+  @Autowired
+  public ReportService(
+      JdbcTemplate jdbcTemplate,
+      MinioClient minioClient,
+      AppProperties properties,
+      TenantScope tenantScope,
+      AuditService auditService) {
     this.jdbcTemplate = jdbcTemplate;
     this.minioClient = minioClient;
     this.properties = properties;
     this.tenantScope = tenantScope;
+    this.auditService = auditService;
+  }
+
+  /** 兼容不注入审计的旧调用方（历史单测等）；生产装配走带 {@link AuditService} 的构造器。 */
+  public ReportService(
+      JdbcTemplate jdbcTemplate,
+      MinioClient minioClient,
+      AppProperties properties,
+      TenantScope tenantScope) {
+    this(jdbcTemplate, minioClient, properties, tenantScope, null);
   }
 
   /**
@@ -49,7 +70,8 @@ public class ReportService {
   private static final String REPORT_SELECT = """
       SELECT r.id, r.scan_task_id, r.business_task_id, r.name, r.format, r.object_key,
              r.created_at, r.customer_id,
-             COALESCE(rc.name, cc.name, ac.name, pc.name) AS customer_name
+             COALESCE(rc.name, cc.name, ac.name, pc.name) AS customer_name,
+             COALESCE(st.project_id, ca.project_id) AS project_id
       FROM report r
       LEFT JOIN customer rc ON rc.id = r.customer_id
       LEFT JOIN checklist_assessment ca ON ca.id = r.assessment_id
@@ -175,24 +197,44 @@ public class ReportService {
   }
 
   private ReportDownload openDownload(ReportDto report) {
+    StatObjectResponse stat;
+    InputStream stream;
     try {
       String bucket = properties.getMinio().getBucket();
-      StatObjectResponse stat = minioClient.statObject(StatObjectArgs.builder()
+      stat = minioClient.statObject(StatObjectArgs.builder()
           .bucket(bucket)
           .object(report.objectKey())
           .build());
-      InputStream stream = minioClient.getObject(GetObjectArgs.builder()
+      stream = minioClient.getObject(GetObjectArgs.builder()
           .bucket(bucket)
           .object(report.objectKey())
           .build());
-      return new ReportDownload(
-          report,
-          new InputStreamResource(stream),
-          stat.size(),
-          mediaType(report));
     } catch (Exception ex) {
       throw new IllegalArgumentException("读取报告文件失败: " + ex.getMessage(), ex);
     }
+    recordReportDownloaded(report);
+    return new ReportDownload(
+        report,
+        new InputStreamResource(stream),
+        stat.size(),
+        mediaType(report));
+  }
+
+  /** 下载成功打开文件后记录审计；projectId 对客户级报告可能为空，仍保留该字段。 */
+  private void recordReportDownloaded(ReportDto report) {
+    if (auditService == null) {
+      return;
+    }
+    Map<String, Object> detail = new LinkedHashMap<>();
+    detail.put("reportId", report.id());
+    detail.put("projectId", report.projectId());
+    detail.put("format", report.format());
+    auditService.record(
+        null,
+        AuditService.ACTION_REPORT_DOWNLOADED,
+        "report",
+        String.valueOf(report.id()),
+        detail);
   }
 
   private MediaType mediaType(ReportDto report) {
@@ -220,7 +262,8 @@ public class ReportService {
         rs.getString("object_key"),
         instant(rs, "created_at"),
         rs.getObject("customer_id") == null ? null : rs.getLong("customer_id"),
-        rs.getString("customer_name"));
+        rs.getString("customer_name"),
+        nullableLong(rs, "project_id"));
   }
 
   private Long nullableLong(ResultSet rs, String column) throws SQLException {

@@ -1,5 +1,6 @@
 package com.opensca.api.auth;
 
+import com.opensca.api.audit.AuditService;
 import com.opensca.api.common.ForbiddenException;
 import com.opensca.api.common.InvalidCredentialsException;
 import com.opensca.api.config.AppProperties;
@@ -14,12 +15,16 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import javax.crypto.SecretKey;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -27,27 +32,33 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class AuthService {
+  private static final Logger log = LoggerFactory.getLogger(AuthService.class);
+
   private final JdbcTemplate jdbcTemplate;
   private final PasswordEncoder passwordEncoder;
   private final AppProperties properties;
   private final SystemSettingsService settingsService;
   private final LoginThrottle loginThrottle;
   private final RoleService roleService;
+  private final AuditService auditService;
   private final SecretKey signingKey;
 
+  @Autowired
   public AuthService(
       JdbcTemplate jdbcTemplate,
       PasswordEncoder passwordEncoder,
       AppProperties properties,
       SystemSettingsService settingsService,
       LoginThrottle loginThrottle,
-      RoleService roleService) {
+      RoleService roleService,
+      AuditService auditService) {
     this.jdbcTemplate = jdbcTemplate;
     this.passwordEncoder = passwordEncoder;
     this.properties = properties;
     this.settingsService = settingsService;
     this.loginThrottle = loginThrottle;
     this.roleService = roleService;
+    this.auditService = auditService;
     String secret = properties.getAuth().getJwtSecret();
     if (secret == null || secret.isBlank() || secret.getBytes().length < 32) {
       // 安全要求：JWT 签名密钥必须由部署方注入（OPENSCA_JWT_SECRET）且不小于 32 字节；
@@ -58,15 +69,38 @@ public class AuthService {
     this.signingKey = Keys.hmacShaKeyFor(secret.getBytes());
   }
 
+  /**
+   * 兼容不注入审计的调用方（历史单测等）。
+   *
+   * <p>生产装配走带 {@link AuditService} 的构造器；此重载只为不破坏已有调用点，
+   * 缺失审计时不写认证审计，但不影响登录本身。
+   */
+  public AuthService(
+      JdbcTemplate jdbcTemplate,
+      PasswordEncoder passwordEncoder,
+      AppProperties properties,
+      SystemSettingsService settingsService,
+      LoginThrottle loginThrottle,
+      RoleService roleService) {
+    this(jdbcTemplate, passwordEncoder, properties, settingsService, loginThrottle, roleService, null);
+  }
+
   /** 兼容旧签名（不带上来源 IP 的调用方，例如单元测试）。 */
   public AuthController.LoginResponse login(String username, String password) {
     return login(username, password, null);
   }
 
   public AuthController.LoginResponse login(String username, String password, String clientIp) {
+    String attemptedUsername = username == null ? "" : username;
     // 先做节流校验：已锁定或时间窗内失败过多直接 429，避免继续对密码哈希做计算
     String throttleKey = username == null ? "" : username.trim().toLowerCase();
-    loginThrottle.assertAllowed(throttleKey, clientIp);
+    try {
+      loginThrottle.assertAllowed(throttleKey, clientIp);
+    } catch (RuntimeException ex) {
+      // 被节流拒绝同样是一次失败的认证尝试；此时尚未查库，不写 userId（不泄露账号是否存在）
+      recordAuthFailure(attemptedUsername, null);
+      throw ex;
+    }
 
     Map<String, Object> user;
     try {
@@ -75,14 +109,18 @@ public class AuthService {
           username);
     } catch (EmptyResultDataAccessException ex) {
       loginThrottle.recordFailure(throttleKey, clientIp);
+      // 未知账号只记录尝试的用户名；不能通过审计细节区分"用户不存在"与"密码错误"
+      recordAuthFailure(attemptedUsername, null);
       throw new InvalidCredentialsException("用户名或密码错误");
     }
     if (!isEnabled(user.get("enabled"))) {
+      recordAuthFailure(attemptedUsername, userIdOf(user));
       throw new ForbiddenException("用户已停用");
     }
     String hash = String.valueOf(user.get("password_hash"));
     if (!passwordEncoder.matches(password, hash)) {
       loginThrottle.recordFailure(throttleKey, clientIp);
+      recordAuthFailure(attemptedUsername, userIdOf(user));
       throw new InvalidCredentialsException("用户名或密码错误");
     }
     loginThrottle.recordSuccess(throttleKey);
@@ -122,7 +160,61 @@ public class AuthService {
     userMap.put("expiresAt", expiresAt);
     userMap.put("tenantId", tenantId);
 
+    recordAuthSuccess(attemptedUsername, userId);
     return new AuthController.LoginResponse(token, "Bearer", expiresAt, userMap);
+  }
+
+  /** 从用户行取 id；异常数据按未知处理，不让审计影响登录主流程。 */
+  private static Long userIdOf(Map<String, Object> user) {
+    Object value = user.get("id");
+    return value instanceof Number number ? number.longValue() : null;
+  }
+
+  private void recordAuthSuccess(String username, long userId) {
+    Map<String, Object> detail = new LinkedHashMap<>();
+    detail.put("username", username);
+    detail.put("userId", userId);
+    recordAuthEvent(
+        username,
+        AuditService.ACTION_AUTH_LOGIN_SUCCESS,
+        String.valueOf(userId),
+        detail);
+  }
+
+  /**
+   * 记录一次失败的认证尝试。
+   *
+   * <p>未知账号的 detail 只含 {@code username}（不含 userId），避免审计视图被用来枚举账号；
+   * 密码与令牌从不进入 detail。
+   */
+  private void recordAuthFailure(String username, Long userId) {
+    Map<String, Object> detail = new LinkedHashMap<>();
+    detail.put("username", username);
+    String targetId = "";
+    if (userId != null) {
+      detail.put("userId", userId);
+      targetId = String.valueOf(userId);
+    }
+    recordAuthEvent(username, AuditService.ACTION_AUTH_LOGIN_FAILED, targetId, detail);
+  }
+
+  /**
+   * 认证审计的落库入口：异常只记 WARN，不向上抛。
+   *
+   * <p>与业务写操作的审计不同（后者失败应回滚事务），登录必须可用：审计库故障不能让
+   * 用户无法登录，也不能把失败原因伪装成密码错误。
+   */
+  private void recordAuthEvent(
+      String actor, String action, String targetId, Map<String, Object> detail) {
+    if (auditService == null) {
+      return;
+    }
+    try {
+      auditService.record(actor, action, "sys_user", targetId, detail);
+    } catch (RuntimeException ex) {
+      log.warn("认证审计写入失败（不影响登录结果）: action={} actor={} error={}",
+          action, actor, ex.getMessage());
+    }
   }
 
   /**

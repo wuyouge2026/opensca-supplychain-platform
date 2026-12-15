@@ -191,7 +191,8 @@ public class ScanService {
         request.enableFuzzing(),
         request.fuzzingPath(),
         request.fuzzingCorpusPath(),
-        blankToDefault(request.scanScope(), "all"));
+        blankToDefault(request.scanScope(), "all"),
+        "upload");
   }
 
   @Transactional
@@ -220,7 +221,8 @@ public class ScanService {
         request.enableFuzzing(),
         request.fuzzingPath(),
         request.fuzzingCorpusPath(),
-        blankToDefault(request.scanScope(), "all"));
+        blankToDefault(request.scanScope(), "all"),
+        "artifact");
   }
 
   /**
@@ -266,7 +268,8 @@ public class ScanService {
             request.fuzzingPath(),
             request.fuzzingCorpusPath(),
             // G-17：仓库扫描范围默认全量（boundary：仓库形态不支持 direct_only）
-            blankToDefault(request.scanScope(), "all"));
+            blankToDefault(request.scanScope(), "all"),
+            "repo");
     markPreviewIfNeeded(task, request);
     return task;
   }
@@ -788,7 +791,8 @@ public class ScanService {
       boolean enableFuzzing,
       String fuzzingPath,
       String fuzzingCorpusPath,
-      String scanScope) {
+      String scanScope,
+      String source) {
     // 空值兜底：调用方（尤其是直接打 JSON 接口的集成方）可能不带 flags。
     // 不兜底的话下面 flags.cnVuln() 会抛 NPE，并被外层 catch 转成一条 FAILED 任务。
     ScanController.ScanFlags effectiveFlags = flags == null ? DEFAULT_FLAGS : flags;
@@ -908,6 +912,15 @@ public class ScanService {
           dispatchFailureMessage(ex),
           id);
     }
+    // 审计创建事件：包含失败派发（任务行已落库，仍是“创建了一次扫描”）。
+    // projectId 可能为空（无项目的临时扫描），用 LinkedHashMap 保留该字段。
+    Map<String, Object> auditDetail = new LinkedHashMap<>();
+    auditDetail.put("scanTaskId", id);
+    auditDetail.put("projectId", ownedProjectId);
+    auditDetail.put("source", source);
+    auditDetail.put("formats", formats);
+    auditService.record(
+        null, AuditService.ACTION_SCAN_CREATED, "scan_task", String.valueOf(id), auditDetail);
     return getTask(id);
   }
 
@@ -965,7 +978,8 @@ public class ScanService {
         asText(dispatch.get("fuzzingPath"), ""),
         asText(dispatch.get("fuzzingCorpusPath"), ""),
         // G-17：复测沿用原任务扫描范围
-        asText(dispatch.get("scanScope"), "all"));
+        asText(dispatch.get("scanScope"), "all"),
+        "retest");
     return new RetestDispatch(task, configRecorded);
   }
 
