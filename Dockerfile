@@ -203,6 +203,33 @@ RUN set -eux; \
 ARG PIP_CONSTRAINTS="/app/constraints.txt"
 COPY constraints.txt /app/constraints.txt
 
+# ── PDF 报告导出（Playwright + Chromium）──
+# PDFRenderer 走「HTML → Playwright → PDF」。此前运行镜像没装 Playwright，
+# 标准报告选 PDF 只能进 failures（"当前环境未安装 Playwright"）。
+# 为什么装在构建期而不是运行期补装：R-19 同因——运行期补装在容器重建时即丢，
+# 构建路径才是唯一真相源。浏览器缓存在 /root/.cache/ms-playwright（root 用户），
+# 随镜像固化；系统库用 --with-deps 经 apt 安装（构建机需可达 Debian 源，
+# APT_MIRROR 已在上方替换为镜像源）。不走 constraints：playwright/greenlet/pyee
+# 不在锁清单内，安装前已核对无版本交叉（constraints.txt 72 行无这三项）。
+ARG INSTALL_PDF_DEPS=true
+# Chromium 下载源：默认走 npmmirror（国内构建机实测 cdn.playwright.dev 限速明显，
+# 150MB 级下载会挂到超时）；海外构建可用 --build-arg PLAYWRIGHT_DOWNLOAD_HOST= 覆盖回官方源。
+ARG PLAYWRIGHT_DOWNLOAD_HOST="https://npmmirror.com/mirrors/playwright/"
+RUN set -eux; \
+    if [ "${INSTALL_PDF_DEPS}" != "true" ]; then \
+      echo "Skipping PDF deps; set INSTALL_PDF_DEPS=true to enable PDF report export."; \
+      exit 0; \
+    fi; \
+    export PLAYWRIGHT_DOWNLOAD_HOST="${PLAYWRIGHT_DOWNLOAD_HOST}"; \
+    # playwright 自带的 driver node 依赖 libatomic.so.1，slim 基础镜像没有（实测构建在此失败 exit 127）；
+    # 先补它，Chromium 的其余系统库由下方 --with-deps 经 apt 安装。
+    apt-get update && apt-get install -y --no-install-recommends libatomic1 && \
+    pip install --no-cache-dir \
+      ${PIP_INDEX_URL:+-i "${PIP_INDEX_URL}"} \
+      playwright && \
+    python -m playwright install --with-deps chromium && \
+    python -c "from playwright.sync_api import sync_playwright; print('playwright OK')"
+
 # ── 安装常用外部扫描 CLI（可通过 Compose 环境变量覆盖路径） ──
 ARG TARGETARCH
 # 引擎版本固定值：**这里是唯一来源**（scripts/verify-engine-versions.py 会与本地源码仓库 tag 校核）

@@ -145,11 +145,16 @@ public class ProjectRiskScoreService {
   /**
    * 兼容既有调用/单测：不注入 {@link JsonSupport} 时用独立 ObjectMapper 兜底
    * （detail_json 的序列化不依赖调用方装配）。
+   *
+   * <p>注意：类上有两个构造器时 Spring 不再走「唯一构造器注入」，必须显式标记
+   * 主构造器——否则容器启动即抛 {@code NoSuchMethodException: <init>()}
+   * （实测：加 history 持久化时新增 3 参构造器后漏了这条，部署 unhealthy）。
    */
   public ProjectRiskScoreService(JdbcTemplate jdbcTemplate, TenantScope tenantScope) {
     this(jdbcTemplate, tenantScope, new JsonSupport(new ObjectMapper()));
   }
 
+  @org.springframework.beans.factory.annotation.Autowired
   public ProjectRiskScoreService(JdbcTemplate jdbcTemplate, TenantScope tenantScope, JsonSupport json) {
     this.jdbcTemplate = jdbcTemplate;
     this.tenantScope = tenantScope;

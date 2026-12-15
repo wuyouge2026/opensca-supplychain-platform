@@ -1,4 +1,4 @@
-﻿# ═══════════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════════
 # OpenSCA Scanner — Docker Compose（第 1 周扫描服务闭环）
 # ═══════════════════════════════════════════════════════════
 #
@@ -172,6 +172,7 @@ services:
       OPENSCA_RULEHUB_URL: ${OPENSCA_RULEHUB_URL:-http://rulehub:8300}
       OPENSCA_RULEHUB_TOKEN: ${OPENSCA_RULEHUB_TOKEN:-}
       # 私有仓库 clone 凭据（可选）；内网仓库需同时在 OPENSCA_ALLOWED_OUTBOUND_HOSTS 里放行
+      # （api 的白名单声明见下方「服务间回调地址白名单」处；worker/beat 由本段透传）
       OPENSCA_SCM_TOKEN: ${OPENSCA_SCM_TOKEN:-}
       OPENSCA_SCM_USERNAME: ${OPENSCA_SCM_USERNAME:-}
       # 容器内 HOME 必须固定：宿主机 HOME 会渗进来（实测为 Windows 路径），导致引擎缓存路径错乱
@@ -371,6 +372,7 @@ services:
       OPENSCA_RULEHUB_URL: ${OPENSCA_RULEHUB_URL:-http://rulehub:8300}
       OPENSCA_RULEHUB_TOKEN: ${OPENSCA_RULEHUB_TOKEN:-}
       # 私有仓库 clone 凭据（可选）；内网仓库需同时在 OPENSCA_ALLOWED_OUTBOUND_HOSTS 里放行
+      # （api 的白名单声明见下方「服务间回调地址白名单」处；worker/beat 由本段透传）
       OPENSCA_SCM_TOKEN: ${OPENSCA_SCM_TOKEN:-}
       OPENSCA_SCM_USERNAME: ${OPENSCA_SCM_USERNAME:-}
       # 容器内 HOME 必须固定：宿主机 HOME 会渗进来（实测为 Windows 路径），导致引擎缓存路径错乱
