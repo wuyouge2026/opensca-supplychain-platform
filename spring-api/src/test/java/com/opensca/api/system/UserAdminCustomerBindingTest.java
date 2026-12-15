@@ -55,7 +55,9 @@ class UserAdminCustomerBindingTest {
 
   @SuppressWarnings("unchecked")
   private void stubUserList(Map<String, Object> user) {
-    when(jdbcTemplate.query(anyString(), any(RowMapper.class))).thenReturn(List.of(user));
+    // list() 传 1 个参数（tenantId），getById() 传 2 个（id + tenantId）
+    when(jdbcTemplate.query(anyString(), any(RowMapper.class), any())).thenReturn(List.of(user));
+    when(jdbcTemplate.query(anyString(), any(RowMapper.class), any(), any())).thenReturn(List.of(user));
   }
 
   private Map<String, Object> userRow(long id, String role, List<String> roles, Long customerId) {
@@ -130,7 +132,7 @@ class UserAdminCustomerBindingTest {
     service.update(2L, null, null, null, 6L, null, null);
 
     verify(jdbcTemplate).update(
-        contains("UPDATE sys_user SET customer_id = ?"), eq(6L), eq(2L));
+        contains("UPDATE sys_user SET customer_id = ?"), eq(6L), eq(2L), eq(7L));
     // 未传角色时不动角色关联表
     verify(jdbcTemplate, never()).update("DELETE FROM sys_user_role WHERE user_id = ?", 2L);
   }

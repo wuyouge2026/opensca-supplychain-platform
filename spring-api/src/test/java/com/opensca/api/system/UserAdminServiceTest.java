@@ -51,7 +51,7 @@ class UserAdminServiceTest {
 
   @SuppressWarnings("unchecked")
   private void stubUserRow(long id, String role, boolean enabled) {
-    when(jdbcTemplate.query(anyString(), any(RowMapper.class))).thenReturn(java.util.List.of(Map.of(
+    java.util.List<Map<String, Object>> rows = java.util.List.of(Map.of(
         "id", id,
         "username", "admin",
         "displayName", "Administrator",
@@ -59,7 +59,10 @@ class UserAdminServiceTest {
         "enabled", enabled,
         "tenantId", 7L,
         "createdAt", "2026-01-01T00:00:00Z",
-        "updatedAt", "2026-01-01T00:00:00Z")));
+        "updatedAt", "2026-01-01T00:00:00Z"));
+    // list() 传 1 个参数（tenantId），getById() 传 2 个（id + tenantId）
+    when(jdbcTemplate.query(anyString(), any(RowMapper.class), any())).thenReturn(rows);
+    when(jdbcTemplate.query(anyString(), any(RowMapper.class), any(), any())).thenReturn(rows);
   }
 
   /** 模拟 {@code sys_user_role} 读侧：整批判权身份源，一次查询返回所有用户-角色行。 */
@@ -172,12 +175,13 @@ class UserAdminServiceTest {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("至少保留一个启用状态的管理员");
 
-    // getById 内部走 list(...)，所以 query(String, RowMapper) 会被调用多次（list + 本加锁查询）；
-    // 用 getAllValues 在多条 SQL 里找加锁那条，而不是假定只有一条。
+    // getById 传 (id, tenantId) 两个参数，加锁统计传 (tenantId) 一个参数；
+    // 用 getAllValues 在查询里找加锁那条，而不是假定只有一条。
     org.mockito.ArgumentCaptor<String> sql = org.mockito.ArgumentCaptor.forClass(String.class);
     verify(jdbcTemplate, org.mockito.Mockito.atLeastOnce())
         .query(sql.capture(),
-            org.mockito.ArgumentMatchers.any(org.springframework.jdbc.core.RowMapper.class));
+            org.mockito.ArgumentMatchers.any(org.springframework.jdbc.core.RowMapper.class),
+            org.mockito.ArgumentMatchers.any());
     assertThat(sql.getAllValues())
         .as("必须有一条带 FOR UPDATE 的查询去数管理员")
         .anySatisfy(statement -> assertThat(statement).contains("FOR UPDATE"));
@@ -237,7 +241,7 @@ class UserAdminServiceTest {
 
     service.update(2L, null, null, List.of("ADMIN"), null, null);
 
-    verify(jdbcTemplate).update(anyString(), eq("ADMIN"), eq(2L));
+    verify(jdbcTemplate).update(anyString(), eq("ADMIN"), eq(2L), eq(7L));
     verify(jdbcTemplate).update("DELETE FROM sys_user_role WHERE user_id = ?", 2L);
     verify(jdbcTemplate).update(
         org.mockito.ArgumentMatchers.contains("INSERT IGNORE INTO sys_user_role"), eq(2L), eq("ADMIN"));
@@ -307,9 +311,10 @@ class UserAdminServiceTest {
     // atLeastOnce：when(...) 的匹配本身也会记一次调用，恰好一次的断言会误报
     verify(jdbcTemplate, org.mockito.Mockito.atLeastOnce())
         .query(org.mockito.ArgumentMatchers.contains("FOR UPDATE"),
-            org.mockito.ArgumentMatchers.any(org.springframework.jdbc.core.RowMapper.class));
+            org.mockito.ArgumentMatchers.any(org.springframework.jdbc.core.RowMapper.class),
+            org.mockito.ArgumentMatchers.any());
 
-    verify(jdbcTemplate).update(anyString(), eq("USER"), eq(2L));
+    verify(jdbcTemplate).update(anyString(), eq("USER"), eq(2L), eq(7L));
     verify(jdbcTemplate).update("DELETE FROM sys_user_role WHERE user_id = ?", 2L);
     verify(jdbcTemplate).update(
         org.mockito.ArgumentMatchers.contains("INSERT IGNORE INTO sys_user_role"), eq(2L), eq("USER"));
@@ -386,7 +391,8 @@ class UserAdminServiceTest {
   @SuppressWarnings("unchecked")
   private void stubLockedAdmins(java.util.List<java.util.Map<String, Object>> rows) {
     when(jdbcTemplate.query(org.mockito.ArgumentMatchers.contains("FOR UPDATE"),
-            org.mockito.ArgumentMatchers.any(org.springframework.jdbc.core.RowMapper.class)))
+            org.mockito.ArgumentMatchers.any(org.springframework.jdbc.core.RowMapper.class),
+            org.mockito.ArgumentMatchers.any()))
         .thenReturn(rows);
   }
 }

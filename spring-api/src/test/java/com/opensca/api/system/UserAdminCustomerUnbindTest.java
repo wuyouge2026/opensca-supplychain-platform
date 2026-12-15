@@ -57,7 +57,9 @@ class UserAdminCustomerUnbindTest {
 
   @SuppressWarnings("unchecked")
   private void stubUserList(Map<String, Object> user) {
-    when(jdbcTemplate.query(anyString(), any(RowMapper.class))).thenReturn(List.of(user));
+    // list() 传 1 个参数（tenantId），getById() 传 2 个（id + tenantId）
+    when(jdbcTemplate.query(anyString(), any(RowMapper.class), any())).thenReturn(List.of(user));
+    when(jdbcTemplate.query(anyString(), any(RowMapper.class), any(), any())).thenReturn(List.of(user));
   }
 
   private Map<String, Object> userRow(long id, Long customerId) {
@@ -83,7 +85,7 @@ class UserAdminCustomerUnbindTest {
 
     Map<String, Object> updated = service.update(2L, null, null, null, null, true, null, null);
 
-    verify(jdbcTemplate).update(contains("UPDATE sys_user SET customer_id = NULL"), eq(2L));
+    verify(jdbcTemplate).update(contains("UPDATE sys_user SET customer_id = NULL"), eq(2L), eq(7L));
     assertThat(updated.get("customerId")).isEqualTo(5L); // 读取走同一个 stub 行，此处只看 SQL 生效
     // 未传角色时不动角色关联表
     verify(jdbcTemplate, never()).update("DELETE FROM sys_user_role WHERE user_id = ?", 2L);
@@ -111,7 +113,7 @@ class UserAdminCustomerUnbindTest {
     assertThatCode(() -> service.update(2L, null, null, null, null, true, null, null))
         .doesNotThrowAnyException();
 
-    verify(jdbcTemplate).update(contains("UPDATE sys_user SET customer_id = NULL"), eq(2L));
+    verify(jdbcTemplate).update(contains("UPDATE sys_user SET customer_id = NULL"), eq(2L), eq(7L));
   }
 
   @Test

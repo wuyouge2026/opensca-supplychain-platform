@@ -1,6 +1,7 @@
 package com.opensca.api.system;
 
 import com.opensca.api.auth.AuthService;
+import com.opensca.api.common.ForbiddenException;
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.security.AdminGuard;
 import com.opensca.api.security.TenantContext;
@@ -16,6 +17,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,7 +29,11 @@ import org.springframework.transaction.annotation.Transactional;
  * <ul>
  *   <li>只返回 {@code password_hash} 以外的字段，哈希永不出库；</li>
  *   <li>口令一律走 {@link PasswordEncoder}（BCrypt），不接受明文存储；</li>
- *   <li>新用户归属当前管理员所在租户，避免凭空产生"无租户用户"导致越权或数据不可见；</li>
+ *   <li>新用户归属当前管理员所在租户，避免凭空产生"无租户用户"导致越权或数据不可见；
+ *       租户只取自会话上下文，请求体没有（也不会接受）租户字段；</li>
+ *   <li>所有管理操作都按当前管理员的 {@code tenant_id} 收窄：列表只返回本租户用户，
+ *       按 id 的读写先做租户归属校验，跨租户 id 与不存在统一 404（不泄露存在性）；
+ *       ADMIN 只是平台级角色，不因此获得跨租户用户管理能力，也没有隐式超管旁路；</li>
  *   <li>不允许修改自己的角色/启用状态，且必须至少保留一个启用的管理员，
  *       防止一次误操作把系统锁死；</li>
  *   <li>删除语义为"停用"（{@code enabled=false}）而不是物理删除：审计与历史数据仍需要引用用户。</li>
@@ -52,14 +58,26 @@ public class UserAdminService {
     this.passwordEncoder = passwordEncoder;
   }
 
-  /** 用户列表（管理员）。 */
+  /** 用户列表（管理员）：只返回当前管理员所在租户的用户。 */
   public List<Map<String, Object>> list() {
-    AdminGuard.requireAdmin();
+    AuthService.SessionUser actor = AdminGuard.requireAdmin();
+    long tenantId = requireTenantId(actor);
     List<Map<String, Object>> users = jdbcTemplate.query("""
         SELECT id, username, display_name, role, enabled, tenant_id, customer_id, created_at, updated_at
         FROM sys_user
+        WHERE tenant_id = ?
         ORDER BY id ASC
-        """, (rs, rowNum) -> {
+        """, userRowMapper(), tenantId);
+    // 身份源在 sys_user_role（R20）：列表页要展示/预勾选"全部角色"，不能只给主角色。
+    // 一次批量读（而不是每个用户查一次）避免用户数增长后的 N+1；查询失败不做兜底——
+    // 静默吞掉会让界面显示空角色，看起来像"这个人没有任何权限"。
+    Map<Long, List<String>> rolesByUser = readRolesByUser();
+    return users.stream().map(user -> withRoles(user, rolesByUser)).toList();
+  }
+
+  /** sys_user 行到响应 Map 的唯一映射（列表与按 id 查询共用，避免返回字段漂移）。 */
+  private RowMapper<Map<String, Object>> userRowMapper() {
+    return (rs, rowNum) -> {
       Map<String, Object> user = new LinkedHashMap<>();
       user.put("id", rs.getLong("id"));
       user.put("username", rs.getString("username"));
@@ -73,12 +91,7 @@ public class UserAdminService {
       user.put("createdAt", instant(rs.getTimestamp("created_at")));
       user.put("updatedAt", instant(rs.getTimestamp("updated_at")));
       return user;
-    });
-    // 身份源在 sys_user_role（R20）：列表页要展示/预勾选"全部角色"，不能只给主角色。
-    // 一次批量读（而不是每个用户查一次）避免用户数增长后的 N+1；查询失败不做兜底——
-    // 静默吞掉会让界面显示空角色，看起来像"这个人没有任何权限"。
-    Map<Long, List<String>> rolesByUser = readRolesByUser();
-    return users.stream().map(user -> withRoles(user, rolesByUser)).toList();
+    };
   }
 
   /** 把用户行补上 {@code roles} 数组；关联表无行时按 R20 回退旧列的单值。 */
@@ -183,11 +196,7 @@ public class UserAdminService {
     Set<String> normalizedRoles = roles != null ? normalizeRoles(roles) : Set.of(normalizeRole(role));
     String primaryRole = primaryRole(normalizedRoles);
     boolean active = enabled == null || enabled;
-    Long tenantId = actor != null ? actor.tenantId() : null;
-    if (tenantId == null) {
-      // 没有租户的用户会看不到任何业务数据，也会绕过租户过滤，因此拒绝创建
-      throw new IllegalArgumentException("当前管理员未绑定租户，无法创建用户");
-    }
+    Long tenantId = requireTenantId(actor);
     requireOwnedCustomer(customerId, tenantId);
 
     if (customerId == null) {
@@ -207,7 +216,7 @@ public class UserAdminService {
         "SELECT id FROM sys_user WHERE username = ?", Long.class, login);
     // 身份源是 sys_user_role（V25 起）：新用户必须同时有全部关联行。缺了它，登录后角色集合为空，
     // 只能靠 R20 的迁移期兜底去读 sys_user.role——那是保险，不是正常路径。
-    saveRoles(id, normalizedRoles);
+    saveRolesInternal(id, normalizedRoles);
     return getById(id);
   }
 
@@ -277,6 +286,7 @@ public class UserAdminService {
       long id, String displayName, String role, List<String> roles, Long customerId,
       Boolean clearCustomer, Boolean enabled, String password) {
     AuthService.SessionUser actor = AdminGuard.requireAdmin();
+    long tenantId = requireTenantId(actor);
     Map<String, Object> current = getById(id);
     boolean self = actor != null && actor.id() == id;
 
@@ -297,7 +307,6 @@ public class UserAdminService {
         ? normalizeRoles(roles)
         : (role != null ? Set.of(normalizeRole(role)) : null);
 
-    Long tenantId = actor != null ? actor.tenantId() : null;
     requireOwnedCustomer(customerId, tenantId);
 
     List<String> assignments = new ArrayList<>();
@@ -336,16 +345,20 @@ public class UserAdminService {
         && currentRoles(current).contains("ADMIN")
         && ((requestedRoles != null && !requestedRoles.contains("ADMIN"))
             || Boolean.FALSE.equals(enabled));
-    if (losesAdmin && countOtherEnabledAdmins(id) == 0) {
+    if (losesAdmin && countOtherEnabledAdmins(id, tenantId) == 0) {
       throw new IllegalArgumentException(
           "必须至少保留一个启用状态的管理员；请先任命另一位管理员再操作");
     }
 
     params.add(id);
-    jdbcTemplate.update("UPDATE sys_user SET " + String.join(", ", assignments) + " WHERE id = ?", params.toArray());
+    params.add(tenantId);
+    jdbcTemplate.update(
+        "UPDATE sys_user SET " + String.join(", ", assignments)
+            + " WHERE id = ? AND tenant_id = ?",
+        params.toArray());
     if (requestedRoles != null) {
       // P2 防的是"关联表被清空而旧列还写着 ADMIN"这类静默失效；整组替换保证判权与展示同源。
-      saveRoles(id, requestedRoles);
+      saveRolesInternal(id, requestedRoles);
     }
     return getById(id);
   }
@@ -353,11 +366,21 @@ public class UserAdminService {
   /**
    * 把用户的角色关联整体替换为给定集合（先删后插，事务内）。
    *
+   * <p>对外入口先做租户归属校验：直接调用本方法同样不能操作其他租户的用户（跨租户按
+   * 404 处理）。{@code update} / {@code create} 内部已校验过归属，走包内私有的
+   * {@link #saveRolesInternal(long, Set)}，避免重复查询。
+   *
    * <p>显式空集合不会被写：{@link #normalizeRoles(List)} 已在入口拒绝；直接调用本方法传入空集
    * 会删除全部关联（SQL 层没有拦截），所以调用方必须先过校验。
    */
   @Transactional
   public void saveRoles(long userId, Set<String> roles) {
+    getById(userId);
+    saveRolesInternal(userId, roles);
+  }
+
+  /** 角色关联整组替换的内部实现；调用方必须已经确认目标用户属于当前租户。 */
+  private void saveRolesInternal(long userId, Set<String> roles) {
     jdbcTemplate.update("DELETE FROM sys_user_role WHERE user_id = ?", userId);
     for (String roleCode : roles) {
       insertUserRole(userId, roleCode);
@@ -372,19 +395,41 @@ public class UserAdminService {
         roleCode);
   }
 
+  /**
+   * 按 id 取用户（管理员），并强制归属当前租户。
+   *
+   * <p>跨租户 id 与不存在的 id 返回同一个 {@link NotFoundException}：403 会泄露"该 id 存在"，
+   * 因此这里按仓库既有语义统一 404。查询本身带 {@code tenant_id} 谓词，避免只靠内存过滤。
+   */
   private Map<String, Object> getById(long id) {
-    List<Map<String, Object>> users = list();
-    return users.stream()
-        .filter((user) -> ((Number) user.get("id")).longValue() == id)
-        .findFirst()
-        .orElseThrow(() -> new NotFoundException("用户不存在: " + id));
+    AuthService.SessionUser actor = AdminGuard.requireAdmin();
+    long tenantId = requireTenantId(actor);
+    List<Map<String, Object>> users = jdbcTemplate.query("""
+        SELECT id, username, display_name, role, enabled, tenant_id, customer_id, created_at, updated_at
+        FROM sys_user
+        WHERE id = ? AND tenant_id = ?
+        """, userRowMapper(), id, tenantId);
+    if (users.isEmpty()) {
+      throw new NotFoundException("用户不存在: " + id);
+    }
+    return withRoles(users.get(0), readRolesByUser());
+  }
+
+  /** 取当前管理员的租户；未绑定租户一律拒绝（fail-closed，不允许"缺失即放行"）。 */
+  private long requireTenantId(AuthService.SessionUser actor) {
+    if (actor == null || actor.tenantId() == null) {
+      throw new ForbiddenException("当前管理员未绑定租户，拒绝访问用户管理");
+    }
+    return actor.tenantId();
   }
 
   /**
-   * 除 {@code excludeId} 之外还有几个「启用中的管理员」。
+   * 除 {@code excludeId} 之外，当前租户还有几个「启用中的管理员」。
    *
    * <p>数"启用中的管理员"属于判权，必须与登录后的真实身份源一致：读 {@code sys_user_role} +
    * {@code sys_role}（V25 起身份源在关联表）。读旧列会在两者不一致时把「最后一个管理员」数错。
+   * 同时必须限定在当前租户内：管理员只管理自己租户的用户，若把别的租户的管理员算进来，
+   * 就会允许把自己租户降到 0 个管理员、再也没人能在本租户内管理用户。
    *
    * <p><b>为什么要 {@code FOR UPDATE} 而不是 {@code COUNT(*)}</b>：REPEATABLE READ 下普通读
    * 看不到并发事务未提交的删改。两个管理员同时互相降权时，各自都读到「除我以外还有 1 个」
@@ -395,20 +440,20 @@ public class UserAdminService {
    * <p>锁范围说明：不按 {@code enabled} 过滤行再锁——并发把某行停用时锁集合会变，反而出现
    * 缝隙。管理员数量在几十人量级，整组加锁的代价可以接受，换来的是不会锁死整个系统。
    */
-  private int countOtherEnabledAdmins(long excludeId) {
+  private int countOtherEnabledAdmins(long excludeId, long tenantId) {
     List<Map<String, Object>> admins = jdbcTemplate.query("""
         SELECT u.id AS id, u.enabled AS enabled
         FROM sys_user u
         JOIN sys_user_role ur ON ur.user_id = u.id
         JOIN sys_role r ON r.id = ur.role_id
-        WHERE r.code = 'ADMIN'
+        WHERE r.code = 'ADMIN' AND u.tenant_id = ?
         FOR UPDATE
         """, (rs, rowNum) -> {
       Map<String, Object> row = new LinkedHashMap<>();
       row.put("id", rs.getLong("id"));
       row.put("enabled", rs.getBoolean("enabled"));
       return row;
-    });
+    }, tenantId);
     return (int) admins.stream()
         .filter((row) -> Boolean.TRUE.equals(row.get("enabled")))
         .filter((row) -> ((Long) row.get("id")).longValue() != excludeId)
