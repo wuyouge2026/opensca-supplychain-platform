@@ -12,6 +12,7 @@ import TableRow from '@mui/material/TableRow'
 import Button from '@mui/material/Button'
 import Chip from '@mui/material/Chip'
 import Grid from '@mui/material/Grid'
+import Stack from '@mui/material/Stack'
 import CardContent from '@mui/material/CardContent'
 import CircularProgress from '@mui/material/CircularProgress'
 import Alert from '@mui/material/Alert'
@@ -110,10 +111,17 @@ export default function ReviewCenter() {
                     <TableCell><Typography variant="caption">{f.componentName || '--'}@{f.componentVersion || '--'}</Typography></TableCell>
                     <TableCell><Typography variant="caption">{f.createdAt ? formatDateTime(f.createdAt) : '--'}</Typography></TableCell>
                     <TableCell align="center">
-                      <Button size="small" variant="outlined" onClick={(e) => { e.stopPropagation(); navigate('/risks/' + f.id) }}
-                        sx={{ textTransform: 'none', fontSize: 12 }}>
-                        查看
-                      </Button>
+                      <Stack direction="row" spacing={0.5} justifyContent="center">
+                        <Button size="small" variant="outlined" onClick={(e) => { e.stopPropagation(); navigate('/risks/' + f.id) }}
+                          sx={{ textTransform: 'none', fontSize: 12 }}>
+                          查看
+                        </Button>
+                        {/* /reviews/:reviewId 是唯一带「发起复测」的页面，此前无任何入口链到它 */}
+                        <Button size="small" variant="outlined" onClick={(e) => { e.stopPropagation(); navigate('/reviews/' + f.id) }}
+                          sx={{ textTransform: 'none', fontSize: 12 }}>
+                          复核详情
+                        </Button>
+                      </Stack>
                     </TableCell>
                   </TableRow>
                 )

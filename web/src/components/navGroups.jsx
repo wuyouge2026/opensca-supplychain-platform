@@ -81,7 +81,8 @@ export const navGroups = [
         label: '技术评估',
         icon: <CloudUploadIcon />,
         children: [
-          // 单项目扫描 / 批量扫描 / 扫描历史已合并为该页内的三个 Tab（原先并列在导航里）
+          // 单项目扫描 / 扫描历史已合并为该页内的两个 Tab（原先并列在导航里；
+          // 批量扫描是伪造数据的假页面，2026-12-15 删除，不再有导航入口）
           { label: '扫描中心', path: '/scans' },
           { label: '工具与引擎', path: '/tools' },
           // 许可证合规看的是组件许可，属技术侧。

@@ -86,7 +86,7 @@ export default function Layout({ children, mode, onToggleTheme }) {
 
   // ── 分组折叠（两级下拉）：一级组与二级子组均可展开/收起；路由变化时
   //    自动展开当前路由所在的一级组与二级子组，保证高亮项始终可见。
-  // 叶子项子级（评估作业/批量扫描/工具引擎子项等）与组同级受控：点击上一级才展示
+  // 叶子项子级（评估作业/工具引擎子项等）与组同级受控：点击上一级才展示
   const [expandedItems, setExpandedItems] = useState(() => new Set())
 
   const entryActive = (entry) => (entry.path && isActive(entry.path)) ||

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
@@ -21,11 +21,18 @@ import Dialog from '@mui/material/Dialog'
 import DialogTitle from '@mui/material/DialogTitle'
 import DialogContent from '@mui/material/DialogContent'
 import DialogActions from '@mui/material/DialogActions'
+import FormControl from '@mui/material/FormControl'
+import InputLabel from '@mui/material/InputLabel'
+import MenuItem from '@mui/material/MenuItem'
+import Select from '@mui/material/Select'
+import Stack from '@mui/material/Stack'
 import SearchIcon from '@mui/icons-material/Search'
 import FileDownloadIcon from '@mui/icons-material/FileDownload'
+import AddIcon from '@mui/icons-material/Add'
 import { RISK_COLORS, exportCsv } from '../utils'
-import { fetchAssets } from '../api/client'
+import { deleteAsset, fetchAssets, fetchProjects, updateAsset, upsertAsset } from '../api/client'
 import { useActiveCustomer } from '../hooks/useActiveCustomer'
+import { usePermissions } from '../hooks/usePermissions'
 
 /**
  * 统计许可证分布供「许可证分析」弹窗使用。
@@ -49,14 +56,31 @@ export function summarizeLicenses(assets) {
 function normalizeAsset(asset) {
   return {
     id: asset.id || asset.asset_id || `${asset.name || 'asset'}:${asset.version || ''}:${asset.ecosystem || ''}`,
+    projectId: asset.projectId ?? asset.project_id ?? null,
     name: asset.name || asset.component_name || '--',
     version: asset.version || asset.component_version || '--',
     ecosystem: asset.ecosystem || '其他',
+    purl: asset.purl || '',
     vulns: asset.vulns ?? asset.findings_count ?? 0,
     critical: asset.critical ?? asset.critical_count ?? 0,
     score: Math.round(asset.score ?? asset.risk_score ?? 0),
     license: asset.license || asset.license_name || asset.license_spdx_id || '--',
   }
+}
+
+/**
+ * 新建/编辑资产的空表单。字段与后端 `AssetController.UpsertAssetRequest` 一一对应
+ * （projectId / name / version / ecosystem / purl / license）。
+ *
+ * 为什么 projectId 必填：资产行的可见性、租户隔离都挂在项目上（`listAssets` 按
+ * `a.project_id` 过滤；`getAsset` 也要求项目属于本租户）。不选项目建出来的资产
+ * 落库后任何列表都看不到，等于写了一条不可达数据。
+ */
+const EMPTY_ASSET_FORM = { projectId: '', name: '', version: '', ecosystem: '', purl: '', license: '' }
+
+/** 列表的占位符（'--' / '其他'）回填表单时要还原成空串，否则会把占位符存回后端。 */
+function editableValue(value) {
+  return value === '--' || value === '其他' ? '' : value || ''
 }
 
 export default function AssetCenter() {
@@ -67,22 +91,113 @@ export default function AssetCenter() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [licenseOpen, setLicenseOpen] = useState(false)
+  // 建档（2026-12-15）：资产中心此前只读，api/client 里的 upsertAsset/deleteAsset 零调用点。
+  const [projects, setProjects] = useState([])
+  const [dialogOpen, setDialogOpen] = useState(false)
+  const [editingId, setEditingId] = useState(null)
+  const [form, setForm] = useState(EMPTY_ASSET_FORM)
+  const [submitting, setSubmitting] = useState(false)
+  const [formError, setFormError] = useState('')
+  const [notice, setNotice] = useState('')
+  // asset:edit 是后端建档/改/删的实际权限码（AssetController @RequirePermission）。
+  // fail-closed：权限未加载或加载失败时不渲染入口，而不是渲染一个点了会 403 的按钮。
+  const { has, loading: permissionsLoading } = usePermissions()
+  const canEditAsset = !permissionsLoading && has('asset:edit')
 
+  const loadAssets = useCallback(async () => {
+    setLoading(true)
+    try {
+      const data = await fetchAssets({ customerId })
+      setAssets((data || []).map(normalizeAsset))
+      setError('')
+    } catch (err) {
+      setError(err.message || '资产数据加载失败')
+    } finally {
+      setLoading(false)
+    }
+  }, [customerId])
+
+  useEffect(() => { loadAssets() }, [loadAssets])
+
+  // 新建/编辑弹窗的「所属项目」下拉：资产必须挂在项目下（见 EMPTY_ASSET_FORM 注释）
   useEffect(() => {
     let mounted = true
-    setLoading(true)
-    fetchAssets({ customerId })
-      .then(data => {
-        if (mounted) setAssets((data || []).map(normalizeAsset))
-      })
-      .catch(err => {
-        if (mounted) setError(err.message || '资产数据加载失败')
-      })
-      .finally(() => {
-        if (mounted) setLoading(false)
-      })
+    fetchProjects({ customerId })
+      .then((list) => { if (mounted) setProjects(list || []) })
+      .catch(() => { if (mounted) setProjects([]) })
     return () => { mounted = false }
   }, [customerId])
+
+  const openCreate = () => {
+    setEditingId(null)
+    setForm(EMPTY_ASSET_FORM)
+    setFormError('')
+    setDialogOpen(true)
+  }
+
+  const openEdit = (asset) => {
+    setEditingId(asset.id)
+    setForm({
+      projectId: asset.projectId != null ? String(asset.projectId) : '',
+      name: editableValue(asset.name),
+      version: editableValue(asset.version),
+      ecosystem: editableValue(asset.ecosystem),
+      purl: asset.purl || '',
+      license: editableValue(asset.license),
+    })
+    setFormError('')
+    setDialogOpen(true)
+  }
+
+  const handleSubmit = async () => {
+    const name = form.name.trim()
+    if (!name) {
+      setFormError('请输入资产名称')
+      return
+    }
+    if (!form.projectId) {
+      setFormError('请选择所属项目')
+      return
+    }
+    setSubmitting(true)
+    setFormError('')
+    // 载荷与后端 UpsertAssetRequest 同名同义；空串表示“该字段没有值”
+    const payload = {
+      projectId: Number(form.projectId),
+      name,
+      version: form.version.trim(),
+      ecosystem: form.ecosystem.trim(),
+      purl: form.purl.trim(),
+      license: form.license.trim(),
+    }
+    try {
+      if (editingId != null) {
+        await updateAsset(editingId, payload)
+        setNotice(`资产「${name}」已更新`)
+      } else {
+        await upsertAsset(payload)
+        setNotice(`资产「${name}」已创建`)
+      }
+      setDialogOpen(false)
+      await loadAssets()
+    } catch (err) {
+      // 403（无 asset:edit）等后端拒绝在这里原样展示，不吞成“保存失败”
+      setFormError(err.message || '保存失败，请稍后重试')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleDelete = async (asset) => {
+    if (!window.confirm(`确定删除资产「${asset.name}」？删除后不可恢复。`)) return
+    try {
+      await deleteAsset(asset.id)
+      setNotice(`资产「${asset.name}」已删除`)
+      await loadAssets()
+    } catch (err) {
+      setError(err.message || '删除失败，请稍后重试')
+    }
+  }
 
   const filtered = assets.filter(a => !search || a.name.toLowerCase().includes(search.toLowerCase()))
 
@@ -96,7 +211,24 @@ export default function AssetCenter() {
 
   return (
     <Box>
-      <Typography variant="h4" sx={{ fontWeight: 600, mb: 2.5 }}>资产中心</Typography>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2.5 }}>
+        <Typography variant="h4" sx={{ fontWeight: 600 }}>资产中心</Typography>
+        {canEditAsset ? (
+          <Button
+            variant="contained"
+            startIcon={<AddIcon />}
+            aria-label="asset-create-open"
+            onClick={openCreate}
+            sx={{ textTransform: 'none', borderRadius: 6 }}
+          >
+            新建资产
+          </Button>
+        ) : null}
+      </Box>
+
+      {notice ? (
+        <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNotice('')}>{notice}</Alert>
+      ) : null}
       <Card sx={{ borderRadius: 2, mb: 2 }}>
         <CardContent sx={{ py: 1.5, '&:last-child': { pb: 1.5 }, px: 2.5 }}>
           <Grid container spacing={2} alignItems="center">
@@ -163,10 +295,26 @@ export default function AssetCenter() {
                     <TableCell><Chip label={a.score} size="small" sx={{ bgcolor: rc.bg, color: rc.text, fontWeight: 600, fontSize: 12 }} /></TableCell>
                     <TableCell><Typography variant="caption">{a.license}</Typography></TableCell>
                     <TableCell align="center">
-                      <Button size="small" variant="outlined" sx={{ textTransform: 'none', fontSize: 12, borderRadius: 6 }}
-                        onClick={(e) => { e.stopPropagation(); navigate(`/assets/${a.id}`) }}>
-                        详情
-                      </Button>
+                      <Stack direction="row" spacing={0.5} justifyContent="center">
+                        <Button size="small" variant="outlined" sx={{ textTransform: 'none', fontSize: 12, borderRadius: 6 }}
+                          onClick={(e) => { e.stopPropagation(); navigate(`/assets/${a.id}`) }}>
+                          详情
+                        </Button>
+                        {canEditAsset ? (
+                          <>
+                            <Button size="small" variant="outlined" aria-label="asset-edit"
+                              sx={{ textTransform: 'none', fontSize: 12, borderRadius: 6 }}
+                              onClick={(e) => { e.stopPropagation(); openEdit(a) }}>
+                              编辑
+                            </Button>
+                            <Button size="small" color="error" variant="outlined" aria-label="asset-delete"
+                              sx={{ textTransform: 'none', fontSize: 12, borderRadius: 6 }}
+                              onClick={(e) => { e.stopPropagation(); handleDelete(a) }}>
+                              删除
+                            </Button>
+                          </>
+                        ) : null}
+                      </Stack>
                     </TableCell>
                   </TableRow>
                 )
@@ -210,6 +358,66 @@ export default function AssetCenter() {
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2 }}>
           <Button onClick={() => setLicenseOpen(false)} sx={{ textTransform: 'none' }}>关闭</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* 新建/编辑资产：字段与后端 POST /api/assets（UpsertAssetRequest）一一对应 */}
+      <Dialog open={dialogOpen} onClose={() => !submitting && setDialogOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle sx={{ fontWeight: 600 }}>{editingId != null ? '编辑资产' : '新建资产'}</DialogTitle>
+        <DialogContent>
+          {formError && <Alert severity="error" sx={{ mb: 2 }}>{formError}</Alert>}
+          <FormControl fullWidth size="small" sx={{ mt: 1, mb: 2 }}>
+            <InputLabel id="asset-project-label">所属项目</InputLabel>
+            <Select
+              labelId="asset-project-label"
+              label="所属项目"
+              value={form.projectId}
+              onChange={(e) => setForm({ ...form, projectId: e.target.value })}
+            >
+              {projects.map((project) => (
+                <MenuItem key={project.id} value={String(project.id)}>
+                  {`#${project.id} · ${project.name || '未命名项目'}`}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+          <TextField
+            autoFocus fullWidth required size="small" label="资产名称" sx={{ mb: 2 }}
+            value={form.name}
+            onChange={(e) => setForm({ ...form, name: e.target.value })}
+          />
+          <TextField
+            fullWidth size="small" label="版本" sx={{ mb: 2 }}
+            value={form.version}
+            onChange={(e) => setForm({ ...form, version: e.target.value })}
+          />
+          <TextField
+            fullWidth size="small" label="生态" helperText="如 npm / Maven / PyPI" sx={{ mb: 2 }}
+            value={form.ecosystem}
+            onChange={(e) => setForm({ ...form, ecosystem: e.target.value })}
+          />
+          <TextField
+            fullWidth size="small" label="PURL" helperText="package URL，可留空" sx={{ mb: 2 }}
+            value={form.purl}
+            onChange={(e) => setForm({ ...form, purl: e.target.value })}
+          />
+          <TextField
+            fullWidth size="small" label="许可证" helperText="SPDX ID，如 MIT / Apache-2.0"
+            value={form.license}
+            onChange={(e) => setForm({ ...form, license: e.target.value })}
+          />
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={() => setDialogOpen(false)} disabled={submitting} sx={{ textTransform: 'none' }}>取消</Button>
+          <Button
+            variant="contained"
+            aria-label="asset-form-submit"
+            onClick={handleSubmit}
+            disabled={submitting}
+            sx={{ textTransform: 'none', borderRadius: 2 }}
+          >
+            {submitting ? '保存中…' : '保存'}
+          </Button>
         </DialogActions>
       </Dialog>
     </Box>

@@ -1,4 +1,7 @@
-﻿import { describe, expect, it } from 'vitest'
+import React from 'react'
+import { MemoryRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { render, screen, waitFor } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
 import {
   PAGE_ROUTES,
   LEGACY_PAGE_ROUTES,
@@ -68,6 +71,39 @@ describe('路由注册表', () => {
     for (const legacy of LEGACY_PAGE_ROUTES) {
       expect(pagePaths.has(legacy.path)).toBe(false)
     }
+  })
+
+  /**
+   * 批量扫描页是伪造结果的假页面（只有 setTimeout + Math.random，零 API 调用），
+   * 2026-12-15 整体删除。老书签/深链不能 404，因此 /scans/batch 必须降级为纯跳转。
+   */
+  it('/scans/batch 不再是页面，而是重定向到 /scans', () => {
+    expect(PAGE_ROUTES.some((route) => route.path === '/scans/batch')).toBe(false)
+    const redirect = REDIRECT_ROUTES.find((route) => route.path === '/scans/batch')
+    expect(redirect).toBeTruthy()
+    expect(redirect.to).toBe('/scans')
+    expect(ALL_ROUTE_PATHS).toContain('/scans/batch')
+  })
+
+  it('访问 /scans/batch 实际跳到 /scans（replace，不留历史）', async () => {
+    function LocationProbe() {
+      return <div data-testid="loc">{useLocation().pathname}</div>
+    }
+    render(
+      <MemoryRouter initialEntries={['/scans/batch']}>
+        <Routes>
+          {REDIRECT_ROUTES.map(({ path, to }) => (
+            <Route key={path} path={path} element={<Navigate to={to} replace />} />
+          ))}
+          {/* 目标页在测试里用占位节点：本用例只验证"旧链接被送到 /scans"，不渲染整个页面 */}
+          <Route path="/scans" element={<div>scan-center</div>} />
+          <Route path="*" element={<div>fallback</div>} />
+        </Routes>
+        <LocationProbe />
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(screen.getByTestId('loc').textContent).toBe('/scans'))
+    expect(screen.queryByText('fallback')).toBeNull()
   })
 })
 

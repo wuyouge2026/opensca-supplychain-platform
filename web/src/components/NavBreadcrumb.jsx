@@ -42,10 +42,6 @@ const RULES = [
 
   // ── 安全作业：技术检测 ──
   {
-    prefix: '/scans/batch',
-    trail: [G_OPERATIONS, node('扫描中心', '/scans'), node('批量扫描', '/scans/batch')],
-  },
-  {
     prefix: '/scans/history',
     trail: [G_OPERATIONS, node('扫描中心', '/scans'), node('扫描历史', '/scans/history')],
   },
@@ -93,7 +89,7 @@ const RULES = [
  */
 export function resolveCrumbs(pathname) {
   if (!pathname) return []
-  // 最长 prefix 优先：/scans/batch 先于 /scans
+  // 最长 prefix 优先：/scans/history 先于 /scans
   const sorted = [...RULES].sort((a, b) => b.prefix.length - a.prefix.length)
   const rule = sorted.find((r) => pathname === r.prefix || pathname.startsWith(r.prefix + '/'))
   return rule ? [...rule.trail] : []

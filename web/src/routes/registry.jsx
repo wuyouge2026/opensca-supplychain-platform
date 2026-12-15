@@ -29,7 +29,8 @@ const CustomerCenter = lazyPage(() => import('../pages/CustomerCenter'))
 const CustomerDetail = lazyPage(() => import('../pages/CustomerDetail'))
 const SelectCustomer = lazyPage(() => import('../pages/SelectCustomer'))
 const ProjectDetail = lazyPage(() => import('../pages/ProjectDetail'))
-// 扫描中心：单项目扫描 / 批量扫描 / 扫描历史合并为一个带 Tab 的页面（2026-12-14）
+// 扫描中心：单项目扫描 / 扫描历史合并为一个带 Tab 的页面（2026-12-14；
+// 批量扫描假页面 2026-12-15 删除，老路径 /scans/batch 见下方 REDIRECT_ROUTES）
 const ScanCenter = lazyPage(() => import('../pages/ScanCenter'))
 const ScanDetail = lazyPage(() => import('../pages/ScanDetail'))
 const ScanResult = lazyPage(() => import('../pages/ScanResult'))
@@ -97,9 +98,8 @@ export const PAGE_ROUTES = [
   { path: '/checklist', Component: ChecklistTemplateCenter, gate: CUSTOMER },
   { path: '/checklist/assessments', Component: AssessmentCenter, gate: CUSTOMER },
   { path: '/checklist/assessments/:assessmentId', Component: AssessmentDetail, gate: CUSTOMER },
-  // 三个路径共用 ScanCenter：URL 决定打开哪个 Tab（状态即 URL，刷新/分享都不丢）
+  // 两条路径共用 ScanCenter：URL 决定打开哪个 Tab（状态即 URL，刷新/分享都不丢）
   { path: '/scans', Component: ScanCenter, gate: CUSTOMER },
-  { path: '/scans/batch', Component: ScanCenter, gate: CUSTOMER, nav: false },
   { path: '/scans/history', Component: ScanCenter, gate: CUSTOMER, nav: false },
   { path: '/scans/:scanId', Component: ScanDetail, gate: CUSTOMER },
   { path: '/scans/:scanId/result', Component: ScanResult, gate: CUSTOMER },
@@ -154,7 +154,9 @@ export const REDIRECT_ROUTES = [
   { path: '/enterprise', to: '/' },
   { path: '/supply-tools', to: '/tools' },
   { path: '/scan', to: '/scans' },
-  { path: '/scan/batch', to: '/scans/batch' },
+  // 批量扫描页是伪造结果的假页面，2026-12-15 删除；老链接降级为跳转，避免 404
+  { path: '/scans/batch', to: '/scans' },
+  { path: '/scan/batch', to: '/scans' },
   { path: '/history', to: '/scans/history' },
   { path: '/findings', to: '/risks' },
   { path: '/policy', to: '/compliance' },

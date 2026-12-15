@@ -5,16 +5,42 @@ import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
 import Card from '@mui/material/Card'
 import CardContent from '@mui/material/CardContent'
+import Checkbox from '@mui/material/Checkbox'
 import Chip from '@mui/material/Chip'
 import CircularProgress from '@mui/material/CircularProgress'
+import FormControl from '@mui/material/FormControl'
+import FormControlLabel from '@mui/material/FormControlLabel'
+import InputLabel from '@mui/material/InputLabel'
+import MenuItem from '@mui/material/MenuItem'
+import Select from '@mui/material/Select'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
 import {
   autofillChecklistAssessment,
+  bindChecklistScan,
   fetchChecklistAssessment,
+  fetchScanTasks,
 } from '../api/client'
 import ChecklistFillTab from './ChecklistFillTab'
 import ChecklistReportTab from './ChecklistReportTab'
+
+/**
+ * 项目扫描任务的候选集：同项目 + 已完成。
+ *
+ * 为什么在前端过滤：`GET /scans` 只支持分页，没有 projectId/status 参数（后端 ScanController
+ * 只接收 limit/offset）。绑定接口本身会校验"扫描任务必须属于该作业的项目"，所以这里
+ * 少给一条候选最多是多一次 404，**不会**让别的项目的扫描被绑上。
+ *
+ * @param tasks `GET /scans` 返回的任务数组
+ * @param projectId 作业所属项目；客户级作业为 null（没有可绑的项目扫描）
+ * @returns 可绑定的扫描任务
+ */
+export function completedProjectScans(tasks, projectId) {
+  if (!projectId) return []
+  return (Array.isArray(tasks) ? tasks : []).filter(
+    (task) => task && task.status === 'COMPLETED' && Number(task.projectId) === Number(projectId),
+  )
+}
 
 /**
  * 作业详情（第一步：作业头与绑定扫描 + 自动回填）。
@@ -30,6 +56,14 @@ export default function AssessmentDetail() {
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [autofill, setAutofill] = useState(null)
+  const [scanCandidates, setScanCandidates] = useState([])
+  const [scansLoading, setScansLoading] = useState(false)
+  const [selectedScanId, setSelectedScanId] = useState('')
+  const [bindPrimary, setBindPrimary] = useState(true)
+  const [notice, setNotice] = useState('')
+  // 客户级作业的 project_id 为 NULL（后端 scope='CUSTOMER'）：没有项目就没有项目扫描可选。
+  // 作业详情接口不返回 scope，projectId 为空是页面上唯一可靠的判据。
+  const projectId = assessment?.projectId ?? null
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -47,6 +81,28 @@ export default function AssessmentDetail() {
     load()
   }, [load])
 
+  // 候选扫描：只在项目级作业上取。客户级作业没有项目，发请求也只会拿到一堆无关任务。
+  useEffect(() => {
+    if (!projectId) {
+      setScanCandidates([])
+      return undefined
+    }
+    let alive = true
+    setScansLoading(true)
+    fetchScanTasks()
+      .then((tasks) => {
+        if (alive) setScanCandidates(completedProjectScans(tasks, projectId))
+      })
+      .catch(() => {
+        // 列表拉不到不该把作业详情页拖垮：绑定入口保留为"无候选"并给出提示
+        if (alive) setScanCandidates([])
+      })
+      .finally(() => {
+        if (alive) setScansLoading(false)
+      })
+    return () => { alive = false }
+  }, [projectId])
+
   const doAutofill = useCallback(async () => {
     setBusy('autofill')
     setError('')
@@ -59,6 +115,24 @@ export default function AssessmentDetail() {
       setBusy('')
     }
   }, [assessmentId, load])
+
+  const doBind = useCallback(async () => {
+    if (!selectedScanId) return
+    setBusy('bind')
+    setError('')
+    setNotice('')
+    try {
+      const scanTaskId = Number(selectedScanId)
+      await bindChecklistScan(assessmentId, scanTaskId, bindPrimary)
+      setNotice(`已绑定扫描任务 #${scanTaskId}${bindPrimary ? '（主扫描）' : ''}；重算快照后才能生成报告`)
+      setSelectedScanId('')
+      await load()
+    } catch (err) {
+      setError(err?.response?.data?.message || err?.message || '绑定扫描任务失败')
+    } finally {
+      setBusy('')
+    }
+  }, [assessmentId, bindPrimary, load, selectedScanId])
 
   // 后端未给出模板版本号时退回裸版本 ID（不编造）；版本号才能真正让人对上是哪版检查表
   const versionLabel = assessment?.templateVersionNo
@@ -77,6 +151,12 @@ export default function AssessmentDetail() {
         </Alert>
       ) : null}
 
+      {notice ? (
+        <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNotice('')}>
+          {notice}
+        </Alert>
+      ) : null}
+
       <Card sx={{ borderRadius: 2, mb: 2 }}>
         <CardContent>
           {loading ? (
@@ -88,7 +168,7 @@ export default function AssessmentDetail() {
               </Typography>
               <Stack direction="row" spacing={1} flexWrap="wrap">
                 <Chip size="small" label={`作业 #${assessment?.assessmentId}`} />
-                <Chip size="small" label={`项目 #${assessment?.projectId}`} />
+                <Chip size="small" label={assessment?.projectId ? `项目 #${assessment.projectId}` : '客户级作业'} />
                 <Chip size="small" label={`模板版本 ${versionLabel}`} />
                 <Chip size="small" variant="outlined" label={assessment?.status} />
                 <Chip size="small" label={`被评估方 ${assessment?.assessorOrg || '—'}`} />
@@ -119,6 +199,59 @@ export default function AssessmentDetail() {
               还没有绑定扫描任务——没有技术事实，自动回填与"结合技术检测"就不会成立。
             </Alert>
           )}
+
+          <Box sx={{ mt: 2 }}>
+            <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>
+              关联扫描任务
+            </Typography>
+            {projectId ? (
+              <>
+                <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap">
+                  <FormControl size="small" sx={{ minWidth: 260 }} disabled={scansLoading || scanCandidates.length === 0}>
+                    <InputLabel id="assessment-bind-scan-label">选择本项目已完成扫描</InputLabel>
+                    <Select
+                      labelId="assessment-bind-scan-label"
+                      label="选择本项目已完成扫描"
+                      value={selectedScanId}
+                      onChange={(event) => setSelectedScanId(event.target.value)}
+                    >
+                      {scanCandidates.map((task) => (
+                        <MenuItem key={task.id} value={String(task.id)}>
+                          {`#${task.id} · ${task.projectName || `项目 #${task.projectId}`}`}
+                        </MenuItem>
+                      ))}
+                    </Select>
+                  </FormControl>
+                  <FormControlLabel
+                    control={
+                      <Checkbox
+                        checked={bindPrimary}
+                        onChange={(event) => setBindPrimary(event.target.checked)}
+                      />
+                    }
+                    label="设为主扫描"
+                  />
+                  <Button
+                    variant="contained"
+                    size="small"
+                    onClick={doBind}
+                    disabled={!selectedScanId || busy === 'bind'}
+                  >
+                    {busy === 'bind' ? <CircularProgress size={18} /> : '绑定'}
+                  </Button>
+                </Stack>
+                {!scansLoading && scanCandidates.length === 0 ? (
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
+                    该项目还没有已完成的扫描任务——先完成一次扫描，再回来绑定作为技术事实基准。
+                  </Typography>
+                ) : null}
+              </>
+            ) : (
+              <Alert severity="info">
+                客户级作业暂无关联项目扫描；请改用项目级作业，或先绑定客户下的项目。
+              </Alert>
+            )}
+          </Box>
         </CardContent>
       </Card>
 

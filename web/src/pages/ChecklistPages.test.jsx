@@ -1,6 +1,6 @@
 import React from 'react'
-import { MemoryRouter } from 'react-router-dom'
-import { render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
@@ -19,6 +19,8 @@ const api = {
   fetchProjects: vi.fn(),
   fetchChecklistAssessment: vi.fn(),
   autofillChecklistAssessment: vi.fn(),
+  fetchScanTasks: vi.fn(),
+  bindChecklistScan: vi.fn(),
   fetchChecklistResponses: vi.fn(),
   saveChecklistResponse: vi.fn(),
   saveChecklistResponsesBatch: vi.fn(),
@@ -37,7 +39,7 @@ const api = {
 vi.mock('../api/client', () => api)
 
 const AssessmentCenter = (await import('./AssessmentCenter')).default
-const AssessmentDetail = (await import('./AssessmentDetail')).default
+const { default: AssessmentDetail, completedProjectScans } = await import('./AssessmentDetail')
 const ChecklistTemplateCenter = (await import('./ChecklistTemplateCenter')).default
 
 const ASSESSMENT = {
@@ -85,6 +87,8 @@ beforeEach(() => {
       progress: { assessed: 105, total: 105 }, conflictCount: 1 },
   ])
   api.fetchChecklistAssessment.mockResolvedValue(ASSESSMENT)
+  api.fetchScanTasks.mockResolvedValue([])
+  api.bindChecklistScan.mockResolvedValue({ assessmentId: 7, scanTaskId: 38, isPrimary: true })
   api.fetchChecklistResponses.mockResolvedValue([ROW])
   api.fetchChecklistMissingMaterials.mockResolvedValue([])
   api.fetchChecklistReportBlocks.mockResolvedValue({})
@@ -135,6 +139,73 @@ describe('作业详情', () => {
   })
 })
 
+describe('作业详情 · 关联扫描任务（技术事实基准）', () => {
+  const TASKS = [
+    { id: 38, projectId: 50, projectName: 'p50', status: 'COMPLETED' },
+    { id: 39, projectId: 50, projectName: 'p50', status: 'RUNNING' },
+    { id: 40, projectId: 99, projectName: 'p99', status: 'COMPLETED' },
+  ]
+
+  /** 走进真实路由，拿到 :assessmentId 参数（直接渲染组件时 useParams 为空对象）。 */
+  function renderDetail() {
+    return render(
+      <MemoryRouter initialEntries={['/checklist/assessments/7']}>
+        <Routes>
+          <Route path="/checklist/assessments/:assessmentId" element={<AssessmentDetail />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+  }
+
+  it('completedProjectScans_只保留同项目且 COMPLETED 的扫描', () => {
+    expect(completedProjectScans(TASKS, 50).map((task) => task.id)).toEqual([38])
+    expect(completedProjectScans(TASKS, null)).toEqual([])
+    expect(completedProjectScans(undefined, 50)).toEqual([])
+  })
+
+  it('选择器只提供本项目 COMPLETED 扫描；绑定调用 bindChecklistScan(id, scanTaskId, isPrimary)', async () => {
+    api.fetchChecklistAssessment.mockResolvedValue({ ...ASSESSMENT, scans: [] })
+    api.fetchScanTasks.mockResolvedValue(TASKS)
+    renderDetail()
+
+    // 打开选择器：RUNNING 任务与他人项目任务都不得出现在选项里
+    fireEvent.mouseDown(await screen.findByLabelText('选择本项目已完成扫描'))
+    expect(await screen.findByRole('option', { name: /#38/ })).toBeTruthy()
+    expect(screen.queryByRole('option', { name: /#39/ })).toBeNull()
+    expect(screen.queryByRole('option', { name: /#40/ })).toBeNull()
+
+    fireEvent.click(screen.getByRole('option', { name: /#38/ }))
+    fireEvent.click(screen.getByRole('button', { name: '绑定' }))
+
+    // assessmentId 来自路由参数（字符串），与页面其它 checklist 调用一致
+    await waitFor(() => expect(api.bindChecklistScan).toHaveBeenCalledWith('7', 38, true))
+    // 绑定后重新拉作业详情，canGenerate 才会从 false 翻成 true
+    expect(api.fetchChecklistAssessment.mock.calls.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('取消“设为主扫描”后按 isPrimary=false 绑定', async () => {
+    api.fetchChecklistAssessment.mockResolvedValue({ ...ASSESSMENT, scans: [] })
+    api.fetchScanTasks.mockResolvedValue(TASKS)
+    renderDetail()
+
+    fireEvent.mouseDown(await screen.findByLabelText('选择本项目已完成扫描'))
+    fireEvent.click(await screen.findByRole('option', { name: /#38/ }))
+    fireEvent.click(screen.getByRole('checkbox', { name: '设为主扫描' }))
+    fireEvent.click(screen.getByRole('button', { name: '绑定' }))
+
+    await waitFor(() => expect(api.bindChecklistScan).toHaveBeenCalledWith('7', 38, false))
+  })
+
+  it('客户级作业（无 projectId）提示改用项目级作业，不请求项目扫描', async () => {
+    api.fetchChecklistAssessment.mockResolvedValue({ ...ASSESSMENT, projectId: null, scans: [] })
+    renderDetail()
+
+    expect(await screen.findByText(/客户级作业暂无关联项目扫描/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '绑定' })).toBeNull()
+    expect(api.fetchScanTasks).not.toHaveBeenCalled()
+  })
+})
+
 describe('模板中心', () => {
   it('渲染三步流程与上传入口', async () => {
     render(<MemoryRouter><ChecklistTemplateCenter /></MemoryRouter>)
@@ -162,6 +233,8 @@ describe('报告页签：章节数据持久化与未绑扫描的拦截', () => {
     const button = await screen.findByRole('button', { name: /生成报告/ })
     expect(button.disabled).toBe(true)
     expect(screen.getAllByText(/还没有绑定扫描任务/).length).toBeGreaterThan(0)
+    // 禁用按钮必须自己说明下一步，而不是一个沉默的死按钮
+    expect(screen.getByText('需先绑定扫描任务并重算快照')).toBeTruthy()
   })
 
   it('已保存的章节数据会铺进编辑框并标“已保存”', async () => {

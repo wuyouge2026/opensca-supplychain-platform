@@ -288,10 +288,23 @@ export async function fetchAssets(filters = {}) {
   return shouldUseMockData() ? MOCK_DATA.assets : []
 }
 
-/** POST /assets — 创建或更新资产 */
+/** POST /assets — 创建手工维护资产（服务端 INSERT；更新必须走 PUT /assets/:id） */
 export async function upsertAsset(asset) {
   return request('/assets', {
     method: 'POST',
+    body: asset,
+  })
+}
+
+/**
+ * PUT /assets/:id — 按 id 更新资产（手工建档的编辑路径）。
+ *
+ * 为什么不能复用 POST：后端 `POST /assets` 是 create（忽略 id，直接 INSERT），用它对已有
+ * 资产“保存”会多出一条重复记录。载荷与 POST 相同（UpsertAssetRequest）。
+ */
+export async function updateAsset(id, asset) {
+  return request(`/assets/${encodeURIComponent(id)}`, {
+    method: 'PUT',
     body: asset,
   })
 }

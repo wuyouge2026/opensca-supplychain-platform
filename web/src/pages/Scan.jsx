@@ -23,7 +23,6 @@ import MenuItem from '@mui/material/MenuItem'
 import Divider from '@mui/material/Divider'
 import CloudUploadIcon from '@mui/icons-material/CloudUpload'
 import PlayArrowIcon from '@mui/icons-material/PlayArrow'
-import BatchPredictionIcon from '@mui/icons-material/BatchPrediction'
 
 const reportFormats = ['HTML', 'JSON', 'PDF']
 
@@ -298,15 +297,8 @@ export default function Scan() {
               : '未选择客户视角：扫描将作为临时任务，不归入任何客户'}
           </Typography>
         </Box>
-        <Button
-          variant="outlined"
-          size="small"
-          startIcon={<BatchPredictionIcon />}
-          onClick={() => navigate('/scan/batch')}
-          sx={{ textTransform: 'none' }}
-        >
-          批量扫描模式
-        </Button>
+        {/* 「批量扫描模式」入口随假页面一起删除（2026-12-15）：它指向的 /scan/batch 已重定向回
+            本页，留着就是一个点回原地的死按钮。批量能力要恢复，先有后端接口再放入口。 */}
       </Box>
 
       <Grid container spacing={2}>

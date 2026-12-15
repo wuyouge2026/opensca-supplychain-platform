@@ -234,6 +234,12 @@ export default function ChecklistReportTab({ assessmentId, canGenerate = true })
                   disabled={busy === 'report' || !canGenerate} onClick={doGenerate}>
             {busy === 'report' ? <CircularProgress size={16} /> : '生成报告'}
           </Button>
+          {/* 禁用的按钮必须自己说明缺什么，否则就是个沉默的死按钮 */}
+          {!canGenerate ? (
+            <Typography variant="caption" color="text.secondary">
+              需先绑定扫描任务并重算快照
+            </Typography>
+          ) : null}
           <Button size="small" disabled={busy === 'download'} onClick={doDownload}>
             下载报告
           </Button>
