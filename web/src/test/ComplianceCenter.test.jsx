@@ -1,6 +1,6 @@
 import React from 'react'
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import ComplianceCenter, { latestCompletedScanId } from '../pages/ComplianceCenter'
 import {
@@ -49,6 +49,11 @@ function renderPage() {
       <ComplianceCenter />
     </MemoryRouter>,
   )
+}
+
+function LocationProbe() {
+  const location = useLocation()
+  return <div data-testid="compliance-detail-location">{location.pathname}{location.search}</div>
 }
 
 async function selectBaseline(name) {
@@ -139,5 +144,27 @@ describe('合规中心 · 基线选择器', () => {
     renderPage()
 
     expect(await screen.findByText('基线服务不可用')).toBeTruthy()
+  })
+
+  it('进入详情页时把当前选中的基线带在 URL 上', async () => {
+    render(
+      <MemoryRouter initialEntries={['/compliance']}>
+        <Routes>
+          <Route path="/compliance" element={<ComplianceCenter />} />
+          <Route path="/compliance/:controlId" element={<LocationProbe />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    await screen.findByText('身份鉴别')
+    await waitFor(() => expect(screen.getByText(/demo-project/)).toBeTruthy())
+
+    await selectBaseline('金融行业')
+    await waitFor(() => expect(fetchComplianceControls).toHaveBeenLastCalledWith('financial_2024'))
+    expect(await screen.findByText('开源组件管理')).toBeTruthy()
+
+    fireEvent.click(screen.getAllByText('详情')[0])
+
+    expect(await screen.findByTestId('compliance-detail-location').then((el) => el.textContent))
+      .toBe('/compliance/F1?baseline=financial_2024')
   })
 })

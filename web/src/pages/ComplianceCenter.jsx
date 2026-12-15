@@ -139,6 +139,12 @@ export default function ComplianceCenter() {
     setBaseline(event.target.value)
   }, [])
 
+  // 进入详情页时带上当前基线，保证详情按同一套标准加载控制项与判定
+  const openControl = useCallback((id) => {
+    const qs = baseline ? `?baseline=${encodeURIComponent(baseline)}` : ''
+    navigate(`/compliance/${encodeURIComponent(id)}${qs}`)
+  }, [baseline, navigate])
+
   return (
     <Box>
       <Typography variant="h4" sx={{ fontWeight: 600, mb: 2.5 }}>合规中心</Typography>
@@ -222,7 +228,7 @@ export default function ComplianceCenter() {
             </TableHead>
             <TableBody>
               {rows.map((c) => (
-                <TableRow key={c.id} hover sx={{ cursor: 'pointer' }} onClick={() => navigate(`/compliance/${c.id}`)}>
+                <TableRow key={c.id} hover sx={{ cursor: 'pointer' }} onClick={() => openControl(c.id)}>
                   <TableCell><Typography variant="body2" sx={{ fontWeight: 500, color: 'var(--os-accent)' }}>{c.id}</Typography></TableCell>
                   <TableCell>{c.name}</TableCell>
                   <TableCell><Chip label={c.severity} size="small" sx={{ bgcolor: severityBg[c.severity] || '#fff1f0', color: '#CF1322', fontSize: 11 }} /></TableCell>
@@ -237,7 +243,7 @@ export default function ComplianceCenter() {
                   </TableCell>
                   <TableCell align="center">
                     <Button size="small" variant="outlined" sx={{ textTransform: 'none', fontSize: 12, borderRadius: 6 }}
-                      onClick={(e) => { e.stopPropagation(); navigate(`/compliance/${c.id}`) }}>
+                      onClick={(e) => { e.stopPropagation(); openControl(c.id) }}>
                       详情
                     </Button>
                   </TableCell>
