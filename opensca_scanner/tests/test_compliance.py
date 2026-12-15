@@ -12,9 +12,9 @@ class TestComplianceChecker:
         """默认映射文件加载。"""
         checker = ComplianceChecker()
         mapping = checker.load_mapping()
-        assert len(mapping) >= 6  # 至少 6 个等保控制项
-        assert mapping[0]["id"] == "8.1.1"
-        assert mapping[0]["name"] == "身份鉴别"
+        assert len(mapping) >= 71  # GB/T 22239-2019 三级 8.1 安全通用要求 71 个子项
+        assert mapping[0]["id"] == "8.1.1.1"
+        assert mapping[0]["name"] == "安全物理环境-物理位置选择"
 
     def test_load_mapping_invalid_path(self):
         """无效路径应返回空列表。"""
@@ -26,7 +26,7 @@ class TestComplianceChecker:
         """无发现项时全部返回未覆盖。"""
         checker = ComplianceChecker()
         results = checker.check([])
-        assert len(results) >= 6
+        assert len(results) >= 71
         for r in results:
             assert r["status"] == "未覆盖"
 
@@ -43,8 +43,8 @@ class TestComplianceChecker:
             )
         ]
         results = checker.check(findings)
-        # 查找入侵防范（8.1.4）
-        item = next(r for r in results if r["id"] == "8.1.4")
+        # 查找安全计算环境-入侵防范（8.1.4.4）
+        item = next(r for r in results if r["id"] == "8.1.4.4")
         assert item["status"] == "不符合"
         assert "MALICIOUS" in item["matched_rules"]
 
@@ -61,8 +61,8 @@ class TestComplianceChecker:
             )
         ]
         results = checker.check(findings)
-        # 查找安全审计（8.1.3）
-        item = next(r for r in results if r["id"] == "8.1.3")
+        # 查找安全计算环境-安全审计（8.1.4.3）
+        item = next(r for r in results if r["id"] == "8.1.4.3")
         assert "CN_VULN" in item["matched_rules"]
         assert item["status"] in ("部分符合", "符合")
 
@@ -79,8 +79,8 @@ class TestComplianceChecker:
             )
         ]
         results = checker.check(findings)
-        # 入侵防范（8.1.4）
-        item = next(r for r in results if r["id"] == "8.1.4")
+        # 安全计算环境-入侵防范（8.1.4.4）
+        item = next(r for r in results if r["id"] == "8.1.4.4")
         assert item["status"] == "部分符合"
 
     def test_check_severity_map(self):
@@ -88,13 +88,13 @@ class TestComplianceChecker:
         checker = ComplianceChecker()
         mapping = checker.load_mapping()
         sev_map = {m["id"]: m["severity"] for m in mapping}
-        assert sev_map["8.1.4"] == "critical"  # 入侵防范
-        assert sev_map["8.1.6"] == "low"  # 剩余信息保护
+        assert sev_map["8.1.4.4"] == "critical"  # 安全计算环境-入侵防范
+        assert sev_map["8.1.4.10"] == "low"  # 安全计算环境-剩余信息保护
 
     def test_check_default_returns_chinese_severity_labels(self):
         """缺省 check() 输出沿用旧映射路径的中文严重度标签。"""
         checker = ComplianceChecker()
         results = checker.check([])
         sev = {r["id"]: r["severity"] for r in results}
-        assert sev["8.1.4"] == "严重"  # 入侵防范
-        assert sev["8.1.6"] == "低危"  # 剩余信息保护
+        assert sev["8.1.4.4"] == "严重"  # 安全计算环境-入侵防范
+        assert sev["8.1.4.10"] == "低危"  # 安全计算环境-剩余信息保护

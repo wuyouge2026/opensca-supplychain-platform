@@ -28,8 +28,8 @@ const BASELINES = [
 
 const CONTROLS = {
   dengbao_general: [
-    { id: '8.1.1', name: '身份鉴别', severity: '高危', status: '未覆盖', matched_rules: [], evaluation_items: [] },
-    { id: '8.1.4', name: '入侵防范', severity: '严重', status: '未覆盖', matched_rules: [], evaluation_items: [] },
+    { id: '8.1.4.1', name: '安全计算环境-身份鉴别', severity: '高危', status: '未覆盖', matched_rules: [], evaluation_items: [] },
+    { id: '8.1.4.4', name: '安全计算环境-入侵防范', severity: '严重', status: '未覆盖', matched_rules: [], evaluation_items: [] },
   ],
   dbll_v2: [
     { id: 'SC.1', name: '供应链安全策略', severity: '高危', status: '未覆盖', matched_rules: [], evaluation_items: [] },
@@ -92,7 +92,7 @@ describe('合规中心 · 基线选择器', () => {
     renderPage()
 
     await waitFor(() => expect(fetchComplianceControls).toHaveBeenCalledWith('dengbao_general'))
-    expect(await screen.findByText('身份鉴别')).toBeTruthy()
+    expect(await screen.findByText('安全计算环境-身份鉴别')).toBeTruthy()
     expect(screen.getByTestId('baseline-description').textContent)
       .toContain('GB/T 22239-2019 安全通用要求')
     // 合规判定必须与控制项列表同一基线
@@ -101,7 +101,7 @@ describe('合规中心 · 基线选择器', () => {
 
   it('选择器渲染四条基线选项', async () => {
     renderPage()
-    await screen.findByText('身份鉴别')
+    await screen.findByText('安全计算环境-身份鉴别')
     await waitFor(() => expect(screen.getByText(/demo-project/)).toBeTruthy())
 
     fireEvent.mouseDown(screen.getByLabelText('合规基线'))
@@ -114,7 +114,7 @@ describe('合规中心 · 基线选择器', () => {
 
   it('切换基线会按新基线重载控制项与合规判定', async () => {
     renderPage()
-    await screen.findByText('身份鉴别')
+    await screen.findByText('安全计算环境-身份鉴别')
     // 等初始基线的判定结果落地，避免旧请求的 setState 落在切换动作之后
     await waitFor(() => expect(screen.getByText(/demo-project/)).toBeTruthy())
 
@@ -132,7 +132,7 @@ describe('合规中心 · 基线选择器', () => {
     fetchScanTasks.mockResolvedValue([{ id: 3, status: 'FAILED' }])
 
     renderPage()
-    await screen.findByText('身份鉴别')
+    await screen.findByText('安全计算环境-身份鉴别')
 
     expect(checkCompliance).not.toHaveBeenCalled()
     expect(screen.getByText(/暂无可判定的已完成扫描/)).toBeTruthy()
@@ -155,7 +155,7 @@ describe('合规中心 · 基线选择器', () => {
         </Routes>
       </MemoryRouter>,
     )
-    await screen.findByText('身份鉴别')
+    await screen.findByText('安全计算环境-身份鉴别')
     await waitFor(() => expect(screen.getByText(/demo-project/)).toBeTruthy())
 
     await selectBaseline('金融行业')

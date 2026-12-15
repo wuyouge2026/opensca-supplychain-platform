@@ -167,13 +167,13 @@ class TestComplianceCheckerIntegration:
         checker = ComplianceChecker()
         # 加载映射
         mapping = checker.load_mapping()
-        assert len(mapping) >= 6
+        assert len(mapping) >= 71
 
         results = checker.check(sample_report.all_findings)
         assert len(results) > 0
 
-        # 查找入侵防范（8.1.4）
-        item_8_1_4 = next((r for r in results if r["id"] == "8.1.4"), None)
+        # 查找安全计算环境-入侵防范（8.1.4.4）
+        item_8_1_4 = next((r for r in results if r["id"] == "8.1.4.4"), None)
         assert item_8_1_4 is not None
         assert "MALICIOUS" in item_8_1_4["matched_rules"]
 
@@ -183,7 +183,7 @@ class TestComplianceCheckerIntegration:
 
         checker = ComplianceChecker()
         results = checker.check(sample_report.all_findings)
-        assert len(results) >= 6
+        assert len(results) >= 71
         # 验证所有项都有状态
         for item in results:
             assert "status" in item

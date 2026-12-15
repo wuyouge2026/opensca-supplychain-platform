@@ -25,8 +25,8 @@ const BASELINES = [
 // 控制项定义来自 GET /compliance/controls（status 恒为“未覆盖”，matched_rules 为空）；
 // 真正的判定结果只能来自 GET /compliance/check/:scanId。
 const CONTROL_811 = {
-  id: '8.1.1',
-  name: '身份鉴别',
+  id: '8.1.4.1',
+  name: '安全计算环境-身份鉴别',
   description: '应对登录的用户进行身份标识和鉴别，身份标识具有唯一性',
   evaluation_items: ['应对登录用户进行身份标识和鉴别', '口令应具有足够复杂度并定期更换'],
   matched_rules: [],
@@ -75,11 +75,11 @@ describe('合规控制项详情', () => {
   })
 
   it('渲染接口返回的真实控制项，而不是旧 mock 的入侵防范', async () => {
-    renderPage('8.1.1')
+    renderPage('8.1.4.1')
 
-    expect(await screen.findByText('身份鉴别')).toBeVisible()
+    expect(await screen.findByText('安全计算环境-身份鉴别')).toBeVisible()
     expect(fetchComplianceControls).toHaveBeenCalledWith('dengbao_general')
-    expect(screen.getByText('8.1.1')).toBeVisible()
+    expect(screen.getByText('8.1.4.1')).toBeVisible()
     expect(screen.getByText('高危')).toBeVisible()
     expect(screen.getByText('应对登录的用户进行身份标识和鉴别，身份标识具有唯一性')).toBeVisible()
 
@@ -90,14 +90,14 @@ describe('合规控制项详情', () => {
   })
 
   it('展示 evaluation_items', async () => {
-    renderPage('8.1.1')
+    renderPage('8.1.4.1')
 
     expect(await screen.findByText('应对登录用户进行身份标识和鉴别')).toBeVisible()
     expect(screen.getByText('口令应具有足够复杂度并定期更换')).toBeVisible()
   })
 
   it('完成扫描的判定结果里 matched_rules 非空时逐条展示规则 id', async () => {
-    renderPage('8.1.1')
+    renderPage('8.1.4.1')
 
     expect(await screen.findByText('MALICIOUS')).toBeVisible()
     expect(screen.getByText('AI_MALICIOUS')).toBeVisible()
@@ -113,18 +113,18 @@ describe('合规控制项详情', () => {
       ...CHECK_811,
       controls: [{ ...CONTROL_811, status: '未覆盖', matched_rules: [] }],
     })
-    renderPage('8.1.1')
+    renderPage('8.1.4.1')
 
-    expect(await screen.findByText('身份鉴别')).toBeVisible()
+    expect(await screen.findByText('安全计算环境-身份鉴别')).toBeVisible()
     expect(await screen.findByText('暂无匹配规则')).toBeVisible()
   })
 
   it('URL 里没有 baseline 时回落到 fetchComplianceBaselines 的第一条基线', async () => {
-    renderPage('8.1.1', '')
+    renderPage('8.1.4.1', '')
 
     await waitFor(() => expect(fetchComplianceBaselines).toHaveBeenCalled())
     await waitFor(() => expect(fetchComplianceControls).toHaveBeenCalledWith('dengbao_general'))
-    expect(await screen.findByText('身份鉴别')).toBeVisible()
+    expect(await screen.findByText('安全计算环境-身份鉴别')).toBeVisible()
   })
 
   it('未知 controlId 展示可读提示而不是空白页', async () => {
@@ -137,9 +137,9 @@ describe('合规控制项详情', () => {
   it('没有已完成扫描时只展示控制项定义，且不调用合规判定', async () => {
     fetchScanTasks.mockResolvedValue([{ id: 3, status: 'FAILED' }])
 
-    renderPage('8.1.1')
+    renderPage('8.1.4.1')
 
-    expect(await screen.findByText('身份鉴别')).toBeVisible()
+    expect(await screen.findByText('安全计算环境-身份鉴别')).toBeVisible()
     expect(await screen.findByText(/暂无可判定的已完成扫描/)).toBeVisible()
     expect(checkCompliance).not.toHaveBeenCalled()
   })
@@ -147,7 +147,7 @@ describe('合规控制项详情', () => {
   it('控制项接口失败时展示可读错误且不崩溃', async () => {
     fetchComplianceControls.mockRejectedValue(new Error('控制项服务不可用'))
 
-    renderPage('8.1.1')
+    renderPage('8.1.4.1')
 
     expect(await screen.findByText('控制项服务不可用')).toBeVisible()
     expect(screen.getByText('返回合规中心')).toBeVisible()
@@ -156,10 +156,10 @@ describe('合规控制项详情', () => {
   it('合规判定接口失败时展示可读错误', async () => {
     checkCompliance.mockRejectedValue(new Error('合规检查服务不可用'))
 
-    renderPage('8.1.1')
+    renderPage('8.1.4.1')
 
     expect(await screen.findByText('合规检查服务不可用')).toBeVisible()
     // 定义仍可阅读，不因判定失败整页空白
-    expect(screen.getByText('身份鉴别')).toBeVisible()
+    expect(screen.getByText('安全计算环境-身份鉴别')).toBeVisible()
   })
 })

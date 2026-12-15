@@ -1096,12 +1096,12 @@ export const MOCK_DATA = {
 
   // 等保合规控制项
   complianceControls: [
-    { id: "8.1.1", name: "身份鉴别", status: "符合", severity: "高危" },
-    { id: "8.1.2", name: "访问控制", status: "部分符合", severity: "高危" },
-    { id: "8.1.3", name: "安全审计", status: "符合", severity: "中危" },
-    { id: "8.1.4", name: "入侵防范", status: "不符合", severity: "严重" },
-    { id: "8.1.5", name: "数据完整性", status: "未覆盖", severity: "高危" },
-    { id: "8.1.6", name: "剩余信息保护", status: "未覆盖", severity: "低危" },
+    { id: "8.1.4.1", name: "安全计算环境-身份鉴别", status: "符合", severity: "高危" },
+    { id: "8.1.4.2", name: "安全计算环境-访问控制", status: "部分符合", severity: "高危" },
+    { id: "8.1.4.3", name: "安全计算环境-安全审计", status: "符合", severity: "中危" },
+    { id: "8.1.4.4", name: "安全计算环境-入侵防范", status: "不符合", severity: "严重" },
+    { id: "8.1.4.7", name: "安全计算环境-数据完整性", status: "未覆盖", severity: "高危" },
+    { id: "8.1.4.10", name: "安全计算环境-剩余信息保护", status: "未覆盖", severity: "低危" },
   ],
 }
 // ============================================================

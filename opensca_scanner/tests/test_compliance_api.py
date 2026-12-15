@@ -19,8 +19,81 @@ API = "/api"
 BASELINE_IDS = ("dengbao_general", "dbll_v2", "financial_2024", "basic")
 
 # 等保 2.0 通用要求（GB/T 22239-2019 8.1.x 条款号）的控制项
-DENGBAO_CONTROL_IDS = ["8.1.1", "8.1.2", "8.1.3", "8.1.4", "8.1.5", "8.1.6"]
-DENGBAO_FIRST_NAME = "身份鉴别"
+# GB/T 22239-2019 第三级 8.1 安全通用要求：10 个安全域、71 个子项（控制项 id = 8.1.x.y）
+DENGBAO_CONTROL_IDS = [
+    "8.1.1.1",
+    "8.1.1.2",
+    "8.1.1.3",
+    "8.1.1.4",
+    "8.1.1.5",
+    "8.1.1.6",
+    "8.1.1.7",
+    "8.1.1.8",
+    "8.1.1.9",
+    "8.1.1.10",
+    "8.1.2.1",
+    "8.1.2.2",
+    "8.1.2.3",
+    "8.1.3.1",
+    "8.1.3.2",
+    "8.1.3.3",
+    "8.1.3.4",
+    "8.1.3.5",
+    "8.1.3.6",
+    "8.1.4.1",
+    "8.1.4.2",
+    "8.1.4.3",
+    "8.1.4.4",
+    "8.1.4.5",
+    "8.1.4.6",
+    "8.1.4.7",
+    "8.1.4.8",
+    "8.1.4.9",
+    "8.1.4.10",
+    "8.1.4.11",
+    "8.1.5.1",
+    "8.1.5.2",
+    "8.1.5.3",
+    "8.1.5.4",
+    "8.1.6.1",
+    "8.1.6.2",
+    "8.1.6.3",
+    "8.1.6.4",
+    "8.1.7.1",
+    "8.1.7.2",
+    "8.1.7.3",
+    "8.1.7.4",
+    "8.1.7.5",
+    "8.1.8.1",
+    "8.1.8.2",
+    "8.1.8.3",
+    "8.1.8.4",
+    "8.1.9.1",
+    "8.1.9.2",
+    "8.1.9.3",
+    "8.1.9.4",
+    "8.1.9.5",
+    "8.1.9.6",
+    "8.1.9.7",
+    "8.1.9.8",
+    "8.1.9.9",
+    "8.1.9.10",
+    "8.1.10.1",
+    "8.1.10.2",
+    "8.1.10.3",
+    "8.1.10.4",
+    "8.1.10.5",
+    "8.1.10.6",
+    "8.1.10.7",
+    "8.1.10.8",
+    "8.1.10.9",
+    "8.1.10.10",
+    "8.1.10.11",
+    "8.1.10.12",
+    "8.1.10.13",
+    "8.1.10.14",
+]
+DENGBAO_FIRST_NAME = "安全物理环境-物理位置选择"
 
 # 供应链安全专项（产品自定义 id，不再借用 GB 条款号）
 SUPPLY_CHAIN_CONTROL_IDS = ["SC.1", "SC.2", "SC.3", "SC.4", "SC.5", "SC.6"]
@@ -68,23 +141,24 @@ class TestComplianceControlsBaseline:
         assert _controls("") == _controls()
 
     def test_dengbao_general_keeps_gbt_clause_content(self):
-        """dengbao_general 保留真实 GB/T 22239-2019 条款号与评估项。"""
+        """dengbao_general 是完整的 GB/T 22239-2019 第三级 8.1 安全通用要求（71 项）。"""
         data = _controls("dengbao_general")
+        assert len(data) == 71
         assert [c["id"] for c in data] == DENGBAO_CONTROL_IDS
-        assert [c["name"] for c in data] == [
-            "身份鉴别",
-            "访问控制",
-            "安全审计",
-            "入侵防范",
-            "数据完整性",
-            "剩余信息保护",
-        ]
-        assert data[0]["evaluation_items"] == [
-            "应采用口令、密码技术、生物技术等两种或以上组合进行身份鉴别",
-            "应提供身份标识和鉴别失败处理功能",
-        ]
-        assert data[0]["severity"] == "高危"
-        assert data[3]["severity"] == "严重"
+        by_id = {c["id"]: c for c in data}
+        # 典型条款：8.1.4.1 身份鉴别（原 6 条之一，改到真实条款号）
+        assert by_id["8.1.4.1"]["name"] == "安全计算环境-身份鉴别"
+        assert by_id["8.1.4.4"]["name"] == "安全计算环境-入侵防范"
+        assert by_id["8.1.4.10"]["name"] == "安全计算环境-剩余信息保护"
+        assert by_id["8.1.4.1"]["evaluation_items"][0].startswith("应对登录的用户进行身份标识和鉴别")
+        assert any("应采用口令、密码技术" in it for it in by_id["8.1.4.1"]["evaluation_items"])
+        assert by_id["8.1.4.4"]["severity"] == "严重"
+        assert by_id["8.1.4.10"]["severity"] == "低危"
+        # 211 条测评项（a/b/c…）全部收入
+        assert sum(len(c["evaluation_items"]) for c in data) == 211
+        # 10 个域都有控制项
+        domains = {c["id"].rsplit(".", 1)[0] for c in data}
+        assert len(domains) == 10
 
     def test_dbll_v2_returns_supply_chain_controls_with_product_ids(self):
         """dbll_v2 是产品自定义供应链专项，id 为 SC.x 而非 GB 条款号。"""
@@ -175,23 +249,12 @@ class TestComplianceCheckBaseline:
         data = resp.json()
         assert data["total_count"] == len(DENGBAO_CONTROL_IDS)
         assert [c["id"] for c in data["controls"]] == DENGBAO_CONTROL_IDS
-        assert [c["name"] for c in data["controls"]] == [
-            "身份鉴别",
-            "访问控制",
-            "安全审计",
-            "入侵防范",
-            "数据完整性",
-            "剩余信息保护",
-        ]
-        # 缺省输出保持旧 YAML 的严重度中文标签，不能因改走 JSON 变成英文
-        assert [c["severity"] for c in data["controls"]] == [
-            "高危",
-            "高危",
-            "中危",
-            "严重",
-            "高危",
-            "低危",
-        ]
+        by_id = {c["id"]: c for c in data["controls"]}
+        assert by_id["8.1.4.4"]["name"] == "安全计算环境-入侵防范"
+        # 缺省输出保持中文严重度标签，不能因改走 JSON 变成英文
+        assert by_id["8.1.4.1"]["severity"] == "高危"
+        assert by_id["8.1.4.4"]["severity"] == "严重"
+        assert by_id["8.1.4.10"]["severity"] == "低危"
 
     def test_check_without_baseline_bytes_equal_dengbao_general(self):
         default_resp = client.get(f"{API}/compliance/check/scan-1")
@@ -309,7 +372,7 @@ class TestComplianceCheckFindings:
         assert data["non_compliant_count"] > 0
         assert data["overall_status"] == "不符合"
         by_id = {c["id"]: c for c in data["controls"]}
-        assert by_id["8.1.4"]["status"] == "不符合"
+        assert by_id["8.1.4.4"]["status"] == "不符合"
         assert data["project_name"] == "demo"
         assert data["scan_id"] == "scan-1"
 
