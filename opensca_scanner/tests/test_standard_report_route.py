@@ -54,6 +54,19 @@ def test_html_json返回base64内容():
     assert parsed["project_name"] == "demo-project"
 
 
+def test_html为自包含单文件_内联本地资源():
+    """标准报告走单文件下载：HTML 不能残留 assets/ 外链，否则样式/图表丢失。"""
+    result = render_standard_report(
+        {"report": REPORT_PAYLOAD, "formats": ["html"]}
+    )
+    html = base64.b64decode(result["files"][0]["contentBase64"]).decode("utf-8")
+
+    assert 'href="assets/' not in html
+    assert 'src="assets/' not in html
+    assert "<style>" in html
+    assert "echarts" in html.lower()
+
+
 def test_未知格式返回400并列出可用格式():
     with pytest.raises(HTTPException) as ei:
         render_standard_report({"report": REPORT_PAYLOAD, "formats": ["docx"]})

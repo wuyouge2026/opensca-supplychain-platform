@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import re
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -102,10 +103,59 @@ def _parse_report(payload: dict[str, Any]) -> Report:
         ) from exc
 
 
+_ASSET_LINK_RE = re.compile(r'<link[^>]+href="assets/([^"]+)"[^>]*>')
+_ASSET_SCRIPT_RE = re.compile(r'<script[^>]+src="assets/([^"]+)"[^>]*></script>')
+
+
+def _inline_assets(html: str, template_dir: Path) -> str:
+    """把模板引用的本地 ``assets/`` 资源内联进 HTML，返回自包含单文件。
+
+    为什么要它：``HTMLRenderer`` 生成的 HTML 通过相对路径引用
+    ``assets/tailwind.min.css`` / ``assets/echarts.min.js``（扫描流程会把 assets/ 目录
+    一起交付）。但标准报告通过 HTTP 单文件下载（``/api/reports/{id}/download`` 只返回
+    一个对象），拿到的 HTML 找不到同目录 assets/，样式与图表全部丢失。这里把引用替换成
+    内联 ``<style>`` / ``<script>``，保证下载单个文件即可离线打开。
+
+    找不到资源文件时保留原引用（不让整次渲染失败），由日志提示。
+    """
+    assets_dir = template_dir / "assets"
+
+    def _read(name: str) -> str | None:
+        try:
+            return (assets_dir / name).read_text(encoding="utf-8")
+        except OSError:
+            logger.warning("报告资源文件缺失，保持外链: %s", name)
+            return None
+
+    def _link(match: re.Match[str]) -> str:
+        name = match.group(1)
+        if not name.endswith(".css"):
+            return match.group(0)
+        content = _read(name)
+        if content is None:
+            return match.group(0)
+        return f"<style>\n{content}\n</style>"
+
+    def _script(match: re.Match[str]) -> str:
+        name = match.group(1)
+        if not name.endswith(".js"):
+            return match.group(0)
+        content = _read(name)
+        if content is None:
+            return match.group(0)
+        return f"<script>\n{content}\n</script>"
+
+    html = _ASSET_LINK_RE.sub(_link, html)
+    return _ASSET_SCRIPT_RE.sub(_script, html)
+
+
 def _render_format(report: Report, fmt: str, target: Path) -> bytes:
     """按格式调用既有渲染器；不在这里新写任何渲染逻辑。"""
     if fmt == "html":
-        HTMLRenderer().render(report, str(target))
+        renderer = HTMLRenderer()
+        renderer.render(report, str(target))
+        html = target.read_text(encoding="utf-8")
+        target.write_text(_inline_assets(html, Path(renderer.template_dir)), encoding="utf-8")
     elif fmt == "json":
         JSONRenderer().render(report, str(target))
     elif fmt == "pdf":

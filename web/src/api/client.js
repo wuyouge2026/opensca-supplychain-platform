@@ -827,6 +827,9 @@ export async function fetchReports(filters = {}) {
   const params = new URLSearchParams()
   if (filters.scanTaskId) params.set('scanTaskId', filters.scanTaskId)
   if (filters.customerId) params.set('customerId', filters.customerId)
+  // B2：报告按项目查询——后端经 scan_task / checklist_assessment 两条归属链过滤（不加这行，
+  // 页面上的「项目」下拉选了也白选：参数在客户端就被丢掉了）。
+  if (filters.projectId) params.set('projectId', filters.projectId)
   const data = await request(`/reports${params.toString() ? '?' + params.toString() : ''}`)
   if (data) return data
   return shouldUseMockData() ? MOCK_DATA.reports : []
