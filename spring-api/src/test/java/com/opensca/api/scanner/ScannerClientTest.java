@@ -27,6 +27,11 @@ class ScannerClientTest {
 
   /** @param enabledEngines 引擎勾选；null = 不传该字段（老行为：全部引擎） */
   private static ScannerClient.ScannerTaskRequest sampleRequest(List<String> enabledEngines) {
+    return sampleRequest(enabledEngines, "", "");
+  }
+
+  private static ScannerClient.ScannerTaskRequest sampleRequest(
+      List<String> enabledEngines, String repoUrl, String repoBranch) {
     return new ScannerClient.ScannerTaskRequest(
         "biz-1",
         "1",
@@ -53,14 +58,25 @@ class ScannerClientTest {
         "/usr/local/bin/semgrep",
         "auto",
          "/usr/local/bin/osv-scanner",
-         false,
-         false,
-         false,
-         false,
-         false,
-         false,
-         false,
-         false,
+         false, // enable_cicd_check
+         false, // enable_secret_scan
+         false, // enable_provenance_check
+         false, // enable_code_clone
+         false, // enable_container_check
+         false, // enable_lifecycle_check
+         false, // enable_activity_check
+         "", // dast_url
+         "", // dast_path
+         repoUrl, // repo_url
+         repoBranch, // repo_branch
+         false, // enable_iast
+         "", // iast_path
+         "", // iast_report_path
+         false, // enable_fuzzing
+         "", // fuzzing_path
+         "", // fuzzing_corpus_path
+         false, // enable_misconfig_check
+         "all", // scan_scope
          enabledEngines);  }
 
   @Test
@@ -135,6 +151,27 @@ class ScannerClientTest {
             MediaType.APPLICATION_JSON));
 
     new ScannerClient(builder.build(), propertiesWithToken()).createTask(sampleRequest(null));
+
+    server.verify();
+  }
+
+  /** 按仓库扫描：repo_url / repo_branch 必须原样进入 scanner 请求（CI/PR 触发路径 A）。 */
+  @Test
+  void createTaskShouldSerialiseRepoSource() {
+    RestClient.Builder builder = RestClient.builder();
+    MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+    server.expect(requestTo(BASE_URL + "/tasks"))
+        .andExpect(request -> assertThat(bodyOf(request))
+            .contains("\"repo_url\":\"https://gitlab.example.com/g/p.git\"")
+            .contains("\"repo_branch\":\"feature/x\""))
+        .andRespond(withSuccess(
+            """
+            {"business_task_id":"biz-1","scanner_task_id":"scan-1","status":"queued","message":"任务已接收","queue_position":1}
+            """,
+            MediaType.APPLICATION_JSON));
+
+    new ScannerClient(builder.build(), propertiesWithToken())
+        .createTask(sampleRequest(null, "https://gitlab.example.com/g/p.git", "feature/x"));
 
     server.verify();
   }

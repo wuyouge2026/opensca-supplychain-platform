@@ -50,6 +50,15 @@ class ScanControllerEngineSelectionTest {
         false, // enableLifecycleCheck
         false, // enableActivityCheck
         false, // enableMisconfigCheck
+        "", // dastUrl
+        "", // dastPath
+        false, // enableIast
+        "", // iastPath
+        "", // iastReportPath
+        false, // enableFuzzing
+        "", // fuzzingPath
+        "", // fuzzingCorpusPath
+        "all", // scanScope
         enabledEngines,
         null); // file（本测试只验参数搬运，不落盘）
     ArgumentCaptor<ScanController.CreateScanRequest> captor =

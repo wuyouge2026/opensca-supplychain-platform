@@ -78,7 +78,7 @@ class PermissionAnnotationCoverageTest {
           "asset:edit");
 
   /** 写端点总数：7 个控制器 × 各自的 POST/PUT/DELETE/PATCH。见下方基线用例。 */
-  private static final int WRITE_ENDPOINT_COUNT = 25;
+  private static final int WRITE_ENDPOINT_COUNT = 26;
 
   /** "本端点显式不需要动作权限"在期望表里的取值（Map 不允许 null 值）。 */
   private static final String NO_PERMISSION = "NO_PERMISSION_REQUIRED";
@@ -102,6 +102,7 @@ class PermissionAnnotationCoverageTest {
           Map.entry("ScanController#delete", "scan:cancel"),
           Map.entry("ScanController#create", "scan:create"),
           Map.entry("ScanController#createFromObject", "scan:create"),
+          Map.entry("ScanController#createFromRepo", "scan:create"),
           Map.entry("ScanController#presignUploadUrl", NO_PERMISSION),
           Map.entry("ProjectController#create", "project:edit"),
           Map.entry("AssetController#create", "asset:edit"),

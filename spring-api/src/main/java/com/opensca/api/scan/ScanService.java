@@ -25,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import org.springframework.http.HttpStatus;
 import org.springframework.util.DigestUtils;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -36,7 +37,10 @@ import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class ScanService {
@@ -52,6 +56,17 @@ public class ScanService {
   private static final ScanController.ScanFlags DEFAULT_FLAGS =
       new ScanController.ScanFlags(
           true, true, true, true, true, true, true, true, true, true, true, true, true);
+
+  /**
+   * 每个项目同时运行的「仓库扫描」上限（口径 2，见 docs/decisions 决定 7）。
+   *
+   * <p>为什么给保守值：CI 多人推送会瞬时把扫描器打满，而仓库扫描比上传扫描更贵
+   * （要 clone + 全量检测）。先用 2，按实测再调。
+   */
+  private static final long MAX_REPO_SCANS_PER_PROJECT = 2L;
+
+  /** 口径 2b（A-06）：平台级上传扫描并发上限。保护的是整机 CPU/内存，不是某个项目。 */
+  private static final long MAX_UPLOAD_SCANS_RUNNING = 3L;
 
   private final JdbcTemplate jdbcTemplate;
   private final JsonSupport json;
@@ -148,6 +163,9 @@ public class ScanService {
     if (file == null || file.isEmpty()) {
       throw new IllegalArgumentException("上传文件不能为空");
     }
+    // A-06：上传扫描平台级并发配额——单个 600MB 包可把 CPU 打满 25 分钟，
+    // 无上限的并发上传会拖垮整机。
+    requireUploadScanQuota();
     String businessTaskId = "scan_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
     String sourceName = sanitizeFileName(file.getOriginalFilename());
     String inputObjectKey = "uploads/" + businessTaskId + "/" + sourceName;
@@ -162,11 +180,24 @@ public class ScanService {
         request.reportTemplate(),
         request.enableAi(),
         request.enabledEngines(),
-        request.flags());
+        request.flags(),
+        request.dastUrl(),
+        request.dastPath(),
+        "",
+        "",
+        request.enableIast(),
+        request.iastPath(),
+        request.iastReportPath(),
+        request.enableFuzzing(),
+        request.fuzzingPath(),
+        request.fuzzingCorpusPath(),
+        blankToDefault(request.scanScope(), "all"));
   }
 
   @Transactional
   public ScanTaskDto createObjectTask(ScanController.CreateObjectScanRequest request) {
+    // A-06：对象输入同样是上传扫描（CI/脚本通道），共用平台级配额
+    requireUploadScanQuota();
     String businessTaskId = "scan_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
     return createAndDispatch(
         businessTaskId,
@@ -178,7 +209,120 @@ public class ScanService {
         request.reportTemplate(),
         request.enableAi(),
         request.enabledEngines(),
-        request.flags());
+        request.flags(),
+        request.dastUrl(),
+        request.dastPath(),
+        "",
+        "",
+        request.enableIast(),
+        request.iastPath(),
+        request.iastReportPath(),
+        request.enableFuzzing(),
+        request.fuzzingPath(),
+        request.fuzzingCorpusPath(),
+        blankToDefault(request.scanScope(), "all"));
+  }
+
+  /**
+   * 按代码仓库创建扫描。
+   *
+   * <p>为什么需要：CI/PR 触发时平台本地没有制品，但扫描结果必须回流平台
+   * （风险中心/报告/门禁/自动复测才看得到）。平台不拿代码，只下仓库地址，
+   * 由扫描器 clone 并走与手动扫描完全相同的流程（含回调）。
+   */
+  @Transactional
+  public ScanTaskDto createRepoTask(ScanController.CreateRepoScanRequest request) {
+    if (request.repoUrl() == null || request.repoUrl().isBlank()) {
+      throw new IllegalArgumentException("repoUrl 不能为空");
+    }
+    // 口径 1（决定 7）：仓库扫描的结果会进风险中心与报告，归属错了等于把 A 团队的风险算到 B 团队，
+    // 因此必须显式指定项目，不接受“落到默认租户”。
+    if (request.projectId() == null) {
+      throw new IllegalArgumentException("仓库扫描必须指定 projectId（结果要归属到具体项目）");
+    }
+    requireRepoScanQuota(request.projectId());
+    requireOwnedProjectForSession(request.projectId());
+    String businessTaskId = "scan_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+    ScanTaskDto task =
+        createAndDispatch(
+            businessTaskId,
+            request.projectId(),
+            request.projectName(),
+            "", // 没有上传制品：扫描器按 repoUrl clone
+            request.repoUrl(),
+            request.formats(),
+            request.reportTemplate(),
+            request.enableAi(),
+            request.enabledEngines(),
+            request.flags(),
+            request.dastUrl(),
+            request.dastPath(),
+            request.repoUrl(),
+            request.repoBranch(),
+            request.enableIast(),
+            request.iastPath(),
+            request.iastReportPath(),
+            request.enableFuzzing(),
+            request.fuzzingPath(),
+            request.fuzzingCorpusPath(),
+            // G-17：仓库扫描范围默认全量（boundary：仓库形态不支持 direct_only）
+            blankToDefault(request.scanScope(), "all"));
+    markPreviewIfNeeded(task, request);
+    return task;
+  }
+
+  private void requireUploadScanQuota() {
+    Long running = jdbcTemplate.queryForObject(
+        """
+        /* tenant-scope: intentional-global (A-06 平台级资源护栏，统计全部租户的运行中上传扫描) */
+        SELECT COUNT(*) FROM scan_task
+        WHERE status IN ('QUEUED', 'RUNNING')
+          AND JSON_UNQUOTE(JSON_EXTRACT(dispatch_json, '$.repoUrl')) IS NULL
+        """,
+        Long.class);
+    if (running != null && running >= MAX_UPLOAD_SCANS_RUNNING) {
+      throw new ResponseStatusException(
+          HttpStatus.TOO_MANY_REQUESTS,
+          "平台正在运行的上传扫描已达上限 " + MAX_UPLOAD_SCANS_RUNNING + "，请稍后重试");
+    }
+  }
+
+  /**
+   * 口径 2（决定 7）：每个项目的仓库扫描并发上限。
+   *
+   * <p>注意只统计“仓库扫描”（dispatch_json 里有 repoUrl）；上传扫描走口径 2b 的平台级配额。
+   */
+  private void requireRepoScanQuota(Long projectId) {
+    Long running = jdbcTemplate.queryForObject(
+        """
+        SELECT COUNT(*) FROM scan_task
+        WHERE project_id = ? AND status IN ('QUEUED', 'RUNNING')
+          AND JSON_UNQUOTE(JSON_EXTRACT(dispatch_json, '$.repoUrl')) IS NOT NULL
+        """,
+        Long.class,
+        projectId);
+    if (running != null && running >= MAX_REPO_SCANS_PER_PROJECT) {
+      throw new ResponseStatusException(
+          HttpStatus.TOO_MANY_REQUESTS,
+          "该项目正在运行的仓库扫描已达上限 " + MAX_REPO_SCANS_PER_PROJECT + "，请稍后重试");
+    }
+  }
+
+  /**
+   * 口径 3（决定 7）：PR 分支的扫描标为“预览”，默认不计入风险统计与列表。
+   *
+   * <p>为什么由调用方显式指定而不是猜默认分支：平台不知道目标仓库的默认分支是什么，
+   * 猜错会把“主干扫描”当预览藏起来（更危险的错）。CI 侧知道事件类型，由它传 preview。
+   * 标记存在 dispatch_json 里（不动表结构）；读取侧的过滤见 FindingService。
+   */
+  private void markPreviewIfNeeded(ScanTaskDto task, ScanController.CreateRepoScanRequest request) {
+    if (!Boolean.TRUE.equals(request.preview())) {
+      return;
+    }
+    jdbcTemplate.update(
+        "UPDATE scan_task SET dispatch_json = JSON_SET(COALESCE(dispatch_json, JSON_OBJECT()), '$.preview', true) WHERE id = ?",
+        task.id());
+    log.info("仓库扫描已标记为预览（PR 分支，不计入风险统计）: task={} branch={}", task.id(), request.repoBranch());
   }
 
   @Transactional
@@ -340,6 +484,44 @@ public class ScanService {
       } catch (Exception ex) {
         log.error("finding/SBOM 解析入库失败: {}", ex.getMessage(), ex);
       }
+
+      // 复测收口：本任务若由「发起复测」派发，扫描完成后自动与基线比对并更新状态。
+      //
+      // 为什么放在「事务提交后」而不是就地调用：复测比对与扫描结果入库共用同一个事务，
+      // 比对那边任何 SQL 出错都会把事务标成 rollback-only——就地 try/catch 挡不住这个标记，
+      // 结果就是 finding/SBOM 全部回滚、回调 500。放到 afterCommit 后，它跑在自己的事务里，
+      // 出错只影响复测状态。另一个原因：比对的是本次刚写入的 findings，必须等它们提交后
+      // 才能被另一条连接看到。
+      scheduleAfterCommit(
+          () -> {
+            // 仓库扫描（CI/PR 触发）：先为“上次同仓库同分支”的未关闭发现登记复测，再统一比对收口。
+            // 顺序不能反——resolve 只处理“已登记的待复测”。
+            try {
+              autoBindRetestsForRepoScan(task);
+            } catch (Exception ex) {
+              log.warn("仓库扫描自动复测登记失败（不影响扫描结果入库）: {}", ex.getMessage());
+            }
+            try {
+              findingService.resolveRetestsForScan(task.id());
+            } catch (Exception ex) {
+              log.error("复测比对失败（不影响扫描结果入库）: scanTaskId={} {}", task.id(), ex.getMessage(), ex);
+            }
+          },
+          "复测比对",
+          task.id());
+    } else if ("FAILED".equals(status) || "CANCELLED".equals(status)) {
+      // 复测扫描自己失败/被取消：把等它的复测记录标为失败并还原人工判定，
+      // 不能让 finding 永远停在「复测中」。
+      scheduleAfterCommit(
+          () -> {
+            try {
+              findingService.failRetestsForScan(task.id(), blankToEmpty(request.error()));
+            } catch (Exception ex) {
+              log.error("复测失败收口失败（不影响扫描结果入库）: scanTaskId={} {}", task.id(), ex.getMessage(), ex);
+            }
+          },
+          "复测失败收口",
+          task.id());
     }
 
     auditService.record("system", "SCAN_CALLBACK", "scan_task", String.valueOf(task.id()),
@@ -595,7 +777,18 @@ public class ScanService {
       String reportTemplate,
       boolean enableAi,
       List<String> enabledEngines,
-      ScanController.ScanFlags flags) {
+      ScanController.ScanFlags flags,
+      String dastUrl,
+      String dastPath,
+      String repoUrl,
+      String repoBranch,
+      boolean enableIast,
+      String iastPath,
+      String iastReportPath,
+      boolean enableFuzzing,
+      String fuzzingPath,
+      String fuzzingCorpusPath,
+      String scanScope) {
     // 空值兜底：调用方（尤其是直接打 JSON 接口的集成方）可能不带 flags。
     // 不兜底的话下面 flags.cnVuln() 会抛 NPE，并被外层 catch 转成一条 FAILED 任务。
     ScanController.ScanFlags effectiveFlags = flags == null ? DEFAULT_FLAGS : flags;
@@ -617,6 +810,25 @@ public class ScanService {
         outputPrefix,
         blankToEmpty(sourceObjectName),
         formats);
+
+    // 引擎开关与报告模板落库：复测据此复用原任务的引擎配置（见 persistDispatchConfig）
+    persistDispatchConfig(
+        id,
+        reportTemplate,
+        enableAi,
+        effectiveFlags,
+        effectiveEngines,
+        dastUrl,
+        dastPath,
+        repoUrl,
+        repoBranch,
+        enableIast,
+        iastPath,
+        iastReportPath,
+        enableFuzzing,
+        fuzzingPath,
+        fuzzingCorpusPath,
+        blankToDefault(scanScope, "all"));
 
     try {
       // 全局 AI 配置作为默认值来源（管理员在「AI 大模型配置」中维护）；
@@ -664,7 +876,23 @@ public class ScanService {
               effectiveFlags.containerCheck(),
               effectiveFlags.lifecycleCheck(),
               effectiveFlags.activityCheck(),
+              // 动态测试接入通道：web 早已按 dast_url/dast_path 提交
+              blankToEmpty(dastUrl),
+              blankToEmpty(dastPath),
+              // 仓库来源（CI/PR 触发时为空）——扫描器按 repo_url 优先 clone，结果照常回调本服务
+              blankToEmpty(repoUrl),
+              blankToEmpty(repoBranch),
+              // IAST / 模糊测试通道
+              enableIast,
+              blankToEmpty(iastPath),
+              blankToEmpty(iastReportPath),
+              enableFuzzing,
+              blankToEmpty(fuzzingPath),
+              blankToEmpty(fuzzingCorpusPath),
+              // G-14：IaC/镜像配置合规开关
               effectiveFlags.misconfig(),
+              // G-17：扫描范围
+              blankToDefault(scanScope, "all"),
               // 引擎勾选透传：null = 不传该字段（scanner 按"全部引擎"处理）
               effectiveEngines));
       jdbcTemplate.update(
@@ -681,6 +909,323 @@ public class ScanService {
           id);
     }
     return getTask(id);
+  }
+
+  /**
+   * 按原扫描任务的引擎配置派发一次复测扫描。
+   *
+   * <p>为什么要“复用原任务配置”而不是重新跑一遍默认扫描：复测的结论是
+   * “这条问题还在不在”，它只在两次扫描的引擎集合一致时才成立。默认开关重扫可能少开了
+   * 某个检测器，于是“没检出”被当成“已修复”——这是复测最危险的假阴性。
+   *
+   * <p>历史任务（V16 之前）没有 dispatch_json，此时按“全部检测器开启”重扫：多余的检测器
+   * 只会多出无关发现，不影响本条问题的判定，但能保证“没检出”不是因为漏开了引擎。
+   *
+   * @return 新任务 + 是否复用了原任务记录的引擎开关（供调用方写入可读的复测备注）
+   */
+  @Transactional
+  public RetestDispatch createRetestTask(long sourceTaskId) {
+    RetestSource source = loadRetestSource(sourceTaskId);
+    if (!isFinished(source.status())) {
+      throw new IllegalArgumentException(
+          "原扫描任务尚未结束，无法发起复测：" + source.status());
+    }
+    Map<String, Object> dispatch = source.dispatchJson() == null || source.dispatchJson().isBlank()
+        ? Map.of()
+        : json.readMap(source.dispatchJson());
+    String retestRepoUrl = asText(dispatch.get("repoUrl"), "");
+    boolean hasObjectInput = source.inputObjectKey() != null && !source.inputObjectKey().isBlank();
+    // 仓库扫描没有制品 key，但有 repoUrl：两者任一即可复用复测
+    if (!hasObjectInput && retestRepoUrl.isBlank()) {
+      throw new IllegalArgumentException("原扫描任务没有可复用的输入制品，无法自动复测");
+    }
+    boolean configRecorded = !asMap(dispatch.get("detectors")).isEmpty();
+
+    String businessTaskId = "scan_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+    ScanTaskDto task = createAndDispatch(
+        businessTaskId,
+        source.projectId(),
+        source.projectName(),
+        source.inputObjectKey(),
+        source.sourceObjectName(),
+        String.join(",", source.formats()),
+        asText(dispatch.get("reportTemplate"), "default"),
+        asBoolean(dispatch.get("enableAi")),
+        dispatchEngines(dispatch),
+        dispatchFlags(dispatch),
+        asText(dispatch.get("dastUrl"), ""),
+        asText(dispatch.get("dastPath"), ""),
+        retestRepoUrl,
+        asText(dispatch.get("repoBranch"), ""),
+        // 复测沿用原任务的动态测试配置（不再让用户重新填）
+        asBoolean(dispatch.get("enableIast")),
+        asText(dispatch.get("iastPath"), ""),
+        asText(dispatch.get("iastReportPath"), ""),
+        asBoolean(dispatch.get("enableFuzzing")),
+        asText(dispatch.get("fuzzingPath"), ""),
+        asText(dispatch.get("fuzzingCorpusPath"), ""),
+        // G-17：复测沿用原任务扫描范围
+        asText(dispatch.get("scanScope"), "all"));
+    return new RetestDispatch(task, configRecorded);
+  }
+
+  /** 复测派发结果：新任务 + 是否复用了原任务记录的引擎开关。 */
+  public record RetestDispatch(ScanTaskDto task, boolean configRecorded) {}
+
+  /** 复测输入：只取重扫必需且可复用的事实。 */
+  record RetestSource(
+      Long projectId,
+      String projectName,
+      String inputObjectKey,
+      String sourceObjectName,
+      List<String> formats,
+      String dispatchJson,
+      String status) {}
+
+  /**
+   * 仓库扫描完成后，自动为「上一次同仓库同分支扫描」里未关闭的发现登记复测。
+   *
+   * <p>只对**仓库扫描**生效：这是 CI/PR 触发的扫描，天然构成“改动前后的两次扫描”；
+   * 手动上传的扫描没有稳定的仓库+分支身份，自动复测会张冠李戴。
+   * 只登记不派发（见 {@code FindingService.bindRetestsToScan}），由既有的
+   * {@code resolveRetestsForScan} 统一比对收口。
+   *
+   * @return 实际登记的条数
+   */
+  private int autoBindRetestsForRepoScan(ScanTaskDto task) {
+    String repoUrl = dispatchFieldOf(task.id(), "repoUrl");
+    if (repoUrl.isBlank()) {
+      return 0;
+    }
+    String repoBranch = dispatchFieldOf(task.id(), "repoBranch");
+    List<Long> previous = jdbcTemplate.query(
+        """
+        SELECT id FROM scan_task
+        WHERE project_id = ? AND id < ? AND status = 'COMPLETED'
+          AND JSON_UNQUOTE(JSON_EXTRACT(dispatch_json, '$.repoUrl')) = ?
+          AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(dispatch_json, '$.repoBranch')), '') = ?
+        ORDER BY id DESC LIMIT 1
+        """,
+        (rs, rowNum) -> rs.getLong(1),
+        task.projectId(),
+        task.id(),
+        repoUrl,
+        repoBranch);
+    if (previous.isEmpty()) {
+      return 0;
+    }
+    long baselineTaskId = previous.get(0);
+    List<Long> findingIds = jdbcTemplate.query(
+        "SELECT id FROM finding WHERE scan_task_id = ? AND LOWER(status) NOT IN ('fixed', 'closed')",
+        (rs, rowNum) -> rs.getLong(1),
+        baselineTaskId);
+    int bound =
+        findingService.bindRetestsToScan(
+            findingIds, task.id(), "CI 自动复测（同仓库同分支，基线任务 #" + baselineTaskId + "）");
+    if (bound > 0) {
+      log.info("仓库扫描自动复测已登记 {} 条（基线 #{} → 本次 #{}）", bound, baselineTaskId, task.id());
+    }
+    return bound;
+  }
+
+  /** 读 scan_task.dispatch_json 里的字段值（仓库扫描的 repoUrl/repoBranch 存在这里）。 */
+  private String dispatchFieldOf(long scanTaskId, String field) {
+    List<String> values = jdbcTemplate.query(
+        "SELECT COALESCE(JSON_UNQUOTE(JSON_EXTRACT(dispatch_json, ?)), '') FROM scan_task WHERE id = ?",
+        (rs, rowNum) -> rs.getString(1),
+        "$." + field,
+        scanTaskId);
+    return values.isEmpty() ? "" : blankToEmpty(values.get(0));
+  }
+
+  private boolean isFinished(String status) {
+    return "COMPLETED".equals(status) || "FAILED".equals(status) || "CANCELLED".equals(status);
+  }
+
+  private RetestSource loadRetestSource(long sourceTaskId) {
+    try {
+      return jdbcTemplate.queryForObject(
+          """
+          SELECT project_id, project_name, input_object_key, source_object_name, formats_json,
+                 dispatch_json, status
+          FROM scan_task
+          WHERE id = ? AND tenant_id = ?
+          """,
+          (rs, rowNum) -> new RetestSource(
+              nullableLong(rs, "project_id"),
+              rs.getString("project_name"),
+              rs.getString("input_object_key"),
+              rs.getString("source_object_name"),
+              json.readStringList(rs.getString("formats_json")),
+              rs.getString("dispatch_json"),
+              rs.getString("status")),
+          sourceTaskId,
+          tenantScope.requireTenantId());
+    } catch (EmptyResultDataAccessException ex) {
+      throw new NotFoundException("扫描任务不存在: " + sourceTaskId);
+    }
+  }
+
+  /**
+   * 记录本次实际派发给 scanner 的引擎开关与报告模板。
+   *
+   * <p>**不写任何密钥**：llm_api_key / endpoint / 模型路径每次派发时从全局 AI 配置重新解析。
+   */
+  private void persistDispatchConfig(
+      Long taskId,
+      String reportTemplate,
+      boolean enableAi,
+      ScanController.ScanFlags flags,
+      List<String> enabledEngines,
+      String dastUrl,
+      String dastPath,
+      String repoUrl,
+      String repoBranch,
+      boolean enableIast,
+      String iastPath,
+      String iastReportPath,
+      boolean enableFuzzing,
+      String fuzzingPath,
+      String fuzzingCorpusPath,
+      String scanScope) {
+    Map<String, Object> detectors = new LinkedHashMap<>();
+    detectors.put("cnVuln", flags.cnVuln());
+    detectors.put("malicious", flags.malicious());
+    detectors.put("sourceRisk", flags.sourceRisk());
+    detectors.put("versionPolicy", flags.versionPolicy());
+    detectors.put("licenseCheck", flags.licenseCheck());
+    detectors.put("secretScan", flags.secretScan());
+    detectors.put("provenanceCheck", flags.provenanceCheck());
+    detectors.put("codeClone", flags.codeClone());
+    detectors.put("containerCheck", flags.containerCheck());
+    detectors.put("lifecycleCheck", flags.lifecycleCheck());
+    detectors.put("activityCheck", flags.activityCheck());
+    detectors.put("cicdCheck", flags.cicdCheck());
+    detectors.put("misconfig", flags.misconfig());
+    Map<String, Object> config = new LinkedHashMap<>();
+    config.put("reportTemplate", blankToDefault(reportTemplate, "default"));
+    config.put("enableAi", enableAi);
+    config.put("detectors", detectors);
+    // 引擎勾选也落库：复测沿用 per-engine selection，否则会退化为“全部引擎”
+    if (enabledEngines != null) {
+      config.put("enabledEngines", enabledEngines);
+    }
+    // 动态测试参数也落库：否则复测会静默丢掉 DAST（“复测通过”于是变得不可信）
+    // R-20：空可选字段不落库（dispatch_json 每任务都写，空串累积无意义）；
+    // 复测还原侧全部走 asText(dispatch.get(...), "") 默认值，缺失键语义不变
+    if (!blankToEmpty(dastUrl).isEmpty()) {
+      config.put("dastUrl", dastUrl);
+    }
+    if (!blankToEmpty(dastPath).isEmpty()) {
+      config.put("dastPath", dastPath);
+    }
+    // 仓库来源也落库：复测据此复用，否则仓库扫描的复测会被误判为“没有可复用输入”
+    if (!blankToEmpty(repoUrl).isEmpty()) {
+      config.put("repoUrl", repoUrl);
+    }
+    if (!blankToEmpty(repoBranch).isEmpty()) {
+      config.put("repoBranch", repoBranch);
+    }
+    // 动态测试通道（DAST/IAST/模糊测试）一并落库：复测据此复用，否则复测会静默丢掉这些开关
+    if (enableIast) {
+      config.put("enableIast", true);
+    }
+    if (!blankToEmpty(iastPath).isEmpty()) {
+      config.put("iastPath", iastPath);
+    }
+    if (!blankToEmpty(iastReportPath).isEmpty()) {
+      config.put("iastReportPath", iastReportPath);
+    }
+    if (enableFuzzing) {
+      config.put("enableFuzzing", true);
+    }
+    if (!blankToEmpty(fuzzingPath).isEmpty()) {
+      config.put("fuzzingPath", fuzzingPath);
+    }
+    if (!blankToEmpty(fuzzingCorpusPath).isEmpty()) {
+      config.put("fuzzingCorpusPath", fuzzingCorpusPath);
+    }
+    // G-17：扫描范围落库，复测沿用（非 all 才写，缺省键按 all 处理）
+    if (!"all".equals(blankToDefault(scanScope, "all"))) {
+      config.put("scanScope", scanScope);
+    }
+    jdbcTemplate.update(
+        "UPDATE scan_task SET dispatch_json = CAST(? AS JSON) WHERE id = ?",
+        json.write(config),
+        taskId);
+  }
+
+  /** 从落库的派发配置还原引擎开关；缺失时按全部开启（见 createRetestTask 注释）。 */
+  private ScanController.ScanFlags dispatchFlags(Map<String, Object> dispatch) {
+    Map<String, Object> detectors = asMap(dispatch.get("detectors"));
+    if (detectors.isEmpty()) {
+      return new ScanController.ScanFlags(
+          true, true, true, true, true, true, true, true, true, true, true, true, true);
+    }
+    return new ScanController.ScanFlags(
+        asBoolean(detectors.get("cnVuln")),
+        asBoolean(detectors.get("malicious")),
+        asBoolean(detectors.get("sourceRisk")),
+        asBoolean(detectors.get("versionPolicy")),
+        asBoolean(detectors.get("licenseCheck")),
+        asBoolean(detectors.get("secretScan")),
+        asBoolean(detectors.get("provenanceCheck")),
+        asBoolean(detectors.get("codeClone")),
+        asBoolean(detectors.get("containerCheck")),
+        asBoolean(detectors.get("lifecycleCheck")),
+        asBoolean(detectors.get("activityCheck")),
+        asBoolean(detectors.get("cicdCheck")),
+        // G-14：配置合规开关随派发配置持久化/还原（旧任务缺省关闭，保持历史行为）
+        asBoolean(detectors.get("misconfig")));
+  }
+
+  /** 从落库配置还原引擎勾选；缺失时 null = 全部引擎。 */
+  private List<String> dispatchEngines(Map<String, Object> dispatch) {
+    Object value = dispatch.get("enabledEngines");
+    if (!(value instanceof List<?> list)) {
+      return null;
+    }
+    List<String> engines = new ArrayList<>();
+    for (Object item : list) {
+      if (item != null) {
+        engines.add(String.valueOf(item));
+      }
+    }
+    return engines.isEmpty() ? null : engines;
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> asMap(Object value) {
+    return value instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
+  }
+
+  /**
+   * 把与扫描结果入库无关的收口动作放到事务提交后执行。
+   *
+   * <p>为什么不就地调用：同一事务里任何 SQL 出错会把事务标成 rollback-only，就地 try/catch
+   * 挡不住这个标记，会把扫描结果一起回滚（现场事故：比对 SQL 列名写错，325 条发现全部回滚）。
+   * 也不在提交前开 REQUIRES_NEW——那样看不到本事务刚写入的 findings。
+   */
+  private void scheduleAfterCommit(Runnable action, String what, long scanTaskId) {
+    if (TransactionSynchronizationManager.isSynchronizationActive()) {
+      TransactionSynchronizationManager.registerSynchronization(
+          new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+              runQuietly(action, what, scanTaskId);
+            }
+          });
+    } else {
+      runQuietly(action, what, scanTaskId);
+    }
+  }
+
+  private void runQuietly(Runnable action, String what, long scanTaskId) {
+    try {
+      action.run();
+    } catch (Exception ex) {
+      log.error("{}失败（不影响扫描结果入库）: scanTaskId={} {}", what, scanTaskId, ex.getMessage(), ex);
+    }
   }
 
   private Long insertCreatedTask(

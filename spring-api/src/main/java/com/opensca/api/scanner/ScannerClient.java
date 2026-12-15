@@ -118,8 +118,23 @@ public class ScannerClient {
       boolean enable_container_check,
       boolean enable_lifecycle_check,
       boolean enable_activity_check,
+      // 动态测试接入通道
+      String dast_url,
+      String dast_path,
+      // 按仓库扫描（CI/PR 触发）：两个都为空时扫描器按 input_object_key 取制品
+      String repo_url,
+      String repo_branch,
+      // IAST（运行时探针产物回传）与模糊测试（工具 + 语料）的接入通道
+      boolean enable_iast,
+      String iast_path,
+      String iast_report_path,
+      boolean enable_fuzzing,
+      String fuzzing_path,
+      String fuzzing_corpus_path,
       // IaC/镜像配置检查：默认关闭（历史上引擎已支持，但平台没这条通道，UI 无法开启）
       boolean enable_misconfig_check,
+      // G-17：扫描范围（all | direct_only）
+      String scan_scope,
       // 扫描引擎可勾选：null = 不指定（scanner 侧全部引擎按现有逻辑跑，老行为不变）；
       // 非空列表 = 只跑这些引擎（scanner 侧会再校验一次，未知名 → 400）
       List<String> enabled_engines) {}

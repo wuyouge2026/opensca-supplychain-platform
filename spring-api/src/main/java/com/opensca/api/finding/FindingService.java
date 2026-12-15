@@ -4,6 +4,7 @@ import com.opensca.api.common.NotFoundException;
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.config.JsonSupport;
 import com.opensca.api.customer.CustomerScope;
+import com.opensca.api.scan.ScanService;
 import com.opensca.api.security.AdminGuard;
 import com.opensca.api.security.TenantScope;
 import java.sql.ResultSet;
@@ -11,10 +12,13 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -34,15 +38,33 @@ public class FindingService {
   private final AuditService auditService;
   private final TenantScope tenantScope;
   private final CustomerScope customerScope;
+  private final ObjectProvider<ScanService> scanService;
 
+  /** 兼容既有调用方/单测（不发起自动复测派发时无需 ScanService）。 */
   public FindingService(JdbcTemplate jdbcTemplate, JsonSupport json, AuditService auditService, TenantScope tenantScope,
       CustomerScope customerScope) {
+    this(jdbcTemplate, json, auditService, tenantScope, customerScope, null);
+  }
+
+  @Autowired
+  public FindingService(JdbcTemplate jdbcTemplate, JsonSupport json, AuditService auditService, TenantScope tenantScope,
+      CustomerScope customerScope, ObjectProvider<ScanService> scanService) {
     this.jdbcTemplate = jdbcTemplate;
     this.json = json;
     this.auditService = auditService;
     this.tenantScope = tenantScope;
     this.customerScope = customerScope;
+    this.scanService = scanService;
   }
+
+  /**
+   * 口径 3（决定 7）：把“预览扫描”（CI 的 PR 分支）的发现排除在默认列表与统计之外。
+   *
+   * <p>只看某次扫描时（传 scanTaskId）不做该过滤 —— 用户点进去就是要看它的全部结果。
+   */
+  private static final String PREVIEW_EXCLUDE_SQL =
+      " AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT("
+          + "(SELECT s.dispatch_json FROM scan_task s WHERE s.id = f.scan_task_id), '$.preview')), 'false') <> 'true'";
 
   public List<FindingDto> listFindings(Long projectId, String severity, String status) {
     return listFindings(projectId, severity, status, null);
@@ -126,6 +148,9 @@ public class FindingService {
       sql.append(" AND f.status = ?");
       params.add(status);
     }
+    if (scanTaskId == null) {
+      sql.append(PREVIEW_EXCLUDE_SQL);
+    }
     sql.append(" ORDER BY f.created_at DESC");
 
     List<FindingDto> findings = jdbcTemplate.query(sql.toString(), findingMapper(), params.toArray());
@@ -168,7 +193,7 @@ public class FindingService {
         finding.id());
     List<FindingDto.RetestDto> retests = jdbcTemplate.query(
         """
-        SELECT id, finding_id, scan_task_id, status, comment, created_at
+        SELECT id, finding_id, scan_task_id, status, result, comment, created_at
         FROM finding_retest
         WHERE finding_id = ?
         ORDER BY created_at DESC
@@ -221,35 +246,310 @@ public class FindingService {
     return getFinding(findingId);
   }
 
+  /**
+   * 发起复测。
+   *
+   * <p>复测不是“写一条记录就完了”：登记完立即复用原扫描任务的引擎配置重新派发一次扫描，
+   * 等它跑完由 {@link #resolveRetestsForScan(long)} 自动与基线比对并回写状态
+   * （未再检出 → FIXED；仍检出 → 还原人工判定）。
+   *
+   * <p>基线任务取 {@code scanTaskId}（未传时用该 finding 自己所属的扫描任务）。
+   * 拿不到基线（历史脏数据）或基线还在跑时不做自动重扫，只登记人工复测请求并在备注里说明，
+   * 不让按钮变成一个什么都不做的黑盒。
+   */
   @Transactional
   public FindingDto submitRetest(long findingId, Long scanTaskId, String comment) {
-    getFinding(findingId); // ensure exists
+    FindingDto finding = getFinding(findingId);
+    rejectIfRetestInFlight(findingId);
+    Long baselineTaskId = scanTaskId != null ? scanTaskId : finding.scanTaskId();
+    String previousStatus = finding.status();
+    String note = comment != null ? comment : "";
 
+    // 1) 先落记录：即使后续派发失败，也不能“点了没反应”
+    long retestId = insertRetestRow(findingId, previousStatus, note);
+
+    // 2) 派发重扫（复用原任务引擎配置），把结果写回这条记录
+    String nextStatus = "CREATED";
+    Long retestTaskId = null;
+    boolean configRecorded = false;
+    if (baselineTaskId == null) {
+      note = note.isBlank() ? "未关联扫描任务，需人工复测" : note + "（未关联扫描任务，需人工复测）";
+    } else {
+      try {
+        ScanService service = scanService == null ? null : scanService.getObject();
+        if (service == null) {
+          throw new IllegalStateException("复测派发器不可用");
+        }
+        ScanService.RetestDispatch dispatch = service.createRetestTask(baselineTaskId);
+        retestTaskId = dispatch.task().id();
+        configRecorded = dispatch.configRecorded();
+        if ("FAILED".equals(dispatch.task().status())) {
+          nextStatus = "FAILED";
+          note = "复测任务 #" + retestTaskId + " 派发失败：" + nvl(dispatch.task().errorMessage());
+        } else {
+          nextStatus = "RUNNING";
+          note = "复测任务 #" + retestTaskId
+              + (configRecorded ? "（复用任务 #" + baselineTaskId + " 的引擎配置）" : "（原任务未记录引擎开关，按全部检测器重扫）")
+              + "，扫描完成后自动比对";
+        }
+      } catch (Exception ex) {
+        nextStatus = "FAILED";
+        note = "复测任务派发失败：" + nvl(ex.getMessage());
+      }
+    }
+
+    jdbcTemplate.update(
+        "UPDATE finding_retest SET scan_task_id = ?, status = ?, comment = ? WHERE id = ?",
+        retestTaskId, nextStatus, note, retestId);
+
+    // 3) finding 状态：只有“真的排上了一次重扫”才进复测中；否则还原原状态，
+    //    避免把风险错停在『复测中』（那正是本轮要修的语义缺失）。
+    String findingStatus = "RUNNING".equals(nextStatus) ? "RETESTING" : previousStatus;
+    jdbcTemplate.update("UPDATE finding SET status = ? WHERE id = ?", findingStatus, findingId);
+
+    auditService.record("system", "RETEST_FINDING", "finding", String.valueOf(findingId),
+        retestDetail(retestTaskId, baselineTaskId, nextStatus, note));
+
+    return getFinding(findingId);
+  }
+
+  /** 审计明细：用允许 null 的 map（Map.of 拒 null，曾经把复测接口抛成 500）。 */
+  private Map<String, Object> retestDetail(
+      Long retestTaskId, Long baselineTaskId, String status, String note) {
+    Map<String, Object> detail = new LinkedHashMap<>();
+    detail.put("scanTaskId", retestTaskId);
+    detail.put("baselineScanTaskId", baselineTaskId);
+    detail.put("status", status);
+    detail.put("comment", note != null ? note : "");
+    return detail;
+  }
+
+  /**
+   * 拒绝重复发起：复测会真的派一次全量扫描，双击/重复提交不能变成两次扫描。
+   */
+  private void rejectIfRetestInFlight(long findingId) {
+    List<Long> inFlight = jdbcTemplate.query(
+        """
+        SELECT scan_task_id FROM finding_retest
+        WHERE finding_id = ? AND status IN ('CREATED', 'RUNNING')
+        LIMIT 1
+        """,
+        (rs, rowNum) -> nullableLong(rs, "scan_task_id"),
+        findingId);
+    if (!inFlight.isEmpty()) {
+      Long taskId = inFlight.get(0);
+      throw new IllegalArgumentException(
+          "该风险已有进行中的复测" + (taskId == null ? "" : "（任务 #" + taskId + "）") + "，请等它结束后再发起");
+    }
+  }
+
+  private long insertRetestRow(long findingId, String previousStatus, String comment) {
     KeyHolder keyHolder = new GeneratedKeyHolder();
     jdbcTemplate.update(con -> {
       var ps = con.prepareStatement(
           """
-          INSERT INTO finding_retest (finding_id, scan_task_id, status, comment)
-          VALUES (?, ?, 'CREATED', ?)
+          INSERT INTO finding_retest (finding_id, scan_task_id, status, comment, previous_status)
+          VALUES (?, NULL, 'CREATED', ?, ?)
           """,
           new String[] {"id"});
       ps.setLong(1, findingId);
-      if (scanTaskId != null) {
-        ps.setLong(2, scanTaskId);
-      } else {
-        ps.setNull(2, java.sql.Types.BIGINT);
-      }
-      ps.setString(3, comment);
+      ps.setString(2, comment);
+      ps.setString(3, previousStatus);
       return ps;
     }, keyHolder);
-
-    jdbcTemplate.update("UPDATE finding SET status = 'RETESTING' WHERE id = ?", findingId);
-
-    auditService.record("system", "RETEST_FINDING", "finding", String.valueOf(findingId),
-        Map.of("scanTaskId", scanTaskId, "comment", comment != null ? comment : ""));
-
-    return getFinding(findingId);
+    return keyHolder.getKey().longValue();
   }
+
+  private static String nvl(String value) {
+    return value == null || value.isBlank() ? "未知原因" : value;
+  }
+
+  /**
+   * 复测收口：一个扫描任务完成后，把它对应的待处理复测逐条与基线比对并回写状态。
+   *
+   * <p>判定口径（“这条问题还在不在”）：同组件名（忽略大小写），且命中同一条规则/漏洞——
+   * 两边 rule_id 都非空时比 rule_id，否则退回标题相等。
+   *
+   * <p>为什么不把版本算进身份：升级后组件版本变了，同一个漏洞仍可能命中（例：3.3.12 → 4.0.0
+   * 仍落在受影响区间），把版本当身份的一部分会把这种情况误判为“已修复”。
+   *
+   * @return 实际得出结转的复测条数
+   */
+  @Transactional
+  public int resolveRetestsForScan(long scanTaskId) {
+    List<PendingRetest> pending = pendingRetests(scanTaskId);
+    if (pending.isEmpty()) {
+      return 0;
+    }
+    List<FindingRow> current = findingsOfScan(scanTaskId);
+    int resolved = 0;
+    for (PendingRetest retest : pending) {
+      FindingRow baseline = baselineOf(retest.findingId());
+      if (baseline == null) {
+        continue; // finding 已被删除：保留记录等人工处理，不当成“已修复”
+      }
+      boolean stillPresent = current.stream().anyMatch(row -> sameIssue(row, baseline));
+      String result = stillPresent ? "STILL_PRESENT" : "FIXED";
+      String findingStatus = stillPresent ? restoredStatus(retest.previousStatus()) : "FIXED";
+      String note = "复测完成：任务 #" + scanTaskId
+          + (stillPresent ? " 仍检出该问题，状态还原为 " + findingStatus : " 未再检出该问题，已标记为已修复");
+
+      jdbcTemplate.update("UPDATE finding SET status = ? WHERE id = ?", findingStatus, retest.findingId());
+      jdbcTemplate.update(
+          """
+          UPDATE finding_retest
+          SET status = 'DONE', result = ?, finished_at = CURRENT_TIMESTAMP, comment = ?
+          WHERE id = ?
+          """,
+          result, note, retest.id());
+
+      Map<String, Object> detail = new LinkedHashMap<>();
+      detail.put("scanTaskId", scanTaskId);
+      detail.put("result", result);
+      detail.put("newStatus", findingStatus);
+      auditService.record("system", "RETEST_RESOLVED", "finding", String.valueOf(retest.findingId()), detail);
+      resolved++;
+    }
+    return resolved;
+  }
+
+  /** 复测扫描自己失败/被取消：标记复测失败并还原人工判定，不让 finding 永远停在「复测中」。 */
+  @Transactional
+  public int failRetestsForScan(long scanTaskId, String reason) {
+    List<PendingRetest> pending = pendingRetests(scanTaskId);
+    int failed = 0;
+    for (PendingRetest retest : pending) {
+      String findingStatus = restoredStatus(retest.previousStatus());
+      String note = "复测任务 #" + scanTaskId + " 未完成：" + nvl(reason);
+      jdbcTemplate.update("UPDATE finding SET status = ? WHERE id = ?", findingStatus, retest.findingId());
+      jdbcTemplate.update(
+          """
+          UPDATE finding_retest
+          SET status = 'FAILED', finished_at = CURRENT_TIMESTAMP, comment = ?
+          WHERE id = ?
+          """,
+          note, retest.id());
+
+      Map<String, Object> detail = new LinkedHashMap<>();
+      detail.put("scanTaskId", scanTaskId);
+      detail.put("reason", reason != null ? reason : "");
+      detail.put("newStatus", findingStatus);
+      auditService.record("system", "RETEST_FAILED", "finding", String.valueOf(retest.findingId()), detail);
+      failed++;
+    }
+    return failed;
+  }
+
+  /**
+   * 把「本次扫描」直接登记为这些发现的复测结果（**不派发新扫描**）。
+   *
+   * <p>为什么不能复用 {@link #submitRetest}：它会再派发一次重扫——而 CI/PR 触发的仓库扫描
+   * 本身就是“改动后的新一次扫描”，再派发会形成自我循环（扫描 → 复测 → 再扫描 → …）。
+   * 这里只落“复测记录 + 绑定本次扫描 + 置 RETESTING”，随后由
+   * {@link #resolveRetestsForScan} 统一比对收口（同一套判定口径：同组件 + 同 rule_id）。
+   *
+   * <p>previous_status 用 INSERT ... SELECT 直接从 finding 取，避免多一次查询与竞态。
+   *
+   * @param findingIds 基线发现（上一次同仓库同分支扫描里的未关闭项）
+   * @param scanTaskId 本次扫描（作为复测扫描）
+   * @param comment 复测备注（会出现在风险详情的时间线里）
+   * @return 实际登记的条数
+   */
+  public int bindRetestsToScan(List<Long> findingIds, long scanTaskId, String comment) {
+    if (findingIds == null || findingIds.isEmpty()) {
+      return 0;
+    }
+    int bound = 0;
+    for (Long findingId : findingIds) {
+      if (findingId == null) {
+        continue;
+      }
+      jdbcTemplate.update(
+          """
+          INSERT INTO finding_retest (finding_id, scan_task_id, status, comment, previous_status)
+          SELECT id, ?, 'RUNNING', ?, status FROM finding WHERE id = ?
+          """,
+          scanTaskId, comment, findingId);
+      jdbcTemplate.update("UPDATE finding SET status = 'RETESTING' WHERE id = ?", findingId);
+      bound++;
+    }
+    return bound;
+  }
+
+  private List<PendingRetest> pendingRetests(long scanTaskId) {
+    return jdbcTemplate.query(
+        """
+        SELECT id, finding_id, previous_status
+        FROM finding_retest
+        WHERE scan_task_id = ? AND status IN ('CREATED', 'RUNNING')
+        """,
+        (rs, rowNum) -> new PendingRetest(
+            rs.getLong("id"), rs.getLong("finding_id"), rs.getString("previous_status")),
+        scanTaskId);
+  }
+
+  private List<FindingRow> findingsOfScan(long scanTaskId) {
+    return jdbcTemplate.query(
+        "SELECT component_name, COALESCE(NULLIF(rule_id, ''), raw_json ->> '$.rule_id', '') AS rule_id, title"
+            + " FROM finding WHERE scan_task_id = ?",
+        (rs, rowNum) -> new FindingRow(
+            rs.getString("component_name"), rs.getString("rule_id"), rs.getString("title")),
+        scanTaskId);
+  }
+
+  private FindingRow baselineOf(long findingId) {
+    List<FindingRow> rows = jdbcTemplate.query(
+        "SELECT component_name, COALESCE(NULLIF(rule_id, ''), raw_json ->> '$.rule_id', '') AS rule_id, title"
+            + " FROM finding WHERE id = ?",
+        (rs, rowNum) -> new FindingRow(
+            rs.getString("component_name"), rs.getString("rule_id"), rs.getString("title")),
+        findingId);
+    return rows.isEmpty() ? null : rows.get(0);
+  }
+
+  /**
+   * 两条发现是否指向同一个问题：同组件名（忽略大小写），且命中同一条规则/漏洞——
+   * 两边 rule_id 都非空时比 rule_id，否则退回标题相等。
+   *
+   * <p>为什么优先 rule_id：Semgrep 这类引擎的标题尾部带**容器内临时路径**
+   * （`/tmp/opensca-scan-XXXX/project/.../Dockerfile:19`），随机段每轮都变。
+   * 只比标题会把「同一个问题仍然存在」判成「已修复」——现场实测已抓到该假结论：
+   * finding 547 与复测任务的 finding 891 是同组件、同 rule_id，仅标题尾部的临时路径不同。
+   *
+   * <p>为什么不比版本：升级后版本变了但同一漏洞仍可能命中（3.3.12 → 4.0.0 仍在受影响区间），
+   * 把版本算进身份会把「仍存在」误判成「已修复」。
+   */
+  static boolean sameIssue(FindingRow candidate, FindingRow baseline) {
+    if (!equalsIgnoreCase(candidate.componentName(), baseline.componentName())) {
+      return false;
+    }
+    String leftRule = blankToNull(candidate.ruleId());
+    String rightRule = blankToNull(baseline.ruleId());
+    if (leftRule != null && rightRule != null) {
+      return leftRule.equals(rightRule);
+    }
+    String leftTitle = blankToNull(candidate.title());
+    return leftTitle != null && leftTitle.equals(blankToNull(baseline.title()));
+  }
+
+  private static boolean equalsIgnoreCase(String left, String right) {
+    return left != null && left.equalsIgnoreCase(right == null ? "" : right);
+  }
+
+  private static String blankToNull(String value) {
+    return value == null || value.isBlank() ? null : value;
+  }
+
+  /** 「仍然存在」时把状态还原给人工判定；没有留存记录（V16 之前的历史行）时回到待处理。 */
+  static String restoredStatus(String previousStatus) {
+    return previousStatus == null || previousStatus.isBlank() || "RETESTING".equals(previousStatus)
+        ? "OPEN"
+        : previousStatus;
+  }
+
+  record PendingRetest(long id, long findingId, String previousStatus) {}
+
+  record FindingRow(String componentName, String ruleId, String title) {}
 
   /**
    * 写入 VEX（漏洞可利用性）声明（**仅管理员**）。
@@ -547,6 +847,7 @@ public class FindingService {
         rs.getLong("finding_id"),
         nullableLong(rs, "scan_task_id"),
         rs.getString("status"),
+        rs.getString("result"),
         rs.getString("comment"),
         instant(rs, "created_at"));
   }

@@ -132,6 +132,15 @@ public class ScanController {
       @RequestParam(required = false, defaultValue = "false") boolean enableLifecycleCheck,
       @RequestParam(required = false, defaultValue = "false") boolean enableActivityCheck,
       @RequestParam(required = false, defaultValue = "false") boolean enableMisconfigCheck,
+      @RequestParam(required = false, defaultValue = "") String dastUrl,
+      @RequestParam(required = false, defaultValue = "") String dastPath,
+      @RequestParam(required = false, defaultValue = "false") boolean enableIast,
+      @RequestParam(required = false, defaultValue = "") String iastPath,
+      @RequestParam(required = false, defaultValue = "") String iastReportPath,
+      @RequestParam(required = false, defaultValue = "false") boolean enableFuzzing,
+      @RequestParam(required = false, defaultValue = "") String fuzzingPath,
+      @RequestParam(required = false, defaultValue = "") String fuzzingCorpusPath,
+      @RequestParam(required = false, defaultValue = "all") String scanScope,
       @RequestParam(required = false) List<String> enabledEngines,
       @RequestPart("file") MultipartFile file) {
     return scanService.createTask(new CreateScanRequest(
@@ -155,6 +164,15 @@ public class ScanController {
             enableActivityCheck,
             enableCicdCheck,
             enableMisconfigCheck),
+        dastUrl,
+        dastPath,
+        enableIast,
+        iastPath,
+        iastReportPath,
+        enableFuzzing,
+        fuzzingPath,
+        fuzzingCorpusPath,
+        scanScope,
         file));
   }
 
@@ -171,6 +189,21 @@ public class ScanController {
     // 只做校验：非法引擎名在这里就变成 400，规范化统一在 ScanService 做一次
     ScanEngines.normalize(request.enabledEngines());
     return scanService.createObjectTask(request);
+  }
+
+  /**
+   * 按仓库创建扫描：CI/PR 触发的场景，平台本地没有制品。
+   *
+   * <p>平台不拿代码，只下仓库地址；扫描器 clone 后走与手动扫描完全相同的流程（含回调），
+   * 这样 findings 才能进平台库并参与风险中心/报告/门禁/复测。
+   * 仓库地址仍受扫描器侧 SSRF 护栏与白名单约束（内网仓库需在扫描器侧放行）。
+   */
+  @PostMapping(value = "/repo", consumes = MediaType.APPLICATION_JSON_VALUE)
+  @RequirePermission("scan:create")
+  public ScanTaskDto createFromRepo(
+      @Valid @org.springframework.web.bind.annotation.RequestBody CreateRepoScanRequest request) {
+    ScanEngines.normalize(request.enabledEngines());
+    return scanService.createRepoTask(request);
   }
 
   /**
@@ -196,7 +229,31 @@ public class ScanController {
       boolean enableAi,
       List<String> enabledEngines,
       ScanFlags flags,
-      MultipartFile file) {}
+      String dastUrl,
+      String dastPath,
+      boolean enableIast,
+      String iastPath,
+      String iastReportPath,
+      boolean enableFuzzing,
+      String fuzzingPath,
+      String fuzzingCorpusPath,
+      String scanScope,
+      MultipartFile file) {
+
+    /** 兼容旧调用方（未暴露动态测试/扫描范围字段时的 8 参形态）。 */
+    public CreateScanRequest(
+        Long projectId,
+        String projectName,
+        String formats,
+        String reportTemplate,
+        boolean enableAi,
+        List<String> enabledEngines,
+        ScanFlags flags,
+        MultipartFile file) {
+      this(projectId, projectName, formats, reportTemplate, enableAi, enabledEngines, flags,
+          "", "", false, "", "", false, "", "", "all", file);
+    }
+  }
 
   public record CreateObjectScanRequest(
       Long projectId,
@@ -207,7 +264,58 @@ public class ScanController {
       String reportTemplate,
       boolean enableAi,
       List<String> enabledEngines,
-      ScanFlags flags) {}
+      ScanFlags flags,
+      String dastUrl,
+      String dastPath,
+      boolean enableIast,
+      String iastPath,
+      String iastReportPath,
+      boolean enableFuzzing,
+      String fuzzingPath,
+      String fuzzingCorpusPath,
+      String scanScope) {
+
+    /** 兼容既有调用方/单测（9 参形态）。 */
+    public CreateObjectScanRequest(
+        Long projectId,
+        String projectName,
+        @NotBlank(message = "inputObjectKey 不能为空") String inputObjectKey,
+        String sourceObjectName,
+        String formats,
+        String reportTemplate,
+        boolean enableAi,
+        List<String> enabledEngines,
+        ScanFlags flags) {
+      this(projectId, projectName, inputObjectKey, sourceObjectName, formats, reportTemplate,
+          enableAi, enabledEngines, flags, "", "", false, "", "", false, "", "", "all");
+    }
+  }
+
+  /** 按代码仓库创建扫描（CI/PR 触发；平台不拿代码，由扫描器 clone 后照常回调平台）。 */
+  public record CreateRepoScanRequest(
+      Long projectId,
+      String projectName,
+      @NotBlank(message = "repoUrl 不能为空") String repoUrl,
+      String repoBranch,
+      String formats,
+      String reportTemplate,
+      boolean enableAi,
+      List<String> enabledEngines,
+      ScanFlags flags,
+      String dastUrl,
+      String dastPath,
+      boolean enableIast,
+      String iastPath,
+      String iastReportPath,
+      boolean enableFuzzing,
+      String fuzzingPath,
+      String fuzzingCorpusPath,
+      String scanScope,
+      /**
+       * 是否标为“预览”（PR 分支的扫描）：true 时不计入风险统计与列表（口径 3，决定 7）。
+       * 为 null 视为 false（向后兼容：不传就不改变现有行为）。
+       */
+      Boolean preview) {}
 
   /**
    * 单次扫描的开关集合（规则级 + 引擎级）。
