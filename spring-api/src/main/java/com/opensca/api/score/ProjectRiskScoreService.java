@@ -1,17 +1,25 @@
 package com.opensca.api.score;
 
 import com.opensca.api.common.NotFoundException;
+import com.opensca.api.config.JsonSupport;
 import com.opensca.api.score.ProjectRiskScoreDto.Management;
 import com.opensca.api.score.ProjectRiskScoreDto.SeverityCounts;
 import com.opensca.api.score.ProjectRiskScoreDto.Technical;
 import com.opensca.api.security.TenantScope;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -85,6 +93,26 @@ public class ProjectRiskScoreService {
       SELECT id FROM project WHERE id = ? AND tenant_id = ?
       """;
 
+  /** 评分快照落库（V29）：detail_json 存完整响应载荷，列存趋势折线要用的五个字段。 */
+  private static final String INSERT_SNAPSHOT_SQL = """
+      INSERT INTO project_risk_score
+        (tenant_id, project_id, score, level, basis, technical_score, management_score, detail_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS JSON))
+      """;
+
+  /** 历史趋势查询：只取折线需要的列；排序含 id 兜底，同毫秒快照顺序确定。 */
+  private static final String HISTORY_SQL = """
+      SELECT score, level, basis, technical_score, management_score, computed_at
+      FROM project_risk_score
+      WHERE project_id = ? AND tenant_id = ?
+      ORDER BY computed_at DESC, id DESC
+      LIMIT ?
+      """;
+
+  /** 历史趋势默认条数与上限（契约见 {@link ProjectRiskScoreHistoryDto}）。 */
+  static final int DEFAULT_HISTORY_LIMIT = 30;
+  static final int MAX_HISTORY_LIMIT = 200;
+
   private static final String FINDING_COUNTS_SQL = """
       SELECT status, severity, COUNT(*) AS cnt
       FROM finding
@@ -108,12 +136,24 @@ public class ProjectRiskScoreService {
       LIMIT 1
       """;
 
+  private static final Logger log = LoggerFactory.getLogger(ProjectRiskScoreService.class);
+
   private final JdbcTemplate jdbcTemplate;
   private final TenantScope tenantScope;
+  private final JsonSupport json;
 
+  /**
+   * 兼容既有调用/单测：不注入 {@link JsonSupport} 时用独立 ObjectMapper 兜底
+   * （detail_json 的序列化不依赖调用方装配）。
+   */
   public ProjectRiskScoreService(JdbcTemplate jdbcTemplate, TenantScope tenantScope) {
+    this(jdbcTemplate, tenantScope, new JsonSupport(new ObjectMapper()));
+  }
+
+  public ProjectRiskScoreService(JdbcTemplate jdbcTemplate, TenantScope tenantScope, JsonSupport json) {
     this.jdbcTemplate = jdbcTemplate;
     this.tenantScope = tenantScope;
+    this.json = json;
   }
 
   /**
@@ -160,7 +200,7 @@ public class ProjectRiskScoreService {
       basis = "NONE";
     }
 
-    return new ProjectRiskScoreDto(
+    ProjectRiskScoreDto dto = new ProjectRiskScoreDto(
         projectId,
         unifiedScore,
         levelFor(unifiedScore),
@@ -169,6 +209,127 @@ public class ProjectRiskScoreService {
         technical,
         management,
         Instant.now());
+    persistSnapshot(tenantId, dto);
+    return dto;
+  }
+
+  /**
+   * 把本次计算结果落一行快照（V29 project_risk_score）。
+   *
+   * <p>为什么不落 basis = NONE：NONE 是「没数据」而不是「零风险」，落进趋势会让新项目
+   * 在首次扫描前先出现一段虚假的空谷。为什么 {@code basis} 列 NOT NULL 但 score/level
+   * 可空：历史趋势要能区分「评了 0 分」与「只有单维度数据」。
+   *
+   * <p>为什么整个落库只有一次 try/catch、失败不重试也不上抛：评分是用户正在等待的同步读请求，
+   * 快照只是旁路产物——落库失败时趋势少一个点，远好过评分接口 500；重试则可能把一次点击
+   * 放大成多次扫描周期。失败记 WARN（含 projectId 与 basis），运维可据日志核对趋势缺口。
+   */
+  private void persistSnapshot(Long tenantId, ProjectRiskScoreDto dto) {
+    if ("NONE".equals(dto.basis())) {
+      return;
+    }
+    try {
+      jdbcTemplate.update(
+          INSERT_SNAPSHOT_SQL,
+          tenantId,
+          dto.projectId(),
+          dto.score(),
+          dto.level(),
+          dto.basis(),
+          dto.technical() == null ? null
+              : BigDecimal.valueOf(dto.technical().score()).setScale(2, RoundingMode.HALF_UP),
+          dto.management() == null ? null : dto.management().score(),
+          json.write(detailPayload(dto)));
+    } catch (Exception ex) {
+      log.warn("评分快照落库失败（不影响本次评分返回）：projectId={}，basis={}",
+          dto.projectId(), dto.basis(), ex);
+    }
+  }
+
+  /**
+   * 项目评分历史趋势（GET /api/projects/{projectId}/risk-score/history）。
+   *
+   * <p>租户校验与 {@link #getProjectRiskScore} 同口径：项目不存在或跨租户一律
+   * {@link NotFoundException}（不泄露存在性）。无快照返回空列表，不是错误。
+   *
+   * @param limit 返回条数上限；缺省 30、下限 1、上限 200（超出按 200 夹取）
+   */
+  public ProjectRiskScoreHistoryDto getProjectRiskScoreHistory(long projectId, Integer limit) {
+    Long tenantId = tenantScope.requireTenantId();
+    List<Long> projectIds = jdbcTemplate.query(
+        PROJECT_EXISTS_SQL, (rs, rowNum) -> rs.getLong(1), projectId, tenantId);
+    if (projectIds.isEmpty()) {
+      throw new NotFoundException("项目不存在: " + projectId);
+    }
+    int safeLimit = limit == null
+        ? DEFAULT_HISTORY_LIMIT
+        : Math.max(1, Math.min(limit, MAX_HISTORY_LIMIT));
+    List<ProjectRiskScoreService.HistoryRow> rows = jdbcTemplate.query(
+        HISTORY_SQL,
+        (rs, rowNum) -> historyRow(rs),
+        projectId,
+        tenantId,
+        safeLimit);
+    List<ProjectRiskScoreHistoryDto.Item> items = rows.stream()
+        .map(row -> new ProjectRiskScoreHistoryDto.Item(
+            row.score(), row.level(), row.basis(),
+            row.technicalScore(), row.managementScore(), row.computedAt()))
+        .toList();
+    return new ProjectRiskScoreHistoryDto(projectId, items);
+  }
+
+  /**
+   * 构造 detail_json 的完整响应载荷（技术计数 + 管理信息 + 权重）。
+   *
+   * <p>为什么手工展开成 Map 而不是直接序列化 {@link ProjectRiskScoreDto}：DTO 含
+   * {@code Instant} 字段，序列化依赖调用方注入的 ObjectMapper 是否注册了 JavaTimeModule——
+   * 把「能不能落快照」绑在装配细节上太脆（单测里 plain ObjectMapper 就会炸）。这里只用
+   * JSON 安全类型（数字/字符串/嵌套 Map），时间统一转 ISO-8601 字符串，任何 ObjectMapper 都能写。
+   */
+  private static Map<String, Object> detailPayload(ProjectRiskScoreDto dto) {
+    Map<String, Object> detail = new LinkedHashMap<>();
+    detail.put("projectId", dto.projectId());
+    detail.put("score", dto.score());
+    detail.put("level", dto.level());
+    detail.put("basis", dto.basis());
+    detail.put("weights", Map.of(
+        "technical", TECHNICAL_WEIGHT,
+        "management", MANAGEMENT_WEIGHT));
+    Technical technical = dto.technical();
+    if (technical != null) {
+      detail.put("technical", Map.of(
+          "score", technical.score(),
+          "counts", Map.of(
+              "critical", technical.counts().critical(),
+              "high", technical.counts().high(),
+              "medium", technical.counts().medium(),
+              "low", technical.counts().low()),
+          "resolved", technical.resolved(),
+          "total", technical.total()));
+    }
+    Management management = dto.management();
+    if (management != null) {
+      detail.put("management", Map.of(
+          "score", String.valueOf(management.score()),
+          "scoreRate", String.valueOf(management.scoreRate()),
+          "assessmentId", management.assessmentId(),
+          "conclusion", management.conclusion() == null ? "" : management.conclusion(),
+          // Instant → ISO-8601 字符串（JSON 安全）；null/缺失留空串
+          "computedAt", management.computedAt() == null ? "" : management.computedAt().toString()));
+    }
+    detail.put("generatedAt", dto.generatedAt() == null ? "" : dto.generatedAt().toString());
+    return detail;
+  }
+
+  private HistoryRow historyRow(ResultSet rs) throws SQLException {
+    Timestamp computedAt = rs.getTimestamp("computed_at");
+    return new HistoryRow(
+        rs.getBigDecimal("score"),
+        rs.getString("level"),
+        rs.getString("basis"),
+        rs.getBigDecimal("technical_score"),
+        rs.getBigDecimal("management_score"),
+        computedAt == null ? null : computedAt.toInstant());
   }
 
   private Technical loadTechnical(long projectId) {
@@ -287,4 +448,9 @@ public class ProjectRiskScoreService {
   /** 管理维度查询行（包内可见，便于纯 JUnit 测试构造）。 */
   record ManagementRow(
       long assessmentId, BigDecimal scoreRate, String conclusion, Instant computedAt) {}
+
+  /** 历史快照查询行（包内可见，便于纯 JUnit 测试构造）。 */
+  record HistoryRow(
+      BigDecimal score, String level, String basis,
+      BigDecimal technicalScore, BigDecimal managementScore, Instant computedAt) {}
 }

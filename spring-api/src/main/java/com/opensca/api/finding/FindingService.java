@@ -14,7 +14,9 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -66,6 +68,83 @@ public class FindingService {
       " AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT("
           + "(SELECT s.dispatch_json FROM scan_task s WHERE s.id = f.scan_task_id), '$.preview')), 'false') <> 'true'";
 
+  /** finding 定长列的 SELECT 片段；列表与分页搜索共用同一形状，避免两处漂移。 */
+  private static final String FINDING_SELECT_SQL = """
+      SELECT f.id, f.scan_task_id, f.project_id, f.asset_id, f.title, f.severity, f.component_name,
+             f.component_version, f.status,
+             f.vex_status, f.vex_justification, f.vex_source, f.vex_updated_by, f.vex_updated_at,
+             f.raw_json, f.created_at, f.updated_at
+      """;
+
+  /** 风险分页搜索的默认每页条数。 */
+  static final int DEFAULT_PAGE_SIZE = 20;
+
+  /** 风险分页搜索的每页条数上限：超出按此值夹取（契约见 {@link FindingSearchDto}）。 */
+  static final int MAX_PAGE_SIZE = 200;
+
+  /** 已解决状态：不进统计的 open / bySeverity 口径（与统一评分一致，大小写不敏感）。 */
+  private static final Set<String> RESOLVED_STATUSES = Set.of("FIXED", "FALSE_POSITIVE", "WONT_FIX");
+
+  /**
+   * 列表与分页搜索共用的 WHERE 构建器：租户/客户范围、任务鉴权锚点、各过滤维度与
+   * 预览排除都在这里，两条查询（列表 / search / summary / COUNT）不可能漂移出两套口径。
+   */
+  private FindingWhere buildFindingWhere(Long projectId, Long scanTaskId, Long customerId,
+      Long assetId, String severity, String status, String keyword) {
+    customerScope.requireOwnedCustomer(customerId);
+    // 鉴权锚点二选一：
+    //   按任务查（扫描详情页）→ 以 scan_task.tenant_id 鉴权。此时不能再叠加
+    //   "project_id IN (SELECT id FROM project ...)"：临时扫描没有项目归属，
+    //   该子句对 NULL 恒为假，会把本次任务刚入库的发现全部过滤掉（实测任务 107：
+    //   日志"新增 14 条"但接口返回 0 条）。
+    //   其余情况 → 沿用项目归属过滤（多租户隔离不放松）。
+    List<Object> params = new ArrayList<>();
+    String whereClause;
+    if (scanTaskId != null) {
+      assertTaskInTenant(scanTaskId);
+      whereClause = "1 = 1";
+    } else {
+      var filter = customerScope.projectFilter(customerId, "f.project_id");
+      whereClause = filter.sql();
+      params.addAll(filter.params());
+    }
+    var sql = new StringBuilder(whereClause);
+    if (projectId != null) {
+      sql.append(" AND f.project_id = ?");
+      params.add(projectId);
+    }
+    if (scanTaskId != null) {
+      sql.append(" AND f.scan_task_id = ?");
+      params.add(scanTaskId);
+    }
+    if (assetId != null) {
+      // 不做 project 归属校验：asset_id 指到的资产本身已由 (project_id, ...) 取值决定，
+      // 而 whereClause 上面的项目/任务口径已经限定了可见范围；反过来，临时扫描（无项目）
+      // 的发现也可能关联到资产，凭 project 子句再筛一次会把它们挡掉。
+      sql.append(" AND f.asset_id = ?");
+      params.add(assetId);
+    }
+    if (severity != null && !severity.isBlank()) {
+      sql.append(" AND f.severity = ?");
+      params.add(severity);
+    }
+    if (status != null && !status.isBlank()) {
+      sql.append(" AND f.status = ?");
+      params.add(status);
+    }
+    if (keyword != null && !keyword.isBlank()) {
+      // 关键词对标题/组件名做大小写不敏感匹配（LOWER + LIKE，参数化，无拼接注入面）
+      sql.append(" AND (LOWER(f.title) LIKE ? OR LOWER(f.component_name) LIKE ?)");
+      String like = "%" + keyword.trim().toLowerCase(Locale.ROOT) + "%";
+      params.add(like);
+      params.add(like);
+    }
+    if (scanTaskId == null) {
+      sql.append(PREVIEW_EXCLUDE_SQL);
+    }
+    return new FindingWhere(sql.toString(), params);
+  }
+
   public List<FindingDto> listFindings(Long projectId, String severity, String status) {
     return listFindings(projectId, severity, status, null);
   }
@@ -100,65 +179,114 @@ public class FindingService {
    */
   public List<FindingDto> listFindings(Long projectId, String severity, String status,
                                        Long scanTaskId, Long customerId, Long assetId) {
-    customerScope.requireOwnedCustomer(customerId);
-    // 鉴权锚点二选一：
-    //   按任务查（扫描详情页）→ 以 scan_task.tenant_id 鉴权。此时不能再叠加
-    //   "project_id IN (SELECT id FROM project ...)"：临时扫描没有项目归属，
-    //   该子句对 NULL 恒为假，会把本次任务刚入库的发现全部过滤掉（实测任务 107：
-    //   日志"新增 14 条"但接口返回 0 条）。
-    //   其余情况 → 沿用项目归属过滤（多租户隔离不放松）。
-    List<Object> params = new ArrayList<>();
-    String whereClause;
-    if (scanTaskId != null) {
-      assertTaskInTenant(scanTaskId);
-      whereClause = "1 = 1";
-    } else {
-      var filter = customerScope.projectFilter(customerId, "f.project_id");
-      whereClause = filter.sql();
-      params.addAll(filter.params());
-    }
-    var sql = new StringBuilder(("""
-        SELECT f.id, f.scan_task_id, f.project_id, f.asset_id, f.title, f.severity, f.component_name,
-               f.component_version, f.status,
-               f.vex_status, f.vex_justification, f.vex_source, f.vex_updated_by, f.vex_updated_at,
-               f.raw_json, f.created_at, f.updated_at
-         FROM finding f
-         WHERE %s
-        """).formatted(whereClause));
-    if (projectId != null) {
-      sql.append(" AND f.project_id = ?");
-      params.add(projectId);
-    }
-    if (scanTaskId != null) {
-      sql.append(" AND f.scan_task_id = ?");
-      params.add(scanTaskId);
-    }
-    if (assetId != null) {
-      // 不做 project 归属校验：asset_id 指到的资产本身已由 (project_id, ...) 取值决定，
-      // 而 whereClause 上面的项目/任务口径已经限定了可见范围；反过来，临时扫描（无项目）
-      // 的发现也可能关联到资产，凭 project 子句再筛一次会把它们挡掉。
-      sql.append(" AND f.asset_id = ?");
-      params.add(assetId);
-    }
-    if (severity != null && !severity.isBlank()) {
-      sql.append(" AND f.severity = ?");
-      params.add(severity);
-    }
-    if (status != null && !status.isBlank()) {
-      sql.append(" AND f.status = ?");
-      params.add(status);
-    }
-    if (scanTaskId == null) {
-      sql.append(PREVIEW_EXCLUDE_SQL);
-    }
-    sql.append(" ORDER BY f.created_at DESC");
+    FindingWhere where = buildFindingWhere(projectId, scanTaskId, customerId, assetId, severity, status, null);
+    var sql = new StringBuilder(FINDING_SELECT_SQL)
+        .append(" FROM finding f WHERE ")
+        .append(where.where())
+        .append(" ORDER BY f.created_at DESC");
 
-    List<FindingDto> findings = jdbcTemplate.query(sql.toString(), findingMapper(), params.toArray());
+    List<FindingDto> findings = jdbcTemplate.query(sql.toString(), findingMapper(), where.params().toArray());
     for (FindingDto finding : findings) {
       finding = attachReviewsAndRetests(finding);
     }
     return findings;
   }
+
+  /**
+   * 风险中心服务端分页搜索（GET /api/findings/search）。
+   *
+   * <p>与 {@link #listFindings} 共用同一套 WHERE 构建（{@link #buildFindingWhere}）——
+   * 租户/客户范围、scanTaskId 分支与预览排除逐字一致；在此之上提供 COUNT 共享、
+   * {@code id DESC} 排序与 LIMIT/OFFSET 分页。分页参数的归一化契约见 {@link FindingSearchDto}。
+   *
+   * <p>为什么超页短路而不是照常发查询：count 已经拿到了真实总数，offset 越过末页时
+   * SQL 必然返回 0 行，再发一次取数查询只是浪费；直接返回空列表，语义相同。
+   */
+  public FindingSearchDto searchFindings(Long projectId, String severity, String status,
+      Long scanTaskId, Long customerId, Long assetId, String keyword, Integer page, Integer pageSize) {
+    FindingWhere where = buildFindingWhere(projectId, scanTaskId, customerId, assetId, severity, status, keyword);
+    Long total = jdbcTemplate.queryForObject(
+        "SELECT COUNT(*) FROM finding f WHERE " + where.where(),
+        Long.class,
+        where.params().toArray());
+    long safeTotal = total == null ? 0 : total;
+    int safePage = page == null || page < 1 ? 1 : page;
+    int safeSize = pageSize == null || pageSize < 1
+        ? DEFAULT_PAGE_SIZE
+        : Math.min(pageSize, MAX_PAGE_SIZE);
+    int offset = (safePage - 1) * safeSize;
+    if (safeTotal == 0 || offset >= safeTotal) {
+      return new FindingSearchDto(List.of(), safeTotal, safePage, safeSize);
+    }
+    List<Object> params = new ArrayList<>(where.params());
+    params.add(safeSize);
+    params.add(offset);
+    List<FindingDto> items = jdbcTemplate.query(
+        FINDING_SELECT_SQL + " FROM finding f WHERE " + where.where()
+            + " ORDER BY f.id DESC LIMIT ? OFFSET ?",
+        findingMapper(),
+        params.toArray());
+    List<FindingDto> attached = new ArrayList<>(items.size());
+    for (FindingDto finding : items) {
+      attached.add(attachReviewsAndRetests(finding));
+    }
+    return new FindingSearchDto(attached, safeTotal, safePage, safeSize);
+  }
+
+  /**
+   * 风险统计（GET /api/findings/summary）：一条 GROUP BY (severity, status) 查询取回计数，
+   * 分桶在服务层完成——纯 JUnit 可测（大小写归一、unknown 桶、已解决剔除都在代码里，
+   * 不藏在 SQL 方言里），也与统一评分服务的防御性归类同一风格。
+   *
+   * <p>过滤范围与列表一致：projectId / customerId（租户过滤恒在，预览扫描排除恒在）。
+   */
+  public FindingSummaryDto findingSummary(Long projectId, Long customerId) {
+    FindingWhere where = buildFindingWhere(projectId, null, customerId, null, null, null, null);
+    List<SummaryRow> rows = jdbcTemplate.query(
+        "SELECT f.severity, f.status, COUNT(*) AS cnt FROM finding f WHERE "
+            + where.where() + " GROUP BY f.severity, f.status",
+        (rs, rowNum) -> new SummaryRow(rs.getString("severity"), rs.getString("status"), rs.getLong("cnt")),
+        where.params().toArray());
+    return summarize(rows);
+  }
+
+  /** 统计分桶（包内可见，纯 JUnit 直接构造行测试口径）。 */
+  static FindingSummaryDto summarize(List<SummaryRow> rows) {
+    Map<String, Long> bySeverity = new LinkedHashMap<>();
+    for (String bucket : List.of("critical", "high", "medium", "low", "info", "unknown")) {
+      bySeverity.put(bucket, 0L);
+    }
+    Map<String, Long> byStatus = new LinkedHashMap<>();
+    long total = 0;
+    long open = 0;
+    for (SummaryRow row : rows) {
+      total += row.count();
+      String status = row.status() == null ? "" : row.status().trim().toUpperCase(Locale.ROOT);
+      byStatus.merge(status.isEmpty() ? "UNKNOWN" : status, row.count(), Long::sum);
+      // NULL/空状态不在已解决集合内：按未解决计入（fail-closed，与统一评分口径一致）
+      if (RESOLVED_STATUSES.contains(status)) {
+        continue;
+      }
+      open += row.count();
+      String severity = row.severity() == null ? "" : row.severity().trim().toUpperCase(Locale.ROOT);
+      String bucket = switch (severity) {
+        case "CRITICAL" -> "critical";
+        case "HIGH" -> "high";
+        case "MEDIUM" -> "medium";
+        case "LOW" -> "low";
+        case "INFO" -> "info";
+        default -> "unknown";
+      };
+      bySeverity.merge(bucket, row.count(), Long::sum);
+    }
+    return new FindingSummaryDto(total, open, bySeverity, byStatus);
+  }
+
+  /** 共享 WHERE 片段与其按位参数（列表 / search / summary 三处复用）。 */
+  private record FindingWhere(String where, List<Object> params) {}
+
+  /** 统计源行：(severity, status) 组合计数（包内可见，便于纯 JUnit 构造）。 */
+  record SummaryRow(String severity, String status, long count) {}
 
   public FindingDto getFinding(long id) {
     Long tenantId = tenantScope.requireTenantId();

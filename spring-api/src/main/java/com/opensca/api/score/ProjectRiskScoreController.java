@@ -3,6 +3,7 @@ package com.opensca.api.score;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -30,5 +31,21 @@ public class ProjectRiskScoreController {
   @GetMapping("/{projectId}/risk-score")
   public ProjectRiskScoreDto riskScore(@PathVariable long projectId) {
     return projectRiskScoreService.getProjectRiskScore(projectId);
+  }
+
+  /**
+   * 项目评分历史趋势。
+   *
+   * <p>每次评分计算（{@link #riskScore}）在 {@code basis != NONE} 时会落一行快照（V29）；
+   * 这里按 {@code computed_at DESC, id DESC} 回放。项目不存在/跨租户与评分端点同样返回
+   * 404；尚无快照时返回空 {@code items}（新项目首次评分前趋势本来就是空的）。
+   *
+   * @param limit 返回条数上限，缺省 30、上限 200（超出按 200 夹取）
+   */
+  @GetMapping("/{projectId}/risk-score/history")
+  public ProjectRiskScoreHistoryDto riskScoreHistory(
+      @PathVariable long projectId,
+      @RequestParam(required = false) Integer limit) {
+    return projectRiskScoreService.getProjectRiskScoreHistory(projectId, limit);
   }
 }

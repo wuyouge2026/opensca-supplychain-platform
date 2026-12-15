@@ -247,20 +247,49 @@ public class UserAdminService {
    * 更新用户（多角色 + 可选客户绑定）。
    *
    * <p>{@code customerId} 为 null 表示不修改绑定；非空时把 {@code sys_user.customer_id} 改为该客户，
-   * 且客户必须属于当前管理员所在租户（否则 400）。目前不提供通过本接口解绑的语义（与其它
-   * "null = 不修改"字段一致），需要解绑时由管理员另行处理。
+   * 且客户必须属于当前管理员所在租户（否则 400）。解绑走显式开关 {@code clearCustomer}
+   * （见 {@link #update(long, String, String, List, Long, Boolean, Boolean, String)}）。
    */
   @Transactional
   public Map<String, Object> update(
       long id, String displayName, String role, List<String> roles, Long customerId,
       Boolean enabled, String password) {
+    return update(id, displayName, role, roles, customerId, null, enabled, password);
+  }
+
+  /**
+   * 更新用户（多角色 + 客户绑定 + 显式解绑）。
+   *
+   * <p>绑定三态（修掉「null = 不修改所以没法解绑」的死角）：
+   * <ul>
+   *   <li>{@code customerId} 非空：改绑到该客户（校验租户归属，同今天）；</li>
+   *   <li>{@code clearCustomer == TRUE}：解绑——{@code sys_user.customer_id = NULL}；
+   *       对本来未绑定的用户是幂等成功（UPDATE 落 NULL，无副作用）；</li>
+   *   <li>两者都 null：不修改绑定。</li>
+   * </ul>
+   *
+   * <p>{@code clearCustomer} 与 {@code customerId} 同时给出是 400：两个参数对同一列的意图
+   * 相互矛盾，静默选一边（无论选哪边）都会让操作员看到「成功」但结果不是自己想要的。
+   * 解绑同改绑一样属于「修改客户绑定」，管理员不能对自己操作。
+   */
+  @Transactional
+  public Map<String, Object> update(
+      long id, String displayName, String role, List<String> roles, Long customerId,
+      Boolean clearCustomer, Boolean enabled, String password) {
     AuthService.SessionUser actor = AdminGuard.requireAdmin();
     Map<String, Object> current = getById(id);
     boolean self = actor != null && actor.id() == id;
 
+    // clearCustomer 与 customerId 对同一列的意图冲突，先于任何校验/写入拒绝（可读 400）
+    if (Boolean.TRUE.equals(clearCustomer) && customerId != null) {
+      throw new IllegalArgumentException(
+          "clearCustomer 与 customerId 不能同时设置：解绑请只传 clearCustomer=true，改绑请只传 customerId");
+    }
+
     // P1：自己的角色/启用状态一律不改。必须同时覆盖 roles——只看单值 role 的话，
     // 新前端（只发 roles）可以让管理员给自己降权，把最后一个管理员锁死在门外。
-    if (self && (role != null || roles != null || enabled != null || customerId != null)) {
+    if (self && (role != null || roles != null || enabled != null || customerId != null
+        || Boolean.TRUE.equals(clearCustomer))) {
       throw new IllegalArgumentException("不能修改自己的角色、客户绑定或启用状态，请由其他管理员操作");
     }
 
@@ -284,6 +313,10 @@ public class UserAdminService {
     if (customerId != null) {
       assignments.add("customer_id = ?");
       params.add(customerId);
+    }
+    if (Boolean.TRUE.equals(clearCustomer)) {
+      // 显式解绑：置 NULL。对未绑定用户同样落 NULL（幂等），不报错也不跳过
+      assignments.add("customer_id = NULL");
     }
     if (enabled != null) {
       assignments.add("enabled = ?");

@@ -68,7 +68,7 @@ class UserAdminControllerTest {
     updated.put("enabled", true);
     when(userAdminService.rolesOf(2L)).thenReturn(List.of("USER"));
     when(userAdminService.update(
-        eq(2L), any(), any(), any(), any(), any(), any())).thenReturn(updated);
+        eq(2L), any(), any(), any(), any(), any(), any(), any())).thenReturn(updated);
 
     controller.update(2L, new UserAdminController.UpdateUserRequest(
         null, null, List.of("ADMIN", "USER"), null, null));

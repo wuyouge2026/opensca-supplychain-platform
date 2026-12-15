@@ -55,7 +55,7 @@ public class UserAdminController {
     return created;
   }
 
-  /** 更新用户（管理员）；口令留空表示不修改。 */
+  /** 更新用户（管理员）；口令留空表示不修改，客户绑定用 customerId 改绑 / clearCustomer 解绑。 */
   @PutMapping("/users/{id}")
   public Map<String, Object> update(
       @PathVariable long id, @RequestBody UpdateUserRequest request) {
@@ -63,11 +63,13 @@ public class UserAdminController {
     List<String> rolesBefore = userAdminService.rolesOf(id);
     Map<String, Object> updated = userAdminService.update(
         id, request.displayName(), request.role(), request.roles(), request.customerId(),
-        request.enabled(), request.password());
+        request.clearCustomer(), request.enabled(), request.password());
     Map<String, Object> detail = new LinkedHashMap<>();
     detail.put("role", updated.get("role"));
     detail.put("enabled", updated.get("enabled"));
+    // clearCustomer 是解绑动作的显式证据（customerId=null 不代表解绑），审计里必须能看到
     detail.put("customerId", request.customerId());
+    detail.put("clearCustomer", Boolean.TRUE.equals(request.clearCustomer()));
     detail.put("passwordReset", request.password() != null && !request.password().isBlank());
     detail.put("rolesBefore", rolesBefore);
     detail.put("rolesAfter", updated.get("roles"));
@@ -97,13 +99,21 @@ public class UserAdminController {
       String role,
       List<String> roles,
       Long customerId,
+      Boolean clearCustomer,
       Boolean enabled,
       String password) {
 
-    /** 旧客户端/旧测试的构造简写：不修改客户绑定。 */
+    /** 旧客户端/旧测试的构造简写：不修改客户绑定（也不解绑）。 */
     public UpdateUserRequest(
         String displayName, String role, List<String> roles, Boolean enabled, String password) {
-      this(displayName, role, roles, null, enabled, password);
+      this(displayName, role, roles, null, null, enabled, password);
+    }
+
+    /** 兼容中间形态的构造简写：只带 customerId、不显式解绑。 */
+    public UpdateUserRequest(
+        String displayName, String role, List<String> roles, Long customerId,
+        Boolean enabled, String password) {
+      this(displayName, role, roles, customerId, null, enabled, password);
     }
   }
 }
