@@ -130,7 +130,11 @@ public class ChecklistFactAssembler {
    * 计数求和（发现/组件/SBOM/拓扑/扫描）、含漏洞组件取并集（同一组件在多软件出现只算一个）、
    * 人工确认事实来自评估作业本身。
    *
-   * @throws IllegalArgumentException 客户下还没有软件
+   * <p><b>客户下还没有软件不是错误</b>：与项目级“该项目还没有扫描”同口径——各计数取 0、
+   * 人工确认事实照常生效。2026-12-15 P0-1b 之前这里抛 {@code IllegalArgumentException}，
+   * 结果一个合法的空客户级作业连报告都导不出来（渲染前校验缺根键）；
+   * 而“还没登记软件”本来就是客户级评估的合法初始状态，报告应以「暂无数据」呈现。
+   *
    * @throws NotFoundException 客户不存在或不属于该租户
    */
   public ChecklistFacts assembleForCustomer(long tenantId, long customerId,
@@ -140,8 +144,10 @@ public class ChecklistFactAssembler {
         "SELECT id FROM project WHERE customer_id = ? AND tenant_id = ?",
         Long.class, customerId, tenantId);
     if (projectIds.isEmpty()) {
-      throw new IllegalArgumentException(
-          "客户 " + customerId + " 下还没有软件，请先在客户详情中登记软件");
+      log.info("检查表事实聚合完成（客户口径）：customer={} 下还没有软件，计数全 0", customerId);
+      return buildFacts(
+          new Aggregate(new FindingTally(), new ScanCounts(0, 0), 0, 0, 0, new LicenseTally()),
+          manualFacts, null);
     }
 
     FindingTally tally = new FindingTally();

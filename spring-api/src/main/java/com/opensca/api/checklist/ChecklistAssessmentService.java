@@ -11,14 +11,16 @@ import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
 import java.io.ByteArrayInputStream;
 import java.math.BigDecimal;
+import java.sql.ResultSet;
 import java.util.ArrayList;
-import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Service;
@@ -764,9 +766,6 @@ public class ChecklistAssessmentService {
     if ("CUSTOMER".equals(assessment.scope())) {
       return factAssembler.assembleForCustomer(tenantId, assessment.customerId(), manualFacts);
     }
-    if ("CUSTOMER".equals(assessment.scope())) {
-      return factAssembler.assembleForCustomer(tenantId, assessment.customerId(), manualFacts);
-    }
     return factAssembler.assemble(tenantId, assessment.projectId(), scanTaskId, manualFacts);
   }
 
@@ -800,15 +799,20 @@ public class ChecklistAssessmentService {
     Long tenantId = tenantScope.requireTenantId();
     AssessmentRow assessment = requireAssessment(tenantId, assessmentId);
     Long scanTaskId = primaryScanTask(assessmentId);
+    // 客户级作业没有项目可查（primaryScanTask 恒为 null），报告取数改按客户聚合：
+    // 客户下每个软件各自最近一次已完成扫描（口径见 specs/2026-12-15-p0-1b-customer-report.md）
+    CustomerScans customerScans = "CUSTOMER".equals(assessment.scope())
+        ? resolveCustomerScans(tenantId, assessment.customerId())
+        : CustomerScans.NONE;
     ChecklistFacts facts = assembleFacts(assessment, scanTaskId);
     Map<String, Object> stored = readReportBlocks(assessmentId);
     if (blocks != null && !blocks.isEmpty()) {
       stored.putAll(blocks);
     }
     Map<String, Object> assembled = fillMissingRoots(mergeEngineCoverage(assessmentId, scanTaskId,
-        buildNarrativeBlocks(assessmentId, assessment.templateVersionId(), scanTaskId,
+        buildNarrativeBlocks(assessment, scanTaskId, customerScans,
             buildStructureBlocks(assessmentId, scanTaskId,
-                buildRiskBlocks(assessmentId, scanTaskId, stored), facts),
+                buildRiskBlocks(assessment, scanTaskId, customerScans, stored), facts),
             params, facts),
         facts));
     return new EnginePayload(assessmentId, assessment.projectId(), assessment.templateVersionId(),
@@ -1033,45 +1037,26 @@ public class ChecklistAssessmentService {
    * {@code treatments}（处置策略/责任人/期限）——finding 里根本没有这些字段，
    * 凭空编就是替评估人下结论。这两张留给人工填，报告页签会提示。
    *
+   * <p><b>两种评估口径的差别只在取数范围</b>（{@link #reportFindings}）：项目级是该项目的发现，
+   * 客户级是客户下每个软件最近一次已完成扫描的发现；行形状由同一个 {@link #findingMapper()}
+   * 决定，所以两类报告的表格列不会漂移。
+   *
    * <p>调用方在 {@code blocks} 里给了同名字段时以其为准（不覆盖人工编写的章节）。
    */
-  private Map<String, Object> buildRiskBlocks(long assessmentId, Long scanTaskId,
+  private Map<String, Object> buildRiskBlocks(AssessmentRow assessment, Long scanTaskId,
+                                              CustomerScans customerScans,
                                               Map<String, Object> blocks) {
     Map<String, Object> merged = new LinkedHashMap<>(blocks == null ? Map.of() : blocks);
-    List<Map<String, Object>> findings = jdbcTemplate.query(
-        """
-        SELECT f.title, f.component_name, f.component_version, f.severity,
-               COALESCE(JSON_UNQUOTE(JSON_EXTRACT(f.raw_json, '$.cve_id')),
-                        JSON_UNQUOTE(JSON_EXTRACT(f.raw_json, '$.cveId')),
-                        JSON_UNQUOTE(JSON_EXTRACT(f.raw_json, '$.rule_id')),
-                        JSON_UNQUOTE(JSON_EXTRACT(f.raw_json, '$.ruleId')),
-                        CONCAT('#', f.id)) AS vuln_id,
-               COALESCE(JSON_UNQUOTE(JSON_EXTRACT(f.raw_json, '$.extra_data.fixed_version')), '')
-                 AS fixed_version,
-               COALESCE(JSON_UNQUOTE(JSON_EXTRACT(f.raw_json, '$.recommendation')), '')
-                 AS recommendation
-        FROM finding f
-        WHERE f.project_id = (SELECT project_id FROM checklist_assessment WHERE id = ?)
-          AND (? IS NULL OR f.scan_task_id = ?)
-        ORDER BY CASE LOWER(f.severity)
-                   WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END,
-                 f.id
-        """,
-        (rs, rowNum) -> {
-          Map<String, Object> row = new LinkedHashMap<>();
-          row.put("id", rs.getString("vuln_id"));
-          row.put("title", rs.getString("title"));
-          row.put("component", rs.getString("component_name"));
-          row.put("version", rs.getString("component_version"));
-          row.put("level", normalizeSeverity(rs.getString("severity")));
-          row.put("fixedVersion", rs.getString("fixed_version"));
-          row.put("recommendation", rs.getString("recommendation"));
-          return row;
-        },
-        assessmentId, scanTaskId, scanTaskId);
+    List<Map<String, Object>> findings = reportFindings(assessment, scanTaskId, customerScans);
 
     if (findings.isEmpty()) {
       return merged;
+    }
+
+    if ("CUSTOMER".equals(assessment.scope())) {
+      // t6/t36 与下面的漏洞清单用同一份聚合发现，避免“清单 35 条、风险概要 0 条”自相矛盾。
+      // 项目级不走这里（仍由 mergeEngineCoverage / buildStructureBlocks 的原有 SQL 取数）。
+      customerStatsBlocks(findings).forEach(merged::putIfAbsent);
     }
 
     if (!merged.containsKey("vulns")) {
@@ -1143,22 +1128,229 @@ public class ChecklistAssessmentService {
     return merged;
   }
 
+  // ── 报告的发现取数：项目口径 / 客户口径 ──────────────────────────────
+
+  /**
+   * 报告表格取数的列（项目口径与客户口径**共用同一段 SQL 与同一个映射器**，
+   * 否则两张报告的列名/取值口径会各走各的）。
+   *
+   * <p>{@code source} 与 {@code status} 不直接进表格：前者供客户级 t6 工具链聚合，
+   * 后者供客户级 t36 风险概要统计（项目级这两项仍走各自原有 SQL）。
+   */
+  private static final String REPORT_FINDING_COLUMNS = """
+      f.title, f.component_name, f.component_version, f.severity, f.status,
+      COALESCE(JSON_UNQUOTE(JSON_EXTRACT(f.raw_json, '$.extra_data.source')), '未标注') AS source,
+      COALESCE(JSON_UNQUOTE(JSON_EXTRACT(f.raw_json, '$.cve_id')),
+               JSON_UNQUOTE(JSON_EXTRACT(f.raw_json, '$.cveId')),
+               JSON_UNQUOTE(JSON_EXTRACT(f.raw_json, '$.rule_id')),
+               JSON_UNQUOTE(JSON_EXTRACT(f.raw_json, '$.ruleId')),
+               CONCAT('#', f.id)) AS vuln_id,
+      COALESCE(JSON_UNQUOTE(JSON_EXTRACT(f.raw_json, '$.extra_data.fixed_version')), '')
+        AS fixed_version,
+      COALESCE(JSON_UNQUOTE(JSON_EXTRACT(f.raw_json, '$.recommendation')), '')
+        AS recommendation
+      """;
+
+  /** 报告里的发现排序：严重在前（与界面一致），同级按 id 稳定排序。 */
+  private static final String REPORT_FINDING_ORDER = """
+      ORDER BY CASE LOWER(f.severity)
+                 WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END,
+               f.id
+      """;
+
+  /** 发现行 → 报告内部行（键名固定，两个口径共用）。 */
+  private static RowMapper<Map<String, Object>> findingMapper() {
+    return (ResultSet rs, int rowNum) -> {
+      Map<String, Object> row = new LinkedHashMap<>();
+      row.put("id", rs.getString("vuln_id"));
+      row.put("title", rs.getString("title"));
+      row.put("component", rs.getString("component_name"));
+      row.put("version", rs.getString("component_version"));
+      row.put("level", normalizeSeverity(rs.getString("severity")));
+      row.put("fixedVersion", rs.getString("fixed_version"));
+      row.put("recommendation", rs.getString("recommendation"));
+      row.put("source", rs.getString("source"));
+      row.put("status", rs.getString("status"));
+      return row;
+    };
+  }
+
+  /**
+   * 报告用的发现集合（两种评估口径，同一个映射器）。
+   *
+   * <p>PROJECT：沿用原口径——该项目的发现；作业绑定了主扫描时限定该次扫描。
+   *
+   * <p>CUSTOMER：客户下每个软件**各自最近一次已完成扫描**的发现（{@link #resolveCustomerScans}）。
+   * 没有可选来源时返回空集：不跨项目编数，也不拿 0 冒充“查过了没有”。
+   */
+  private List<Map<String, Object>> reportFindings(AssessmentRow assessment, Long scanTaskId,
+                                                   CustomerScans customerScans) {
+    if (!"CUSTOMER".equals(assessment.scope())) {
+      return jdbcTemplate.query(
+          "SELECT " + REPORT_FINDING_COLUMNS
+              + " FROM finding f\n"
+              + "WHERE f.project_id = (SELECT project_id FROM checklist_assessment WHERE id = ?)\n"
+              + "  AND (? IS NULL OR f.scan_task_id = ?)\n"
+              + REPORT_FINDING_ORDER,
+          findingMapper(), assessment.id(), scanTaskId, scanTaskId);
+    }
+    if (customerScans.isEmpty()) {
+      return List.of();
+    }
+    List<Long> taskIds = customerScans.taskIds();
+    return jdbcTemplate.query(
+        "SELECT " + REPORT_FINDING_COLUMNS
+            + " FROM finding f\nWHERE f.scan_task_id IN (" + placeholders(taskIds.size()) + ")\n"
+            + REPORT_FINDING_ORDER,
+        findingMapper(), taskIds.toArray());
+  }
+
+  /**
+   * 客户级的 {@code t6}（检测手段/工具链）与 {@code t36}（风险概要）——与漏洞清单**同源**。
+   *
+   * <p>为什么客户级不从 facts 取：{@code assembleForCustomer} 的事实是“客户下全部扫描”的并集
+   * （既有 V20 口径，用于判据与得分），而报告表格取的是“最新已完成扫描”。同一张报告里两个数字
+   * 若各用一套口径就会自相矛盾，所以这里统一按传入的聚合发现集算。
+   *
+   * <p>取值格式与项目级 t6/t36 完全一致（前者是“已产出发现的检测组件：…”与“N 条发现（…）”；
+   * 后者是“发现总数 / 未标误报·未关闭 / 未复测通过 / 已复测·已关闭”四列）。
+   */
+  private static Map<String, Object> customerStatsBlocks(List<Map<String, Object>> findings) {
+    Map<String, Long> bySeverity = new LinkedHashMap<>();
+    Map<String, Long> bySource = new LinkedHashMap<>();
+    int risky = 0;
+    int residual = 0;
+    int effective = 0;
+    for (Map<String, Object> finding : findings) {
+      String level = str(finding.get("level"));
+      if (!level.isBlank()) {
+        bySeverity.merge(level, 1L, Long::sum);
+      }
+      bySource.merge(orDefault(str(finding.get("source")), "未标注"), 1L, Long::sum);
+      String status = str(finding.get("status")).toLowerCase();
+      if (!"false_positive".equals(status) && !"closed".equals(status)) {
+        risky++;
+      }
+      if (!"retested".equals(status) && !"closed".equals(status)) {
+        residual++;
+      }
+      if ("retested".equals(status) || "closed".equals(status)) {
+        effective++;
+      }
+    }
+    String toolchain = bySource.entrySet().stream()
+        .sorted(Map.Entry.<String, Long>comparingByValue().reversed()
+            .thenComparing(Map.Entry.comparingByKey()))
+        .map(entry -> entry.getKey() + " " + entry.getValue() + " 条")
+        .collect(java.util.stream.Collectors.joining("、"));
+
+    Map<String, Object> blocks = new LinkedHashMap<>();
+    blocks.put("t6", Map.of(
+        "toolchain", "已产出发现的检测组件：" + toolchain,
+        "detection", findings.size() + " 条发现（严重 " + bySeverity.getOrDefault("critical", 0L)
+            + " / 高 " + bySeverity.getOrDefault("high", 0L)
+            + " / 中 " + bySeverity.getOrDefault("medium", 0L)
+            + " / 低 " + bySeverity.getOrDefault("low", 0L) + "）"));
+    blocks.put("t36", Map.of(
+        "total", "发现总数 " + findings.size(),
+        "risky", "未标误报/未关闭 " + risky,
+        "residual", "未复测通过 " + residual,
+        "effective", "已复测/已关闭 " + effective));
+    return blocks;
+  }
+
+  /**
+   * 客户级报告的发现来源：客户下**每个软件各自最近一次已完成扫描**。
+   *
+   * <p>为什么不是“客户下全部扫描”：同一软件的多次扫描会重复检出同一批漏洞，按次累加会把
+   * 一个漏洞在报告里数成两条；取每个软件的最新已完成扫描，既保住“当前态”，又让计数可复核。
+   *
+   * @param scans 选中的扫描（一个软件至多一条，顺序按项目首次出现的顺序）
+   */
+  private record CustomerScans(List<CustomerScan> scans) {
+
+    /** 非客户级作业／客户没有可用扫描。 */
+    static final CustomerScans NONE = new CustomerScans(List.of());
+
+    boolean isEmpty() {
+      return scans.isEmpty();
+    }
+
+    List<Long> taskIds() {
+      return scans.stream().map(CustomerScan::scanTaskId).toList();
+    }
+  }
+
+  /** 参与客户级聚合的一次已完成扫描（{@code projectId} 只用于去重，不进报告）。 */
+  private record CustomerScan(long projectId, long scanTaskId, String status, String updatedAt) {}
+
+  /**
+   * 解析客户级报告的取数来源。
+   *
+   * <p><b>租户隔离是三重限定</b>：{@code customer.tenant_id}、{@code project.tenant_id} 与
+   * {@code scan_task.tenant_id} 都必须等于当前租户——只靠 {@code project.customer_id} 等于作业上的
+   * 客户 ID 是不够的（作业行与客户行的归属是两次独立写入，历史数据可能不一致）。
+   *
+   * <p>排序 {@code updated_at DESC, id DESC} 后逐项目取第一条**已完成**的扫描：更新的失败/进行中
+   * 扫描不会顶掉它（失败的扫描 finding 可能只入了一半，拿它当报告基准就是拿半成品下结论）。
+   *
+   * @param tenantId 当前租户
+   * @param customerId 作业上的客户（可空：客户级作业理论上非空，防御性判空）
+   * @return 每个软件一条“最新已完成扫描”；客户没有软件或没有已完成扫描时为空
+   */
+  private CustomerScans resolveCustomerScans(long tenantId, Long customerId) {
+    if (customerId == null) {
+      return CustomerScans.NONE;
+    }
+    List<CustomerScan> candidates = jdbcTemplate.query(
+        """
+        SELECT st.id AS scan_task_id, st.project_id, st.status, st.updated_at
+        FROM scan_task st
+        JOIN project p ON p.id = st.project_id
+        JOIN customer c ON c.id = p.customer_id
+        WHERE p.customer_id = ? AND c.tenant_id = ? AND p.tenant_id = ? AND st.tenant_id = ?
+        ORDER BY st.project_id, st.updated_at DESC, st.id DESC
+        """,
+        (rs, rowNum) -> new CustomerScan(
+            rs.getLong("project_id"), rs.getLong("scan_task_id"),
+            String.valueOf(rs.getString("status")),
+            String.valueOf(rs.getTimestamp("updated_at"))),
+        customerId, tenantId, tenantId, tenantId);
+    Map<Long, CustomerScan> latestPerProject = new LinkedHashMap<>();
+    for (CustomerScan scan : candidates) {
+      if (!isCompletedScan(scan.status())) {
+        continue;
+      }
+      // 已按 updated_at DESC, id DESC 排序：同一项目的第一条已完成扫描就是“最新已完成”
+      latestPerProject.putIfAbsent(scan.projectId(), scan);
+    }
+    return new CustomerScans(List.copyOf(latestPerProject.values()));
+  }
+
+  /** 已完成扫描的状态取值（与 {@link ChecklistFactAssembler} 的 COMPLETED_STATUS 一致）。 */
+  private static boolean isCompletedScan(String status) {
+    return "COMPLETED".equalsIgnoreCase(status) || "SUCCESS".equalsIgnoreCase(status);
+  }
+
   /**
    * 装配“证据与说明”章节数据（批次 2）：{@code evidence / revisions / improve / bibliography / signers}。
    *
    * <p>数据全来自**库里已有的**，不编造：
    * <ul>
-   *   <li>{@code evidence}：绑定扫描任务 + {@code checklist_evidence} 记录 + 人工确认事实；</li>
+   *   <li>{@code evidence}：绑定扫描任务 + 客户级聚合扫描（每个软件最新一次已完成扫描）
+   *       + {@code checklist_evidence} 记录 + 人工确认事实；</li>
    *   <li>{@code revisions}：本报告的版本/日期/生成人（即这条记录本身）；</li>
    *   <li>{@code improve}：由事实**复述**出的待办（不写建议性措辞，不替评估人下结论）；</li>
    *   <li>{@code bibliography}：检查表模板与版本、本次扫描任务；</li>
    *   <li>{@code signers}：参数未提供签署栏时给一个**待签空骨架**（有值时由 apply_params 盖）。</li>
    * </ul>
    */
-  private Map<String, Object> buildNarrativeBlocks(long assessmentId, long versionId, Long scanTaskId,
+  private Map<String, Object> buildNarrativeBlocks(AssessmentRow assessment, Long scanTaskId,
+                                                   CustomerScans customerScans,
                                                    Map<String, Object> blocks,
                                                    Map<String, Object> params,
                                                    ChecklistFacts facts) {
+    long assessmentId = assessment.id();
     Map<String, Object> merged = new LinkedHashMap<>(blocks == null ? Map.of() : blocks);
 
     if (!merged.containsKey("evidence")) {
@@ -1182,6 +1374,20 @@ public class ChecklistAssessmentService {
                 "date", date.substring(0, Math.min(10, date.length()))));
           },
           assessmentId);
+      // 客户级作业没有 project 可查，扫描证据来自聚合来源（每个软件最新一次已完成扫描），
+      // 行形状与上面的绑定扫描一致——报告里能追溯“这份客户报告用的是哪几次扫描”。
+      if (!customerScans.isEmpty()) {
+        for (CustomerScan scan : customerScans.scans()) {
+          String date = scan.updatedAt();
+          evidence.add(Map.of(
+              "i", String.valueOf(evidence.size() + 1),
+              "name", "扫描任务 #" + scan.scanTaskId() + "（" + scan.status() + "）",
+              "type", "■ 扫描结果",
+              "clause", "A/B/C 全条款（技术事实基准）",
+              "owner", "本平台",
+              "date", date.substring(0, Math.min(10, date.length()))));
+        }
+      }
       jdbcTemplate.query(
           """
           SELECT evidence_type, ref_type, ref_id, file_name, note, uploaded_by, created_at
@@ -1257,7 +1463,7 @@ public class ChecklistAssessmentService {
                 + rs.getInt("version_no") + "，checksum "
                 + checksum.substring(0, Math.min(8, checksum.length())) + "）"));
           },
-          versionId);
+          assessment.templateVersionId());
       if (scanTaskId != null) {
         bibliography.add(Map.of("no", "2",
             "name", "扫描任务 #" + scanTaskId + "（SBOM / 漏洞库 / 许可证策略等检测结果）"));
@@ -1366,6 +1572,12 @@ public class ChecklistAssessmentService {
    * <p>为什么这么做：渲染校验要求根键存在（宁可拒回也不产半成品），但评估依据/产品清单/
    * 测评方法/优势短板/跟踪安排这五张没有事实源。补占位让**报告能出去、缺什么一目了然**，
    * 比“整份报告生不出来”更可用；调用方给了真值时以其为准（putIfAbsent）。
+   *
+   * <p>第二类占位是 {@code t6 / vulns / risk_distribution / top_risks / evidence}：它们**有**
+   * 事实源（发现与扫描），但对“客户下还没有软件 / 还没有已完成扫描”的客户级作业来说，
+   * 事实就是“没有”。这几张以前不兜底，于是一个合法的空客户会被渲染校验 400 拒回
+   * （2026-12-15 P0-1b：id=10 客户级报告缺 5 个根键）。占位写「暂无数据」而不是编 0 条漏洞：
+   * “查了没有”和“没得查”在报告里必须能分辨。
    */
   private static Map<String, Object> fillMissingRoots(Map<String, Object> blocks) {
     Map<String, Object> merged = new LinkedHashMap<>(blocks == null ? Map.of() : blocks);
@@ -1399,6 +1611,21 @@ public class ChecklistAssessmentService {
         "level", "未评估")));
     merged.putIfAbsent("priorities", List.of(Map.of("level", "P0", "item", "未填写", "due", "")));
     merged.putIfAbsent("distribution", List.of(Map.of("name", "未填写", "value", "□ 是 □ 否")));
+    // 发现类章节的“暂无数据”兜底（客户级空数据时由这里保证报告仍能渲染）
+    merged.putIfAbsent("t6", Map.of("toolchain", "暂无数据", "detection", "暂无数据"));
+    merged.putIfAbsent("vulns", List.of(Map.of(
+        "i", "—", "id", "—", "component", "暂无数据", "version", "—",
+        "severity", severityMarks(""), "publicity", "□ 已公开 □ 未公开",
+        "fix", "—", "advice", "—")));
+    merged.putIfAbsent("risk_distribution", List.of(Map.of(
+        "stage", "暂无数据", "item_count", "0", "risky", "0", "ratio", "0%")));
+    merged.putIfAbsent("top_risks", List.of(Map.of(
+        "no", "—", "desc", "暂无数据", "level", "—", "module", "—", "clause", "—")));
+    merged.putIfAbsent("evidence", List.of(Map.of(
+        "i", "—", "name", "暂无数据", "type", "—", "clause", "—", "owner", "—", "date", "—")));
+    // improve 由事实复述生成，事实全 0 时它也不存在；它同样是渲染校验的必需根键
+    // （映射清单 required_roots 里 54 个之一），否则“空客户能出报告”只差这一张。
+    merged.putIfAbsent("improve", List.of("暂无数据"));
     return merged;
   }
 
@@ -1736,5 +1963,17 @@ public class ChecklistAssessmentService {
   @SuppressWarnings("unchecked")
   private static List<Map<String, Object>> mapList(Object value) {
     return value instanceof List<?> list ? (List<Map<String, Object>>) list : List.of();
+  }
+
+  /**
+   * 生成 {@code ?,?,?} 占位符（用于 {@code IN} 列表）。
+   *
+   * <p>为什么拼占位符而不是拼值：值仍全部走 {@code PreparedStatement} 参数，
+   * 拼的只是“有几个问号”，不存在 SQL 注入面。
+   *
+   * @param count 元素个数（必须大于 0；调用方在此之前判空，避免生成非法的 {@code IN ()}）
+   */
+  private static String placeholders(int count) {
+    return String.join(",", Collections.nCopies(count, "?"));
   }
 }
