@@ -61,9 +61,14 @@ describe('AI Copilot 浮层', () => {
     expect(payload.question).toBe('这个风险怎么修？')
     expect(payload.resourceType).toBe('none')
     // 关键契约：payload 里不得出现 history（对话历史以服务端为真相源）
+    // V36 起新增 mode/hitl/channelId 三参（缺省 single/true/null）
     expect(Object.keys(payload).sort()).toEqual([
-      'agentId', 'conversationId', 'page', 'question', 'resourceId', 'resourceType',
+      'agentId', 'channelId', 'conversationId', 'hitl', 'mode', 'page', 'question',
+      'resourceId', 'resourceType',
     ])
+    expect(payload.mode).toBe('single')
+    expect(payload.hitl).toBe(true)
+    expect(payload.channelId).toBeNull()
     expect(payload).not.toHaveProperty('history')
 
     await waitFor(() => expect(screen.getByText(/该风险为低危/)).toBeTruthy())
@@ -298,7 +303,7 @@ describe('AI Copilot 浮层 · 多智能体', () => {
     expect(copilotChat.mock.calls[0][0].agentId).toBe('compliance')
   })
 
-  it('只有单个智能体时不渲染选择器（行为等同改造前的单助手）', async () => {
+  it('只有单个智能体时仍渲染工具栏（角色字段是唯一项的下拉；V36 起工具栏常驻）', async () => {
     getCopilotStatus.mockResolvedValue({
       available: true,
       model: 'test-model',
@@ -308,7 +313,10 @@ describe('AI Copilot 浮层 · 多智能体', () => {
     render(<CopilotDrawer />)
     fireEvent.click(screen.getByLabelText('copilot-open'))
     await waitFor(() => expect(getCopilotStatus).toHaveBeenCalled())
-    expect(screen.queryByTestId('copilot-agent-select')).toBeNull()
+    // V36：工具栏（含角色选择器）常驻；断言下拉里只有 risk 一个角色
+    fireEvent.mouseDown(screen.getByTestId('copilot-agent-select').querySelector('[role="combobox"]'))
+    await waitFor(() => expect(screen.getByTestId('copilot-agent-risk')).toBeTruthy())
+    expect(screen.queryByTestId('copilot-agent-scan')).toBeNull()
   })
 })
 
@@ -333,7 +341,7 @@ describe('AI Copilot 浮层 · 智能体分组', () => {
     fireEvent.click(screen.getByLabelText('copilot-open'))
     await waitFor(() => expect(screen.getByTestId('copilot-agent-select')).toBeTruthy())
 
-    fireEvent.mouseDown(screen.getByRole('combobox'))
+    fireEvent.mouseDown(screen.getByTestId('copilot-agent-select').querySelector('[role="combobox"]'))
     await waitFor(() => expect(screen.getByTestId('copilot-agent-group-analysis')).toBeTruthy())
     expect(screen.getByText('分析类')).toBeTruthy()
     // 空组（处置类）不渲染小节
@@ -354,7 +362,7 @@ describe('AI Copilot 浮层 · 智能体分组', () => {
     fireEvent.click(screen.getByLabelText('copilot-open'))
     await waitFor(() => expect(screen.getByTestId('copilot-agent-select')).toBeTruthy())
 
-    fireEvent.mouseDown(screen.getByRole('combobox'))
+    fireEvent.mouseDown(screen.getByTestId('copilot-agent-select').querySelector('[role="combobox"]'))
     await waitFor(() => expect(screen.getByTestId('copilot-agent-risk')).toBeTruthy())
     expect(screen.queryByTestId(/copilot-agent-group-/)).toBeNull()
   })

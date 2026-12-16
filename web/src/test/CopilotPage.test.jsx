@@ -169,10 +169,15 @@ describe('AI 助手页 · 对话流程', () => {
     const payload = copilotChat.mock.calls[0][0]
     expect(payload.question).toBe('这个风险怎么修？')
     expect(payload.conversationId).toBeNull()
-    // 契约：历史以服务端为真相源，payload 里只有这些字段
+    // 契约：历史以服务端为真相源，payload 里只有这些字段（V36 起新增 mode/hitl/channelId 三参）
     expect(Object.keys(payload).sort()).toEqual([
-      'agentId', 'conversationId', 'page', 'question', 'resourceId', 'resourceType',
+      'agentId', 'channelId', 'conversationId', 'hitl', 'mode', 'page', 'question',
+      'resourceId', 'resourceType',
     ])
+    // V36 缺省值：单代理 / 确认闸门开启 / 默认通道
+    expect(payload.mode).toBe('single')
+    expect(payload.hitl).toBe(true)
+    expect(payload.channelId).toBeNull()
 
     await waitFor(() => expect(screen.getByText(/建议先升级组件再发起复测/)).toBeTruthy())
     expect(screen.getByText('这个风险怎么修？')).toBeTruthy()
@@ -274,7 +279,8 @@ describe('AI 助手页 · 智能体选择', () => {
     await waitFor(() => expect(screen.getByTestId('copilot-agent-select')).toBeTruthy())
     expect(screen.getByText('风险评估助手')).toBeTruthy()
 
-    fireEvent.mouseDown(screen.getByRole('combobox'))
+    // V36：角色选择器收进工具栏（页面里共有 5 个 combobox），打开 agent 下拉要按 testid 定位
+    fireEvent.mouseDown(screen.getByTestId('copilot-agent-select').querySelector('[role="combobox"]'))
     await waitFor(() => expect(screen.getByTestId('copilot-agent-compliance')).toBeTruthy())
     fireEvent.click(screen.getByTestId('copilot-agent-compliance'))
 

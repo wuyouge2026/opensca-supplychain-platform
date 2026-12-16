@@ -3,6 +3,7 @@ import {
   buildCopilotChatPayload,
   copilotChat,
   deleteCopilotConversation,
+  fetchProjects,
   getCopilotConversation,
   getCopilotStatus,
   listCopilotActions,
@@ -31,8 +32,40 @@ import {
 /** 智能体选择落在 localStorage 的键（只存 id，不存业务数据）。 */
 export const AGENT_STORAGE_KEY = 'copilot.agentId'
 
+/** 工具栏偏好（编排模式/工作区/通道/HITL）落在 localStorage 的键前缀。 */
+export const TOOLBAR_STORAGE_KEY = 'copilot.toolbar'
+
 /** 会话列表一次取多少条（与抽屉保持一致，避免两边口径漂移）。 */
 const CONVERSATION_LIMIT = 30
+
+/** 工具栏偏好的缺省值（hitl 默认 true=确认闸门）。 */
+const DEFAULT_TOOLBAR = { mode: 'single', workspace: '', hitl: true, channelId: '' }
+
+function readStoredToolbar() {
+  if (typeof window === 'undefined') return { ...DEFAULT_TOOLBAR }
+  try {
+    const raw = window.localStorage.getItem(TOOLBAR_STORAGE_KEY)
+    if (!raw) return { ...DEFAULT_TOOLBAR }
+    const parsed = JSON.parse(raw)
+    return {
+      mode: parsed.mode === 'deep' ? 'deep' : 'single',
+      workspace: typeof parsed.workspace === 'string' ? parsed.workspace : '',
+      hitl: parsed.hitl === undefined ? true : Boolean(parsed.hitl),
+      channelId: typeof parsed.channelId === 'string' ? parsed.channelId : '',
+    }
+  } catch {
+    return { ...DEFAULT_TOOLBAR }
+  }
+}
+
+function writeStoredToolbar(toolbar) {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(TOOLBAR_STORAGE_KEY, JSON.stringify(toolbar))
+  } catch {
+    // 写失败只影响"下次记住"，不影响本次对话
+  }
+}
 
 function readStoredAgentId() {
   if (typeof window === 'undefined') return null
@@ -139,6 +172,20 @@ export function useCopilotChat({
   const liveTimelineRef = useRef([])
   // 智能体选择：localStorage 优先，其次后端默认，最后清单第一位
   const [agentChoice, setAgentChoice] = useState(() => readStoredAgentId())
+  // V36 工具栏偏好：编排模式/工作区/人机协同/模型通道（localStorage 记忆，跨会话保留）
+  const [toolbar, setToolbar] = useState(() => readStoredToolbar())
+  // 工作区可选清单：用户最近的项目（fetchProjects；失败静默为空清单）
+  const [workspaces, setWorkspaces] = useState([])
+  // 历史列表的工作区过滤（工作区选择器映射为会话资源绑定过滤）
+  const [workspaceFilter, setWorkspaceFilter] = useState('')
+
+  const updateToolbar = useCallback((patch) => {
+    setToolbar((current) => {
+      const next = { ...current, ...patch }
+      writeStoredToolbar(next)
+      return next
+    })
+  }, [])
 
   // 用 useMemo 固定引用：空清单每次渲染新数组会让下面几个 useMemo 的依赖每帧变化
   const agents = useMemo(
@@ -194,10 +241,46 @@ export function useCopilotChat({
     }
   }, [])
 
+  // 工作区可选清单（V36）：拉一次用户最近项目；失败静默（工作区是辅助信息，不拖垮对话）
+  useEffect(() => {
+    let cancelled = false
+    fetchProjects()
+      .then((projects) => {
+        if (!cancelled) setWorkspaces(Array.isArray(projects) ? projects : [])
+      })
+      .catch(() => {
+        if (!cancelled) setWorkspaces([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  /**
+   * deep 白名单（后端 /status 下发）：编排模式选择器据此对非白名单角色禁用。
+   */
+  const deepAgents = useMemo(
+    () => (Array.isArray(status.deepAgents) ? status.deepAgents : []),
+    [status.deepAgents],
+  )
+
+  /**
+   * 模型通道清单（管理员在 AI 配置里维护）：只展示 enabled 的通道。
+   */
+  const channels = useMemo(
+    () => (Array.isArray(status.model_channels)
+      ? status.model_channels.filter((channel) => channel && channel.enabled)
+      : []),
+    [status.model_channels],
+  )
+
   const refreshConversations = useCallback(async () => {
     setConversationsLoading(true)
     try {
-      const items = await listCopilotConversations(CONVERSATION_LIMIT)
+      // 工作区过滤（V36）：workspaceFilter 非空时映射为 resourceType='project' 的绑定过滤
+      const items = await listCopilotConversations(CONVERSATION_LIMIT, workspaceFilter
+        ? { resourceType: 'project', resourceId: workspaceFilter }
+        : {})
       setConversations(Array.isArray(items) ? items : [])
     } catch {
       // 会话列表是辅助信息：拉不到就空着，不能把整页拖垮（与抽屉的静默策略一致）
@@ -205,7 +288,7 @@ export function useCopilotChat({
     } finally {
       setConversationsLoading(false)
     }
-  }, [])
+  }, [workspaceFilter])
 
   // 状态判定完成后拉一次列表：/status 还没回来就发请求，等于是为一个可能关闭的功能
   // 先打一轮注定 404 的调用。
@@ -311,6 +394,10 @@ export function useCopilotChat({
       conversationId,
       question,
       agentId,
+      // V36 工具栏：编排模式（服务端对续聊以会话持久化值为准）/人机协同/模型通道
+      mode: toolbar.mode,
+      hitl: toolbar.hitl,
+      channelId: toolbar.channelId,
     })
     try {
       // 流式通路：phase/tool_call/tool_result 实时进 timeline；answer_delta 实时改气泡；
@@ -399,7 +486,42 @@ export function useCopilotChat({
     } finally {
       setSending(false)
     }
-  }, [agentId, conversationId, messages, page, refreshConversations, resourceId, resourceType, sending])
+  }, [agentId, conversationId, messages, page, refreshConversations, resourceId, resourceType,
+    sending, toolbar])
+
+  /**
+   * 选择工作区（V36）：绑定后续新会话的资源（resourceType='project'）并刷新历史列表过滤；
+   * 「不绑定」（''）恢复无绑定语义。
+   */
+  const selectWorkspace = useCallback((projectId) => {
+    const value = projectId ? String(projectId) : ''
+    updateToolbar({ workspace: value })
+    setWorkspaceFilter(value)
+    // 工作区绑定影响的是"之后的会话"；切换即开新对话（与切角色同一理由——上下文不漂移）
+    setMessages([])
+    setConversationId(null)
+    setError('')
+  }, [updateToolbar])
+
+  /** 编排模式切换：deep 仅白名单角色可用（服务端兜底忽略），切换即开新对话。 */
+  const selectMode = useCallback((mode) => {
+    if (mode !== 'single' && mode !== 'deep') return
+    if (mode === toolbar.mode) return
+    updateToolbar({ mode })
+    setMessages([])
+    setConversationId(null)
+    setError('')
+  }, [toolbar.mode, updateToolbar])
+
+  /** 人机协同开关（逐请求生效，不重置会话）。 */
+  const setHitl = useCallback((hitl) => {
+    updateToolbar({ hitl: Boolean(hitl) })
+  }, [updateToolbar])
+
+  /** 模型通道切换（逐请求生效，不重置会话）。 */
+  const selectChannel = useCallback((channelId) => {
+    updateToolbar({ channelId: channelId || '' })
+  }, [updateToolbar])
 
   const openConversation = useCallback(async (id) => {
     if (id == null) return
@@ -466,6 +588,16 @@ export function useCopilotChat({
     groupedAgents,
     agentId,
     selectAgent,
+    // V36 工具栏：状态 + 动作（组件/页面据此渲染 CopilotToolbar 并透传给 payload）
+    toolbar,
+    deepAgents,
+    channels,
+    workspaces,
+    workspaceFilter,
+    selectMode,
+    selectWorkspace,
+    setHitl,
+    selectChannel,
     messages,
     messagesLoading,
     conversationId,

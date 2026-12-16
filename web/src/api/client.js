@@ -1172,8 +1172,16 @@ export async function cancelCopilotAction(proposalId) {
  *
  * 对话历史以服务端存储为真相源：客户端若能上传历史，就可以伪造 assistant 消息
  * 污染模型上下文。因此 payload 里不应出现 history/content 字段。
+ *
+ * V36 工具栏三参（全部可选）：
+ * - mode：编排模式（'single'/'deep'）；服务端对非白名单角色忽略 deep，续聊以会话持久化值为准；
+ * - hitl：人机协同开关（true=默认确认闸门；false=安全清单动作自动确认一次，硬底线不变）；
+ * - channelId：模型通道 id（null=默认全局配置）。
  */
-export function buildCopilotChatPayload({ page, resourceType, resourceId, conversationId, question, agentId }) {
+export function buildCopilotChatPayload({
+  page, resourceType, resourceId, conversationId, question, agentId,
+  mode, hitl, channelId,
+}) {
   return {
     page,
     resourceType,
@@ -1182,13 +1190,22 @@ export function buildCopilotChatPayload({ page, resourceType, resourceId, conver
     question,
     // 智能体 id（risk/compliance/remediation）；空值时后端回退默认角色
     agentId: agentId || null,
+    mode: mode || null,
+    // 布尔原样下发：false 必须显式到达服务端（undefined 会被「|| true」式缺省吞掉）
+    hitl: hitl === undefined ? true : Boolean(hitl),
+    channelId: channelId || null,
   }
 }
 
 /** GET /ai/copilot/conversations — 我的会话列表（仅本人；历史关闭时服务端返回空） */
-export async function listCopilotConversations(limit) {
-  const query = limit ? `?limit=${encodeURIComponent(limit)}` : ''
-  const data = await request(`/ai/copilot/conversations${query}`)
+export async function listCopilotConversations(limit, filters = {}) {
+  const params = new URLSearchParams()
+  if (limit) params.set('limit', encodeURIComponent(limit))
+  if (filters.resourceType) params.set('resourceType', filters.resourceType)
+  if (filters.resourceId) params.set('resourceId', filters.resourceId)
+  if (filters.q) params.set('q', filters.q)
+  const query = params.toString()
+  const data = await request(`/ai/copilot/conversations${query ? '?' + query : ''}`)
   return data?.items || []
 }
 

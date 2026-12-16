@@ -6,8 +6,6 @@ import Button from '@mui/material/Button'
 import Chip from '@mui/material/Chip'
 import CircularProgress from '@mui/material/CircularProgress'
 import Divider from '@mui/material/Divider'
-import ListSubheader from '@mui/material/ListSubheader'
-import MenuItem from '@mui/material/MenuItem'
 import Drawer from '@mui/material/Drawer'
 import Fab from '@mui/material/Fab'
 import IconButton from '@mui/material/IconButton'
@@ -46,6 +44,7 @@ import {
 import { groupForPath, pickPrompts } from '../constants/copilotPrompts'
 import { timelineEntryOf } from '../hooks/useCopilotChat'
 import CopilotTimeline from './CopilotTimeline'
+import CopilotToolbar from './CopilotToolbar'
 
 // 浮层宽度：固定 400px 在中文长回答下换行过密，改为随断点放大；窄屏占满全宽。
 const DRAWER_WIDTH = { xs: '100%', sm: 560, md: 640 }
@@ -518,6 +517,13 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
   const [conversationId, setConversationId] = useState(null)
   // 智能体选择（2026-12-13）：risk/compliance/remediation；null=服务端默认
   const [agentId, setAgentId] = useState(null)
+  // V36 工具栏（抽屉版）：编排模式/工作区/人机协同/模型通道。与页面 (useCopilotChat)
+  // 语义一致但不共享状态——两个表面本就互不串联（见 CopilotPage 头注释），各自记忆即可。
+  const [mode, setMode] = useState('single')
+  const [workspace, setWorkspace] = useState('')
+  const [workspaces, setWorkspaces] = useState([])
+  const [hitl, setHitl] = useState(true)
+  const [channelId, setChannelId] = useState('')
   const [conversations, setConversations] = useState([])
   const [historyLoading, setHistoryLoading] = useState(false)
   const [input, setInput] = useState('')
@@ -533,18 +539,11 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
   // 智能体清单（后端下发）；空数组时选择器隐藏，行为等同改造前的单助手
   const agents = Array.isArray(status.agents) ? status.agents : []
   const effectiveAgent = agentId || status.defaultAgent || (agents[0]?.id ?? null)
-  // 分组渲染（10 个角色平铺已经难扫）：组顺序按后端 GROUPS 声明顺序，
-  // 组内保持后端返回顺序（默认角色自然排在最前）。后端未给 groups 时退化为单组。
-  const agentGroups = status.agentGroups && typeof status.agentGroups === 'object'
-    ? Object.entries(status.agentGroups)
-    : []
-  const groupedAgents = agentGroups.length
-    ? agentGroups.map(([groupId, label]) => ({
-      groupId,
-      label,
-      items: agents.filter((a) => a.group === groupId),
-    })).filter((g) => g.items.length)
-    : [{ groupId: 'all', label: null, items: agents }]
+  // V36：deep 白名单与启用通道（/status 下发）
+  const deepAgents = Array.isArray(status.deepAgents) ? status.deepAgents : []
+  const enabledChannels = (Array.isArray(status.model_channels) ? status.model_channels : [])
+    .filter((channel) => channel && channel.enabled)
+  // 分组渲染逻辑已收进 CopilotToolbar（V36）：agentGroups 经 status 原样透传给工具栏。
 
   useEffect(() => {
     let cancelled = false
@@ -555,6 +554,16 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
       .catch(() => {
         if (!cancelled) setStatus({ available: false, checked: true })
       })
+    // 工作区可选清单（V36）：失败静默（辅助信息，不拖垮对话）
+    import('../api/client').then(({ fetchProjects }) => {
+      fetchProjects()
+        .then((projects) => {
+          if (!cancelled) setWorkspaces(Array.isArray(projects) ? projects : [])
+        })
+        .catch(() => {
+          if (!cancelled) setWorkspaces([])
+        })
+    })
     return () => {
       cancelled = true
     }
@@ -784,6 +793,10 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
       conversationId,
       question,
       agentId,
+      // V36 工具栏（抽屉版）：三参语义与页面版一致
+      mode,
+      hitl,
+      channelId,
     })
     // 流式通路（与 useCopilotChat 同一套语义）：事件实时进 timeline，
     // answer_delta 实时改气泡；带附件时走 multipart /chat/upload（SSE 同构），
@@ -873,7 +886,7 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
     } finally {
       setSending(false)
     }
-  }, [agentId, attachment, context, conversationId, messages, pathname, sending])
+  }, [agentId, attachment, channelId, context, conversationId, hitl, messages, mode, pathname, sending])
 
   const unavailable = status.checked && !status.available
 
@@ -972,46 +985,44 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
             </Box>
           </Box>
           <Divider />
-          {view === 'chat' && agents.length > 1 ? (
-            <Box sx={{ px: 2.5, py: 1, display: 'flex', alignItems: 'center', gap: 1 }}>
-              <Typography sx={{ fontSize: 12, color: 'text.secondary', flexShrink: 0 }}>智能体</Typography>
-              <TextField
-                select
-                size="small"
-                fullWidth
-                value={effectiveAgent || ''}
-                onChange={(e) => switchAgent(e.target.value)}
-                data-testid="copilot-agent-select"
-                sx={{
-                  '& .MuiOutlinedInput-root': { fontSize: 13, borderRadius: 1.5 },
-                  '& .MuiSelect-select': { py: 0.5 },
-                }}
-              >
-                {groupedAgents.flatMap((group) => [
-                  group.label
-                    ? <ListSubheader
-                        key={`grp-${group.groupId}`}
-                        data-testid={`copilot-agent-group-${group.groupId}`}
-                        sx={{ fontSize: 11, fontWeight: 600, lineHeight: '28px', minHeight: 28, bgcolor: 'background.paper' }}
-                      >
-                        {group.label}
-                      </ListSubheader>
-                    : null,
-                  ...group.items.map((a) => (
-                    <MenuItem key={a.id} value={a.id} data-testid={`copilot-agent-${a.id}`}>
-                      <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
-                        <Typography sx={{ fontSize: 13, fontWeight: 500, lineHeight: 1.3 }}>{a.name}</Typography>
-                        <Typography sx={{ fontSize: 11, color: 'text.secondary', lineHeight: 1.3 }}>
-                          {a.description}
-                        </Typography>
-                      </Box>
-                    </MenuItem>
-                  )),
-                ])}
-              </TextField>
-            </Box>
+          {/* V36 工具栏：编排模式 / 工作区 / 人机协同 / 角色 / 模型通道。
+              与 CopilotPage 共用同一组件（五个字段的语义与 testid 完全一致）。 */}
+          {view === 'chat' ? (
+            <CopilotToolbar
+              agents={agents}
+              agentGroups={status.agentGroups}
+              agentId={effectiveAgent}
+              onAgentChange={switchAgent}
+              mode={mode}
+              onModeChange={(next) => {
+                setMode(next)
+                // 与切角色同一理由：编排模式改变上下文语义，切换即开新对话
+                setMessages([])
+                setConversationId(null)
+                setInput('')
+                setAttachment(null)
+                setError('')
+              }}
+              deepAgents={deepAgents}
+              workspaces={workspaces}
+              workspaceValue={workspace}
+              onWorkspaceChange={(next) => {
+                setWorkspace(next)
+                setMessages([])
+                setConversationId(null)
+                setInput('')
+                setAttachment(null)
+                setError('')
+              }}
+              hitl={hitl}
+              onHitlChange={setHitl}
+              channels={enabledChannels}
+              channelId={channelId}
+              onChannelChange={setChannelId}
+              disabled={sending || unavailable}
+            />
           ) : null}
-          {view === 'chat' && agents.length > 1 ? <Divider /> : null}
+          {view === 'chat' ? <Divider /> : null}
 
           {view === 'history' ? (
             <>

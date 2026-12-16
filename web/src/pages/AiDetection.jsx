@@ -41,6 +41,115 @@ const EMPTY_FORM = {
 }
 
 /**
+ * 模型通道（V36 工具栏批次）：管理员维护 Copilot 可选的模型通道。
+ *
+ * v1 形态是一个 JSON 文本域（数组 [{id,name,endpoint,model,apiKey?,enabled}]）：
+ * 服务端 update 会解析、校验（id 唯一/endpoint http(s)/必填）并结构化落库，坏 JSON 当场 400。
+ * apiKey 服务端恒掩码为 ***：编辑时含 *** 的 apiKey 表示「保持原值不变」，
+ * 管理员要换密钥就写新明文（或删掉 *** 以清空、回落全局密钥）。
+ */
+function ModelChannelsCard({ channels, saving, onSave, error, notice }) {
+  const [text, setText] = useState('')
+  const [localError, setLocalError] = useState('')
+
+  // 服务端清单变化时重放为格式化 JSON（掩码原样保留）
+  useEffect(() => {
+    setText(JSON.stringify(channels || [], null, 2))
+  }, [channels])
+
+  const handleSave = async () => {
+    setLocalError('')
+    // 客户端预检 JSON 形状（与服务端同一 fail-closed 口径；真正的校验在服务端）
+    let parsed
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      setLocalError('不是合法的 JSON 数组，请检查逗号与引号')
+      return
+    }
+    if (!Array.isArray(parsed)) {
+      setLocalError('必须是 JSON 数组（每个元素一个通道对象）')
+      return
+    }
+    const ids = new Set()
+    for (const channel of parsed) {
+      if (!channel || typeof channel !== 'object') {
+        setLocalError('每个通道必须是一个对象')
+        return
+      }
+      if (!String(channel.id || '').trim()) {
+        setLocalError('每个通道都必须有 id')
+        return
+      }
+      if (ids.has(channel.id)) {
+        setLocalError(`通道 id 重复：${channel.id}`)
+        return
+      }
+      ids.add(channel.id)
+      if (!String(channel.name || '').trim() || !String(channel.endpoint || '').trim()
+        || !String(channel.model || '').trim()) {
+        setLocalError(`通道 ${channel.id} 缺少 name / endpoint / model`)
+        return
+      }
+      if (!String(channel.endpoint).startsWith('http://')
+        && !String(channel.endpoint).startsWith('https://')) {
+        setLocalError(`通道 ${channel.id} 的 endpoint 仅支持 http(s) 地址`)
+        return
+    }
+    }
+    await onSave(parsed)
+  }
+
+  return (
+    <Card sx={{ borderRadius: 2, mt: 2 }} data-testid="copilot-channels-card">
+      <CardHeader
+        title="模型通道（Copilot 工具栏）"
+        titleTypographyProps={{ variant: 'subtitle1', fontWeight: 600 }}
+        avatar={<SmartToyIcon sx={{ color: 'var(--os-accent)' }} />}
+        action={(
+          <Button
+            size="small"
+            variant="contained"
+            startIcon={<SaveIcon />}
+            onClick={handleSave}
+            disabled={saving}
+            data-testid="copilot-channels-save"
+          >
+            {saving ? '保存中…' : '保存通道'}
+          </Button>
+        )}
+      />
+      <CardContent sx={{ pt: 0 }}>
+        <Typography variant="body2" sx={{ fontSize: 13, color: 'text.secondary', mb: 1.5 }}>
+          JSON 数组：{'[{id, name, endpoint, model, apiKey?, enabled}]'}。
+          apiKey <b>只写不回显</b>：列表里显示的 *** 表示「保持原值」；首个 enabled 通道是主通道，
+          Copilot 工具栏的「模型通道」选择器按 enabled 通道渲染。
+        </Typography>
+        {(localError || error) ? (
+          <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setLocalError('')}>
+            {localError || error}
+          </Alert>
+        ) : null}
+        {notice ? <Alert severity="success" sx={{ mb: 1.5 }}>{notice}</Alert> : null}
+        <TextField
+          fullWidth
+          multiline
+          minRows={6}
+          maxRows={16}
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          data-testid="copilot-channels-json"
+          spellCheck={false}
+          sx={{
+            '& textarea': { fontFamily: 'monospace', fontSize: 12.5, lineHeight: 1.6 },
+          }}
+        />
+      </CardContent>
+    </Card>
+  )
+}
+
+/**
  * AI 大模型配置（独立功能入口）。
  *
  * 配置由后端持久化（管理员专用接口），并作为**扫描任务的默认值**生效：
@@ -60,6 +169,11 @@ function AiConfigPanel() {
   const [forbidden, setForbidden] = useState(false)
   const [hasApiKey, setHasApiKey] = useState(false)
   const [form, setForm] = useState(EMPTY_FORM)
+  // 模型通道（V36）：掩码视图（apiKey=***）+ 独立保存通道 + 提示/错误
+  const [channels, setChannels] = useState([])
+  const [channelsSaving, setChannelsSaving] = useState(false)
+  const [channelsNotice, setChannelsNotice] = useState('')
+  const [channelsError, setChannelsError] = useState('')
   // 仅在本次输入时存在；保存成功后立即清空，不回填、不落 localStorage
   const [apiKeyInput, setApiKeyInput] = useState('')
 
@@ -70,6 +184,7 @@ function AiConfigPanel() {
       const data = await getAiConfig()
       setForm({ ...EMPTY_FORM, ...pickConfigFields(data) })
       setHasApiKey(Boolean(data?.hasLlmApiKey))
+      setChannels(Array.isArray(data?.model_channels) ? data.model_channels : [])
       setForbidden(false)
     } catch (err) {
       const status = err?.status || err?.response?.status
@@ -148,6 +263,22 @@ function AiConfigPanel() {
       setError(err.message || '清除密钥失败')
     } finally {
       setSaving(false)
+    }
+  }
+
+  /** 保存模型通道（V36）：payload 是解析后的数组；成功后用服务端掩码视图刷新。 */
+  const handleSaveChannels = async (channelsPayload) => {
+    setChannelsSaving(true)
+    setChannelsError('')
+    setChannelsNotice('')
+    try {
+      const data = await updateAiConfig({ model_channels: JSON.stringify(channelsPayload) })
+      setChannels(Array.isArray(data?.model_channels) ? data.model_channels : [])
+      setChannelsNotice('模型通道已保存：Copilot 工具栏将按启用通道渲染')
+    } catch (err) {
+      setChannelsError(err.message || '保存通道失败')
+    } finally {
+      setChannelsSaving(false)
     }
   }
 
@@ -370,6 +501,15 @@ function AiConfigPanel() {
           </Card>
         </Grid>
       </Grid>
+
+      {/* 模型通道（V36 工具栏批次）：Copilot 工具栏「模型通道」选择器的数据来源 */}
+      <ModelChannelsCard
+        channels={channels}
+        saving={channelsSaving}
+        onSave={handleSaveChannels}
+        error={channelsError}
+        notice={channelsNotice}
+      />
     </Box>
   )
 }

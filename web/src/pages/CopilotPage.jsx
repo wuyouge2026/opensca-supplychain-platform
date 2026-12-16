@@ -11,8 +11,6 @@ import IconButton from '@mui/material/IconButton'
 import List from '@mui/material/List'
 import ListItem from '@mui/material/ListItem'
 import ListItemButton from '@mui/material/ListItemButton'
-import ListSubheader from '@mui/material/ListSubheader'
-import MenuItem from '@mui/material/MenuItem'
 import Paper from '@mui/material/Paper'
 import TextField from '@mui/material/TextField'
 import Tooltip from '@mui/material/Tooltip'
@@ -29,6 +27,7 @@ import SendIcon from '@mui/icons-material/Send'
 import SmartToyIcon from '@mui/icons-material/SmartToy'
 import { CHAT_ATTACHMENT_ACCEPT } from '../api/client'
 import { CopilotActionCard, formatConversationTime } from '../components/CopilotDrawer'
+import CopilotToolbar from '../components/CopilotToolbar'
 import CopilotTimeline from '../components/CopilotTimeline'
 import { useCopilotChat } from '../hooks/useCopilotChat'
 
@@ -177,10 +176,18 @@ export default function CopilotPage() {
     status,
     unavailable,
     actionsEnabled,
-    groupedAgents,
     agents,
     agentId,
     selectAgent,
+    // V36 工具栏：编排模式/工作区/人机协同/模型通道
+    toolbar,
+    deepAgents,
+    channels,
+    workspaces,
+    selectMode,
+    selectWorkspace,
+    setHitl,
+    selectChannel,
     messages,
     messagesLoading,
     conversations,
@@ -326,55 +333,28 @@ export default function CopilotPage() {
               </IconButton>
             </span>
           </Tooltip>
-
-          {agents.length > 1 ? (
-            <TextField
-              select
-              size="small"
-              value={agentId || ''}
-              onChange={(event) => selectAgent(event.target.value)}
-              data-testid="copilot-agent-select"
-              sx={{
-                width: { xs: '100%', sm: 224 },
-                '& .MuiOutlinedInput-root': { fontSize: 13, borderRadius: 1.5 },
-                '& .MuiSelect-select': { py: 0.5 },
-              }}
-            >
-              {groupedAgents.flatMap((group) => [
-                group.label ? (
-                  <ListSubheader
-                    key={`grp-${group.groupId}`}
-                    data-testid={`copilot-agent-group-${group.groupId}`}
-                    sx={{
-                      fontSize: 11,
-                      fontWeight: 600,
-                      lineHeight: '28px',
-                      minHeight: 28,
-                      bgcolor: 'background.paper',
-                    }}
-                  >
-                    {group.label}
-                  </ListSubheader>
-                ) : null,
-                ...group.items.map((agent) => (
-                  <MenuItem key={agent.id} value={agent.id} data-testid={`copilot-agent-${agent.id}`}>
-                    <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', minWidth: 0 }}>
-                      <Typography sx={{ fontSize: 13, fontWeight: 500, lineHeight: 1.35 }}>
-                        {agent.name}
-                      </Typography>
-                      <Typography noWrap sx={{ fontSize: 11, color: 'text.secondary', lineHeight: 1.35 }}>
-                        {agent.description}
-                      </Typography>
-                    </Box>
-                  </MenuItem>
-                )),
-              ])}
-            </TextField>
-          ) : agents.length === 1 ? (
-            // 只有一个智能体时不做成"可选但只有一项"的死控件，改为一个信息标签
-            <Chip size="small" label={agents[0].name} sx={{ height: 22, fontSize: 11.5, bgcolor: 'action.hover' }} />
-          ) : null}
         </Box>
+
+        {/* V36 工具栏：编排模式 / 工作区 / 人机协同 / 角色 / 模型通道（输入框上方一行）。
+            角色选择器从原头部位置收进工具栏，与抽屉共用同一组件（语义不分叉）。 */}
+        <CopilotToolbar
+          agents={agents}
+          agentGroups={status.agentGroups}
+          agentId={agentId}
+          onAgentChange={selectAgent}
+          mode={toolbar.mode}
+          onModeChange={selectMode}
+          deepAgents={deepAgents}
+          workspaces={workspaces}
+          workspaceValue={toolbar.workspace}
+          onWorkspaceChange={selectWorkspace}
+          hitl={toolbar.hitl}
+          onHitlChange={setHitl}
+          channels={channels}
+          channelId={toolbar.channelId}
+          onChannelChange={selectChannel}
+          disabled={sending || unavailable}
+        />
 
         {/* 消息流：独立滚动，长回答不把输入区顶出视野 */}
         <Box data-testid="copilot-messages" aria-label="copilot-messages" sx={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
