@@ -48,6 +48,12 @@ public class CopilotController {
   static final long MAX_STREAM_TIMEOUT_MS = 300_000L;
   private static final long DEFAULT_STREAM_TIMEOUT_MS = 120_000L;
 
+  /**
+   * 生产构造器（Spring 6.1 多构造器必须显式标注主构造器，否则回落无参实例化 →
+   * {@code NoSuchMethodException: <init>()}，容器起不来。ProjectRiskScoreService /
+   * CopilotConversationService / CopilotSkillScriptRunner 先后踩过同一坑，见各自 javadoc）。
+   */
+  @org.springframework.beans.factory.annotation.Autowired
   public CopilotController(
       CopilotService copilotService,
       CopilotConversationService conversationService,

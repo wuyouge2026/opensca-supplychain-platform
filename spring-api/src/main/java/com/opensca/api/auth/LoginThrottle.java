@@ -59,6 +59,11 @@ public class LoginThrottle {
   private final StringRedisTemplate redis;
   private final Consumer<Long> sleeper;
 
+  /**
+   * 生产构造器。多构造器时 Spring 6.1 不再走「唯一构造器注入」，必须显式标注主构造器，
+   * 否则容器启动即 {@code NoSuchMethodException: <init>()}
+   * （ProjectRiskScoreService / CopilotController 等先后踩过同一坑）。
+   */
   @org.springframework.beans.factory.annotation.Autowired
   public LoginThrottle(StringRedisTemplate redis) {
     this(redis, millis -> {
