@@ -16,13 +16,17 @@ libpack 的既有 schema（不改变消费方代码），并预取 KEV/EPSS 供�
   kev        CISA KEV JSON feed                   → platform/kev.json
   epss       FIRST EPSS 当前全量 CSV（gzip）       → platform/epss-top.json（默认 Top 50k）
   activity   GitHub REST API（种子仓库活跃度）     → platform/activity-snapshot.json（D-01）
+  cnvuln     NVD CVE API v2（CPE a:* 补库）        → platform/cn_vuln_db.json + vulndb.sqlite（2026-12-16）
 
 cn_vuln_db.json（CNNVD/CNVD 无公开批量源）支持 --merge-cnvuln <file> 从本地导出合并，
 字段与平台 schema 一致（vendor/product/version_range/cve_id/cnnvd_id/cnvd_id/...）。
+cnvuln 阶段在合并之外追加 NVD 真实补库（application CPE → 平台记录，国内编号留空），
+并按合并结果重建 platform/vulndb.sqlite（cnVuln 引擎的 SQLite 默认库）。
 
 用法（标准库，无第三方依赖）：
   python refresh_libpack.py --out libpack-refresh-out            # 全部源
   python refresh_libpack.py --only kev epss --out out            # 指定源
+  python refresh_libpack.py --only cnvuln --out out              # NVD 补库（含 SQLite 重建）
   python refresh_libpack.py --target /opt/opensca/libpack/next   # 直接写入挂载目录
 产物结构：platform/{eol-db,license_db,malicious_packages,kev,epss-top}.json + manifest-update.json
 """
@@ -38,6 +42,8 @@ import time
 import urllib.request
 import zipfile
 from pathlib import Path
+
+from opensca_scanner.core.vulndb.builder import VulnDBBuilder
 
 USER_AGENT = "opensca-libpack-refresh/1.0"
 TIMEOUT = 60
@@ -414,7 +420,243 @@ def fetch_activity_snapshot(token: str = "", max_repos: int = 200) -> dict:
     }
 
 
-# ── cn_vuln_db 合并 ────────────────────────────────────────────────
+# ── cnvuln：NVD CVE API v2 → cn_vuln_db 平台 schema ────────────────
+
+# CNNVD/CNVD 没有公开批量数据源（intel_collector 里已按"可配置适配器"处理），
+# 国内库的真实增量只能从 NVD 补：CVE API v2 免 key（限速 5 请求/30s 匿名档），
+# 按 CPE（type=APPLICATION）抽取受影响的产品与版本区间，转成 cn_vuln_db 记录。
+# 国内编号（cnnvd_id/cnvd_id）留空——规则与 UI 已容忍空值，命中按 CVE + 版本区间。
+NVD_CVE_API = "https://services.nvd.nist.gov/rest/json/cves/2.0"
+NVD_PAGE_SIZE = 2000          # API 单页上限
+NVD_PAGE_DELAY_DEFAULT = 6.0  # 匿名档 5 请求/30s：页间隔 6s 稳稳不触限
+NVD_API_KEY_ENV = "NVD_API_KEY"
+#: 429 后的窗口等待（匿名档滚动窗口 30s；实测连打会被限流，等满窗口重试即可恢复）
+NVD_429_BACKOFF_SECONDS = 32.0
+#: 整页连续 429 的重试上限（超过视为单源失败，调用方保留旧库）
+NVD_429_MAX_RETRIES = 3
+
+# cn_vuln_db 记录的字段全集（docs/superpowers/specs/2026-12-16-cnvuln-real-db.md 有 schema）
+_CNVULN_FIELDS = (
+    "vendor", "product", "version_range", "language", "id",
+    "cve_id", "cnnvd_id", "cnvd_id", "name", "description",
+    "suggestion", "attack_type", "release_date",
+    "security_level_id", "exploit_level_id",
+)
+
+# NVD severity → 平台四级（1 critical / 2 high / 3 medium / 4 low / 0 未知）
+_NVD_SEVERITY_MAP = {
+    "critical": 1, "high": 2, "medium": 3, "moderate": 3, "low": 4,
+}
+
+# CPE 2.3 字段序：cpe:2.3:part:vendor:product:version:update:...
+_CPE_PART_APPLICATION = "a"
+
+
+def _nvd_headers() -> dict:
+    """NVD 请求头：有 API key 用 key（50 请求/30s），否则匿名档。"""
+    key = (os.environ.get(NVD_API_KEY_ENV) or "").strip()
+    headers = {"User-Agent": USER_AGENT}
+    if key:
+        headers["apiKey"] = key
+    return headers
+
+
+def _cpe_parse(criteria: str) -> tuple[str, str, str] | None:
+    """解析 CPE 2.3 串，只收 application 部分，返回 (vendor, product, version)。
+
+    形态防御：非 cpe:2.3 前缀、字段数不足、含通配版本一律 None（版本交给
+    versionStart/End 区间字段，通配版本本身不含信息）。
+    """
+    parts = str(criteria or "").split(":")
+    if len(parts) < 13 or parts[0] != "cpe" or parts[1] != "2.3":
+        return None
+    if parts[2] != _CPE_PART_APPLICATION:
+        return None
+    vendor, product, version = parts[3], parts[4], parts[5]
+    if not vendor or not product or version in ("*", "-", ""):
+        return None
+    return vendor, product, version
+
+
+def _nvd_affected_range(cpe: dict) -> str | None:
+    """从单条 cpeMatch 提取平台 version_range 区间串。
+
+    优先 versionStart/End 区间字段（NVD 对范围型影响的标准表达）；
+    没有区间字段时按"该 CPE 的具体版本受影响"收敛成 [v,v] 精确区间——
+    通配/无版本的 CPE 不产生区间（无从判断影响面，不猜）。
+    """
+    def _fmt(value: str, suffix: str) -> str:
+        return f"{value}{suffix}"
+
+    start_inc = str(cpe.get("versionStartIncluding") or "").strip()
+    start_exc = str(cpe.get("versionStartExcluding") or "").strip()
+    end_inc = str(cpe.get("versionEndIncluding") or "").strip()
+    end_exc = str(cpe.get("versionEndExcluding") or "").strip()
+
+    if start_inc:
+        low, low_bracket = start_inc, "["
+    elif start_exc:
+        low, low_bracket = start_exc, "("
+    else:
+        low, low_bracket = "", "("
+
+    if end_inc:
+        high, high_bracket = end_inc, "]"
+    elif end_exc:
+        high, high_bracket = end_exc, ")"
+    else:
+        # 无上界区间字段：收敛为精确版本（该 CPE 版本受影响）
+        parsed = _cpe_parse(cpe.get("criteria") or "")
+        if parsed is None:
+            return None
+        return f"[{parsed[2]},{parsed[2]}]"
+
+    if not low:
+        low = "0"
+    return f"{low_bracket}{low},{high}{high_bracket}"
+
+
+def map_nvd_cves(payload: dict) -> list[dict]:
+    """NVD CVE API v2 单页 payload → 平台 cn_vuln_db 记录列表。
+
+    转换规则：
+    - 只收 configurations 里 CPE part=a（application）且 vulnerable=true 的条目；
+    - 同一 CVE 的多个区间并集（``||`` 连接）；vendor/product 跨区间冲突时丢弃
+      该 CVE（平台记录是单产品粒度，混产品区间没法匹配）；
+    - severity 取 CVSS V31 > V30 > V2 的首个可用值，取不到按 0（未知，不猜）；
+    - cnnvd_id/cnvd_id 恒为空串（NVD 没有国内编号）。
+    """
+    out: list[dict] = []
+    for wrap in (payload or {}).get("vulnerabilities") or []:
+        if not isinstance(wrap, dict):
+            continue
+        cve = wrap.get("cve") or {}
+        cve_id = str(cve.get("id") or "").strip()
+        if not cve_id:
+            continue
+
+        intervals: list[str] = []
+        vendor = ""
+        product = ""
+        for cfg in cve.get("configurations") or []:
+            for node in (cfg or {}).get("nodes") or []:
+                for cpe in (node or {}).get("cpeMatch") or []:
+                    if not isinstance(cpe, dict) or not cpe.get("vulnerable"):
+                        continue
+                    parsed = _cpe_parse(cpe.get("criteria") or "")
+                    if parsed is None:
+                        continue
+                    p_vendor, p_product, _ = parsed
+                    if not vendor:
+                        vendor, product = p_vendor, p_product
+                    elif (vendor, product) != (p_vendor, p_product):
+                        vendor, product = "", ""
+                    range_str = _nvd_affected_range(cpe)
+                    if range_str and range_str not in intervals:
+                        intervals.append(range_str)
+
+        if not intervals or not product or not vendor:
+            continue
+
+        metrics = cve.get("metrics") or {}
+        score_severity = ""
+        for metric_key in ("cvssMetricV31", "cvssMetricV30", "cvssMetricV2"):
+            entries = metrics.get(metric_key) or []
+            if entries and isinstance(entries[0], dict):
+                score_severity = str(
+                    ((entries[0].get("cvssData") or {}).get("baseSeverity")) or ""
+                ).strip().lower()
+                if score_severity:
+                    break
+
+        published = str(cve.get("published") or "")[:10]
+        descriptions = cve.get("descriptions") or []
+        desc_en = next(
+            (d.get("value") or "" for d in descriptions
+             if isinstance(d, dict) and d.get("lang") == "en"),
+            "",
+        )
+        weaknesses = cve.get("weaknesses") or []
+        cwe = ""
+        for weak in weaknesses:
+            for d in (weak or {}).get("description") or []:
+                val = str((d or {}).get("value") or "")
+                if val.startswith("CWE-") and val != "NVD-CWE-noinfo":
+                    cwe = val
+                    break
+            if cwe:
+                break
+
+        out.append({
+            "vendor": vendor,
+            "product": product,
+            "version_range": "||".join(intervals),
+            "language": "",
+            "id": cve_id,
+            "cve_id": cve_id,
+            "cnnvd_id": "",
+            "cnvd_id": "",
+            "name": desc_en[:200] or cve_id,
+            "description": desc_en,
+            "suggestion": f"升级 {vendor} {product} 至受影响区间之外的版本"
+                          + (f"（参考 {cwe}）" if cwe else ""),
+            "attack_type": "远程",
+            "release_date": published,
+            "security_level_id": _NVD_SEVERITY_MAP.get(score_severity, 0),
+            "exploit_level_id": 0,
+        })
+    return out
+
+
+def fetch_nvd_cve_records(
+    max_records: int = 0, page_delay: float | None = None
+) -> list[dict]:
+    """分页拉取 NVD CVE（application CPE），返回平台记录列表。
+
+    Args:
+        max_records: 记录数上限；0 = 不限（约 30 万条 application CVE，匿名档需数小时，
+            生产建议配 NVD_API_KEY 或配合 --only 周期性增量跑）
+        page_delay: 页间隔秒数；None = 默认 6s（匿名档限速），配 key 可调低
+
+    Raises:
+        Exception: 任一页请求失败（调用方按单源失败处理，保留旧库）
+    """
+    delay = NVD_PAGE_DELAY_DEFAULT if page_delay is None else page_delay
+    api_key = (os.environ.get(NVD_API_KEY_ENV) or "").strip()
+    if api_key and delay == NVD_PAGE_DELAY_DEFAULT:
+        delay = 1.0  # key 档 50 请求/30s，1s/页已绰绰有余
+
+    records: list[dict] = []
+    start = 0
+    while True:
+        url = f"{NVD_CVE_API}?resultsPerPage={NVD_PAGE_SIZE}&startIndex={start}"
+        # 429 感知：匿名档滚动窗口（30s）内请求超额时 NVD 返回 429，
+        # 等满窗口重试同一页即可恢复；连续超过上限视为单源失败。
+        for attempt in range(1, NVD_429_MAX_RETRIES + 1):
+            try:
+                payload = json.loads(_http(url).decode("utf-8"))
+                break
+            except Exception as exc:  # noqa: BLE001 —— 只认 429，其余异常照常上抛
+                message = str(exc)
+                if "429" not in message or attempt == NVD_429_MAX_RETRIES:
+                    raise
+                time.sleep(NVD_429_BACKOFF_SECONDS)
+        total = int(payload.get("totalResults") or 0)
+        # 按响应声明的每页条数推进（对 API 调整页大小稳健）
+        page_size = int(payload.get("resultsPerPage") or NVD_PAGE_SIZE)
+        if not (payload.get("vulnerabilities") or []):
+            break  # 空页防御：服务器异常返回空页时避免死循环
+        records.extend(map_nvd_cves(payload))
+        start += page_size
+        if start >= total:
+            break
+        if max_records and len(records) >= max_records:
+            break
+        time.sleep(delay)
+    if max_records:
+        records = records[:max_records]
+    return records
+
 
 def merge_cn_vuln(current: list[dict], extra: list[dict]) -> list[dict]:
     """按 (vendor, product, cve_id/cnnvd_id/cnvd_id) 去重合并（新数据优先）。"""
@@ -427,11 +669,99 @@ def merge_cn_vuln(current: list[dict], extra: list[dict]) -> list[dict]:
     return list(merged.values())
 
 
+def _dedup_by_product_cve(records: list[dict]) -> list[dict]:
+    """同 (product, cve_id) 只留一条（国内记录优先，NVD 行兜底）。
+
+    为什么需要：CNVD/CNNVD 导出与 NVD 的 vendor 命名不一致（org.apache.logging.log4j
+    vs apache），merge_cn_vuln 按 vendor 参与去重键会各自保留，同一 CVE 产生两条
+    记录 → 扫描时同一漏洞报两次。product+cve 才是业务上的同一漏洞。
+    只对 cve_id 非空的记录生效：恶意包记录（无 CVE）不受影响。
+    """
+    seen: set[tuple[str, str]] = set()
+    out: list[dict] = []
+    for e in records:
+        cve = str(e.get("cve_id") or "").strip()
+        if not cve:
+            out.append(e)
+            continue
+        key = (str(e.get("product") or "").lower(), cve)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(e)
+    return out
+
+
+def refresh_cn_vuln_db(
+    out_dir: Path,
+    libpack_root: Path | None,
+    db_path: str = "",
+    max_records: int = 0,
+) -> dict:
+    """cn_vuln 补库阶段：NVD 拉取 → 合并既有库 → 写 platform JSON + 构建 SQLite。
+
+    失败语义（单源失败不阻塞其他源）：NVD 不可达时**保留旧库**——合并结果退化为
+    仅既有记录，SQLite 照常重建，返回 ``fetched=False`` 让调用方在 results 里报告。
+
+    SQLite 只从合并后的 cn_vuln 记录构建（用临时目录隔离），绝不能用
+    ``build_from_json_dir(platform_dir)``——staging 里还有 eol/license/malicious
+    等其它源的产品文件，会被当成漏洞记录吸进库。
+    """
+    import tempfile
+
+    out_dir = Path(out_dir)
+    platform_dir = out_dir / "platform"
+    platform_dir.mkdir(parents=True, exist_ok=True)
+
+    src = (libpack_root / "platform" / "cn_vuln_db.json") if libpack_root else Path(
+        "opensca_scanner/opensca_scanner/rules/cn_vuln_db.json")
+    current: list[dict] = []
+    if Path(src).exists():
+        try:
+            loaded = json.loads(Path(src).read_text(encoding="utf-8"))
+            if isinstance(loaded, list):
+                current = [e for e in loaded if isinstance(e, dict)]
+        except (ValueError, OSError):
+            current = []
+
+    fetched = False
+    nvd_records: list[dict] = []
+    try:
+        nvd_records = fetch_nvd_cve_records(max_records=max_records)
+        fetched = True
+    except Exception as exc:  # noqa: BLE001 —— 断网时保留旧库
+        print(f"[libpack] cn_vuln    NVD 拉取失败，保留旧库: {exc}")
+
+    merged = merge_cn_vuln(current, nvd_records)
+    merged = [e for e in merged if e.get("product") and e.get("version_range")]
+    merged = _dedup_by_product_cve(merged)
+    (platform_dir / "cn_vuln_db.json").write_text(
+        json.dumps(merged, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    db_path = db_path or str(platform_dir / "vulndb.sqlite")
+    db_file = Path(db_path)
+    if db_file.exists():
+        db_file.unlink()  # 重建而非增量：删除记录（如 vendor 归一）也能同步
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_json = Path(tmp) / "cn_vuln_db.json"
+        tmp_json.write_text(
+            json.dumps(merged, ensure_ascii=False), encoding="utf-8")
+        built = VulnDBBuilder(str(db_file)).build_from_json(str(tmp_json))
+
+    return {
+        "fetched": fetched,
+        "records": len(merged),
+        "sqlite": str(db_file),
+        "sqlite_records": built,
+    }
+
+
 # ── 主流程 ─────────────────────────────────────────────────────────
 
 def run(out_dir: Path, only: list[str], libpack_root: Path | None,
         merge_cnvuln: Path | None, epss_top: int, max_malicious: int,
-        activity_max_repos: int = 200) -> int:
+        activity_max_repos: int = 200, cnvuln_build_db: bool = False,
+        cnvuln_max_records: int = 0) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     platform_dir = out_dir / "platform"
     platform_dir.mkdir(parents=True, exist_ok=True)
@@ -540,6 +870,27 @@ def run(out_dir: Path, only: list[str], libpack_root: Path | None,
         except Exception as exc:  # noqa: BLE001
             results["cn_vuln"] = f"FAIL {exc}"
 
+    if "cnvuln" in want:
+        # NVD 补库（CNNVD/CNVD 无公开批量源）：拉取失败时保留旧库并如实报告，
+        # SQLite 随 staging 重建（cnvuln_build_db=False 时只刷 JSON，不重建库）
+        try:
+            outcome = refresh_cn_vuln_db(
+                out_dir, libpack_root, max_records=cnvuln_max_records)
+            if cnvuln_build_db:
+                prefix = "OK" if outcome["fetched"] else "WARN"
+                results["cn_vuln"] = (
+                    f"{prefix} {outcome['records']} 条"
+                    + ("" if outcome["fetched"] else "（NVD 拉取失败，保留旧库）")
+                    + f"，SQLite {outcome['sqlite_records']} 条 → {outcome['sqlite']}"
+                )
+            else:
+                prefix = "OK" if outcome["fetched"] else "WARN"
+                results["cn_vuln"] = (
+                    f"{prefix} {outcome['records']} 条"
+                    + ("" if outcome["fetched"] else "（NVD 拉取失败，保留旧库）"))
+        except Exception as exc:  # noqa: BLE001
+            results["cn_vuln"] = f"FAIL {exc}"
+
     (out_dir / "manifest-update.json").write_text(json.dumps({
         "refreshedAt": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "results": results,
@@ -564,12 +915,17 @@ def main() -> int:
     ap.add_argument("--max-malicious", type=int, default=0, help="0=不限制")
     ap.add_argument("--activity-max-repos", type=int, default=200,
                     help="活跃度快照最多抓取的仓库数（D-01）")
+    ap.add_argument("--cnvuln-max-records", type=int, default=0,
+                    help="cnvuln 阶段 NVD 拉取的记录数上限；0=全量（匿名档需数小时）")
     args = ap.parse_args()
 
     out = Path(args.target) if args.target else Path(args.out)
     libpack_root = Path(args.libpack_root) if args.libpack_root else None
     merge = Path(args.merge_cnvuln) if args.merge_cnvuln else None
-    return run(out, set(args.only) or {"eol"}, libpack_root, merge,
-               args.epss_top, args.max_malicious, args.activity_max_repos)
+    results = run(out, set(args.only) or {"eol"}, libpack_root, merge,
+                  args.epss_top, args.max_malicious, args.activity_max_repos,
+                  cnvuln_build_db=("cnvuln" in set(args.only)),
+                  cnvuln_max_records=args.cnvuln_max_records)
+    return 0 if all(not str(v).startswith("FAIL") for v in results.values()) else 1
 
 

@@ -30,6 +30,7 @@ from opensca_scanner.core.engine_stages.external_engines import (
 )
 from opensca_scanner.core.engine_stages.inline_stages import (
     ActivityCheckStage,
+    CNVulnStage,
     CodeCloneStage,
     ContainerCheckStage,
     FuzzingStage,
@@ -55,7 +56,7 @@ def build_default_stages(ctx: StageContext) -> list:
     顺序 = 拆分前 run() 的引擎块顺序逐一对齐：
     DAST 预检 → trivy → semgrep → depreach → osv → jelly → dast → IAST →
     fuzzing → 代码克隆 → secret → provenance → misconfig → zizmor → 管线规则探针
-    （activityCheck / containerCheck / versionPolicy）。
+    （activityCheck / containerCheck / versionPolicy / cnVuln）。
     （并行阶段只重排 scan 时序，merge 次序由本表决定，保证发现次序不变。）
     """
     stages: list[EngineStage] = [
@@ -77,6 +78,7 @@ def build_default_stages(ctx: StageContext) -> list:
         ActivityCheckStage(ctx),
         ContainerCheckStage(ctx),
         VersionPolicyStage(ctx),
+        CNVulnStage(ctx),
     ]
     return stages
 

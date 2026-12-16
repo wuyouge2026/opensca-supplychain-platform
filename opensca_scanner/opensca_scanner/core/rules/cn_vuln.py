@@ -34,6 +34,11 @@ class CNVulnRule(BaseRule):
     category = "vulnerability"
     priority = 10
 
+    #: 最近一次 analyze 实际使用的库形态（"sqlite" / "json" / ""）。
+    #: 为什么需要：SQLite 默认化之后，"到底用了哪个库"不能靠日志反推——
+    #: 测试与覆盖探针（cnVulnStage）都要读它做断言/说明。
+    db_source: str = ""
+
     def __init__(self, db_path: str = "", sqlite_db_path: str = ""):
         """初始化 CNVulnRule。
 
@@ -111,17 +116,21 @@ class CNVulnRule(BaseRule):
                 from opensca_scanner.core.vulndb.reader import VulnDBReader
 
                 with VulnDBReader(self.sqlite_db_path) as reader:
-                    return reader.query_by_vendor_product(
+                    records = reader.query_by_vendor_product(
                         vendor=component.vendor,
                         product=component.name,
                     )
+                self.db_source = "sqlite"
+                return records
             except Exception as e:
                 logger.warning(
                     f"SQLite 查询失败，降级到 JSON: {e}"
                 )
 
         # 降级到 JSON 模式
-        return self._load_db()
+        records = self._load_db()
+        self.db_source = "json" if records else ""
+        return records
 
     def _load_db(self) -> list[dict[str, Any]]:
         """加载国内漏洞库 JSON 文件。

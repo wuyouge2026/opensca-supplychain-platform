@@ -304,6 +304,87 @@ class VersionPolicyStage(_PipelineRuleStage):
         return None
 
 
+class CNVulnStage(_PipelineRuleStage):
+    """国内漏洞库匹配（cnVuln）覆盖探针（2026-12-16）。
+
+    与 activityCheck 同语义：规则在 ``pipeline.run()`` 里逐组件执行，这里只探
+    「规则是否注册 + 漏洞库是否可用」。区别在"库可用"的判定与说明来源——
+    库的形态（SQLite 优先 / JSON 兜底）、记录条数与新鲜度都从
+    ``Pipeline.data_readiness["cn_vuln_*"]`` 读取（create_default_pipeline 统一填好），
+    探针不重复加载库文件。
+
+    语义：
+    - 规则未注册 → ``ran=false, error="未启用"``；
+    - SQLite / JSON 均无产出能力（无库或 0 条记录）且 0 命中 → ``ran=false`` +
+      原因（缺库必须显式可见，不能被读成"没有风险"）；
+    - 任一库可用（或已命中）→ ``ran=true``，``note`` 携带记录条数与更新日期
+      （对齐 versionPolicy 的 note 模式，UI 直接展示"库 N 条，更新于 X"）。
+    """
+
+    name = "cnVuln"
+    rule_id = "CN_VULN_001"
+
+    def _readiness(self, key: str) -> dict:
+        pipeline = getattr(self.ctx, "pipeline", None)
+        readiness = getattr(pipeline, "data_readiness", {}) or {}
+        entry = readiness.get(key) or {}
+        return entry if isinstance(entry, dict) else {}
+
+    def _db_count(self, entry: dict) -> int:
+        return int(entry.get("records") or 0)
+
+    def _freshness(self, entry: dict) -> str:
+        return str(entry.get("updated_at") or "")
+
+    def _sqlite_entry(self) -> tuple[dict, str]:
+        entry = self._readiness("cn_vuln_sqlite")
+        return entry, str(entry.get("path") or "")
+
+    def _json_entry(self) -> tuple[dict, str]:
+        entry = self._readiness("cn_vuln_db")
+        return entry, str(entry.get("path") or "")
+
+    def _unavailable_reason(self, rule) -> str | None:
+        # 有命中 → 不判不可用（如历史内置样例已产出）
+        if self._count_findings() > 0:
+            return None
+        sqlite_entry, sqlite_path = self._sqlite_entry()
+        json_entry, json_path = self._json_entry()
+        sqlite_ok = bool(sqlite_path) and self._db_count(sqlite_entry) > 0
+        json_ok = bool(json_path) and bool(json_entry.get("present")) and self._db_count(json_entry) > 0
+        if not sqlite_ok and not json_ok:
+            return (
+                "国内漏洞库不可用：SQLite（"
+                f"{sqlite_path or '未配置'}）与 JSON（{json_path or '未配置'}）"
+                "均缺失或为空，CNVuln 未产出任何结论"
+            )
+        return None
+
+    def coverage_note(self, results: Any, ctx) -> str | None:
+        parts: list[str] = []
+        sqlite_entry, sqlite_path = self._sqlite_entry()
+        if sqlite_path and self._db_count(sqlite_entry) > 0:
+            note = f"库 {self._db_count(sqlite_entry):,} 条"
+            freshness = self._freshness(sqlite_entry)
+            if freshness:
+                note += f"，更新于 {freshness}"
+            note += f"（SQLite：{sqlite_path}）"
+            parts.append(note)
+        json_entry, json_path = self._json_entry()
+        if json_path and bool(json_entry.get("present")) and self._db_count(json_entry) > 0:
+            note = f"JSON {self._db_count(json_entry):,} 条"
+            freshness = self._freshness(json_entry)
+            if freshness:
+                note += f"，更新于 {freshness}"
+            parts.append(note)
+        if not parts:
+            # 库在但 0 条 / 库空：给一条可读说明而不是静默
+            if self._count_findings() == 0:
+                return "规则已加载，漏洞库无记录"
+            return None
+        return "；".join(parts)
+
+
 def _run_serial_stage(stage) -> Any:
     """串行阶段执行（scan 可能含子进程，但主线程直接调用）。"""
     try:

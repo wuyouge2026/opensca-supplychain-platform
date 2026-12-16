@@ -81,7 +81,9 @@ beat_schedule = {
         "schedule": crontab(minute="30", hour="2"),
         # D-01：activity（活跃度快照）并入每日刷新——匿名 GitHub 配额 60/h，
         # 每日一次完全在配额内；有 GITHUB_TOKEN 时配额无压力
-        "args": (["eol", "spdx", "malicious", "activity"],),
+        # cnvuln（2026-12-16）：NVD CVE API 全量补库，匿名档 6s/页约 20-30 分钟/轮，
+        # 每日一次足够（拉取失败保留旧库，不影响其他源）
+        "args": (["eol", "spdx", "malicious", "activity", "cnvuln"],),
     },
     # R-17：检测质量自检 —— 每周一 05:00 用带标签数据集评估恶意检测信号，
     # 产物落 /app/data/quality/（未命中清单是情报补库的固定输入）
@@ -213,13 +215,15 @@ def refresh_libpack_task(sources: list[str] | None = None):
     # 容器内固定 /app/data/libpack-refresh；宿主机跑测试/开发用 OPENSCA_REFRESH_OUT_DIR 覆盖
     out_dir = os.environ.get("OPENSCA_REFRESH_OUT_DIR", "/app/data/libpack-refresh")
     root = str(libpack_root() or "")
+    sources = set(sources) or {"kev", "epss"}
     results = run(
         Path(out_dir),
-        set(sources) or {"kev", "epss"},
+        sources,
         Path(root) if root else None,
         None,
         50000,
         30000,
+        cnvuln_build_db="cnvuln" in sources,
     ) or {}
     failed = [k for k, v in results.items() if str(v).startswith("FAIL")]
     return {
@@ -227,7 +231,10 @@ def refresh_libpack_task(sources: list[str] | None = None):
         "out_dir": out_dir,
         "results": results,
         "failed_sources": failed,
-        "note": "staging 已更新；应用：docker run --rm -v opensca_libpack:/lp -v 宿主staging:/s alpine cp /s/platform/*.json /lp/current/platform/",
+        "note": "staging 已更新；应用：docker run --rm -v opensca_libpack:/lp -v 宿主staging:/s "
+                "alpine sh -c 'cp /s/platform/*.json /lp/current/platform/ && "
+                "cp /s/platform/vulndb.sqlite /lp/current/platform/'"
+                "（vulndb.sqlite 是 cnVuln 引擎的 SQLite 默认库，必须一并拷贝）",
     }
 
 

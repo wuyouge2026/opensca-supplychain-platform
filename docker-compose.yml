@@ -169,6 +169,9 @@ services:
       # rules_dir() 会因为找不到文件回落到包内默认规则——注意这是"静默回落"，
       # 部署后务必确认规则确实来自这里（见 docs/platform-defect-audit-20261208.md）。
       OPENSCA_RULES_DIR: ${OPENSCA_RULES_DIR:-/app/data/libpack/platform}
+      # CN 漏洞库 SQLite（2026-12-16）：cnVuln 引擎默认库；未显式配置时扫描器按
+      # OPENSCA_CN_VULN_DB → rules_dir()/vulndb.sqlite 解析，留空即用默认位置。
+      OPENSCA_CN_VULN_DB: ${OPENSCA_CN_VULN_DB:-}
       # 规则库/特征库中心（RuleHub）：开启后各通道规则更新统一从规则中心拉取应用
       OPENSCA_RULEHUB_ENABLED: ${OPENSCA_RULEHUB_ENABLED:-true}
       OPENSCA_RULEHUB_URL: ${OPENSCA_RULEHUB_URL:-http://rulehub:8300}
@@ -295,6 +298,9 @@ services:
       # rules_dir() 会因为找不到文件回落到包内默认规则——注意这是"静默回落"，
       # 部署后务必确认规则确实来自这里（见 docs/platform-defect-audit-20261208.md）。
       OPENSCA_RULES_DIR: ${OPENSCA_RULES_DIR:-/app/data/libpack/platform}
+      # CN 漏洞库 SQLite（2026-12-16）：cnVuln 引擎默认库；未显式配置时扫描器按
+      # OPENSCA_CN_VULN_DB → rules_dir()/vulndb.sqlite 解析，留空即用默认位置。
+      OPENSCA_CN_VULN_DB: ${OPENSCA_CN_VULN_DB:-}
       # 规则库/特征库中心（RuleHub）只读转发：/api/system/rulehub/status 展示远端版本对比
       OPENSCA_RULEHUB_URL: ${OPENSCA_RULEHUB_URL:-http://rulehub:8300}
       OPENSCA_RULEHUB_TOKEN: ${OPENSCA_RULEHUB_TOKEN:-}
@@ -372,6 +378,9 @@ services:
       # rules_dir() 会因为找不到文件回落到包内默认规则——注意这是"静默回落"，
       # 部署后务必确认规则确实来自这里（见 docs/platform-defect-audit-20261208.md）。
       OPENSCA_RULES_DIR: ${OPENSCA_RULES_DIR:-/app/data/libpack/platform}
+      # CN 漏洞库 SQLite（2026-12-16）：cnVuln 引擎默认库；未显式配置时扫描器按
+      # OPENSCA_CN_VULN_DB → rules_dir()/vulndb.sqlite 解析，留空即用默认位置。
+      OPENSCA_CN_VULN_DB: ${OPENSCA_CN_VULN_DB:-}
       # 规则库/特征库中心（RuleHub）：开启后各通道规则更新统一从规则中心拉取应用
       OPENSCA_RULEHUB_ENABLED: ${OPENSCA_RULEHUB_ENABLED:-true}
       OPENSCA_RULEHUB_URL: ${OPENSCA_RULEHUB_URL:-http://rulehub:8300}

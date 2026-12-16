@@ -57,12 +57,13 @@ def test_registry_returns_all_default_stages_in_documented_order():
     ctx = StageContext(engine=_FakeEngine(), project_path="/tmp/x")
     stages = build_default_stages(ctx)
     names = [s.name for s in stages]
-    # 与拆分前 run() 的引擎块顺序逐一对齐（合并次序 = 发现次序）
+    # 与拆分前 run() 的引擎块顺序逐一对齐（合并次序 = 发现次序）；
+    # cnVuln 是 2026-12-16 新增的管线规则型覆盖探针（国内漏洞库 SQLite 默认化）
     assert names == [
         "dast_precheck", "trivy", "semgrep", "depreach", "osvscanner",
         "jelly", "dast", "iast", "fuzzing", "code_clone",
         "secret", "provenance", "misconfig", "zizmor",
-        "activityCheck", "containerCheck", "versionPolicy",
+        "activityCheck", "containerCheck", "versionPolicy", "cnVuln",
     ]
 
 

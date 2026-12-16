@@ -11,11 +11,14 @@ beat 任务共用同一份实现）；本文件只保留命令行入口与参数
   malicious  OSV 按生态批量 zip         → platform/malicious_packages.json
   kev        CISA KEV JSON feed         → platform/kev.json
   epss       FIRST EPSS 全量 CSV        → platform/epss-top.json
+  activity   GitHub 种子仓库活跃度      → platform/activity-snapshot.json
+  cnvuln     NVD CVE API v2 补库        → platform/cn_vuln_db.json + platform/vulndb.sqlite
   cn_vuln    本地导出合并（--merge-cnvuln，CNNVD/CNVD 无公开批量源）
 
 用法：
   python refresh_libpack.py --out libpack-refresh-out
   python refresh_libpack.py --only kev epss --out out
+  python refresh_libpack.py --only cnvuln --out out
   python refresh_libpack.py --target /opt/opensca/libpack/next
 """
 from __future__ import annotations
@@ -44,13 +47,17 @@ def main() -> int:
     ap.add_argument("--max-malicious", type=int, default=0, help="0=不限制")
     ap.add_argument("--activity-max-repos", type=int, default=200,
                     help="活跃度快照最多抓取的仓库数（D-01；匿名配额 60/h，配 GITHUB_TOKEN 可加大）")
+    ap.add_argument("--cnvuln-max-records", type=int, default=0,
+                    help="cnvuln 阶段 NVD 拉取的记录数上限；0=全量（匿名档约 20 分钟）")
     args = ap.parse_args()
 
     out = Path(args.target) if args.target else Path(args.out)
     libpack_root = Path(args.libpack_root) if args.libpack_root else None
     merge = Path(args.merge_cnvuln) if args.merge_cnvuln else None
     results = run(out, set(args.only) or {"eol"}, libpack_root, merge,
-                  args.epss_top, args.max_malicious, args.activity_max_repos)
+                  args.epss_top, args.max_malicious, args.activity_max_repos,
+                  cnvuln_build_db=("cnvuln" in set(args.only)),
+                  cnvuln_max_records=args.cnvuln_max_records)
     return 0 if all(not str(v).startswith("FAIL") for v in results.values()) else 1
 
 

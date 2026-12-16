@@ -293,6 +293,43 @@ class Pipeline:
         )
 
 
+def _cn_vuln_db_stats(path: str) -> tuple[int, str]:
+    """读取 CN 漏洞库的记录条数与更新时间（覆盖摘要 note 的数据源）。
+
+    形态防御：SQLite 打不开 / JSON 解析失败 / 文件中途被换走 → 返回 (0, "")，
+    覆盖探针按"库不可用"如实报告，绝不抛异常拖垮扫描。
+    """
+    import json as _json
+    import sqlite3 as _sqlite3
+    from datetime import datetime as _datetime
+
+    target = str(path or "")
+    if not target:
+        return 0, ""
+    try:
+        if target.lower().endswith(".sqlite") or "vulndb.sqlite" in target:
+            with _sqlite3.connect(target) as conn:
+                row = conn.execute("SELECT COUNT(*) FROM cn_vuln").fetchone()
+                record_count = int(row[0]) if row else 0
+        else:
+            with open(target, encoding="utf-8") as fh:
+                data = _json.load(fh)
+            items = data if isinstance(data, list) else (
+                data.get("vulnerabilities") or data.get("records") or [])
+            record_count = len(items)
+    except Exception as exc:  # noqa: BLE001 —— 统计失败不影响扫描主流程
+        logger.debug("CN 漏洞库统计失败 %s: %s", target, exc)
+        return 0, ""
+    try:
+        mtime = _datetime.fromtimestamp(
+            Path(target).stat().st_mtime, tz=timezone.utc
+        )
+        updated_at = mtime.strftime("%Y-%m-%d")
+    except OSError:
+        updated_at = ""
+    return record_count, updated_at
+
+
 def create_default_pipeline(
     config_path: str = "",
     ai_config: dict[str, Any] | None = None,
@@ -322,6 +359,7 @@ def create_default_pipeline(
     """
     import os
 
+    from opensca_scanner.core.cn_vuln_db import resolve_default_cn_vuln_db
     from opensca_scanner.core.rules.cn_vuln import CNVulnRule
     from opensca_scanner.core.rules.license_check import LicenseCheckRule
     from opensca_scanner.core.rules.malicious import MaliciousRule
@@ -346,12 +384,18 @@ def create_default_pipeline(
         data_files["eol_db"] = os.path.join(rules_dir, "eol-db.json")
     if enable_activity_check:
         data_files["activity_snapshot"] = os.path.join(rules_dir, "activity-snapshot.json")
+    # cn_vuln_sqlite 占位：在 CNVulnRule 注册前按默认链解析后填入
+    # （见下方 resolve_default_cn_vuln_db；describe_data_files 只统计存在的键）
 
     pipeline = Pipeline()
-    pipeline.register_rule(
-        CNVulnRule(
+    # SQLite 默认化（2026-12-16）：显式参数为空时按 OPENSCA_CN_VULN_DB →
+    # rules_dir()/vulndb.sqlite 解析默认库；全链无 SQLite 时保持 JSON 兜底。
+    # 解析出的路径同时写入 data_readiness 供覆盖摘要读取（cnVuln 探针）。
+    cn_vuln_sqlite = resolve_default_cn_vuln_db(cn_vuln_db)
+    data_files["cn_vuln_sqlite"] = cn_vuln_sqlite
+    pipeline.register_rule(        CNVulnRule(
             db_path=data_files["cn_vuln_db"],
-            sqlite_db_path=cn_vuln_db,
+            sqlite_db_path=cn_vuln_sqlite,
         )
     )
     pipeline.register_rule(
@@ -420,6 +464,19 @@ def create_default_pipeline(
 
     # 数据就绪诊断：缺失的数据文件必须显式可查，否则现场只会看到“某规则 0 产出”
     pipeline.data_readiness = describe_data_files(data_files)
+    # 未解析到 SQLite 时（空路径）该键对“缺失清单”是噪音——默认化设计里 JSON
+    # 兜底即可，不算缺文件；只有路径非空但文件缺失才是真异常。
+    if not data_files.get("cn_vuln_sqlite"):
+        pipeline.data_readiness.pop("cn_vuln_sqlite", None)
+    # cnVuln 覆盖摘要需要记录条数与新鲜度（note: "库 N 条，更新于 X"）。
+    # 统一在这里补齐（cn_vuln_db.json + cn_vuln_sqlite 两个键）：探针只读不加载。
+    for key in ("cn_vuln_db", "cn_vuln_sqlite"):
+        entry = pipeline.data_readiness.get(key)
+        if not entry or not entry.get("path"):
+            continue
+        records, updated_at = _cn_vuln_db_stats(entry["path"])
+        entry["records"] = records
+        entry["updated_at"] = updated_at
     missing = sorted(name for name, info in pipeline.data_readiness.items() if not info["present"])
     if missing:
         logger.warning(
