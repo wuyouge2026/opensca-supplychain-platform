@@ -228,11 +228,27 @@ public final class CopilotAgents {
     return byId(DEFAULT_ID);
   }
 
+  /**
+   * 全角色持有的工具（不受角色收敛约束）。
+   *
+   * <p>为什么特批而不是写进每个角色的清单：渐进式披露（2026-12-16）要求「加载技能详细步骤」
+ * 的入口对**所有**智能体开放——这是元能力（读平台自带的教学材料），不是领域工具；
+   * 在 10 个角色的 tools 列表里各加一条，等于让「技能机制」的增删改 10 处。
+   * {@code skill}（读技能包）与 {@code skill_script}（执行技能脚本，闸门见
+   * {@code CopilotSkillScriptRunner}）都挂在这里。
+   */
+  public static final List<String> PRIVILEGED_TOOLS = List.of("skill", "skill.script");
+
   /** 该角色是否允许调用某工具（执行侧白名单校验用）。 */
   public static boolean allows(Definition agent, String tool) {
-    return agent != null
-        && tool != null
-        && agent.tools().stream().anyMatch(t -> t.equalsIgnoreCase(tool.trim()));
+    if (agent == null || tool == null) {
+      return false;
+    }
+    String trimmed = tool.trim();
+    if (PRIVILEGED_TOOLS.stream().anyMatch(t -> t.equalsIgnoreCase(trimmed))) {
+      return true;
+    }
+    return agent.tools().stream().anyMatch(t -> t.equalsIgnoreCase(trimmed));
   }
 
   private static Definition byId(String id) {

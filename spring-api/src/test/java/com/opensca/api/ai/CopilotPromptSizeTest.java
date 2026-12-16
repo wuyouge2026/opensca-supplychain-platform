@@ -86,10 +86,15 @@ class CopilotPromptSizeTest {
       ScannerBusinessClient scanner, AiConfigService aiConfigService) {
     CopilotKnowledge knowledge =
         new CopilotKnowledge(mock(JdbcTemplate.class), mock(AuditService.class));
-    return new CopilotService(scanner, mock(FindingService.class), mock(ProjectService.class),
+    CopilotService created = new CopilotService(scanner, mock(FindingService.class), mock(ProjectService.class),
         mock(ScanService.class), mock(AuditService.class), aiConfigService,
         new JsonSupport(new ObjectMapper()), mock(CopilotConversationService.class),
         knowledge, mock(CopilotTools.class), mock(CopilotActionService.class), true);
+    created.setSkillCollaborators(
+        new CopilotSkillService("target/test-skill-dir-" + System.nanoTime(),
+            mock(JdbcTemplate.class), mock(AuditService.class)),
+        null, null);
+    return created;
   }
 
   /** 发给上游的 system 消息。 */
@@ -144,5 +149,24 @@ class CopilotPromptSizeTest {
         .contains("许可证合规助手")
         .contains("修复建议助手")
         .contains("风险评估助手");
+  }
+
+  /**
+   * 技能目录必须在提示里（渐进式披露，2026-12-16）。
+   *
+   * <p>目录段带指引标题与每个出厂技能的一行摘要；正文不进提示（正文只随 {@code skill}
+   * 工具的结果按需进入上下文）。这条断言与 {@code CopilotSkillToolsTest} 的「不含正文」
+   * 断言互补：一个锁「目录在」，一个锁「正文不在」。
+   */
+  @Test
+  void 系统提示包含技能目录() {
+    service(scanner, aiConfigService).chat("/", "none", "", null, "你好", "risk");
+
+    assertThat(systemContent())
+        .contains("可用技能")
+        .contains("platform-operations")
+        .contains("dengbao-baseline-guide")
+        .contains("license-compliance-playbook")
+        .contains("finding-triage-playbook");
   }
 }

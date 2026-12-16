@@ -227,7 +227,9 @@ class CopilotToolsTest {
             "supplier.risk", "assets.list", "graph.deps", "review.status",
             "compliance.baselines", "compliance.controls", "compliance.check",
             "risk.score", "risk.scoreHistory", "sbom.list", "evidence.list",
-            "remediation.list", "findings.byAsset"),
+            "remediation.list", "findings.byAsset",
+            // 渐进式披露（2026-12-16）：skill 的线上名恰好是 skill_script（下划线），往返无损
+            "skill", "skill.script"),
         CopilotTools.names());
   }
 

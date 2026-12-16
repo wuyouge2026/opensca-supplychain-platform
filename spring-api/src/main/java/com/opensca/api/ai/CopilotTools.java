@@ -247,7 +247,26 @@ public class CopilotTools {
               "assetId", integer("资产 id（可由 assets.list 取得）"),
               "projectId", integer("项目 id（与 componentName 搭配，替代 assetId）"),
               "componentName", string("组件名片段（与 projectId 搭配，替代 assetId）")),
-              List.of())));
+              List.of())),
+      Map.of(
+          "name", "skill",
+          "args", "name（必填：技能名，如 dengbao-baseline-guide）",
+          "desc", "加载一个技能的完整操作手册（正文 + 分节 + 附件清单）：系统提示里的"
+              + "「可用技能」目录只给了一行摘要，需要详细步骤时先用本工具加载再按指令执行",
+          "params", schema(props(
+              "name", string("技能名（系统提示技能目录里列出的名字）")),
+              List.of("name"))),
+      Map.of(
+          "name", "skill.script",
+          "args", "skill（必填：技能名）、script（必填：scripts/ 目录下的脚本相对路径）、args（可选：传给脚本的参数列表）",
+          "desc", "执行某技能自带的诊断脚本（.py/.ps1/.sh/.bat/.cmd）：脚本在服务端沙箱内运行"
+              + "（120s 超时、输出截断、环境变量白名单、并发上限 2），结果回灌供分析；"
+              + "只运行技能目录里的脚本，不接受任意路径",
+          "params", schema(props(
+              "skill", string("技能名"),
+              "script", string("scripts/ 目录下的脚本相对路径（如 scripts/check_env.py）"),
+              "args", array("传给脚本的参数（可选，字符串数组）")),
+              List.of("skill", "script"))));
 
   private final FindingService findingService;
   private final ScanService scanService;
@@ -381,6 +400,15 @@ public class CopilotTools {
     return property;
   }
 
+  /** 字符串数组参数（{@code skill_script} 的 args）。 */
+  private static Map<String, Object> array(String description) {
+    Map<String, Object> property = new LinkedHashMap<>();
+    property.put("type", "array");
+    property.put("description", description);
+    property.put("items", Map.of("type", "string"));
+    return property;
+  }
+
   /**
    * 执行一次工具调用。
    *
@@ -413,6 +441,8 @@ public class CopilotTools {
         case "evidence.list" -> evidenceList(safeArgs);
         case "remediation.list" -> remediationList(safeArgs);
         case "findings.byAsset" -> findingsByAsset(safeArgs);
+        case "skill" -> skillTool(safeArgs);
+        case "skill.script" -> skillScriptTool(safeArgs);
         default -> fail(tool, "未知工具；可用：" + String.join("、", names()));
       };
     } catch (RuntimeException e) {
@@ -421,6 +451,85 @@ public class CopilotTools {
   }
 
   // ── 工具实现 ────────────────────────────────────────────────────────
+
+  /**
+   * 技能协作者（渐进式披露）：由 {@code CopilotService} 构造后注入（setter，
+   * 不改本类 15 参构造器）。
+   *
+   * <p>为什么是可选注而不是构造依赖：CopilotTools 是 21 个只读查询工具的家，技能机制是
+   * 批次后加的横切面；把它做成可空协作者，所有既有测试（mock CopilotTools 的）不受影响，
+   * 未注入时工具返回「不可用」而不是 NPE。
+   */
+  private CopilotSkillService skillService;
+  private CopilotSkillStats skillStats;
+  private CopilotSkillScriptRunner skillScriptRunner;
+
+  /** 注入技能协作者（CopilotService 在装配时调用；测试可单独注入）。 */
+  public void setSkillCollaborators(CopilotSkillService skillService,
+      CopilotSkillScriptRunner skillScriptRunner, CopilotSkillStats skillStats) {
+    this.skillService = skillService;
+    this.skillScriptRunner = skillScriptRunner;
+    this.skillStats = skillStats;
+  }
+
+  /** {@code skill} 工具：返回完整技能包（manifest/正文/分节/文件清单），并记统计。 */
+  private Map<String, Object> skillTool(Map<String, Object> args) {
+    String name = textOrEmpty(args.get("name"));
+    if (name.isEmpty()) {
+      return fail("skill", "缺少必填参数 name（技能名，见系统提示的可用技能目录）");
+    }
+    if (skillService == null) {
+      return fail("skill", "技能机制未装配，请联系管理员检查部署");
+    }
+    try {
+      Map<String, Object> full = skillService.get(name);
+      if (skillStats != null) {
+        skillStats.touch(name, true);
+      }
+      return ok("skill", full);
+    } catch (com.opensca.api.common.NotFoundException ex) {
+      if (skillStats != null) {
+        skillStats.touch(name, false);
+      }
+      return fail("skill", ex.getMessage() == null ? "技能不存在" : ex.getMessage());
+    } catch (IllegalArgumentException ex) {
+      if (skillStats != null) {
+        skillStats.touch(name, false);
+      }
+      return fail("skill", ex.getMessage());
+    }
+  }
+
+  /** {@code skill_script} 工具：委托脚本执行器（闸门在执行器内）。 */
+  private Map<String, Object> skillScriptTool(Map<String, Object> args) {
+    String skill = textOrEmpty(args.get("skill"));
+    String script = textOrEmpty(args.get("script"));
+    if (skill.isEmpty()) {
+      return fail("skill_script", "缺少必填参数 skill（技能名）");
+    }
+    if (script.isEmpty()) {
+      return fail("skill_script", "缺少必填参数 script（scripts/ 目录下的脚本相对路径）");
+    }
+    if (skillScriptRunner == null) {
+      return fail("skill_script", "技能脚本执行器未装配，请联系管理员检查部署");
+    }
+    List<String> scriptArgs = new ArrayList<>();
+    Object rawArgs = args.get("args");
+    if (rawArgs instanceof List<?> list) {
+      for (Object item : list) {
+        if (item != null) {
+          scriptArgs.add(String.valueOf(item));
+        }
+      }
+    } else if (rawArgs instanceof String value && !value.isBlank()) {
+      scriptArgs.add(value.trim());
+    }
+    Map<String, Object> result = skillScriptRunner.execute(skill, script, scriptArgs);
+    Map<String, Object> wrapped = new LinkedHashMap<>();
+    wrapped.putAll(result);
+    wrapped.put("tool", "skill.script");
+    return wrapped;
+  }
 
   private Map<String, Object> findingsStats(Map<String, Object> args) {
     Long projectId = asLong(args.get("projectId"));

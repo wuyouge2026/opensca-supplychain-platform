@@ -241,7 +241,7 @@ public class CopilotService {
   static String skillDirectoryForPrompt(List<Map<String, Object>> items) {
     StringBuilder builder = new StringBuilder();
     builder.append("## 可用技能（需要详细步骤时先用 skill 工具加载，再按指令执行；")
-        .append("skill_script 可执行技能自带脚本）\n");
+        .append("skill.script 可执行技能自带脚本）\n");
     int used = builder.length();
     boolean truncated = false;
     for (Map<String, Object> item : items) {
