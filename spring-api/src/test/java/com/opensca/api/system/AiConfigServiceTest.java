@@ -168,6 +168,31 @@ class AiConfigServiceTest {
     assertThrows(ForbiddenException.class, () -> service.read());
   }
 
+  /**
+   * 数据外发防护（2026-12-16）：未显式配置时路径匿名化必须默认开启——
+   * 默认 endpoint 是外部 LLM，客户源码路径/文件名不得默认外发。
+   */
+  @Test
+  void readDefaultsAnonymizePathsToTrueWhenNotConfigured() {
+    stored(new HashMap<>());
+
+    Map<String, Object> view = service.read();
+
+    assertEquals(true, view.get("llm_anonymize_paths"), "未配置时路径匿名化默认必须为 true");
+  }
+
+  /** 显式设过 false 的用户保持 false：默认值反转不得翻转已存的显式值。 */
+  @Test
+  void readKeepsExplicitFalseForAnonymizePaths() {
+    Map<String, Object> store = new HashMap<>();
+    store.put("llm_anonymize_paths", false);
+    stored(store);
+
+    Map<String, Object> view = service.read();
+
+    assertEquals(false, view.get("llm_anonymize_paths"), "显式 false 不得被默认值覆盖");
+  }
+
   @Test
   void effectiveConfigKeepsSecretForInternalUse() {
     Map<String, Object> store = new HashMap<>();

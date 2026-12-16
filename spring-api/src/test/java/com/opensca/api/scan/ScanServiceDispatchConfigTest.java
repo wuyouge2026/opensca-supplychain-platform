@@ -160,6 +160,8 @@ class ScanServiceDispatchConfigTest {
     assertThat(sent.fuzzing_corpus_path()).isEqualTo("/corpus");
     assertThat(sent.scan_scope()).isEqualTo("direct_only");
     assertThat(sent.enabled_engines()).containsExactly("trivy");
+    // 数据外发防护（2026-12-16）：全局 AI 配置的路径匿名化开关必须透传到 scanner
+    assertThat(sent.anonymize_paths()).isTrue();
     // 密钥只在派发时从全局 AI 配置解析，不进入 dispatch_json
     assertThat(sent.llm_api_key()).isEqualTo("sk-secret-key");
   }
@@ -233,6 +235,59 @@ class ScanServiceDispatchConfigTest {
     assertThat(sent.scan_scope()).isEqualTo("direct_only");
     assertThat(sent.enabled_engines()).containsExactly("trivy", "semgrep");
     assertThat(sent.formats()).containsExactly("json", "html");
+    // 数据外发防护（2026-12-16）：复测未存匿名化开关时也必须默认 true（安全默认值）
+    assertThat(sent.anonymize_paths()).isTrue();
+  }
+
+  /** 显式关闭路径匿名化（管理员接受外发风险）时，派发必须原样透传 false。 */
+  @Test
+  void createObjectTask_passesExplicitAnonymizeFalseThrough() {
+    AiConfigService aiConfigService = mock(AiConfigService.class);
+    when(aiConfigService.effectiveConfig())
+        .thenReturn(Map.of(
+            "llm_enabled", true,
+            "llm_api_key", "sk-secret-key",
+            "llm_endpoint", "http://llm.local/v1",
+            "ai_enabled", false,
+            "llm_anonymize_paths", false));
+    ScanService serviceWithExplicitFalse =
+        new ScanService(
+            jdbcTemplate,
+            json,
+            scannerClient,
+            mock(MinioClient.class),
+            new AppProperties(),
+            mock(FindingService.class),
+            auditService,
+            mock(TenantScope.class),
+            aiConfigService,
+            mock(AssetService.class));
+
+    serviceWithExplicitFalse.createObjectTask(
+        new ScanController.CreateObjectScanRequest(
+            null,
+            "Demo",
+            "uploads/biz/x.zip",
+            "x.zip",
+            "json",
+            "standard",
+            true,
+            List.of("trivy"),
+            flags(),
+            "http://dast.local",
+            "/dast",
+            true,
+            "/iast",
+            "/iast-report",
+            true,
+            "/fuzz",
+            "/corpus",
+            "direct_only"));
+
+    ArgumentCaptor<ScannerClient.ScannerTaskRequest> captor =
+        ArgumentCaptor.forClass(ScannerClient.ScannerTaskRequest.class);
+    verify(scannerClient).createTask(captor.capture());
+    assertThat(captor.getValue().anonymize_paths()).isFalse();
   }
 
   @Test

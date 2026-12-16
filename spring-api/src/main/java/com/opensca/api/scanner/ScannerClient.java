@@ -101,6 +101,8 @@ public class ScannerClient {
       boolean enable_llm,
       String llm_api_key,
       String llm_endpoint,
+      // 数据外发防护（2026-12-16）：路径匿名化开关透传（安全默认 true；scanner 侧缺省同样为 true）
+      boolean anonymize_paths,
       boolean enable_cn_vuln,
       boolean enable_malicious,
       boolean enable_source_risk,

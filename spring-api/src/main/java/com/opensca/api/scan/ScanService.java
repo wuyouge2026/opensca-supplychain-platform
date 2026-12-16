@@ -862,6 +862,9 @@ public class ScanService {
               llmEnabled && !llmKey.isEmpty(),
               llmKey,
               llmEndpoint,
+              // 数据外发防护（2026-12-16）：路径匿名化开关从全局 AI 配置透传
+              //（缺省 true——默认 endpoint 是外部 LLM，路径不得默认外发）。
+              asBoolean(aiConfig.getOrDefault("llm_anonymize_paths", true)),
               // 规则/引擎开关从请求透传：以前这里写死 true，前端开关静默失效（详见 ScanController.ScanFlags）
               effectiveFlags.cnVuln(),
               effectiveFlags.malicious(),

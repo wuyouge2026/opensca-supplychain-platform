@@ -55,7 +55,9 @@ class ScanRequest(BaseModel):
     custom_rules_path: str = ""
     cn_vuln_db: str = ""
     report_template: str = "default"
-    anonymize_paths: bool = False
+    # 数据外发防护（2026-12-16）：默认开启路径匿名化——默认 LLM endpoint 是外部
+    # 服务，客户源码路径/文件名不得默认外发；显式传 False 可关闭（接受外发风险）。
+    anonymize_paths: bool = True
     audit_log: str = ""
     dedup_strategy: str = "standard"
     enable_summary: bool = False

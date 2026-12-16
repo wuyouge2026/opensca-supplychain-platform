@@ -65,7 +65,8 @@ class ScannerTaskCreateRequest(BaseModel):
     enable_llm: bool = False
     llm_api_key: str = ""
     llm_endpoint: str = "https://api.deepseek.com/v1/chat/completions"
-    anonymize_paths: bool = False
+    # 数据外发防护（2026-12-16）：默认开启路径匿名化（Spring 不传该字段时同样生效）。
+    anonymize_paths: bool = True
     audit_log: str = ""
     dedup_strategy: str = "standard"
     enable_summary: bool = False

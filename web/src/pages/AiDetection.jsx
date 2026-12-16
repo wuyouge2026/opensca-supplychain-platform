@@ -36,7 +36,7 @@ const EMPTY_FORM = {
   llm_model: '',
   llm_temperature: 0.2,
   llm_timeout_seconds: 60,
-  llm_anonymize_paths: false,
+  llm_anonymize_paths: true,
   llm_audit_log_path: '',
 }
 

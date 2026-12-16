@@ -48,6 +48,7 @@ class ScannerClientTest {
         false,
         "",
         "",
+        true, // anonymize_paths（默认开启：路径不外发）
         true,
         true,
         true,
@@ -172,6 +173,29 @@ class ScannerClientTest {
 
     new ScannerClient(builder.build(), propertiesWithToken())
         .createTask(sampleRequest(null, "https://gitlab.example.com/g/p.git", "feature/x"));
+
+    server.verify();
+  }
+
+  /**
+   * 数据外发防护（2026-12-16）：路径匿名化开关必须以 {@code anonymize_paths} 字段
+   * 出现在扫描 body 里——Spring 不下发时 scanner 侧按默认 true 兜底，但显式下发
+   * 是两端契约，便于审计"该次扫描路径是否脱敏"。
+   */
+  @Test
+  void createTaskShouldSerialiseAnonymizePaths() {
+    RestClient.Builder builder = RestClient.builder();
+    MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+    server.expect(requestTo(BASE_URL + "/tasks"))
+        .andExpect(request -> assertThat(bodyOf(request))
+            .contains("\"anonymize_paths\":true"))
+        .andRespond(withSuccess(
+            """
+            {"business_task_id":"biz-1","scanner_task_id":"scan-1","status":"queued","message":"任务已接收","queue_position":1}
+            """,
+            MediaType.APPLICATION_JSON));
+
+    new ScannerClient(builder.build(), propertiesWithToken()).createTask(sampleRequest(null));
 
     server.verify();
   }

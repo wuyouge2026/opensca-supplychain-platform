@@ -144,7 +144,9 @@ public class AiConfigService {
     view.put("llm_model", stringOrDefault(stored, "llm_model", ""));
     view.put("llm_temperature", numberOrDefault(stored, "llm_temperature", 0.2));
     view.put("llm_timeout_seconds", numberOrDefault(stored, "llm_timeout_seconds", 60));
-    view.put("llm_anonymize_paths", booleanOrDefault(stored, "llm_anonymize_paths", false));
+    // 数据外发防护（2026-12-16）：默认开启路径匿名化——默认 endpoint 是外部 LLM，
+    // 客户源码路径/文件名不得默认外发；配置里显式设过 false 的用户保持 false。
+    view.put("llm_anonymize_paths", booleanOrDefault(stored, "llm_anonymize_paths", true));
     view.put("llm_audit_log_path", stringOrDefault(stored, "llm_audit_log_path", ""));
     view.put("hasLlmApiKey", !String.valueOf(stored.getOrDefault(SECRET_KEY, "")).isBlank());
     return view;
