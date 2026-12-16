@@ -85,7 +85,7 @@ class PermissionAnnotationCoverageTest {
           "asset:edit");
 
   /** 写端点总数：11 个控制器 × 各自的 POST/PUT/DELETE/PATCH。见下方基线用例。 */
-  private static final int WRITE_ENDPOINT_COUNT = 44;
+  private static final int WRITE_ENDPOINT_COUNT = 46;
 
   /** "本端点显式不需要动作权限"在期望表里的取值（Map 不允许 null 值）。 */
   private static final String NO_PERMISSION = "NO_PERMISSION_REQUIRED";
@@ -144,6 +144,10 @@ class PermissionAnnotationCoverageTest {
           // 注解表达不了「按动作变」，逐动作判权在 CopilotActionService.confirm 内完成
           // （PermissionGuard.allows，与拦截器同口径）——由 CopilotActionService*Test 锁定。
           Map.entry("CopilotController#chat", NO_PERMISSION),
+          // 附件对话（multipart）：登录由拦截器保证；写数据只经由 scan.create.upload 提案
+          // 闸门（scan:create 在 CopilotActionService 内逐动作判定），端点本身只存附件不登记扫描
+          Map.entry("CopilotController#chatUpload", NO_PERMISSION),
+          Map.entry("CopilotController#chatStreamPost", NO_PERMISSION),
           Map.entry("CopilotController#deleteConversation", NO_PERMISSION),
           Map.entry("CopilotController#clearConversations", NO_PERMISSION),
           Map.entry("CopilotController#confirmAction", NO_PERMISSION),

@@ -230,6 +230,8 @@ public class CopilotActionService {
           proposeReport(action, conversationId, tenantId, actor, args);
       case CopilotActionRegistry.SCAN_CREATE_REPO ->
           proposeRepoScan(action, conversationId, tenantId, actor, args);
+      case CopilotActionRegistry.SCAN_CREATE_UPLOAD ->
+          proposeUploadScan(action, conversationId, tenantId, actor, args);
       case CopilotActionRegistry.SCAN_CANCEL ->
           proposeScanCancel(action, conversationId, tenantId, actor, args);
       case CopilotActionRegistry.CUSTOMER_CREATE ->
@@ -484,6 +486,76 @@ public class CopilotActionService {
     previewRow.put("repoUrl", repoUrl);
     previewRow.put("repoBranch", repoBranch == null ? "" : repoBranch);
     previewRow.put("preview", preview);
+    List<Map<String, Object>> previewRows = List.of(previewRow);
+
+    String proposalId =
+        insertProposal(conversationId, tenantId, actor, action.id(), frozen, previewRows, 1);
+
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("proposalId", proposalId);
+    result.put("actionId", action.id());
+    result.put("actionName", action.name());
+    result.put("targetCount", 1);
+    result.put("projectName", projectName);
+    result.put("summary", summary);
+    result.put("preview", previewRows);
+    result.put("expiresAt", expiresAt().toString());
+    return result;
+  }
+
+  /**
+   * 上传制品扫描提案：冻结 objectKey 与制品名（附件端点已把文件存进 uploads/ 键约定）。
+   *
+   * <p>为什么 objectKey 必填且原样冻结：对象键来自**服务端**的附件存储回执（经 done 事件
+   * 回给前端、随对话上下文给模型）——它不是用户输入，也不是模型可以拼造的路径。模型给不出
+   * 真实键就在提案阶段拒绝，绝不猜；确认时按快照执行，不再重新解析。
+   */
+  private Map<String, Object> proposeUploadScan(
+      CopilotActionRegistry.ActionDef action,
+      Long conversationId,
+      Long tenantId,
+      AuthService.SessionUser actor,
+      Map<String, Object> args) {
+    long projectId = resolveProjectId(args);
+    String objectKey = text(args.get("objectKey"));
+    if (objectKey == null || objectKey.isBlank()) {
+      throw new IllegalArgumentException(
+          "缺少已上传制品的对象键：请提供 objectKey（来自本轮对话附件的对象键，"
+              + "例如 uploads/<id>/<文件名>）");
+    }
+    String sourceObjectName = text(args.get("sourceObjectName"));
+    if (sourceObjectName == null || sourceObjectName.isBlank()) {
+      // 对象键的最后一段就是存储时的规范化文件名；缺声明时回填，摘要不至于说「未知制品」
+      int slash = objectKey.lastIndexOf('/');
+      sourceObjectName = slash >= 0 ? objectKey.substring(slash + 1) : objectKey;
+    }
+    long sizeBytes = asLong(args.get("sizeBytes")) == null ? 0L : asLong(args.get("sizeBytes"));
+    List<String> formats = CopilotActionRegistry.normalizeFormats(args.get("formats"));
+    String projectName = resolveProjectName(projectId);
+
+    String summary =
+        "将基于上传制品「"
+            + sourceObjectName
+            + "」"
+            + (sizeBytes > 0 ? "(" + com.opensca.api.ai.CopilotChatUploadService.megabytes(sizeBytes)
+                + " MB) " : "")
+            + "为项目「"
+            + orEmpty(projectName)
+            + "」发起扫描（结果计入风险统计；平台上传扫描并发上限 3，超限返回 429）。";
+
+    Map<String, Object> frozen = new LinkedHashMap<>();
+    frozen.put("projectId", projectId);
+    frozen.put("projectName", projectName);
+    frozen.put("objectKey", objectKey);
+    frozen.put("sourceObjectName", sourceObjectName);
+    frozen.put("sizeBytes", sizeBytes);
+    frozen.put("formats", formats);
+    frozen.put("summary", summary);
+
+    Map<String, Object> previewRow = new LinkedHashMap<>();
+    previewRow.put("projectId", projectId);
+    previewRow.put("objectKey", objectKey);
+    previewRow.put("sourceObjectName", sourceObjectName);
     List<Map<String, Object>> previewRows = List.of(previewRow);
 
     String proposalId =
@@ -1138,6 +1210,7 @@ public class CopilotActionService {
           results = executeFinding(actionId, frozen, actor.username(), detail);
       case CopilotActionRegistry.REPORT_GENERATE -> results = executeReport(frozen, detail);
       case CopilotActionRegistry.SCAN_CREATE_REPO -> results = executeRepoScan(frozen, detail);
+      case CopilotActionRegistry.SCAN_CREATE_UPLOAD -> results = executeUploadScan(frozen, detail);
       case CopilotActionRegistry.SCAN_CANCEL -> results = executeScanCancel(frozen, detail);
       case CopilotActionRegistry.CUSTOMER_CREATE -> results = executeCustomerCreate(frozen, detail);
       case CopilotActionRegistry.PROJECT_CREATE -> results = executeProjectCreate(frozen, detail);
@@ -1305,6 +1378,49 @@ public class CopilotActionService {
                 "all",          // scanScope：仓库扫描默认全量（G-17）
                 preview));
     detail.put("projectId", projectId);
+    detail.put("scanTaskId", task.id());
+
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("ok", true);
+    row.put("scanTaskId", task.id());
+    row.put("businessTaskId", task.businessTaskId());
+    row.put("status", task.status());
+    return List.of(row);
+  }
+
+  /**
+   * 执行上传制品扫描提案：调 {@link ScanService#createObjectTask}（「已直传对象登记」同一服务路径）。
+   *
+   * <p>objectKey 来自提案快照（附件端点的存储回执），执行时不再解析模型参数。
+   * 配额 429 与 SSRF/权限类失败原样透出（与 {@link #executeRepoScan} 同一口径）；
+   * 抛错时提案保持 PENDING（{@code @Transactional} 回滚），可重试或撤回。
+   */
+  private List<Map<String, Object>> executeUploadScan(
+      Map<String, Object> frozen, Map<String, Object> detail) {
+    Long projectId = asLong(frozen.get("projectId"));
+    String objectKey = text(frozen.get("objectKey"));
+    if (projectId == null || objectKey == null || objectKey.isBlank()) {
+      throw new StateConflictException(
+          "提案冻结的上传扫描参数不完整（projectId/objectKey），不会执行；请重新发起提案");
+    }
+    String sourceObjectName = text(frozen.get("sourceObjectName"));
+    // CreateObjectScanRequest 的 formats 是 CSV 字符串；冻结列表按缺省口径规范化后拼接
+    String formats = String.join(",", CopilotActionRegistry.normalizeFormats(frozen.get("formats")));
+
+    ScanTaskDto task =
+        scanService.createObjectTask(
+            new ScanController.CreateObjectScanRequest(
+                projectId,
+                text(frozen.get("projectName")),
+                objectKey,
+                sourceObjectName == null || sourceObjectName.isBlank() ? null : sourceObjectName,
+                formats,
+                null,           // reportTemplate：跟随平台默认模板
+                false,          // enableAi：聊天侧不默认开 AI 增强分析
+                null,           // enabledEngines：全引擎
+                scanFlagsForCopilot()));
+    detail.put("projectId", projectId);
+    detail.put("objectKey", objectKey);
     detail.put("scanTaskId", task.id());
 
     Map<String, Object> row = new LinkedHashMap<>();
@@ -1672,6 +1788,7 @@ public class CopilotActionService {
   private static boolean hasFrozenSummary(String actionId) {
     return CopilotActionRegistry.REPORT_GENERATE.equals(actionId)
         || CopilotActionRegistry.SCAN_CREATE_REPO.equals(actionId)
+        || CopilotActionRegistry.SCAN_CREATE_UPLOAD.equals(actionId)
         || CopilotActionRegistry.SCAN_CANCEL.equals(actionId)
         || CopilotActionRegistry.CUSTOMER_CREATE.equals(actionId)
         || CopilotActionRegistry.PROJECT_CREATE.equals(actionId)

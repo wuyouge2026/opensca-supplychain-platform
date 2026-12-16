@@ -55,11 +55,24 @@ public final class CopilotActionRegistry {
    */
   private static final Set<String> REPORT_GENERATE_AGENTS = Set.of("report");
 
-  /** 按仓库发起扫描动作 id（批次②）：上传扫描不可提案——聊天上下文没有文件上传通道。 */
+  /** 按仓库发起扫描动作 id（批次②）：上传制品走 scan.create.upload（附件对话通道）。 */
   public static final String SCAN_CREATE_REPO = "scan.create.repo";
 
   /** 允许提案仓库扫描的角色：扫描诊断助手（本就负责 scans.recent / scan.diagnose）。 */
   private static final Set<String> SCAN_CREATE_REPO_AGENTS = Set.of("scan");
+
+  /**
+   * 上传制品扫描动作 id（附件对话通道）。
+   *
+   * <p>为什么现在有了上传扫描动作：附件端点把文件落进与扫描制品相同的 uploads/ 键约定后，
+   * 聊天里就存在一个「已上传对象」——本动作只是把它登记成扫描任务（与扫描中心
+   * 「已直传对象登记」同一服务路径），配额 / 权限 / 审计口径与 {@link #SCAN_CREATE_REPO}
+   * 完全一致；没有附件端点时聊天上下文没有文件，此前上传扫描不可提案的结论仍然成立。
+   */
+  public static final String SCAN_CREATE_UPLOAD = "scan.create.upload";
+
+  /** 允许提案上传制品扫描的角色：与仓库扫描同为扫描诊断助手（发起扫描是同一职责面）。 */
+  private static final Set<String> SCAN_CREATE_UPLOAD_AGENTS = Set.of("scan");
 
   /** 取消扫描动作 id（批次②）。 */
   public static final String SCAN_CANCEL = "scan.cancel";
@@ -226,6 +239,32 @@ public final class CopilotActionRegistry {
           "scanTaskId", integerProperty("要取消的扫描任务 id（可由 scans.recent 查询）")),
       "required", List.of("scanTaskId"));
 
+  /** 上传制品扫描动作的参数说明（随动作清单进系统提示）。 */
+  private static final String SCAN_CREATE_UPLOAD_ARGS_SCHEMA =
+      """
+      {"type":"object","properties":{
+        "projectId":{"type":"integer","description":"目标项目 id，与 projectKeyword 二选一（必填）"},
+        "projectKeyword":{"type":"string","description":"项目名关键字，与 projectId 二选一"},
+        "objectKey":{"type":"string","description":"已上传制品的对象键（来自本轮对话附件，逐字使用，不要自行拼造）"},
+        "sourceObjectName":{"type":"string","description":"制品原始文件名（来自附件声明，可选）"},
+        "sizeBytes":{"type":"integer","description":"制品大小（字节，来自附件声明，可选）"},
+        "formats":{"type":"array","items":{"type":"string","enum":["html","json","pdf"]},"description":"报告格式（可选）"}
+      },"required":["projectId","objectKey"]}
+      """;
+
+  /** 上传制品扫描动作的结构化参数 schema。 */
+  private static final Map<String, Object> SCAN_CREATE_UPLOAD_PARAMS = Map.of(
+      "type", "object",
+      "properties", orderedMap(
+          "projectId", integerProperty("目标项目 id，与 projectKeyword 二选一（必填）"),
+          "projectKeyword", stringProperty("项目名关键字，与 projectId 二选一"),
+          "objectKey", stringProperty(
+              "已上传制品的对象键（来自本轮对话附件，逐字使用，不要自行拼造）"),
+          "sourceObjectName", stringProperty("制品原始文件名（来自附件声明，可选）"),
+          "sizeBytes", integerProperty("制品大小（字节，来自附件声明，可选）"),
+          "formats", arrayProperty(List.of("html", "json", "pdf"), "报告格式（可选）")),
+      "required", List.of("projectId", "objectKey"));
+
   /** 客户建档动作的参数说明（随动作清单进系统提示）。 */
   private static final String CUSTOMER_CREATE_ARGS_SCHEMA =
       """
@@ -376,6 +415,17 @@ public final class CopilotActionRegistry {
                   + "任务 id 可用 scans.recent 工具查询。",
               SCAN_CANCEL_ARGS_SCHEMA,
               SCAN_CANCEL_PARAMS),
+          new ActionDef(
+              SCAN_CREATE_UPLOAD,
+              "发起上传制品扫描",
+              "MEDIUM",
+              1,
+              "scan:create",
+              "基于用户在对话中上传的制品（附件已存入对象存储）发起一次扫描：objectKey 必须逐字"
+                  + "使用本轮附件声明给出的对象键，绝不自行拼造或猜路径。"
+                  + "注意：消耗扫描配额（平台并发上限 3，超限 429），创建后须用户确认才执行。",
+              SCAN_CREATE_UPLOAD_ARGS_SCHEMA,
+              SCAN_CREATE_UPLOAD_PARAMS),
           new ActionDef(
               CUSTOMER_CREATE,
               "创建客户",
@@ -562,6 +612,7 @@ public final class CopilotActionRegistry {
         : FINDING_RETEST.equals(key) ? FINDING_RETEST_AGENTS
         : REPORT_GENERATE.equals(key) ? REPORT_GENERATE_AGENTS
         : SCAN_CREATE_REPO.equals(key) ? SCAN_CREATE_REPO_AGENTS
+        : SCAN_CREATE_UPLOAD.equals(key) ? SCAN_CREATE_UPLOAD_AGENTS
         : SCAN_CANCEL.equals(key) ? SCAN_CANCEL_AGENTS
         : CUSTOMER_CREATE.equals(key) ? CUSTOMER_CREATE_AGENTS
         : PROJECT_CREATE.equals(key) ? PROJECT_CREATE_AGENTS

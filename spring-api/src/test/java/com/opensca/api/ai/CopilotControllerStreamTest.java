@@ -2,6 +2,7 @@ package com.opensca.api.ai;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -42,6 +43,7 @@ class CopilotControllerStreamTest {
         copilotService,
         mock(CopilotConversationService.class),
         mock(CopilotActionService.class),
+        mock(CopilotChatUploadService.class),
         // 测试执行器：同步直跑，端点返回时编排已完成
         Runnable::run);
   }
@@ -63,9 +65,9 @@ class CopilotControllerStreamTest {
     }).when(spyEmitter).send(any(SseEmitter.SseEventBuilder.class));
     doAnswer(invocation -> null).when(spyEmitter).complete();
 
-    when(copilotService.chatWithEvents(any(), any(), any(), any(), any(), any(), any()))
+    when(copilotService.chatWithEvents(any(), any(), any(), any(), any(), any(), anyList(), any()))
         .thenAnswer(invocation -> {
-          Consumer<Map<String, Object>> sink = invocation.getArgument(6);
+          Consumer<Map<String, Object>> sink = invocation.getArgument(7);
           events.forEach(sink);
           return Map.of("answer", "答案", "conversationId", 7L);
         });
@@ -81,6 +83,7 @@ class CopilotControllerStreamTest {
         org.mockito.ArgumentMatchers.eq(null),
         org.mockito.ArgumentMatchers.eq("你好"),
         org.mockito.ArgumentMatchers.eq("risk"),
+        org.mockito.ArgumentMatchers.eq(java.util.List.of()),
         any(Consumer.class));
 
     // runStream 行为契约（每事件一次 send + 正常收尾调用 complete）直接对真实 emitter 验证。
@@ -109,15 +112,15 @@ class CopilotControllerStreamTest {
       Map<String, Object> response) throws java.io.IOException, Exception {
     java.lang.reflect.Method method = CopilotController.class
         .getDeclaredMethod("runStream", SseEmitter.class, String.class, String.class,
-            String.class, Long.class, String.class, String.class);
+            String.class, Long.class, String.class, String.class, java.util.List.class);
     method.setAccessible(true);
     org.mockito.Mockito.doAnswer(invocation -> {
-      Consumer<Map<String, Object>> sink = invocation.getArgument(6);
+      Consumer<Map<String, Object>> sink = invocation.getArgument(7);
       orchestration.accept(sink);
       return response;
-    }).when(copilotService).chatWithEvents(any(), any(), any(), any(), any(), any(), any());
+    }).when(copilotService).chatWithEvents(any(), any(), any(), any(), any(), any(), anyList(), any());
     try {
-      method.invoke(controller, emitter, "none", "", "", null, "你好", null);
+      method.invoke(controller, emitter, "none", "", "", null, "你好", null, java.util.List.of());
     } catch (java.lang.reflect.InvocationTargetException wrapped) {
       Throwable cause = wrapped.getCause();
       if (cause instanceof RuntimeException runtime) {

@@ -1278,6 +1278,28 @@ public class ScanService {
     return keyHolder.getKey().longValue();
   }
 
+  /**
+   * 落一件制品到扫描上传目录（对象存储），返回 {fileName, objectKey}。
+   *
+   * <p>唯一的键约定实现：{@code uploads/<businessId>/<sanitize后的文件名>}。multipart
+   * 创建任务、预签名直传、Copilot 附件对话三条通道都从这里拿对象键——键约定各写一份
+   * 迟早漂移，漂移意味着扫描器找不到对象。
+   *
+   * <p>对象键由服务端生成：文件名来自用户输入，拼进对象键前必须 sanitize
+   * （路径分隔符换成下划线），与 multipart 分支的 {@code sanitizeFileName} 同口径。
+   *
+   * @param file 要存储的制品（调用方先做大小预检；本方法不做配额、不登记任务）
+   * @return fileName（规范化后的文件名）与 objectKey（uploads/ 前缀下的完整对象键）
+   */
+  public java.util.Map<String, String> storeScanArtifact(MultipartFile file) {
+    String businessTaskId =
+        "scan_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+    String sourceName = sanitizeFileName(file.getOriginalFilename());
+    String objectKey = "uploads/" + businessTaskId + "/" + sourceName;
+    uploadToMinio(file, objectKey);
+    return java.util.Map.of("fileName", sourceName, "objectKey", objectKey);
+  }
+
   private void uploadToMinio(MultipartFile file, String objectKey) {
     try {
       ensureBucket();
@@ -1309,8 +1331,11 @@ public class ScanService {
    * @return uploadUrl（浏览器 PUT 直达 MinIO）与 objectKey（创建任务时回传）
    */
   public java.util.Map<String, String> presignUploadUrl(String fileName) {
+    // 对象键与 multipart / Copilot 附件共用 storeScanArtifact 的同一条约定：只算键、不落文件
+    // （字节由浏览器 PUT 直达 MinIO）。id 与 sanitize 逻辑逐字同源，分叉即漂移。
+    String businessTaskId =
+        "scan_" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 16);
     String sourceName = sanitizeFileName(fileName);
-    String businessTaskId = "scan_" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 16);
     String objectKey = "uploads/" + businessTaskId + "/" + sourceName;
     try {
       ensureBucket();

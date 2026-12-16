@@ -29,9 +29,9 @@ import org.junit.jupiter.api.Test;
 class CopilotActionRegistryTest {
 
   @Test
-  void 批次3共有九个动作_review_retest与报告扫描建档四动作() {
+  void 批次4新增上传扫描动作_共十个动作() {
     assertThat(CopilotActionRegistry.all())
-        .as("批次③新增 customer.create / project.create / remediation.generate / asset.create（建档与草稿）")
+        .as("附件对话通道新增 scan.create.upload（上传制品扫描，提案闸门后执行）")
         .extracting(ActionDef::id)
         .containsExactly(
             "finding.review",
@@ -39,6 +39,7 @@ class CopilotActionRegistryTest {
             "report.generate",
             "scan.create.repo",
             "scan.cancel",
+            "scan.create.upload",
             "customer.create",
             "project.create",
             "remediation.generate",
@@ -58,9 +59,12 @@ class CopilotActionRegistryTest {
     assertThat(CopilotActionRegistry.all().get(4).riskLevel())
         .as("scan.cancel 终止运行中的任务，标 MEDIUM")
         .isEqualTo("MEDIUM");
-    for (int i = 5; i < 9; i++) {
+    assertThat(CopilotActionRegistry.all().get(5).riskLevel())
+        .as("scan.create.upload 与仓库扫描同为消耗配额的扫描发起动作，标 MEDIUM")
+        .isEqualTo("MEDIUM");
+    for (int i = 6; i < 10; i++) {
       assertThat(CopilotActionRegistry.all().get(i).riskLevel())
-          .as("批次③四个建档/草稿动作都只新增记录、不改既有数据，标 LOW")
+          .as("建档/草稿四个动作都只新增记录、不改既有数据，标 LOW")
           .isEqualTo("LOW");
     }
   }
@@ -253,7 +257,7 @@ class CopilotActionRegistryTest {
   @Test
   void 动作openAiTools给出结构化参数schema() {
     List<Map<String, Object>> entries = CopilotActionRegistry.openAiTools();
-    assertThat(entries).as("九个动作都要作为函数提供给模型").hasSize(9);
+    assertThat(entries).as("十个动作都要作为函数提供给模型").hasSize(10);
     assertThat(entries)
         .extracting(entry -> String.valueOf(((Map<?, ?>) entry.get("function")).get("name")))
         .as("动作 id 的点号要换成下划线（OpenAI function name 规范）")
@@ -263,6 +267,7 @@ class CopilotActionRegistryTest {
             "report_generate",
             "scan_create_repo",
             "scan_cancel",
+            "scan_create_upload",
             "customer_create",
             "project_create",
             "remediation_generate",

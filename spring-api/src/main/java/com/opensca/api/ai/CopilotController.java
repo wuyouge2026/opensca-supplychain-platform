@@ -15,8 +15,10 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import org.slf4j.Logger;
@@ -42,6 +44,7 @@ public class CopilotController {
   private final CopilotService copilotService;
   private final CopilotConversationService conversationService;
   private final CopilotActionService actionService;
+  private final CopilotChatUploadService uploadService;
   private final Executor streamExecutor;
 
   /** 流超时上限（毫秒）：LLM 往返 × 4 轮 + 兜底，超过这个值一定已经出错了。 */
@@ -57,10 +60,20 @@ public class CopilotController {
   public CopilotController(
       CopilotService copilotService,
       CopilotConversationService conversationService,
-      CopilotActionService actionService) {
+      CopilotActionService actionService,
+      CopilotChatUploadService uploadService) {
     // Java 21：SSE 编排是长耗时阻塞调用（LLM 往返可达数十秒），用虚拟线程每请求一线程，
     // 端点立即返回 emitter，容器线程不被占用；Tomcat 的异步超时由 emitter timeout 兜底。
-    this(copilotService, conversationService, actionService,
+    this(copilotService, conversationService, actionService, uploadService,
+        java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor());
+  }
+
+  /** 兼容构造器：既有测试用它（三依赖形态）；附件服务为 null 时附件端点不可用。 */
+  public CopilotController(
+      CopilotService copilotService,
+      CopilotConversationService conversationService,
+      CopilotActionService actionService) {
+    this(copilotService, conversationService, actionService, null,
         java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor());
   }
 
@@ -68,10 +81,12 @@ public class CopilotController {
       CopilotService copilotService,
       CopilotConversationService conversationService,
       CopilotActionService actionService,
+      CopilotChatUploadService uploadService,
       Executor streamExecutor) {
     this.copilotService = copilotService;
     this.conversationService = conversationService;
     this.actionService = actionService;
+    this.uploadService = uploadService;
     this.streamExecutor = streamExecutor;
   }
 
@@ -180,7 +195,78 @@ public class CopilotController {
         request.conversationId(), request.question(), request.agentId(), timeoutMs);
   }
 
-  /** 异步编排体：逐事件 send，收尾 complete；编排抛错时发 error 事件后 completeWithError。 */
+  /**
+   * 附件流式对话（multipart）：{@code file}（可选）+ {@code meta}（ChatRequest 同构 JSON）。
+   *
+   * <p>文件经 {@link CopilotChatUploadService} 落入与扫描制品相同的 uploads/ 键约定后，
+   * 以 {@code attachments}（fileName/size/objectKey）进入编排上下文；模型据此可以发起
+   * {@code scan.create.upload} 提案（须用户确认）或回答评估问题。**本端点从不登记扫描**：
+   * 消耗真实配额的写操作一律走提案闸门，与 {@code scan.create.repo} 同一安全模型。
+   *
+   * <p>与 {@code chatStream} 的差异只在「解析 multipart + 存附件」：超时口径、租户上下文
+   * 捕获回放、事件发送与错误收尾完全共用 {@code runStream}——两条通道的 SSE 契约
+   * （phase/tool_call/tool_result/answer_delta/done）是同一份。
+   *
+   * <p>事件契约增量：{@code done} 事件附带 {@code attachment:{fileName,size,objectKey}}，
+   * 前端可据此提供「未确认制品去扫描中心手动登记」的兜底提示。
+   *
+   * @param file 附件（声明 {@code attachmentExpected:true} 时必填且非空，≤ 200MB）
+   * @param metaJson 对话参数 JSON（page/resourceType/resourceId/conversationId/question/
+   *     agentId/attachmentExpected）
+   * @param timeoutMs 流超时（毫秒；上限 {@value #MAX_STREAM_TIMEOUT_MS}，默认 120s）
+   * @return {@link SseEmitter}，事件形状与 {@code /chat/stream} 完全一致
+   */
+  @PostMapping(value = "/chat/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE,
+      produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+  @NoPermissionRequired
+  public SseEmitter chatUpload(
+      @RequestPart(value = "file", required = false) MultipartFile file,
+      @RequestPart("meta") String metaJson,
+      @RequestParam(name = "timeoutMs", required = false) Long timeoutMs) {
+    if (uploadService == null) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "附件对话能力未启用");
+    }
+    CopilotChatUploadService.ChatUploadMeta meta = uploadService.parseMeta(metaJson);
+    boolean hasFile = uploadService.hasFile(file);
+    if (!hasFile && meta.hasAttachmentIntent()) {
+      throw new IllegalArgumentException("声明了附件但没有收到文件：请重新选择文件后再发送");
+    }
+    List<Map<String, Object>> attachments = List.of();
+    if (hasFile) {
+      uploadService.requireSizeWithinLimit(file);
+      attachments = List.of(uploadService.store(file));
+    }
+    final List<Map<String, Object>> finalAttachments = attachments;
+
+    long timeout = timeoutMs == null || timeoutMs <= 0
+        ? DEFAULT_STREAM_TIMEOUT_MS
+        : Math.min(timeoutMs, MAX_STREAM_TIMEOUT_MS);
+    SseEmitter emitter = new SseEmitter(timeout);
+    emitter.onTimeout(emitter::complete);
+    emitter.onError(reason -> { });
+    // 租户上下文捕获回放与 GET/POST stream 完全一致（ThreadLocal 不随虚拟线程自动可见）
+    com.opensca.api.auth.AuthService.SessionUser session =
+        com.opensca.api.security.TenantContext.get();
+    streamExecutor.execute(() -> {
+      if (session != null) {
+        com.opensca.api.security.TenantContext.set(session);
+      }
+      try {
+        runStream(emitter, meta.page(), meta.resourceType(), meta.resourceId(),
+            meta.conversationId(), meta.question(), meta.agentId(), finalAttachments);
+      } finally {
+        com.opensca.api.security.TenantContext.clear();
+      }
+    });
+    return emitter;
+  }
+
+  /**
+   * 异步编排体：逐事件 send，收尾 complete；编排抛错时发 error 事件后 completeWithError。
+   *
+   * <p>{@code attachments} 非空时透传给编排（附件意图注入用户消息），并把附件回执放进
+   * done 事件（前端据此提示「可到扫描中心手动登记未确认的制品」）。
+   */
   private void runStream(
       SseEmitter emitter,
       String page,
@@ -189,9 +275,24 @@ public class CopilotController {
       Long conversationId,
       String question,
       String agentId) {
+    runStream(emitter, page, resourceType, resourceId, conversationId, question, agentId,
+        List.of());
+  }
+
+  /** 附件变体：与 {@link #runStream(SseEmitter, String, String, String, Long, String, String)}
+   *  共用全部编排与事件逻辑，仅多透传 attachments 与 done 事件回执。 */
+  private void runStream(
+      SseEmitter emitter,
+      String page,
+      String resourceType,
+      String resourceId,
+      Long conversationId,
+      String question,
+      String agentId,
+      List<Map<String, Object>> attachments) {
     try {
       Map<String, Object> response = copilotService.chatWithEvents(
-          page, resourceType, resourceId, conversationId, question, agentId,
+          page, resourceType, resourceId, conversationId, question, agentId, attachments,
           event -> {
             try {
               emitter.send(SseEmitter.event()
@@ -206,6 +307,18 @@ public class CopilotController {
       if (log.isDebugEnabled()) {
         log.debug("Copilot 流式对话完成: conversationId={}, durationMs={}",
             response.get("conversationId"), response.get("durationMs"));
+      }
+      // 附件回执进 done：对象键属于服务端事实（存储路径），给前端做手动登记兜底提示
+      if (attachments != null && !attachments.isEmpty()) {
+        try {
+          emitter.send(SseEmitter.event()
+              .name("done")
+              .data(eventJson(Map.of(
+                  "kind", "done-attachment",
+                  "attachment", attachments.get(0)))));
+        } catch (Exception sendEx) {
+          log.debug("SSE 附件回执发送失败（客户端已断开）: {}", sendEx.getMessage());
+        }
       }
       emitter.complete();
     } catch (Exception ex) {
