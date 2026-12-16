@@ -1,6 +1,6 @@
 # 备份与恢复手册
 
-> 最后更新：2026-12-15
+> 最后更新：2026-12-16
 > 适用部署：Docker Compose（`docker-compose.yml`），Windows + Docker Desktop / Linux 均可
 > 相关脚本：`scripts/backup.sh`、`scripts/backup-daily.ps1`
 > 相关文档：[TLS 启用](tls.md)、[交付就绪检查单](delivery-readiness.md)
@@ -237,16 +237,36 @@ docker run --rm --volumes-from "$MINIO_CID" \
 2. 在 MinIO 控制台（`http://127.0.0.1:9001`）查看 `opensca-artifacts` 桶的对象数量/目录，与备份前记录对比，并核对关键 key 是否存在。
 3. 数据库 `report` / `sbom_record` 等记录中的对象 key 与 MinIO 对象一致性抽查；若出现“行存在但下载 404”，优先检查 MinIO 恢复是否完整、以及 MySQL 与 MinIO 是否来自同一时间点。
 
-RTO/RPO（目标值，需在正式演练中实测后更新）：
+RTO/RPO（2026-12-16 首次真实演练已实测，见 `backups/drill-2026-12-16.md` 与第 6.1 节）：
 
 - **RPO**：每日 11:00（按现有任务计划）一次自动备份，业务数据 RPO 约 24 小时；`OpenSCA-Daily-Backup` 当前为 Disabled，禁用期间 MinIO/全量备份 RPO 不可保证。另有独立的每日 MySQL 备份任务（不在本手册脚本内），可降低数据库 RPO，但 MinIO 仍依赖本备份。
-- **RTO（目标）**：MySQL 恢复 15–30 分钟；MinIO 约 5.5GB 恢复 30–60 分钟；含验证的整体恢复约 1–2 小时。首次恢复演练后应记录实际耗时并更新此目标。
+- **RTO（实测 2026-12-16）**：MySQL 恢复导入 **25.4 秒**（1,675 行级库，临时 schema 实测）；MinIO 5.4GiB 包解包 **26.1 秒**（磁盘临时目录实测）；含校验的整体演练约 15 分钟。此为数据层耗时，不含停应用/切库切卷人工作业——原目标（MySQL 15–30 分钟、MinIO 30–60 分钟、整体 1–2 小时）保持为含作业与验证的保守承诺。
 
 ---
 
 ## 6. 恢复演练记录与周期
 
-### 6.1 2026-12-15 干跑（只读，不启动容器、不改库）
+### 6.1 演练记录
+
+#### 2026-12-16 真实恢复演练（首次，手动执行，不碰生产资源）
+
+- 演练对象：`backups/2026-12-14_110004`（最新完整备份）；全程未停/未重启任何容器，
+  未写 `opensca` 生产库与 `opensca_opensca-minio` 卷（比对经只读连接与 `:ro` 挂载）。
+- **MySQL**：dump 导入同实例临时 schema `opensca_restore_drill`（dump 不含
+  CREATE DATABASE/USE，用 `mysql -uroot <db>` 指定目标库）。导入 **25.4 秒**；
+  表数 43 = dump 内 CREATE TABLE 数；finding/sys_user/project/report/audit_log
+  行数与现库差值全部可由备份时点解释；抽查 3 组业务行（finding id 1/800/1600、
+  project id 1/10/20、sys_user）内容 **SHA256 与现库逐字节一致**。演练后已 `DROP`。
+- **MinIO**：5.4GiB tar（2,160 条目，`tar -tzf` exit 0，无截断——P2-B 记录的截断
+  问题仅存在于 2026-12-15 包）解包到磁盘临时目录，**26.1 秒**；解出 1,085 个文件
+  （`opensca-artifacts` 1,043 个 + `.minio.sys`）；抽查 2 个最大对象（~824MB/~725MB）
+  **SHA256 与生产卷（只读挂载）逐字节一致**。证实 5.6GB 客户源码确实在备份内且可恢复。
+- **发现与处置**：① `scripts/backup.sh` MinIO 校验缺口已修（`gzip -t` + 无条件
+  `tar tzf` 双校验，缺 tar 判失败，任一失败不写 `.complete`）；② 12-14 目录无
+  `.complete`（早于标记机制，建议人工补标或重跑全量）；③ `.last-success` 缺失
+  （下次备份回退估算预检，跑一次即恢复）。详见 `backups/drill-2026-12-16.md`。
+
+#### 2026-12-15 干跑（只读，不启动容器、不改库）
 
 本次在 P2-B 任务约束下**没有执行真实 MySQL 导入或容器级恢复**（禁止启动容器/修改数据库），已完成内容级校验：
 

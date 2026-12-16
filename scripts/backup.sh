@@ -235,8 +235,13 @@ backup_minio() {
     czf - -C /data . > "${out}"
 
   [ -s "${out}" ] || fail "MinIO 备份文件为空：${out}"
+  # 完整性双校验（2026-12-16）：先 gzip -t 校验压缩流，再 tar tzf 校验归档能完整读到末尾。
+  # 2026-12-15 磁盘写满曾产生 1.6GB 截断包；双校验任一失败都整体判失败，绝不写 .complete。
+  gzip -t "${out}" || fail "MinIO 备份压缩流损坏（gzip -t 失败，疑似截断）：${out}"
   if command -v tar >/dev/null 2>&1; then
-    tar tzf "${out}" >/dev/null 2>&1 || fail "MinIO 备份包损坏：${out}"
+    tar tzf "${out}" >/dev/null 2>&1 || fail "MinIO 备份包损坏（tar tzf 失败）：${out}"
+  else
+    fail "宿主机缺少 tar，无法校验 MinIO 备份包完整性：${out}"
   fi
   echo "  OK → $(basename "${out}") ($(du -h "${out}" | cut -f1))"
   echo ""
