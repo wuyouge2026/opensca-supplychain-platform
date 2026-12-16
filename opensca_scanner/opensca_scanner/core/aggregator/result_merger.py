@@ -758,6 +758,68 @@ class ResultMerger:
             return "按动态扫描证据复现漏洞，修复后重新执行 DAST 验证。"
         return "请结合检测证据复核并制定修复措施。"
 
+    def merge_to_findings_license_header(
+        self,
+        header_findings: list[dict[str, Any]],
+        calculator,
+    ) -> list[Any]:
+        """将许可证头匹配（CodeClone 引擎的诊断输出）转换为 license 类别发现。
+
+        FP-CLONE-01（2026-12-16）：许可证头引用不是代码克隆——此前它们以
+        license_header match_type 混入 code_clone 类别，真实数据里刷出 150 条
+        CODE_CLONE_MPL_2_0 medium 噪声。现在只有显式 opt-in 的诊断模式才会
+        产出这类结果，且统一改判为 license 类别，rule_id 前缀 LICENSE_HEADER_
+        （component_name 大写化，与旧 CODE_CLONE_ 规则 id 不重叠——retest 语义：
+        旧 CODE_CLONE_MPL_2_0 行保留其历史，新发现走新 rule id）。
+
+        Args:
+            header_findings: scancode_engine 产出的 license_header 匹配列表
+            calculator: ScoreCalculator 实例
+
+        Returns:
+            Finding 模型对象列表
+        """
+        from opensca_scanner.core.models import Finding
+
+        findings = []
+        for item in header_findings:
+            license_name = item.get("component_name", "unknown")
+            file_path = item.get("file_path", "")
+            confidence = item.get("confidence", 0.6)
+            findings.append(
+                Finding(
+                    rule_id=(
+                        "LICENSE_HEADER_"
+                        + license_name.upper().replace("-", "_").replace(".", "_")
+                    ),
+                    rule_name=f"LicenseHeader: {license_name}",
+                    category="license",
+                    severity="info",
+                    description=(
+                        f"[LicenseHeader] 源文件头包含 {license_name} 许可证引用"
+                        f"（诊断输出，合规结论以 licenseCheck 为准）"
+                    ),
+                    recommendation=(
+                        f"文件 {file_path} 含 {license_name} 许可证头。"
+                        f"请确认该许可证已进入合规评估；本条仅提示引用位置。"
+                    ),
+                    extra_data={
+                        "source": "code-clone",
+                        "match_type": "license_header",
+                        "confidence": confidence,
+                        "file_path": file_path,
+                        "evidence": item.get("evidence", ""),
+                        "license_component": license_name,
+                        "base_score": calculator.risk_base_scores.get(
+                            "vulnerability.cvss_7_9", 70
+                        ),
+                    },
+                    component_name=os.path.basename(file_path) if file_path else license_name,
+                    component_version="",
+                )
+            )
+        return findings
+
     def merge_to_findings_code_clone(
         self,
         clone_findings: list[dict[str, Any]],
@@ -767,6 +829,10 @@ class ResultMerger:
 
         代码克隆检测归类为 code_clone 类别，
         记录克隆组件名称、匹配类型、文件路径和置信度。
+
+        FP-CLONE-01：license_header 匹配不再走本方法（见
+        merge_to_findings_license_header）；match_type 为 license_header 的
+        输入在此按防御性编程原则跳过并告警，防止旧调用点复活。
 
         Args:
             clone_findings: 代码克隆检测发现的列表
@@ -785,6 +851,15 @@ class ResultMerger:
             confidence = item.get("confidence", 0.5)
             file_path = item.get("file_path", "")
             evidence = item.get("evidence", "")
+
+            # FP-CLONE-01：许可证头匹配不属于克隆发现，防御性跳过（正常流
+            # 已在 CodeCloneStage.merge 分流到 merge_to_findings_license_header）
+            if match_type == "license_header":
+                logger.warning(
+                    "merge_to_findings_code_clone 收到 license_header 项，已跳过: %s",
+                    file_path,
+                )
+                continue
 
             # 根据匹配类型和置信度确定严重级别
             severity = self._code_clone_severity(match_type, confidence)

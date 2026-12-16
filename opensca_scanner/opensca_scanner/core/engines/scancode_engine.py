@@ -6,7 +6,7 @@
 工作流程（三阶段降级）:
     Phase 1 — scancode-toolkit（Docker，高精度）
     Phase 2 — MinHash 指纹匹配（纯 Python，中等精度）
-    Phase 3 — 许可证头文件正则匹配（轻量，低精度）
+    Phase 3 — 许可证头文件正则匹配（默认关闭，见 enable_header_check）
 
 用法:
     engine = CodeCloneEngine()
@@ -26,6 +26,10 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 # ── 常见开源许可证头文件正则 ─────────────────
+# FP-CLONE-01（2026-12-16）：本表仅供显式 opt-in 的诊断用途
+# （enable_header_check=True）。许可证头匹配默认不再作为克隆发现上报——
+# 许可证合规是 licenseCheck / license_resolver / scancode_license 链路的
+# 职责；真实数据实测 150 条 CODE_CLONE_MPL_2_0 medium 全是这类噪声。
 
 LICENSE_HEADER_PATTERNS: dict[str, list[re.Pattern]] = {
     "apache-2.0": [
@@ -90,11 +94,12 @@ class CodeCloneEngine:
         scancode_image: str = "aboutcode/scancode-toolkit",
         docker_timeout: int = 600,
         enable_minhash: bool = True,
-        enable_header_check: bool = True,
+        enable_header_check: bool = False,
         minhash_threshold: float = 0.6,
         known_fingerprints_path: str = "",
         max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
         max_clone_files: int = DEFAULT_MAX_CLONE_FILES,
+        clone_include_config_files: bool = False,
     ):
         """初始化 CodeCloneEngine。
 
@@ -102,17 +107,25 @@ class CodeCloneEngine:
             scancode_image: scancode-toolkit Docker 镜像名
             docker_timeout: Docker 执行超时（秒）
             enable_minhash: 是否启用 MinHash 备选
-            enable_header_check: 是否启用许可证头文件检查
+            enable_header_check: 是否启用许可证头文件检查。FP-CLONE-01 起
+                默认关闭：许可证头不是克隆，合规由 licenseCheck 链路负责；
+                opt-in 仅用于诊断，Stage 合并层会把这类结果降级为 license
+                类别，不再进入 code_clone。
             minhash_threshold: MinHash Jaccard 相似度阈值
             known_fingerprints_path: 已知开源指纹库路径
             max_file_bytes: 单文件参与比较的字节上限（超过跳过，防止打包产物拖垮耗时）
             max_clone_files: 参与指纹比较的文件数上限（超限按真源码优先采样）
+            clone_include_config_files: 是否把纯配置文件（yaml/json/xml/…）
+                纳入项目内克隆指纹采样。默认 False：纯配置文件结构天然雷同
+                （扫描 #90 产出 2280 条 YAML "克隆"；同批真实数据里 400+ 条
+                *_YAML info），信噪比过低。置 True 恢复旧的第二梯队行为。
         """
         self.scancode_image = scancode_image
         self.docker_timeout = docker_timeout
         self.enable_minhash = enable_minhash
         self.enable_header_check = enable_header_check
         self.minhash_threshold = minhash_threshold
+        self.clone_include_config_files = clone_include_config_files
         self.max_file_bytes = max(64 * 1024, int(max_file_bytes))
         self.max_clone_files = max(64, int(max_clone_files))
         self._fingerprints: dict[str, set[int]] = {}
@@ -172,7 +185,8 @@ class CodeCloneEngine:
             except Exception as e:
                 logger.warning(f"MinHash 失败，降级: {e}")
 
-        # Phase 3: 许可证头文件检查
+        # Phase 3: 许可证头文件检查（FP-CLONE-01：默认关闭，opt-in 仅诊断；
+        # 结果不再以 code_clone 类别上报，见 inline_stages.CodeCloneStage.merge）
         if not clones and self.enable_header_check:
             try:
                 logger.info("Phase 3: 使用许可证头文件检查...")
@@ -614,6 +628,15 @@ class CodeCloneEngine:
         ".kt", ".scala", ".m", ".mm", ".vue", ".svelte",
     }
 
+    # FP-CLONE-01（2026-12-16）：纯配置/标记文件默认**不**参与项目内克隆采样。
+    # 同批真实数据里 400+ 条 *_YAML/*_JSON info 全是"结构雷同的配置互为克隆"；
+    # 第二梯队采样没能止住洪水。clone_include_config_files=True 可恢复旧行为
+    # （如需诊断配置克隆），阈值仍是 minhash_threshold，不额外降低。
+    CONFIG_ONLY_EXTENSIONS = {
+        ".yaml", ".yml", ".json", ".xml", ".toml", ".cfg", ".conf", ".ini",
+        ".properties", ".plist", ".env",
+    }
+
     def _collect_source_files(
         self,
         project_path: str,
@@ -652,6 +675,13 @@ class CodeCloneEngine:
             if ext in self.SOURCE_EXTENSIONS or name_lower in {
                 "makefile", "dockerfile", "gemfile", "cmakelists.txt",
             }:
+                # FP-CLONE-01：纯配置文件默认不参与克隆指纹采样（含 MinHash
+                # 与头文件检查）；clone_include_config_files=True 恢复。
+                if (
+                    not self.clone_include_config_files
+                    and ext in self.CONFIG_ONLY_EXTENSIONS
+                ):
+                    continue
                 if apply_caps:
                     # 大小闸门：stat 失败按"不跳过"处理（宁可多算不可漏算）
                     try:
@@ -711,7 +741,12 @@ class CodeCloneEngine:
         return result
 
     def is_available(self) -> bool:
-        """检查是否有至少一种检测方法可用。"""
+        """检查是否有至少一种检测方法可用。
+
+        FP-CLONE-01：header 检查默认关闭且 opt-in 仅诊断——两者都关闭时
+        引擎视为不可用（此前 enable_header_check=True 会单独撑起可用性，
+        导致整次扫描只产出许可证头"克隆"）。
+        """
         return (
             self._scancode_available()
             or self.enable_minhash
@@ -728,15 +763,6 @@ class CodeCloneEngine:
         """
         return {
             "clones": [
-                {
-                    "component_name": "apache-2.0",
-                    "component_version": "",
-                    "match_type": "license_header",
-                    "file_path": "src/utils/helper.py",
-                    "confidence": 0.85,
-                    "description": "检测到 apache-2.0 许可证头文件引用",
-                    "evidence": "pattern=Licensed under the Apache License",
-                },
                 {
                     "component_name": "lodash",
                     "component_version": "4.17.21",
@@ -759,7 +785,7 @@ class CodeCloneEngine:
             "method": "mock",
             "stats": {
                 "files_scanned": 150,
-                "clones_found": 3,
+                "clones_found": 2,
                 "duration_seconds": 0.05,
             },
         }

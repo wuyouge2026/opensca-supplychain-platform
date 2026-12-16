@@ -1,4 +1,4 @@
-﻿"""扫描 #90 过程问题修复（P-01/E-01/D-02/P-02/E-02/E-03/D-01）单元测试。
+"""扫描 #90 过程问题修复（P-01/E-01/D-02/P-02/E-02/E-03/D-01）单元测试。
 
 对应修复清单：.project/reviews/扫描90过程问题修复清单.md
 """
@@ -36,7 +36,8 @@ class TestCloneCaps:
         assert all(f.name != "big.py" for f in files)
 
     def test_file_count_sampling_prefers_first_class(self, tmp_path):
-        # 真源码 .py 3 个 + 配置 .yaml 大量，超上限时 .py 必须全保留
+        # FP-CLONE-01：默认配置下纯配置文件根本不参与采样（只收 3 个 .py）；
+        # "真源码优先"的截断逻辑用 clone_include_config_files=True 验证
         for i in range(3):
             (tmp_path / f"m{i}.py").write_text("def f():\n    return 1\n")
         for i in range(30):
@@ -44,6 +45,11 @@ class TestCloneCaps:
         engine = CodeCloneEngine()
         engine.max_clone_files = 10
         files = engine._collect_source_files(str(tmp_path), apply_caps=True)
+        assert [f.suffix for f in files] == [".py", ".py", ".py"]
+
+        optin = CodeCloneEngine(clone_include_config_files=True)
+        optin.max_clone_files = 10
+        files = optin._collect_source_files(str(tmp_path), apply_caps=True)
         assert len(files) == 10
         kept_py = [f for f in files if f.suffix == ".py"]
         assert len(kept_py) == 3
@@ -80,20 +86,26 @@ class TestCloneCaps:
 
     def test_header_check_example_word_not_mpl(self, tmp_path):
         """Q-01 冒烟实测：裸 MPL 正则会命中 exa-MPL-e 等普通单词，
-        100 个含 example.com 的 YAML 全被误标为 MPL 许可证头。"""
+        100 个含 example.com 的 YAML 全被误标为 MPL 许可证头。
+        FP-CLONE-01 后许可证头检查需显式 opt-in，词边界正则语义不变。"""
         for i in range(100):
             (tmp_path / f"e{i:03d}.yaml").write_text(
                 f'name: entity_{i}\ncontact: "person_{i}@example.com"\n')
-        engine = CodeCloneEngine()
+        engine = CodeCloneEngine(enable_header_check=True)
         result = engine.analyze(str(tmp_path))
         mpl_hits = [c for c in result["clones"] if c["component_name"] == "mpl-2.0"]
         assert mpl_hits == []
 
     def test_header_check_real_mpl_still_detected(self, tmp_path):
+        """FP-CLONE-01：真实 MPL 头仅在显式 opt-in 的诊断模式下检出；
+        默认配置不产出任何发现（合规走 licenseCheck 链路）。"""
         (tmp_path / "real_mpl.js").write_text(
             "// SPDX-License-Identifier: MPL-2.0\nconst x = 1;\n")
-        engine = CodeCloneEngine()
-        result = engine.analyze(str(tmp_path))
+        default_engine = CodeCloneEngine()
+        assert default_engine.analyze(str(tmp_path))["clones"] == []
+
+        optin_engine = CodeCloneEngine(enable_header_check=True)
+        result = optin_engine.analyze(str(tmp_path))
         assert any(c["component_name"] == "mpl-2.0" for c in result["clones"])
 
 

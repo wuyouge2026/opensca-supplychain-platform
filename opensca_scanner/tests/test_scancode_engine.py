@@ -19,8 +19,9 @@ class TestCodeCloneEngine:
         assert "method" in result
         assert "stats" in result
         assert result["method"] == "mock"
-        assert len(result["clones"]) == 3
-        assert result["stats"]["clones_found"] == 3
+        # FP-CLONE-01：license_header 样例已从 mock 输出移除（许可证头不是克隆）
+        assert len(result["clones"]) == 2
+        assert result["stats"]["clones_found"] == 2
 
     def test_mock_clone_fields(self):
         """验证 mock 克隆结果的字段完整性。"""
@@ -35,8 +36,8 @@ class TestCodeCloneEngine:
             assert "description" in clone
             assert "evidence" in clone
 
-    def test_license_header_apache(self):
-        """验证许可证头文件 Apache-2.0 检测。"""
+    def test_license_header_apache_opt_in_only(self):
+        """FP-CLONE-01：许可证头检测默认关闭，显式 opt-in 后仍可用于诊断。"""
         with tempfile.TemporaryDirectory() as tmpdir:
             # 创建包含 Apache 2.0 头文件的源文件
             src_file = Path(tmpdir) / "test.py"
@@ -47,6 +48,12 @@ class TestCodeCloneEngine:
                 "    pass\n"
             )
 
+            # 默认配置：不再产出任何"克隆"发现
+            default_engine = CodeCloneEngine(enable_minhash=False)
+            default_result = default_engine.analyze(tmpdir)
+            assert default_result["clones"] == []
+
+            # 显式 opt-in：仅诊断用途，仍可定位许可证头
             engine = CodeCloneEngine(
                 enable_minhash=False,
                 enable_header_check=True,
@@ -62,7 +69,7 @@ class TestCodeCloneEngine:
             assert result["method"] == "header"
 
     def test_license_header_gpl(self):
-        """验证许可证头文件 GPL-3.0 检测。"""
+        """验证许可证头文件 GPL-3.0 检测（显式 opt-in 模式）。"""
         with tempfile.TemporaryDirectory() as tmpdir:
             src_file = Path(tmpdir) / "test.c"
             src_file.write_text(
@@ -84,7 +91,7 @@ class TestCodeCloneEngine:
             assert len(gpl_clones) >= 1
 
     def test_license_header_mit(self):
-        """验证 MIT 许可证头文件检测。"""
+        """验证 MIT 许可证头文件检测（显式 opt-in 模式）。"""
         with tempfile.TemporaryDirectory() as tmpdir:
             src_file = Path(tmpdir) / "helper.js"
             src_file.write_text(
@@ -169,7 +176,7 @@ class TestResultMergerCodeClone:
         self.calculator = MockCalculator()
 
     def test_merge_to_findings_code_clone_basic(self):
-        """验证基本的代码克隆发现转换。"""
+        """FP-CLONE-01：license_header 输入不再产出 code_clone 发现（防御性跳过）。"""
         clone_data = [
             {
                 "component_name": "apache-2.0",
@@ -183,19 +190,33 @@ class TestResultMergerCodeClone:
         ]
 
         findings = self.merger.merge_to_findings_code_clone(clone_data, self.calculator)
+        assert len(findings) == 0
+
+    def test_merge_to_findings_license_header_basic(self):
+        """FP-CLONE-01：诊断 opt-in 的许可证头匹配改判为 license 类别。"""
+        header_data = [
+            {
+                "component_name": "mpl-2.0",
+                "component_version": "",
+                "match_type": "license_header",
+                "file_path": "src/utils.py",
+                "confidence": 0.6,
+                "description": "检测到 mpl-2.0 许可证头文件引用",
+                "evidence": "pattern=\\bMPL\\b",
+            }
+        ]
+
+        findings = self.merger.merge_to_findings_license_header(header_data, self.calculator)
         assert len(findings) == 1
         finding = findings[0]
-
-        assert finding.category == "code_clone"
-        assert finding.severity == "medium"  # license_header → medium
-        assert finding.rule_id == "CODE_CLONE_APACHE_2_0"
-        assert "apache-2.0" in finding.description
+        assert finding.category == "license"
+        assert finding.severity == "info"
+        assert finding.rule_id == "LICENSE_HEADER_MPL_2_0"
         assert finding.extra_data["source"] == "code-clone"
         assert finding.extra_data["match_type"] == "license_header"
-        assert finding.extra_data["confidence"] == 0.85
 
     def test_merge_to_findings_code_clone_multiple(self):
-        """验证多条代码克隆发现转换。"""
+        """验证多条代码克隆发现转换（license_header 项被跳过，只出克隆）。"""
         clone_data = [
             {
                 "component_name": "lodash",
@@ -218,12 +239,14 @@ class TestResultMergerCodeClone:
         ]
 
         findings = self.merger.merge_to_findings_code_clone(clone_data, self.calculator)
-        assert len(findings) == 2
+        # FP-CLONE-01：license_header 不再计入 code_clone
+        assert len(findings) == 1
 
         # lodash 的发现应有组件版本
-        lodash_finding = next(f for f in findings if f.component_name == "clone.js")
+        lodash_finding = findings[0]
+        assert lodash_finding.component_name == "clone.js"
         assert lodash_finding.extra_data["clone_version"] == "4.17.21"
-        # 置信度 < 0.7 的 minhash 应为 low
+        # 置信度 >= 0.7 的 minhash 应为 medium
         assert lodash_finding.severity == "medium"
 
     def test_merge_to_findings_code_clone_empty(self):
@@ -252,6 +275,8 @@ class TestResultMergerCodeClone:
     def test_code_clone_severity_method(self):
         """测试 _code_clone_severity 的严重级别映射。"""
         assert ResultMerger._code_clone_severity("license", 0.8) == "medium"
+        # FP-CLONE-01：license_header 不再进入 code_clone 流（此处仅锁定
+        # 映射函数本身的遗留语义，防御异常调用点）
         assert ResultMerger._code_clone_severity("license_header", 0.9) == "medium"
         assert ResultMerger._code_clone_severity("minhash_fingerprint", 0.8) == "medium"
         assert ResultMerger._code_clone_severity("minhash_fingerprint", 0.5) == "low"

@@ -54,12 +54,35 @@ class CodeCloneStage:
             from opensca_scanner.core.aggregator.result_merger import ResultMerger
 
             merger = ResultMerger()
-            cc_findings = merger.merge_to_findings_code_clone(
-                results["clones"], ctx.calculator
-            )
-            ctx.all_findings.extend(cc_findings)
+            # FP-CLONE-01：许可证头匹配不是克隆。默认配置下引擎根本不产出
+            # license_header 结果；若调用方显式 opt-in（enable_header_check=
+            # True），这里把它改判为 license 类别（rule 前缀 LICENSE_HEADER_）
+            # 上报，避免诊断输出再次污染 code_clone 流。
+            license_header_items = [
+                c for c in results["clones"]
+                if c.get("match_type") == "license_header"
+            ]
+            clone_items = [
+                c for c in results["clones"]
+                if c.get("match_type") != "license_header"
+            ]
+            if license_header_items:
+                logger.info(
+                    "代码克隆引擎产出 %d 条许可证头匹配，改判为 license 类别上报",
+                    len(license_header_items),
+                )
+            if clone_items:
+                cc_findings = merger.merge_to_findings_code_clone(
+                    clone_items, ctx.calculator
+                )
+                ctx.all_findings.extend(cc_findings)
+            if license_header_items:
+                lic_findings = merger.merge_to_findings_license_header(
+                    license_header_items, ctx.calculator
+                )
+                ctx.all_findings.extend(lic_findings)
             logger.info(
-                f"代码克隆检测完成: {len(results['clones'])} 个发现"
+                f"代码克隆检测完成: {len(clone_items)} 个克隆发现"
                 f" (方法: {results['method']})"
             )
         except Exception as e:  # noqa: BLE001
