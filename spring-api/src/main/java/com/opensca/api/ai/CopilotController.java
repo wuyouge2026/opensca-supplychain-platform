@@ -137,8 +137,22 @@ public class CopilotController {
     // 标记完成，避免半开的 HTTP 连接挂着；编排侧发现写失败会自行停止发事件。
     emitter.onTimeout(emitter::complete);
     emitter.onError(reason -> { });
-    streamExecutor.execute(() -> runStream(emitter, page, resourceType, resourceId,
-        conversationId, question, agentId));
+    // TenantContext 是 ThreadLocal：编排搬到虚拟线程后请求线程的会话不再自动可见，
+    // 必须在请求线程捕获、进编排线程回放——否则编排内所有租户判定都拿不到会话
+    // （实测表现为 403「需要管理员权限」，admin 也不例外）。
+    com.opensca.api.auth.AuthService.SessionUser session =
+        com.opensca.api.security.TenantContext.get();
+    streamExecutor.execute(() -> {
+      if (session != null) {
+        com.opensca.api.security.TenantContext.set(session);
+      }
+      try {
+        runStream(emitter, page, resourceType, resourceId,
+            conversationId, question, agentId);
+      } finally {
+        com.opensca.api.security.TenantContext.clear();
+      }
+    });
     return emitter;
   }
 
