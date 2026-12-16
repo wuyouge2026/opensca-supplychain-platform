@@ -1,0 +1,283 @@
+package com.opensca.api.system;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.opensca.api.audit.AuditService;
+import com.opensca.api.auth.AuthService;
+import com.opensca.api.common.ForbiddenException;
+import com.opensca.api.scanner.ScannerBusinessClient;
+import com.opensca.api.security.TenantContext;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
+/**
+ * 模型通道（{@code ai.copilot.model_channels}）的安全边界测试。
+ *
+ * <p>锁死五类护栏：apiKey 永不出视图（掩码为 ***）、字段白名单与格式校验、
+ * enabled 过滤与 primary 口径（首个 enabled）、resolveChannel 的回退语义
+ * （缺失/停用/未配置 → null → 调用方回落全局默认）、非管理员不可写。
+ */
+class AiConfigModelChannelsTest {
+
+  private ScannerBusinessClient scanner;
+  private AuditService auditService;
+  private AiConfigService service;
+
+  @BeforeEach
+  void setUp() {
+    scanner = mock(ScannerBusinessClient.class);
+    auditService = mock(AuditService.class);
+    service = new AiConfigService(scanner, auditService);
+    TenantContext.set(new AuthService.SessionUser(1L, "admin", "Administrator", "ADMIN", 0L, 1L));
+  }
+
+  @AfterEach
+  void tearDown() {
+    TenantContext.clear();
+  }
+
+  private void stored(Map<String, Object> values) {
+    when(scanner.getMap("/system/config")).thenReturn(values);
+  }
+
+  /** 合法通道集：两个通道，第二个 enabled。 */
+  private static Map<String, Object> storeWithChannels(Object channels) {
+    Map<String, Object> store = new HashMap<>();
+    store.put("llm_enabled", true);
+    store.put("llm_endpoint", "https://primary.example.com/v1");
+    store.put("llm_model", "primary-model");
+    store.put(AiConfigService.CHANNELS_KEY, channels);
+    return store;
+  }
+
+  // ── 视图：apiKey 永不回显 ──────────────────────────────
+
+  @Test
+  void readMasksChannelApiKeysAndNeverReturnsPlaintext() {
+    stored(storeWithChannels(
+        "[{\"id\":\"deepseek\",\"name\":\"深度求索\",\"endpoint\":\"https://api.deepseek.com/v1\","
+            + "\"model\":\"deepseek-chat\",\"apiKey\":\"sk-channel-secret\",\"enabled\":true}]"));
+
+    Map<String, Object> view = service.read();
+
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> channels = (List<Map<String, Object>>) view.get("model_channels");
+    assertEquals(1, channels.size());
+    assertEquals("***", channels.get(0).get("apiKey"));
+    assertTrue(String.valueOf(view).indexOf("sk-channel-secret") < 0,
+        "视图字符串里不得出现通道密钥明文");
+  }
+
+  @Test
+  void readReturnsEmptyListWhenChannelsNotConfigured() {
+    stored(new HashMap<>());
+
+    Map<String, Object> view = service.read();
+
+    assertEquals(List.of(), view.get("model_channels"));
+  }
+
+  /** 坏 JSON / 结构不是数组：宽容为空清单（配置损坏不拖垮整个 AI 配置页）。 */
+  @Test
+  void readToleratesBrokenChannelsJsonAsEmptyList() {
+    stored(storeWithChannels("not-json["));
+
+    Map<String, Object> view = service.read();
+
+    assertEquals(List.of(), view.get("model_channels"));
+  }
+
+  // ── 更新：白名单 + 校验 ────────────────────────────────
+
+  @Test
+  void updateAcceptsValidChannelsAndNormalizes() {
+    stored(new HashMap<>());
+
+    Map<String, Object> payload = new HashMap<>();
+    payload.put("model_channels", """
+        [{"id":"ds","name":"深度求索","endpoint":"https://api.deepseek.com/v1",
+          "model":"deepseek-chat","apiKey":"sk-1","enabled":true},
+         {"id":"qwen","name":"通义","endpoint":"https://dashscope.aliyuncs.com/compatible-mode/v1",
+          "model":"qwen-max","apiKey":"","enabled":false}]
+        """);
+    service.update(payload);
+
+    Map<String, Object> saved = captureSavedPayload();
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> channels = (List<Map<String, Object>>) saved.get(AiConfigService.CHANNELS_KEY);
+    assertEquals(2, channels.size());
+    assertEquals("ds", channels.get(0).get("id"));
+    assertEquals(true, channels.get(0).get("enabled"));
+    assertEquals(false, channels.get(1).get("enabled"));
+  }
+
+  @Test
+  void updateRejectsChannelsWithDuplicateIds() {
+    stored(new HashMap<>());
+
+    Map<String, Object> payload = new HashMap<>();
+    payload.put("model_channels", """
+        [{"id":"ds","name":"A","endpoint":"https://a.example.com/v1","model":"m","enabled":true},
+         {"id":"ds","name":"B","endpoint":"https://b.example.com/v1","model":"m","enabled":true}]
+        """);
+
+    IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+        () -> service.update(payload));
+    assertTrue(String.valueOf(ex.getMessage()).contains("重复"), () -> "actual: " + ex.getMessage());
+    verify(scanner, never()).putMap(anyString(), any());
+  }
+
+  @Test
+  void updateRejectsChannelMissingRequiredFields() {
+    stored(new HashMap<>());
+
+    Map<String, Object> payload = new HashMap<>();
+    payload.put("model_channels", "[{\"id\":\"ds\",\"name\":\"缺 endpoint\"}]");
+
+    IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+        () -> service.update(payload));
+    assertTrue(ex.getMessage().contains("endpoint"));
+    verify(scanner, never()).putMap(anyString(), any());
+  }
+
+  @Test
+  void updateRejectsChannelWithNonHttpEndpoint() {
+    stored(new HashMap<>());
+
+    Map<String, Object> payload = new HashMap<>();
+    payload.put("model_channels",
+        "[{\"id\":\"ds\",\"name\":\"A\",\"endpoint\":\"ftp://evil\",\"model\":\"m\",\"enabled\":true}]");
+
+    assertThrows(IllegalArgumentException.class, () -> service.update(payload));
+    verify(scanner, never()).putMap(anyString(), any());
+  }
+
+  @Test
+  void updateRejectsUnparsableChannelsJson() {
+    stored(new HashMap<>());
+
+    Map<String, Object> payload = new HashMap<>();
+    payload.put("model_channels", "[{broken");
+
+    IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+        () -> service.update(payload));
+    assertTrue(ex.getMessage().contains("JSON"));
+    verify(scanner, never()).putMap(anyString(), any());
+  }
+
+  @Test
+  void updateRejectsOversizedChannelsJson() {
+    stored(new HashMap<>());
+
+    // 64KB 上限：超长直接拒绝（防呆，不静默截断——截断会产生一份坏配置）
+    Map<String, Object> payload = new HashMap<>();
+    payload.put("model_channels", "[" + "x".repeat(AiConfigService.CHANNELS_MAX_JSON_CHARS + 1) + "]");
+
+    IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+        () -> service.update(payload));
+    assertTrue(ex.getMessage().contains("上限"));
+    verify(scanner, never()).putMap(anyString(), any());
+  }
+
+  @Test
+  void updateAuditsChannelChangeWithoutValues() {
+    stored(new HashMap<>());
+
+    Map<String, Object> payload = new HashMap<>();
+    payload.put("model_channels",
+        "[{\"id\":\"ds\",\"name\":\"A\",\"endpoint\":\"https://a.example.com/v1\","
+            + "\"model\":\"m\",\"apiKey\":\"sk-secret\",\"enabled\":true}]");
+    service.update(payload);
+
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<Map<String, Object>> detail = ArgumentCaptor.forClass(Map.class);
+    verify(auditService).record(anyString(), eq("UPDATE_AI_CONFIG"), eq("ai_config"),
+        anyString(), detail.capture());
+    assertTrue(String.valueOf(detail.getValue()).indexOf("sk-secret") < 0,
+        "审计详情不得包含通道密钥明文");
+    assertEquals(true, detail.getValue().get("modelChannelsUpdated"));
+  }
+
+  // ── resolveChannel：主通道口径与回退 ────────────────────
+
+  @Test
+  void resolveChannelReturnsFirstEnabledChannelWithKey() {
+    stored(storeWithChannels(
+        "[{\"id\":\"disabled-one\",\"name\":\"停用\",\"endpoint\":\"https://a.example.com/v1\","
+            + "\"model\":\"ma\",\"apiKey\":\"sk-a\",\"enabled\":false},"
+            + "{\"id\":\"qwen\",\"name\":\"通义\",\"endpoint\":\"https://q.example.com/v1\","
+            + "\"model\":\"qwen-max\",\"apiKey\":\"sk-q\",\"enabled\":true}]"));
+
+    Map<String, Object> resolved = service.resolveChannel("qwen");
+
+    assertEquals("qwen", resolved.get("id"));
+    assertEquals("https://q.example.com/v1", resolved.get("endpoint"));
+    assertEquals("qwen-max", resolved.get("model"));
+    assertEquals("sk-q", resolved.get("apiKey"));
+  }
+
+  @Test
+  void resolveChannelFallsBackToNullForUnknownDisabledOrMissing() {
+    stored(storeWithChannels(
+        "[{\"id\":\"ds\",\"name\":\"A\",\"endpoint\":\"https://a.example.com/v1\","
+            + "\"model\":\"m\",\"apiKey\":\"sk-a\",\"enabled\":true}]"));
+
+    assertNull(service.resolveChannel("no-such-channel"), "未知通道 → null（调用方回落默认）");
+    assertNull(service.resolveChannel(null), "null 通道 → null");
+    assertNull(service.resolveChannel(""), "空串通道 → null");
+  }
+
+  @Test
+  void resolveChannelWithoutChannelsConfigReturnsNull() {
+    stored(new HashMap<>());
+
+    assertNull(service.resolveChannel("ds"));
+  }
+
+  @Test
+  void resolveChannelFallsBackToGlobalApiKeyWhenChannelKeyBlank() {
+    Map<String, Object> store = storeWithChannels(
+        "[{\"id\":\"ds\",\"name\":\"A\",\"endpoint\":\"https://a.example.com/v1\","
+            + "\"model\":\"m\",\"enabled\":true}]");
+    store.put(AiConfigService.SECRET_KEY, "sk-global");
+    stored(store);
+
+    Map<String, Object> resolved = service.resolveChannel("ds");
+
+    assertEquals("sk-global", resolved.get("apiKey"), "通道未带密钥时回落全局密钥");
+  }
+
+  // ── 权限 ────────────────────────────────────────────────
+
+  @Test
+  void nonAdminCannotReadChannels() {
+    TenantContext.set(new AuthService.SessionUser(2L, "viewer", "Viewer", "USER", 0L, 1L));
+    stored(new HashMap<>());
+
+    assertThrows(ForbiddenException.class, () -> service.read());
+  }
+
+  private Map<String, Object> captureSavedPayload() {
+    ArgumentCaptor<Object> captor = ArgumentCaptor.forClass(Object.class);
+    verify(scanner).putMap(eq("/system/config"), captor.capture());
+    @SuppressWarnings("unchecked")
+    Map<String, Object> saved = (Map<String, Object>) captor.getValue();
+    return saved;
+  }
+}
