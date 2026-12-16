@@ -51,6 +51,8 @@ class CopilotSkillScriptRunnerTest {
   private CopilotSkillStats stats;
   private AuditService auditService;
   private CopilotSkillScriptRunner runner;
+  /** 短超时变体：仅超时用例使用（避免常规用例在全量并行下被误判超时）。 */
+  private CopilotSkillScriptRunner timeoutRunner;
 
   private static final boolean WINDOWS =
       System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
@@ -61,12 +63,18 @@ class CopilotSkillScriptRunnerTest {
         mock(AuditService.class));
     stats = mock(CopilotSkillStats.class);
     auditService = mock(AuditService.class);
+    // 常规用例用宽裕超时：全量并行下 cmd 启动 + 输出泵可能吃掉数秒，2s 会出现
+    // 「脚本被误判超时」的假失败；超时语义本身由专门的用例（短超时 runner）验证。
     runner = new CopilotSkillScriptRunner(service, stats, auditService,
+        java.time.Duration.ofSeconds(20));
+    timeoutRunner = new CopilotSkillScriptRunner(service, stats, auditService,
         java.time.Duration.ofSeconds(2));
     if (WINDOWS) {
       runner.interpreterOverrides.put(".cmd", List.of("cmd.exe", "/c"));
+      timeoutRunner.interpreterOverrides.put(".cmd", List.of("cmd.exe", "/c"));
     } else {
       runner.interpreterOverrides.put(".sh", List.of("sh"));
+      timeoutRunner.interpreterOverrides.put(".sh", List.of("sh"));
     }
     TenantContext.set(new AuthService.SessionUser(1L, "admin", "Administrator", "ADMIN", 0L, 1L));
   }
@@ -192,13 +200,13 @@ class CopilotSkillScriptRunnerTest {
   void 脚本_超时被强杀_返回超时标记且快速返回() throws Exception {
     Path dir = deploySkill("demo-skill");
     String scriptFile = WINDOWS ? "slow.cmd" : "slow.sh";
-    // 睡 60s（远超本测试 2s 的超时配置）；强杀后 execute 必须立刻返回，绝不等满 60s
+    // 睡 60s（远超本用例 2s 的超时配置）；强杀后 execute 必须立刻返回，绝不等满 60s
     Files.writeString(dir.resolve("scripts").resolve(scriptFile),
         WINDOWS ? "@echo off\r\nping -n 61 127.0.0.1 >nul\r\n" : "sleep 60\n",
         StandardCharsets.UTF_8);
 
     long start = System.nanoTime();
-    Map<String, Object> result = runner.execute("demo-skill", "scripts/" + scriptFile, List.of());
+    Map<String, Object> result = timeoutRunner.execute("demo-skill", "scripts/" + scriptFile, List.of());
     long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
 
     assertThat(result.get("ok")).isEqualTo(false);
@@ -242,9 +250,9 @@ class CopilotSkillScriptRunnerTest {
   void 脚本_并发上限2_第三个返回可读429语义() throws Exception {
     Path dir = deploySkill("demo-skill");
     String scriptFile = WINDOWS ? "hold.cmd" : "hold.sh";
-    // 占住两个并发名额约 8 秒（测试超时 2s 也会兜底）
+    // 占住两个并发名额约 6 秒（宽裕超时的 runner 下脚本不会先超时）
     Files.writeString(dir.resolve("scripts").resolve(scriptFile),
-        WINDOWS ? "@echo off\r\nping -n 9 127.0.0.1 >nul\r\n" : "sleep 8\n",
+        WINDOWS ? "@echo off\r\nping -n 7 127.0.0.1 >nul\r\n" : "sleep 6\n",
         StandardCharsets.UTF_8);
 
     CountDownLatch started = new CountDownLatch(2);
