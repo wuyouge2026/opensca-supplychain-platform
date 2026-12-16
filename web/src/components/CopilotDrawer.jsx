@@ -984,45 +984,8 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
               </IconButton>
             </Box>
           </Box>
-          <Divider />
-          {/* V36 工具栏：编排模式 / 工作区 / 人机协同 / 角色 / 模型通道。
-              与 CopilotPage 共用同一组件（五个字段的语义与 testid 完全一致）。 */}
-          {view === 'chat' ? (
-            <CopilotToolbar
-              agents={agents}
-              agentGroups={status.agentGroups}
-              agentId={effectiveAgent}
-              onAgentChange={switchAgent}
-              mode={mode}
-              onModeChange={(next) => {
-                setMode(next)
-                // 与切角色同一理由：编排模式改变上下文语义，切换即开新对话
-                setMessages([])
-                setConversationId(null)
-                setInput('')
-                setAttachment(null)
-                setError('')
-              }}
-              deepAgents={deepAgents}
-              workspaces={workspaces}
-              workspaceValue={workspace}
-              onWorkspaceChange={(next) => {
-                setWorkspace(next)
-                setMessages([])
-                setConversationId(null)
-                setInput('')
-                setAttachment(null)
-                setError('')
-              }}
-              hitl={hitl}
-              onHitlChange={setHitl}
-              channels={enabledChannels}
-              channelId={channelId}
-              onChannelChange={setChannelId}
-              disabled={sending || unavailable}
-            />
-          ) : null}
-          {view === 'chat' ? <Divider /> : null}
+           <Divider />
+           {view === 'chat' ? <Divider /> : null}
 
           {view === 'history' ? (
             <>
@@ -1312,6 +1275,47 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
                   ))}
                 </Box>
               </Box>
+
+              {/* V36 工具栏：编排模式 / 工作区 / 人机协同 / 角色 / 模型通道——紧贴输入区正上方，
+                  贴近对话动作发生的位置（用户反馈：原来挂在头部离输入区太远）。
+                  与 CopilotPage 共用同一组件（五个字段的语义与 testid 完全一致）。 */}
+              {view === 'chat' ? (
+                <Box sx={{ px: 2.5, pt: 0.5 }}>
+                  <CopilotToolbar
+                    agents={agents}
+                    agentGroups={status.agentGroups}
+                    agentId={effectiveAgent}
+                    onAgentChange={switchAgent}
+                    mode={mode}
+                    onModeChange={(next) => {
+                      setMode(next)
+                      // 与切角色同一理由：编排模式改变上下文语义，切换即开新对话
+                      setMessages([])
+                      setConversationId(null)
+                      setInput('')
+                      setAttachment(null)
+                      setError('')
+                    }}
+                    deepAgents={deepAgents}
+                    workspaces={workspaces}
+                    workspaceValue={workspace}
+                    onWorkspaceChange={(next) => {
+                      setWorkspace(next)
+                      setMessages([])
+                      setConversationId(null)
+                      setInput('')
+                      setAttachment(null)
+                      setError('')
+                    }}
+                    hitl={hitl}
+                    onHitlChange={setHitl}
+                    channels={enabledChannels}
+                    channelId={channelId}
+                    onChannelChange={setChannelId}
+                    disabled={sending || unavailable}
+                  />
+                </Box>
+              ) : null}
 
               {/* 输入区：整块聚焦高亮，正文 15px，发送键 44x44；附件按钮在输入框左侧 */}
               <Box sx={{ px: 2.5, pb: 2, pt: 0.5 }}>

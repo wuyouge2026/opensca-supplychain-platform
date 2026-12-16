@@ -335,27 +335,6 @@ export default function CopilotPage() {
           </Tooltip>
         </Box>
 
-        {/* V36 工具栏：编排模式 / 工作区 / 人机协同 / 角色 / 模型通道（输入框上方一行）。
-            角色选择器从原头部位置收进工具栏，与抽屉共用同一组件（语义不分叉）。 */}
-        <CopilotToolbar
-          agents={agents}
-          agentGroups={status.agentGroups}
-          agentId={agentId}
-          onAgentChange={selectAgent}
-          mode={toolbar.mode}
-          onModeChange={selectMode}
-          deepAgents={deepAgents}
-          workspaces={workspaces}
-          workspaceValue={toolbar.workspace}
-          onWorkspaceChange={selectWorkspace}
-          hitl={toolbar.hitl}
-          onHitlChange={setHitl}
-          channels={channels}
-          channelId={toolbar.channelId}
-          onChannelChange={selectChannel}
-          disabled={sending || unavailable}
-        />
-
         {/* 消息流：独立滚动，长回答不把输入区顶出视野 */}
         <Box data-testid="copilot-messages" aria-label="copilot-messages" sx={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
           <Box sx={{ maxWidth: 880, mx: 'auto', px: { xs: 1.5, md: 2 }, py: 2 }}>
@@ -563,6 +542,32 @@ export default function CopilotPage() {
             {error}
           </Alert>
         ) : null}
+
+        {/* V36 工具栏：编排模式 / 工作区 / 人机协同 / 角色 / 模型通道——紧贴输入区正上方，
+            贴近对话动作发生的位置（用户反馈：原来挂在消息流上方离输入区太远）。
+            角色选择器从原头部位置收进工具栏，与抽屉共用同一组件（语义不分叉）。 */}
+        <Box sx={{ px: { xs: 1.5, md: 2 }, pt: 0.5 }}>
+          <Box sx={{ maxWidth: 880, mx: 'auto' }}>
+            <CopilotToolbar
+              agents={agents}
+              agentGroups={status.agentGroups}
+              agentId={agentId}
+              onAgentChange={selectAgent}
+              mode={toolbar.mode}
+              onModeChange={selectMode}
+              deepAgents={deepAgents}
+              workspaces={workspaces}
+              workspaceValue={toolbar.workspace}
+              onWorkspaceChange={selectWorkspace}
+              hitl={toolbar.hitl}
+              onHitlChange={setHitl}
+              channels={channels}
+              channelId={toolbar.channelId}
+              onChannelChange={selectChannel}
+              disabled={sending || unavailable}
+            />
+          </Box>
+        </Box>
 
         {/* 输入区：整块聚焦高亮；窄屏下文本域与发送键仍在一行，不被挤出可视区 */}
         <Box sx={{ px: { xs: 1.5, md: 2 }, pt: 1, pb: 1.5 }}>
