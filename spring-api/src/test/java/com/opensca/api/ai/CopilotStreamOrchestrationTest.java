@@ -134,8 +134,9 @@ class CopilotStreamOrchestrationTest {
         .containsEntry("conversationId", 5L)
         .containsEntry("model", "test-model");
     assertThat((List<?>) done.get("toolCalls")).isEmpty();
-    // 流式响应向旧响应看齐：done 里也带 durationMs（毫秒，必须为正）
-    assertThat(((Number) done.get("durationMs")).longValue()).isPositive();
+    // durationMs 是毫秒整数：mock 上游瞬间返回时同毫秒完成是合法的 0；
+    // 字段存在性由上面的 Number 强转守护（null 会直接 NPE 让测试失败）
+    assertThat(((Number) done.get("durationMs")).longValue()).isGreaterThanOrEqualTo(0L);
     // 编排真的跑完了（而不是只发了事件）
     assertThat(service.lastConversationId()).isEqualTo(5L);
   }
@@ -257,7 +258,7 @@ class CopilotStreamOrchestrationTest {
     assertThat(streamed.keySet()).containsExactlyInAnyOrder(
         "answer", "model", "contextSummary", "toolCalls", "conversationId",
         "durationMs", "process");
-    assertThat(((Number) streamed.get("durationMs")).longValue()).isPositive();
+    assertThat(((Number) streamed.get("durationMs")).longValue()).isGreaterThanOrEqualTo(0L);
     assertThat((List<?>) streamed.get("process")).isNotEmpty();
     assertThat(events).isNotEmpty();
   }

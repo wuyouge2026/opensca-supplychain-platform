@@ -18,7 +18,7 @@
 | `tool_call` | `{tool, args(已掩码)}` | 每次执行只读工具前（结构化与文本兜底两条通路同口径） |
 | `tool_result` | `{tool, ok, rows?, error?, durationMs}` | 工具执行后；`durationMs` 是本轮 scanner 往返的真实耗时 |
 | `answer_delta` | `{text, final: true}` | **一次性全文**（见 §2） |
-| `done` | `{conversationId, model, toolCalls, durationMs, process?, proposedAction?}` | 收尾；前端据此关闭 streaming、渲染卡片 |
+| `done` | `{conversationId, model, toolCalls, durationMs, process?, proposedAction?}` | 收尾；前端据此关闭 streaming、渲染卡片。`durationMs` 为毫秒整数（**可为 0**：mock/极速上游同毫秒完成时 `System.currentTimeMillis()` 差值为 0，不是缺陷） |
 | `error` | `{message}` | 编排或发送中途异常（控制器发出后 `completeWithError`） |
 
 `proposedAction` 只出现在 `done` 里（动作提案是终态）；`process` 是服务端封顶后的最终时间线（前端按它收口本地 timeline）。
