@@ -112,3 +112,6 @@ find_out.txt
 pytest_*.txt
 qa-report.md
 cnvuln-staging/
+
+# cnVuln SQLite 真库（110MB）：卷内 /app/data/libpack/platform/ 是权威副本，不入库（GitHub 100MB 限制）
+opensca_scanner/opensca_scanner/rules/vulndb.sqlite
