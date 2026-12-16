@@ -1064,7 +1064,9 @@ public class ChecklistAssessmentService {
     Map<String, Object> assembled = fillMissingRoots(mergeEngineCoverage(assessmentId, scanTaskId,
         buildNarrativeBlocks(assessment, scanTaskId, customerScans,
             buildStructureBlocks(assessmentId, scanTaskId,
-                buildRiskBlocks(assessment, scanTaskId, customerScans, stored), facts),
+                buildRemediationBlocks(assessment, tenantId,
+                    buildRiskBlocks(assessment, scanTaskId, customerScans, stored)),
+                facts),
             params, facts),
         facts));
     return new EnginePayload(assessmentId, assessment.projectId(), assessment.templateVersionId(),
@@ -1741,6 +1743,232 @@ public class ChecklistAssessmentService {
       }
     }
     return merged;
+  }
+
+  // ── 报告的风险登记 / 处置计划 / 优先级：对接 remediation_plan（V32） ──
+
+  /** 风险登记与处置计划各自的行数上限（篇幅取舍与 {@link #VULN_ROW_LIMIT} 同一考量）。 */
+  static final int RISK_ROW_LIMIT = 20;
+  static final int TREATMENT_ROW_LIMIT = 20;
+  /** 优先级表行数上限。 */
+  static final int PRIORITY_ROW_LIMIT = 10;
+
+  /** 整改策略中文标签（与 web/src/pages/RemediationPlans.jsx 的 STRATEGY_LABELS 一致）。 */
+  private static final Map<String, String> STRATEGY_LABELS = Map.of(
+      "MITIGATE", "缓解", "ACCEPT", "接受", "TRANSFER", "转移", "AVOID", "避免");
+
+  /** 整改状态中文标签（与 web/src/pages/RemediationPlans.jsx 的 STATUS_LABELS 一致）。 */
+  private static final Map<String, String> REMEDIATION_STATUS_LABELS = Map.of(
+      "OPEN", "待开始", "IN_PROGRESS", "进行中", "DONE", "已完成",
+      "VERIFIED", "已验证", "CLOSED", "已关闭");
+
+  /** 等级画法与 top_risks 一致：单值前加 ■；无依据时不编造，写 —。 */
+  private static final String NO_LEVEL = "—";
+
+  /**
+   * 计划行 → 报告内部行（项目口径与客户口径共用同一个映射器，形状与 finding 取数同款约束）。
+   *
+   * <p>{@code finding_severity} 来自 {@code LEFT JOIN finding}（{@link #planMapperForReport()}）：
+   * 计划未关联 finding（或关联行已不存在）时为 null，等级不编造。
+   */
+  private static final String REMEDIATION_PLAN_COLUMNS = """
+      rp.id, rp.project_id, rp.finding_id, rp.asset_id, rp.title, rp.strategy, rp.owner,
+      rp.due_date, rp.status, rp.measures, f.severity AS finding_severity
+      """;
+
+  /** 计划行排序：逾期口径同服务层（期限早且未完成在前），其余按 id 稳定排序。 */
+  private static final String REMEDIATION_PLAN_ORDER =
+      "ORDER BY CASE WHEN rp.due_date IS NULL THEN 1 ELSE 0 END, rp.due_date ASC, rp.id";
+
+  /** 未关闭（进行中）的计划才算"风险登记"行：DONE/VERIFIED/CLOSED 已经处置完毕。 */
+  private static boolean isOpenPlan(String status) {
+    String value = status == null ? "" : status.trim().toUpperCase(Locale.ROOT);
+    return !"DONE".equals(value) && !"VERIFIED".equals(value) && !"CLOSED".equals(value);
+  }
+
+  /** 状态文本：库里的混合大小写/未知值统一转大写查标签；未知值原样回显，不吞枚举信息。 */
+  private static String statusLabel(String status) {
+    String value = status == null ? "" : status.trim().toUpperCase(Locale.ROOT);
+    return REMEDIATION_STATUS_LABELS.getOrDefault(value, value);
+  }
+
+  /** 计划行 → 报告内部行的映射器（两个取数口径共用，列形状一致）。 */
+  private static RowMapper<Map<String, Object>> planMapperForReport() {
+    return (ResultSet rs, int rowNum) -> {
+      java.sql.Date dueDate = rs.getDate("due_date");
+      Map<String, Object> row = new LinkedHashMap<>();
+      row.put("id", rs.getLong("id"));
+      row.put("finding_id", nullableLong(rs, "finding_id"));
+      row.put("title", rs.getString("title"));
+      row.put("strategy", rs.getString("strategy"));
+      row.put("owner", rs.getString("owner"));
+      row.put("due_date", dueDate == null ? null : dueDate.toLocalDate().toString());
+      row.put("status", rs.getString("status"));
+      row.put("measures", rs.getString("measures"));
+      row.put("severity", normalizeSeverity(rs.getString("finding_severity")));
+      return row;
+    };
+  }
+
+  /**
+   * 由整改计划装配「风险登记（t34）/ 处置计划（t42）/ 整改优先级（t45）」三张表。
+   *
+   * <p>这三张此前只留「未填写」占位（第 3 档兜底），V32 有了 {@code remediation_plan} 实体后
+   * 数据是现成的：标题/策略/责任人/期限/措施。装配规则：
+   * <ul>
+   *   <li><b>risks</b>：每条**未关闭**（状态不在 DONE/VERIFIED/CLOSED）的计划一行；
+   *       等级由关联发现的严重度推导（无关联不编造，写 —）；处置状态并入 note 列
+   *       （该表没有独立状态列，13 列绑定见 checklist_template.map.yaml）；</li>
+   *   <li><b>treatments</b>：**全部**计划各一行（含已关闭，处置证据要在报告里可追溯）；
+   *       策略转中文标签；该表同样没有状态列，状态并入 action 文案；</li>
+   *   <li><b>priorities</b>：未关闭计划按严重度推导 P0/P1/P2（严重→P0、高→P1、其余→P2）；</li>
+   *   <li>取数范围：项目级=本作业项目；客户级=客户下全部项目；租户谓词一律在 SQL 上。</li>
+   * </ul>
+   *
+   * <p><b>合并优先级不变</b>：调用方/已存 blocks 给了同名字段时以其为准（putIfAbsent）——
+   * 自动装配只补缺，不覆盖人工编写或历史已存的章节；三张表都取不到计划时也不放空行，
+   * 留给 {@link #fillMissingRoots} 的「未填写」占位（语义仍是"查了没有计划"）。
+   *
+   * @param assessment 作业行（租户校验通过后才有值）
+   * @param tenantId 当前租户
+   * @param blocks 上游章节（含调用方传入与已存数据）
+   * @return 合并后的章节数据
+   */
+  private Map<String, Object> buildRemediationBlocks(AssessmentRow assessment, Long tenantId,
+                                                     Map<String, Object> blocks) {
+    Map<String, Object> merged = new LinkedHashMap<>(blocks == null ? Map.of() : blocks);
+    List<Map<String, Object>> plans = reportPlans(assessment, tenantId);
+    if (plans.isEmpty()) {
+      return merged;
+    }
+
+    if (!merged.containsKey("risks")) {
+      List<Map<String, Object>> risks = new ArrayList<>();
+      int index = 1;
+      for (Map<String, Object> plan : plans) {
+        if (!isOpenPlan(str(plan.get("status")))) {
+          continue;
+        }
+        if (index > RISK_ROW_LIMIT) {
+          break;
+        }
+        String severity = str(plan.get("severity"));
+        String level = severity.isBlank() ? NO_LEVEL : "■ " + SEVERITY_LABELS.getOrDefault(severity, severity);
+        // basis 写“依据什么登记”：有就是关联的发现（可回查 finding 表），无关联不编造写 —
+        Long findingId = plan.get("finding_id") instanceof Long id ? id : null;
+        String basis = findingId == null ? "—" : "关联发现 #" + findingId;
+        risks.add(placeholder(
+            "no", String.format("R-%02d", index++),
+            "stage", orDefault(SEVERITY_LABELS.getOrDefault(severity, ""), ""),
+            "desc", truncate(str(plan.get("title")), 60),
+            "p", "", "s", "",
+            "level", level,
+            "exists", "■ 是",
+            "basis", basis,
+            "action", truncate(str(plan.get("measures")), 60),
+            "vp", "", "vs", "", "vlevel", "",
+            "note", "状态：" + statusLabel(str(plan.get("status")))));
+      }
+      if (!risks.isEmpty()) {
+        merged.put("risks", risks);
+      }
+    }
+
+    if (!merged.containsKey("treatments")) {
+      List<Map<String, Object>> treatments = new ArrayList<>();
+      int index = 1;
+      for (Map<String, Object> plan : plans) {
+        if (index > TREATMENT_ROW_LIMIT) {
+          break;
+        }
+        String statusText = statusLabel(str(plan.get("status")));
+        String action = truncate(str(plan.get("measures")), 60);
+        // 该表绑定只有 no/strategy/action/owner/due 五列，处置状态并入 action 文案保证可见
+        String actionWithStatus = action.isBlank() ? "（状态：" + statusText + "）"
+            : action + "（状态：" + statusText + "）";
+        treatments.add(Map.of(
+            "no", String.format("R-%02d", index++),
+            "strategy", "■ " + STRATEGY_LABELS.getOrDefault(
+                str(plan.get("strategy")).toUpperCase(Locale.ROOT),
+                str(plan.get("strategy"))),
+            "action", actionWithStatus,
+            "owner", orDefault(str(plan.get("owner")), "—"),
+            "due", orDefault(str(plan.get("due_date")), "")));
+      }
+      if (!treatments.isEmpty()) {
+        merged.put("treatments", treatments);
+      }
+    }
+
+    if (!merged.containsKey("priorities")) {
+      List<Map<String, Object>> priorities = new ArrayList<>();
+      for (Map<String, Object> plan : plans) {
+        if (priorities.size() >= PRIORITY_ROW_LIMIT) {
+          break;
+        }
+        if (!isOpenPlan(str(plan.get("status")))) {
+          continue;
+        }
+        priorities.add(Map.of(
+            "level", planPriority(str(plan.get("severity"))),
+            "item", truncate(str(plan.get("title")), 60),
+            "due", orDefault(str(plan.get("due_date")), "")));
+      }
+      if (!priorities.isEmpty()) {
+        merged.put("priorities", priorities);
+      }
+    }
+    return merged;
+  }
+
+  /** 优先级推导：关联严重发现的计划先整改（P0 > P1 > P2），无关联一律 P2。 */
+  private static String planPriority(String severity) {
+    return switch (severity) {
+      case "critical" -> "P0";
+      case "high" -> "P1";
+      default -> "P2";
+    };
+  }
+
+  /**
+   * 报告用的整改计划集合（项目口径与客户口径，同一个映射器）。
+   *
+   * <p>PROJECT：本作业项目的全部计划（计划按 project_id 挂在项目上，不随单次扫描过滤）。
+   * CUSTOMER：客户下全部项目的计划（{@code p.customer_id} 枚举项目）。
+   *
+   * <p><b>租户隔离</b>：{@code rp.tenant_id}、{@code project.tenant_id}（客户级再加
+   * {@code customer.tenant_id}）都必须等于当前租户——与 {@link #resolveCustomerScans}
+   * 的三重限定同款；severity 经 {@code LEFT JOIN finding} 关联（可能为 null，等级不编造）。
+   *
+   * @param assessment 作业行（含 projectId / customerId / scope）
+   * @param tenantId 当前租户
+   * @return 计划行（空列表 = 该范围内没有计划）
+   */
+  private List<Map<String, Object>> reportPlans(AssessmentRow assessment, Long tenantId) {
+    if (!"CUSTOMER".equals(assessment.scope())) {
+      if (assessment.projectId() == null) {
+        // 防御：项目级作业理论上必有项目；没有就不查（避免全租户范围误伤）
+        return List.of();
+      }
+      return jdbcTemplate.query(
+          "SELECT " + REMEDIATION_PLAN_COLUMNS + " FROM remediation_plan rp\n"
+              + "LEFT JOIN finding f ON f.id = rp.finding_id\n"
+              + "WHERE rp.tenant_id = ? AND rp.project_id = ?\n"
+              + REMEDIATION_PLAN_ORDER,
+          planMapperForReport(), tenantId, assessment.projectId());
+    }
+    if (assessment.customerId() == null) {
+      return List.of();
+    }
+    return jdbcTemplate.query(
+        "SELECT " + REMEDIATION_PLAN_COLUMNS + " FROM remediation_plan rp\n"
+            + "JOIN project p ON p.id = rp.project_id\n"
+            + "JOIN customer c ON c.id = p.customer_id\n"
+            + "LEFT JOIN finding f ON f.id = rp.finding_id\n"
+            + "WHERE rp.tenant_id = ? AND p.customer_id = ?\n"
+            + "  AND c.tenant_id = ? AND p.tenant_id = ?\n"
+            + REMEDIATION_PLAN_ORDER,
+        planMapperForReport(), tenantId, assessment.customerId(), tenantId, tenantId);
   }
 
   // ── 报告的发现取数：项目口径 / 客户口径 ──────────────────────────────
