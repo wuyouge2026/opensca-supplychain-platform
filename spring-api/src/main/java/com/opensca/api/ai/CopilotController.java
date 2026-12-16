@@ -156,6 +156,30 @@ public class CopilotController {
     return emitter;
   }
 
+  /**
+   * SSE 流式对话（POST 变体）：前端 {@code copilotStream.js} 实际以 POST + JSON body 发起
+   * （与 {@code /chat} 同构的 payload，带凭据与长超时）。此前只注册了 GET，实测前端首问
+   * 即 405 → 降级旧 POST，红条「流式通道中断，已用普通方式完成本次回答（流式接口返回 405）」。
+   * 两个映射共用同一条编排路径；GET 保留供 {@code EventSource} 类客户端。
+   *
+   * <p>认证说明：{@code @NoPermissionRequired} 下拦截器仍要求登录，但**不会**把会话放回
+   * {@code TenantContext}（该职责在 {@code AuthInterceptor} 对 @NoPermissionRequired 端点的
+   * 短路分支上与普通端点一致地缺失）——因此这里同样显式从 SecurityContext 捕获会话，
+   * 与 GET 变体走同一套捕获逻辑；捕获不到时按未登录拒绝（401 语义由拦截器给出）。
+   *
+   * @param request 与 {@code /chat} 同构的 JSON body
+   * @param timeoutMs 流超时（毫秒；上限 {@value #MAX_STREAM_TIMEOUT_MS}，默认 120s）
+   * @return {@link SseEmitter}
+   */
+  @PostMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+  @NoPermissionRequired
+  public SseEmitter chatStreamPost(
+      @RequestBody ChatRequest request,
+      @RequestParam(name = "timeoutMs", required = false) Long timeoutMs) {
+    return chatStream(request.page(), request.resourceType(), request.resourceId(),
+        request.conversationId(), request.question(), request.agentId(), timeoutMs);
+  }
+
   /** 异步编排体：逐事件 send，收尾 complete；编排抛错时发 error 事件后 completeWithError。 */
   private void runStream(
       SseEmitter emitter,
