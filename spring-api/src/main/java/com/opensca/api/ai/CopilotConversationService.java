@@ -118,6 +118,22 @@ public class CopilotConversationService {
   @Transactional
   public Long createConversation(
       String page, String resourceType, String resourceId, String firstQuestion) {
+    return createConversation(page, resourceType, resourceId, firstQuestion, null);
+  }
+
+  /**
+   * 新建会话并持久化编排模式（V36 工具栏批次）。
+   *
+   * <p>{@code orchestration} 只在**新会话首问**时取调用方声明值；续聊一律以会话上已持久化的
+   * 值为准（{@code CopilotService.orchestrationFor}），保证一条会话内模式不漂移。
+   *
+   * @param orchestration 编排模式声明（{@code single}/{@code deep}；空或未知回退 single）
+   * @return 会话 id；历史关闭时返回 {@code null}
+   */
+  @Transactional
+  public Long createConversation(
+      String page, String resourceType, String resourceId, String firstQuestion,
+      String orchestration) {
     if (!historyEnabled()) {
       return null;
     }
@@ -133,8 +149,9 @@ public class CopilotConversationService {
       var ps = con.prepareStatement(
           """
           INSERT INTO copilot_conversation
-            (tenant_id, user_id, username, title, page, resource_type, resource_id, message_count, expires_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
+            (tenant_id, user_id, username, title, page, resource_type, resource_id,
+             orchestration, message_count, expires_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
           """,
           new String[] {"id"});
       ps.setLong(1, tenantId);
@@ -144,11 +161,18 @@ public class CopilotConversationService {
       ps.setString(5, page == null ? "" : page);
       ps.setString(6, resourceType == null ? "none" : resourceType);
       ps.setString(7, resourceId == null ? "" : resourceId);
-      ps.setTimestamp(8, expiresAt);
+      ps.setString(8, normalizeOrchestration(orchestration));
+      ps.setTimestamp(9, expiresAt);
       return ps;
     }, keyHolder);
     Number key = keyHolder.getKey();
     return key == null ? null : key.longValue();
+  }
+
+  /** 编排模式的唯一归一化：只认 {@code single}/{@code deep}，其余一律回落 single。 */
+  public static String normalizeOrchestration(String value) {
+    String text = value == null ? "" : value.trim().toLowerCase(java.util.Locale.ROOT);
+    return "deep".equals(text) ? "deep" : "single";
   }
 
   /**
@@ -289,20 +313,56 @@ public class CopilotConversationService {
    */
   @Transactional
   public List<Map<String, Object>> listConversations(Integer limit) {
+    return listConversations(limit, null, null, null);
+  }
+
+  /**
+   * 我的会话列表（带工作区过滤，V36 工具栏批次）。
+   *
+   * <p>过滤是**会话级资源绑定**的 UI：resourceType/resourceId 对应会话行上既有的两列
+   * （前端「工作区」选择器把项目映射为 {@code resourceType='project'}），
+   * {@code q} 是标题关键词（LIKE，两侧通配）。三个过滤都是可选的 AND 组合；
+   * 租户 + 用户隔离永远在最前，不会因为过滤参数被绕过。
+   *
+   * @param limit 返回条数（1~100，默认 30）
+   * @param resourceType 按资源类型过滤（可空）；空串与 null 视为不过滤
+   * @param resourceId 按资源 id 过滤（可空）
+   * @param titleKeyword 标题关键词（可空）
+   */
+  @Transactional
+  public List<Map<String, Object>> listConversations(
+      Integer limit, String resourceType, String resourceId, String titleKeyword) {
     Long tenantId = tenantScope.requireTenantId();
     long userId = userIdOf(TenantContext.get());
     purgeExpired(tenantId, userId);
     int size = limit == null || limit <= 0 ? DEFAULT_LIST_LIMIT : Math.min(limit, MAX_LIST_LIMIT);
-    return jdbcTemplate.query(
-        """
-        SELECT id, title, page, resource_type, resource_id, message_count, created_at, updated_at, expires_at
+    String type = resourceType == null ? "" : resourceType.trim();
+    String rid = resourceId == null ? "" : resourceId.trim();
+    String keyword = titleKeyword == null ? "" : titleKeyword.trim();
+
+    StringBuilder sql = new StringBuilder("""
+        SELECT id, title, page, resource_type, resource_id, orchestration,
+               message_count, created_at, updated_at, expires_at
         FROM copilot_conversation
         WHERE tenant_id = ? AND user_id = ?
           AND (expires_at IS NULL OR expires_at > NOW())
-        ORDER BY updated_at DESC, id DESC
-        LIMIT ?
-        """,
-        conversationMapper(), tenantId, userId, size);
+        """);
+    List<Object> args = new ArrayList<>(List.of(tenantId, userId));
+    if (!type.isEmpty()) {
+      sql.append("  AND resource_type = ?\n");
+      args.add(type);
+    }
+    if (!rid.isEmpty()) {
+      sql.append("  AND resource_id = ?\n");
+      args.add(rid);
+    }
+    if (!keyword.isEmpty()) {
+      sql.append("  AND title LIKE ?\n");
+      args.add("%" + keyword + "%");
+    }
+    sql.append("ORDER BY updated_at DESC, id DESC\nLIMIT ?");
+    args.add(size);
+    return jdbcTemplate.query(sql.toString(), conversationMapper(), args.toArray());
   }
 
   /**
@@ -407,7 +467,8 @@ public class CopilotConversationService {
     try {
       return jdbcTemplate.queryForObject(
           """
-          SELECT id, title, page, resource_type, resource_id, message_count, created_at, updated_at, expires_at
+          SELECT id, title, page, resource_type, resource_id, orchestration,
+                 message_count, created_at, updated_at, expires_at
           FROM copilot_conversation
           WHERE id = ? AND tenant_id = ? AND user_id = ?
           """,
@@ -434,6 +495,9 @@ public class CopilotConversationService {
       item.put("page", rs.getString("page"));
       item.put("resourceType", rs.getString("resource_type"));
       item.put("resourceId", rs.getString("resource_id"));
+      // V36：编排模式（'single'/'deep'）；脏值按 single 回读（与写入同一归一化口径）
+      item.put("orchestration",
+          normalizeOrchestration(rs.getString("orchestration")));
       item.put("messageCount", rs.getInt("message_count"));
       Timestamp created = rs.getTimestamp("created_at");
       Timestamp updated = rs.getTimestamp("updated_at");

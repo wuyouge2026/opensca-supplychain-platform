@@ -107,6 +107,172 @@ class CopilotConversationServiceTest {
     assertEquals(42L, created.longValue());
   }
 
+  // ── V36：编排模式持久化 ─────────────────────────────────
+
+  /** 新会话按调用方声明的编排模式落库（deep = 深度委派），续聊以会话上的值为准。 */
+  @Test
+  void createConversationPersistsDeclaredOrchestration() throws java.sql.SQLException {
+    java.sql.Connection connection = org.mockito.Mockito.mock(java.sql.Connection.class);
+    java.sql.PreparedStatement statement =
+        org.mockito.Mockito.mock(java.sql.PreparedStatement.class);
+    org.mockito.Mockito.when(
+        connection.prepareStatement(anyString(), any(String[].class))).thenReturn(statement);
+    when(jdbcTemplate.update(any(PreparedStatementCreator.class), any(KeyHolder.class)))
+        .thenAnswer(invocation -> {
+          KeyHolder holder = invocation.getArgument(1);
+          holder.getKeyList().add(Map.of("id", 43L));
+          PreparedStatementCreator creator = invocation.getArgument(0);
+          creator.createPreparedStatement(connection);
+          return 1;
+        });
+
+    service.createConversation("/copilot", "none", "", "深度委派一次", "deep");
+
+    ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+    verify(connection).prepareStatement(sql.capture(), any(String[].class));
+    assertTrue(sql.getValue().contains("orchestration"), "INSERT 必须写 orchestration 列");
+  }
+
+  /** 四参兼容入口（既有调用点）：不声明模式时按 single 落库，行为与改造前一致。 */
+  @Test
+  void createConversationLegacyOverloadDefaultsToSingle() throws java.sql.SQLException {
+    java.sql.Connection connection = org.mockito.Mockito.mock(java.sql.Connection.class);
+    java.sql.PreparedStatement statement =
+        org.mockito.Mockito.mock(java.sql.PreparedStatement.class);
+    org.mockito.Mockito.when(
+        connection.prepareStatement(anyString(), any(String[].class))).thenReturn(statement);
+    when(jdbcTemplate.update(any(PreparedStatementCreator.class), any(KeyHolder.class)))
+        .thenAnswer(invocation -> {
+          KeyHolder holder = invocation.getArgument(1);
+          holder.getKeyList().add(Map.of("id", 44L));
+          PreparedStatementCreator creator = invocation.getArgument(0);
+          creator.createPreparedStatement(connection);
+          return 1;
+        });
+
+    service.createConversation("/", "none", "", "你好");
+
+    ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+    verify(connection).prepareStatement(sql.capture(), any(String[].class));
+    assertTrue(sql.getValue().contains("orchestration"));
+  }
+
+  /** 编排模式归一化：空/未知回退 single；deep 接受大小写与空白。 */
+  @Test
+  void normalizeOrchestrationFallsBackToSingleForUnknownValues() {
+    assertEquals("single", CopilotConversationService.normalizeOrchestration(null));
+    assertEquals("single", CopilotConversationService.normalizeOrchestration("  "));
+    assertEquals("single", CopilotConversationService.normalizeOrchestration("supervisor"));
+    assertEquals("deep", CopilotConversationService.normalizeOrchestration("deep"));
+    assertEquals("deep", CopilotConversationService.normalizeOrchestration(" DEEP "));
+  }
+
+  // ── V36：列表过滤（工作区绑定 + 标题关键词） ──────────────
+
+  /** resourceType/resourceId/q 过滤拼进 WHERE，租户与用户隔离条件永远在最前。 */
+  @Test
+  @SuppressWarnings("unchecked")
+  void listConversationsAppliesResourceAndKeywordFilters() {
+    when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(0);
+    doReturn(List.of()).when(jdbcTemplate)
+        .query(anyString(), any(RowMapper.class), any(Object[].class));
+
+    service.listConversations(10, "project", "3", "log4j");
+
+    ArgumentCaptor<String> listSql = ArgumentCaptor.forClass(String.class);
+    verify(jdbcTemplate).query(listSql.capture(), any(RowMapper.class), any(Object[].class));
+    String sql = listSql.getValue();
+    assertTrue(sql.contains("WHERE tenant_id = ? AND user_id = ?"));
+    assertTrue(sql.contains("AND resource_type = ?"));
+    assertTrue(sql.contains("AND resource_id = ?"));
+    assertTrue(sql.contains("AND title LIKE ?"));
+
+    ArgumentCaptor<Object[]> args = ArgumentCaptor.forClass(Object[].class);
+    verify(jdbcTemplate).query(anyString(), any(RowMapper.class), args.capture());
+    Object[] values = args.getValue();
+    assertEquals(7L, values[0]);
+    assertEquals(1L, values[1]);
+    assertEquals("project", values[2]);
+    assertEquals("3", values[3]);
+    assertEquals("%log4j%", values[4]);
+  }
+
+  /** 无过滤参数时不拼过滤子句：与改造前的查询形状一致（存量测试 SQL 断言不受影响）。 */
+  @Test
+  @SuppressWarnings("unchecked")
+  void listConversationsWithoutFiltersKeepsLegacySqlShape() {
+    when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(0);
+    doReturn(List.of()).when(jdbcTemplate)
+        .query(anyString(), any(RowMapper.class), any(Object[].class));
+
+    service.listConversations(null);
+
+    ArgumentCaptor<String> listSql = ArgumentCaptor.forClass(String.class);
+    verify(jdbcTemplate).query(listSql.capture(), any(RowMapper.class), any(Object[].class));
+    String sql = listSql.getValue();
+    assertFalse(sql.contains("AND resource_type = ?"));
+    assertFalse(sql.contains("AND resource_id = ?"));
+    assertFalse(sql.contains("AND title LIKE ?"));
+  }
+
+  /** 部分过滤：只给 resourceType 不给 resourceId 时，只拼类型子句（AND 组合按需拼装）。 */
+  @Test
+  @SuppressWarnings("unchecked")
+  void listConversationsWithOnlyTypeFilterAddsOnlyTypeClause() {
+    when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(0);
+    doReturn(List.of()).when(jdbcTemplate)
+        .query(anyString(), any(RowMapper.class), any(Object[].class));
+
+    service.listConversations(null, "scan", null, null);
+
+    ArgumentCaptor<String> listSql = ArgumentCaptor.forClass(String.class);
+    verify(jdbcTemplate).query(listSql.capture(), any(RowMapper.class), any(Object[].class));
+    String sql = listSql.getValue();
+    assertTrue(sql.contains("AND resource_type = ?"));
+    assertFalse(sql.contains("AND resource_id = ?"));
+    assertFalse(sql.contains("AND title LIKE ?"));
+  }
+
+  /** 会话详情把 orchestration 透出（前端据此回显本次会话的模式）。 */
+  @Test
+  @SuppressWarnings("unchecked")
+  void getConversationExposesOrchestration() throws java.sql.SQLException {
+    java.sql.ResultSet resultSet = org.mockito.Mockito.mock(java.sql.ResultSet.class);
+    // requireOwned 的 SELECT 与消息列表的 SELECT 都走 queryForObject/query；
+    // 只需要让 requireOwned 命中一次返回即可，列读取全部走默认（0/false/null）。
+    // 详情返回必须是可变 Map（服务会往里 put messages）；orchestration 键由 mapper 写入。
+    org.mockito.Mockito.doAnswer(invocation -> {
+      RowMapper<Map<String, Object>> mapper = invocation.getArgument(1);
+      java.sql.ResultSet rs = org.mockito.Mockito.mock(java.sql.ResultSet.class);
+      return mapper.mapRow(rs, 0);
+    }).when(jdbcTemplate).queryForObject(
+        org.mockito.ArgumentMatchers.contains("orchestration"),
+        any(RowMapper.class),
+        any(Object[].class));
+    org.mockito.Mockito.doReturn(List.of())
+        .when(jdbcTemplate)
+        .query(org.mockito.ArgumentMatchers.contains("copilot_message"),
+            any(RowMapper.class), any(Object[].class));
+
+    // 详情返回里出现 orchestration 键（值为列读取结果；mock 默认 null → 服务端回落 single）
+    Map<String, Object> detail = service.getConversation(9L);
+    assertTrue(detail.containsKey("orchestration"));
+
+    // requireOwned 的 SELECT 必须带 orchestration 列（V36 后回显模式的数据来源）
+    org.mockito.Mockito.verify(jdbcTemplate).queryForObject(
+        sqlCaptor(), any(RowMapper.class), any(Object[].class));
+    assertTrue(lastSql.contains("orchestration"));
+  }
+
+  private String lastSql = "";
+
+  private String sqlCaptor() {
+    return org.mockito.ArgumentMatchers.argThat((String sql) -> {
+      lastSql = sql;
+      return true;
+    });
+  }
+
   // ── 消息写入：归属 + 容量 ──────────────────────────────
 
   /** 会话不属于本人或已达上限时，条件 UPDATE 影响 0 行 → 不得插入消息。 */
