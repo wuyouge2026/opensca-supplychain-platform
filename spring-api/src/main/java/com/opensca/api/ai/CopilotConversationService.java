@@ -65,6 +65,14 @@ public class CopilotConversationService {
   private final AppProperties.Copilot config;
   private final JsonSupport json;
 
+  /**
+   * 生产构造器：四个核心依赖 + 内部 new 一个 JsonSupport。
+   *
+   * <p>为什么必须 {@code @Autowired}：本类有两个构造器（这个 + 包私有的测试构造器）。
+   * 不标注时 Spring 6.1 在多构造器场景回落到无参实例化 → {@code NoSuchMethodException: <init>()}，
+   * 容器起不来（ProjectRiskScoreService 在 2026-12-15 踩过同一个坑）。单构造器类不需要标注。
+   */
+  @org.springframework.beans.factory.annotation.Autowired
   public CopilotConversationService(
       JdbcTemplate jdbcTemplate,
       TenantScope tenantScope,
