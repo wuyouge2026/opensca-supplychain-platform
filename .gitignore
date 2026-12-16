@@ -98,3 +98,17 @@ Dockerfile.scanner-deploy
 
 # SDD（subagent-driven-development）临时工作区，不入库
 .superpowers/
+
+# scratch/临时工作目录与抓取缓存（2026-12-16 auto-sync 曾误提交 3900+ 个，勿入库）
+.pytest-tmp-ext/
+.nvd_pages/
+.nvd_*.json
+.nvd_*.py
+.build_final_cnvuln.py
+.check_progress.py
+.diag_*.py
+tmp[a-z0-9][a-z0-9][a-z0-9][a-z0-9][a-z0-9][a-z0-9][a-z0-9][a-z0-9]/
+find_out.txt
+pytest_*.txt
+qa-report.md
+cnvuln-staging/
