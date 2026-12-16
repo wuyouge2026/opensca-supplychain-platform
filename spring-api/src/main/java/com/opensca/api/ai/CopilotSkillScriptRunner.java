@@ -93,6 +93,15 @@ public class CopilotSkillScriptRunner {
   private final Duration timeout;
   private final Semaphore permits = new Semaphore(MAX_CONCURRENT);
 
+  /**
+   * 生产构造器：三个依赖 + 默认超时。
+   *
+   * <p>为什么必须 {@code @Autowired}：本类有两个构造器（这个 + 包私有的测试构造器）。
+   * 不标注时 Spring 6.1 在多构造器场景回落到无参实例化 → {@code NoSuchMethodException: <init>()}，
+   * 容器起不来（ProjectRiskScoreService / CopilotConversationService 先后踩过同一坑）。
+   * 单构造器类不需要标注。
+   */
+  @org.springframework.beans.factory.annotation.Autowired
   public CopilotSkillScriptRunner(CopilotSkillService skills, CopilotSkillStats stats,
       AuditService auditService) {
     this(skills, stats, auditService, DEFAULT_TIMEOUT);
