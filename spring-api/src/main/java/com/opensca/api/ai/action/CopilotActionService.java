@@ -38,6 +38,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.dao.EmptyResultDataAccessException;
@@ -182,6 +183,40 @@ public class CopilotActionService {
    */
   public Map<String, Object> propose(
       String agentId, Long conversationId, String actionId, Map<String, Object> rawArgs) {
+    return propose(agentId, conversationId, actionId, rawArgs, true);
+  }
+
+  /**
+   * 把动作意图解析成目标并冻结（带 HITL 语义，V36）。
+   *
+   * <p><b>人机协同（hitl）语义：</b>
+   * <ul>
+   *   <li>{@code hitl=true}（默认）：与改造前完全一致——只提案，等用户确认；</li>
+   *   <li>{@code hitl=false}：动作在 {@code HITL_AUTO_CONFIRM_ACTIONS} 安全清单内时，
+   *       提案落库后<b>立即自动确认一次</b>（复用 {@link #confirm} 的同一执行与审计路径，
+   *       不重写第二份执行逻辑），返回值带 {@code executed:true, autoConfirmed:true}；
+   *       审计 detail 带 {@code autoConfirmed:true}。硬底线动作（scan.create.repo/upload、
+   *       customer/project/asset.create、finding.retest）**不受 hitl 影响**，仍走提案闸门；
+   *   <li>权限校验在自动确认之前已经由 {@link #confirm} 逐动作重判：无权用户的「自动确认」
+   *       会抛 {@code ForbiddenException}，但提案行已落库（与人工确认的失败路径一致——
+   *       卡片仍在，用户可再试或联系管理员）。</li>
+   * </ul>
+   *
+   * @param agentId 提案的智能体 id（用于角色收敛）
+   * @param conversationId 关联会话 id（可空：无会话的批量/脚本入口）
+   * @param actionId 模型给出的动作 id
+   * @param rawArgs 模型给出的原始参数
+   * @param hitl 人机协同开关（true=默认确认闸门；false=安全清单动作自动确认一次）
+   * @return 提案卡片载荷；自动确认时改为执行结果（含 {@code autoConfirmed:true}）
+   * @throws IllegalArgumentException 动作不存在 / 角色无权 / 当前用户没有该动作的权限码 /
+   *     状态或格式非法 / 项目无法唯一解析 / 命中 0 条 / 命中超过单批上限 / 缺 repoUrl 或
+   *     scanTaskId / 综合报告无可用评估作业
+   * @throws com.opensca.api.common.NotFoundException 取消扫描的任务不属于当前租户或不存在
+   * @throws IllegalStateException 无登录态或账号无租户归属（不应由 HTTP 路径触发）
+   */
+  public Map<String, Object> propose(
+      String agentId, Long conversationId, String actionId, Map<String, Object> rawArgs,
+      boolean hitl) {
     Map<String, Object> args = rawArgs == null ? Map.of() : rawArgs;
 
     // 1. 动作必须已登记：未登记的动作会改错数据，绝不回退默认。
@@ -223,7 +258,7 @@ public class CopilotActionService {
 
     // 5. 按动作分派解析与冻结：每个动作自己决定「参数怎么解析、目标怎么冻结」，
     //    但身份/角色/权限校验只有上面这一份——分叉的只能是参数处理，不能是安全边界。
-    return switch (action.id()) {
+    Map<String, Object> proposal = switch (action.id()) {
       case CopilotActionRegistry.FINDING_REVIEW, CopilotActionRegistry.FINDING_RETEST ->
           proposeFinding(action, conversationId, tenantId, actor, args);
       case CopilotActionRegistry.REPORT_GENERATE ->
@@ -245,7 +280,52 @@ public class CopilotActionService {
       default -> throw new IllegalArgumentException(
           "不支持的动作：" + actionId + "；请刷新页面后重试");
     };
+    // 6. HITL 关闭 + 动作在安全清单内 → 自动确认一次（复用 confirm 的执行与审计路径）。
+    //    硬底线动作不在清单里，无论 hitl 与否都停在这一步等用户点确认。
+    if (!hitl && HITL_AUTO_CONFIRM_ACTIONS.contains(action.id())) {
+      return autoConfirm(proposal, action);
+    }
+    return proposal;
   }
+
+  /**
+   * HITL 关闭态的自动确认：提案落库后立即执行并合并结果。
+   *
+   * <p>复用 {@link #confirm}：权限重判、冻结参数自检、事务执行、审计都在那里，
+   * 这里**绝不**重写第二份执行逻辑（两份执行逻辑迟早会分叉出「提案能确认、自动确认走了
+   * 另一条没有权限校验的路径」这种事故）。执行成功后把 {@code executed/autoConfirmed}
+   * 合并进原提案载荷返回——前端拿到的是「已执行的结果」而不是「待确认的卡片」。
+   *
+   * <p>confirm 失败（409 过期/并发、403 权限降级）不吞：异常向上抛，与人工点确认的
+   * 失败表现一致；此时提案行保持 PENDING，用户仍能在待确认列表里看到它。
+   */
+  private Map<String, Object> autoConfirm(
+      Map<String, Object> proposal, CopilotActionRegistry.ActionDef action) {
+    String proposalId = String.valueOf(proposal.get("proposalId"));
+    autoConfirmFlag.set(true);
+    try {
+      Map<String, Object> executed = confirm(proposalId);
+      Map<String, Object> merged = new LinkedHashMap<>(proposal);
+      merged.put("executed", Boolean.TRUE.equals(executed.get("executed")));
+      merged.put("targetCount", executed.getOrDefault("targetCount", proposal.get("targetCount")));
+      merged.put("results", executed.get("results"));
+      merged.put("autoConfirmed", true);
+      log.info("HITL 关闭：动作提案自动确认（安全清单内） proposalId={} action={}",
+          proposalId, action.id());
+      return merged;
+    } finally {
+      autoConfirmFlag.remove();
+    }
+  }
+
+  /**
+   * 自动确认旗标（请求内 ThreadLocal）：{@link #confirm} 的审计 detail 读取它写
+   * {@code autoConfirmed:true}——审计行与人工确认共用同一条写入路径，只在旗标立起时多一个键。
+   *
+   * <p>ThreadLocal 而不是参数：confirm 的公开签名被动作端点与批量入口共用，
+   * 加参数会波及所有既有调用点；旗标只由 {@link #autoConfirm} 在同一请求线程内立起与清除。
+   */
+  private static final ThreadLocal<Boolean> autoConfirmFlag = new ThreadLocal<>();
 
   /**
    * 复核 / 复测提案：解析目标项目与候选风险、按上限拒绝而不是截断、冻结 findingIds。
@@ -1079,6 +1159,23 @@ public class CopilotActionService {
   private static final String STATUS_PENDING = "PENDING";
   private static final String PROPOSAL_TARGET_TYPE = "copilot_action_proposal";
 
+  /**
+   * HITL 关闭时可自动确认一次的「安全清单」（V36 工具栏批次）。
+   *
+   * <p>为什么是这四个：它们要么生成新产物（报告、修复建议草稿——进入草稿/报告箱后仍需人工
+   * 审核推进），要么停掉一个进行中的任务（取消扫描——止损类操作），要么把风险状态推进到
+   * 复核结论（复核——本就是人工判断的表达）。这些动作的后果**可追溯、可撤销语义强、
+   * 不消耗外部资源**。而 scan.create.repo/upload（消耗扫描配额、拉取外部仓库）、
+   * customer/project/asset.create（创建档案实体）、finding.retest（触发复测作业）是
+   * **硬底线**：无论 hitl 与否都必须等用户点确认——清单与硬底线的交集恒为空，
+   * {@code CopilotActionServiceHitlTest} 把这条钉死。
+   */
+  public static final Set<String> HITL_AUTO_CONFIRM_ACTIONS = Set.of(
+      CopilotActionRegistry.REPORT_GENERATE,
+      CopilotActionRegistry.REMEDIATION_GENERATE,
+      CopilotActionRegistry.SCAN_CANCEL,
+      CopilotActionRegistry.FINDING_REVIEW);
+
   /** 审计动作名：一次确认执行一条审计，能独立回答「谁确认了哪份提案、实际改了哪些 id」。 */
   private static final String AUDIT_ACTION_EXECUTE = AuditService.ACTION_COPILOT_ACTION_EXECUTE;
 
@@ -1222,6 +1319,11 @@ public class CopilotActionService {
     }
     targetCount = results.size();
     detail.put("targetCount", targetCount);
+    // HITL 自动确认旗标：由 propose(autoConfirm) 在同一请求线程立起——审计行据此区分
+    // 「用户点确认」与「人机协同关闭时的自动执行」；人工确认路径永远不写这个键
+    if (Boolean.TRUE.equals(autoConfirmFlag.get())) {
+      detail.put("autoConfirmed", true);
+    }
 
     int updated =
         jdbcTemplate.update(
