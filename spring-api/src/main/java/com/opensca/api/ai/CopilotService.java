@@ -195,6 +195,78 @@ public class CopilotService {
    * 直接解析，既保持单一构造器（多构造器会让 Spring 6.1 回落到无参实例化），也不把依赖数继续推高。
    */
   private final boolean actionsEnabled;
+  /**
+   * 技能协作者（渐进式披露，2026-12-16）：可选依赖，构造后由 Spring 注入。
+   *
+   * <p>为什么不走构造器：既有构造器已 12 参，且全部既有测试按现有签名 new CopilotService(...)；
+   * 技能目录是「能没有」的能力（缺协作者时目录段退化为指引一行，工具返回可读错误），
+   * 用 {@code @Autowired(required=false)} setter 注入既不破坏既有签名，也让
+   * {@code @MockBean} 式测试可以不装。
+   */
+  private CopilotSkillService skillService;
+
+  /**
+   * 注入技能协作者（渐进式披露，2026-12-16）。
+   *
+   * <p>Spring 装配：{@code skillService} 必传（技能目录与 skill 工具的数据源），
+   * 脚本执行器与统计可空（分别退化「执行器未装配」与「不记统计」）。同时把协作者
+   * 传给 {@link CopilotTools}（skill / skill_script 工具的分派目标）。
+   *
+   * @param skillService 技能服务（目录存储与读取）
+   * @param scriptRunner 脚本执行器（可空：测试只测目录时传 null）
+   * @param stats 使用统计（可空：不记统计）
+   */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  public void setSkillCollaborators(CopilotSkillService skillService,
+      CopilotSkillScriptRunner scriptRunner, CopilotSkillStats stats) {
+    this.skillService = skillService;
+    if (tools != null) {
+      tools.setSkillCollaborators(skillService, scriptRunner, stats);
+    }
+  }
+
+  /**
+   * 技能目录段（写进系统提示的紧凑清单）。
+   *
+   * <p>渐进式披露的核心交换：知识库正文（≤12KB）仍然每次都在，而技能**正文不进提示**——
+   * 目录只带每技能一行 {@code - name: description}（约 60 字符），需要步骤时模型先用
+   * {@code skill} 工具加载，工具结果才把正文带进上下文（且计入 8000 字符回灌上限）。
+   *
+   * <p>预算纪律：目录硬上限 {@link #SKILL_DIRECTORY_MAX_CHARS}=2000 字符；超限时按序装填
+   * 直到放不下为止，结尾追加「目录过长已截断」标注——模型至少知道还有没列出的技能。
+   *
+   * @param items 技能摘要（{@code name}/{@code description} 键，来自 {@code CopilotSkillService.list()}）
+   * @return 目录段（含标题行）；空列表时返回指引一行（机制仍可用：管理员尚未放技能）
+   */
+  static String skillDirectoryForPrompt(List<Map<String, Object>> items) {
+    StringBuilder builder = new StringBuilder();
+    builder.append("## 可用技能（需要详细步骤时先用 skill 工具加载，再按指令执行；")
+        .append("skill_script 可执行技能自带脚本）\n");
+    int used = builder.length();
+    boolean truncated = false;
+    for (Map<String, Object> item : items) {
+      String name = String.valueOf(item.getOrDefault("name", ""));
+      Object valid = item.get("valid");
+      if (valid != null && !Boolean.TRUE.equals(valid)) {
+        continue; // 损坏的技能包不进目录（错误已在管理接口可见）
+      }
+      String description = String.valueOf(item.getOrDefault("description", ""));
+      String line = "- " + name + ": " + description + "\n";
+      if (used + line.length() > SKILL_DIRECTORY_MAX_CHARS) {
+        truncated = true;
+        break;
+      }
+      builder.append(line);
+      used += line.length();
+    }
+    if (truncated) {
+      builder.append("（目录过长已截断；完整清单见管理接口 GET /api/ai/copilot/skills）\n");
+    }
+    return builder.toString().stripTrailing();
+  }
+
+  /** 技能目录段的字符硬上限（约 2000；30+ 技能才触顶）。 */
+  static final int SKILL_DIRECTORY_MAX_CHARS = 2000;
   /** 每用户的滑动窗口计数（单实例内存；多副本场景需换集中式限流）。 */
   private final Map<String, Deque<Long>> rateWindows = new ConcurrentHashMap<>();
 
@@ -211,9 +283,32 @@ public class CopilotService {
     // 关闭态 / 角色无授权动作时 actionProtocol 返回空串：动作段落不出现（与改造前一致）。
     String actions = actionProtocol(agent, structured);
     String withActions = actions.isEmpty() ? content : content + "\n\n" + actions;
+    // 技能目录（渐进式披露）：知识库正文仍每次都在，技能正文只随 skill 工具结果进入上下文。
+    // 目录放动作协议之后、分工清单之前——「能做什么」先于「找谁做」。
+    String skillDirectory = skillDirectorySection();
+    String withSkills = skillDirectory.isEmpty()
+        ? withActions : withActions + "\n\n" + skillDirectory;
     // 分工清单放最后：模型对提示末尾的约束最敏感。实测放在中段时，默认助手仍会答
     // 「我这边没有查询合规基线的工具」而不点名该切哪个助手——用户还是被卡住。
-    return withActions + "\n\n" + AGENT_ROSTER;
+    return withSkills + "\n\n" + AGENT_ROSTER;
+  }
+
+  /**
+   * 当前技能目录段（从 {@link CopilotSkillService} 取摘要；协作者缺失时返回空串）。
+   *
+   * <p>目录失败不拖垮对话：技能目录读不到（IO 异常/未装配）时记 WARN 并返回空串，
+   * 与知识库「缺失不让服务起不来」同一哲学。
+   */
+  private String skillDirectorySection() {
+    if (skillService == null) {
+      return "";
+    }
+    try {
+      return skillDirectoryForPrompt(skillService.list());
+    } catch (RuntimeException e) {
+      log.warn("技能目录装配失败（对话继续，目录段省略）: {}", e.getMessage());
+      return "";
+    }
   }
 
   /** XML 信封：带 {@code <tool_call>} 外壳（线上快照的形态）。锚点保证「整段占满」。 */
@@ -455,8 +550,7 @@ public class CopilotService {
   }
 
   /** 审计与前端展示用的一次调用轨迹：只记工具名、参数与返回条数，不记结果正文。 */
-  private static Map<String, Object> trace(String tool, Map<String, Object> args, Map<String, Object> result) {
-    Map<String, Object> row = new LinkedHashMap<>();
+  private static Map<String, Object> trace(String tool, Map<String, Object> args, Map<String, Object> result) {    Map<String, Object> row = new LinkedHashMap<>();
     row.put("tool", tool);
     row.put("args", args.isEmpty() ? "" : args.toString());
     row.put("ok", Boolean.TRUE.equals(result.get("ok")));
@@ -472,6 +566,85 @@ public class CopilotService {
       row.put("error", String.valueOf(result.getOrDefault("error", "")));
     }
     return row;
+  }
+
+  // ── SSE 事件与过程时间线（V35，流式批次） ─────────────────────────
+
+  /** 工具调用事件 + 时间线条目：参数过掩码，凭据类键（key/token/secret/password）只出现 {@code ***}。 */
+  private void emitToolCall(
+      java.util.function.Consumer<Map<String, Object>> sink,
+      List<Map<String, Object>> process,
+      String tool,
+      Map<String, Object> args) {
+    Map<String, Object> masked = CopilotArgsMasking.mask(args);
+    String summary = argsSummary(masked);
+    if (sink != null) {
+      sink.accept(event("tool_call", Map.of("tool", tool, "args", masked)));
+    }
+    Map<String, Object> entry = new LinkedHashMap<>();
+    entry.put("t", Instant.now().toString());
+    entry.put("kind", "tool_call");
+    entry.put("tool", tool);
+    entry.put("summary", summary);
+    process.add(entry);
+  }
+
+  /** 工具结果事件 + 时间线条目：只带条数/耗时/失败原因，不带结果正文（数据最小化）。 */
+  private void emitToolResult(
+      java.util.function.Consumer<Map<String, Object>> sink,
+      List<Map<String, Object>> process,
+      String tool,
+      Map<String, Object> result,
+      long durationMs) {
+    boolean ok = Boolean.TRUE.equals(result.get("ok"));
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("tool", tool);
+    body.put("ok", ok);
+    Object rows = rowsOf(result);
+    if (rows != null) {
+      body.put("rows", rows);
+    }
+    if (!ok) {
+      body.put("error", String.valueOf(result.getOrDefault("error", "")));
+    }
+    body.put("durationMs", durationMs);
+    if (sink != null) {
+      sink.accept(event("tool_result", body));
+    }
+    Map<String, Object> entry = new LinkedHashMap<>(body);
+    entry.put("t", Instant.now().toString());
+    entry.put("kind", "tool_result");
+    process.add(entry);
+  }
+
+  /** 工具结果的条数口径（与 {@link #trace} 一致）：data.returned 优先，其次 data.total。 */
+  private static Object rowsOf(Map<String, Object> result) {
+    Object data = result.get("data");
+    if (data instanceof Map<?, ?> map) {
+      if (map.get("returned") instanceof Number returned) {
+        return returned.intValue();
+      }
+      if (map.get("total") instanceof Number total) {
+        return total.intValue();
+      }
+    }
+    return null;
+  }
+
+  /** 掩码后参数的一行摘要（projectId=3, keyword=log4j）；空参数返回空串。 */
+  private static String argsSummary(Map<String, Object> args) {
+    if (args == null || args.isEmpty()) {
+      return "";
+    }
+    StringBuilder builder = new StringBuilder();
+    for (Map.Entry<String, Object> entry : args.entrySet()) {
+      if (builder.length() > 0) {
+        builder.append(", ");
+      }
+      builder.append(entry.getKey()).append('=')
+          .append(entry.getValue() == null ? "" : String.valueOf(entry.getValue()));
+    }
+    return builder.toString();
   }
 
   /**
@@ -627,6 +800,93 @@ public class CopilotService {
   }
 
   /**
+   * 带事件回调的对话编排（SSE 流式端点 {@code /chat/stream} 的后端）。
+   *
+   * <p>与 {@link #chat(String, String, String, Long, String, String)} 共用
+   * {@link #orchestrate} 同一份逻辑；每个编排节点通过 {@code sink} 发出事件：
+   * {@code phase / tool_call / tool_result / answer_delta / done}。答案如实为
+   * **收尾一次性全文 delta**（scanner 客户端无流式上游），实时的是工具/阶段事件。
+   *
+   * @param sink 事件回调；不可为 null
+   * @return 与 {@code /chat} 相同的响应，另含 {@code durationMs} 与 {@code process}
+   */
+  public Map<String, Object> chatWithEvents(
+      String page,
+      String resourceType,
+      String resourceId,
+      Long conversationId,
+      String question,
+      String agentId,
+      java.util.function.Consumer<Map<String, Object>> sink) {
+    long started = System.currentTimeMillis();
+    Map<String, Object> response =
+        orchestrate(page, resourceType, resourceId, conversationId, question, agentId, sink);
+    long durationMs = System.currentTimeMillis() - started;
+    sink.accept(doneEvent(response, durationMs));
+    response.put("durationMs", durationMs);
+    response.put("process", lastProcessTimeline.get());
+    return response;
+  }
+
+  /** 最近一次编排产生的完整过程时间线（流式响应原样带回；持久化时同样以此为源）。 */
+  private ThreadLocal<List<Map<String, Object>>> lastProcessTimeline =
+      ThreadLocal.withInitial(ArrayList::new);
+
+  /**
+   * 最近一次对话真正使用的会话 id（历史关闭时为 null）。
+   *
+   * <p>ThreadLocal 而非字段：编排仍跑在请求线程上（阻塞式上游），线程隔离最简单也最安全。
+   */
+  private ThreadLocal<Long> lastConversationId = new ThreadLocal<>();
+
+  public Long lastConversationId() {
+    return lastConversationId.get();
+  }
+
+  /** 时间线封顶：超过 {@value #MAX_TIMELINE_ENTRIES} 条时保留最新一批。 */
+  static final int MAX_TIMELINE_ENTRIES = 200;
+
+  /**
+   * 时间线封顶：超过 200 条时保留最新 200 条（原列表不被修改）。
+   *
+   * @param timeline 编排产生的时间线（可为 null）
+   * @return 封顶后的新列表；null 输入返回空列表
+   */
+  public static List<Map<String, Object>> capTimeline(List<Map<String, Object>> timeline) {
+    if (timeline == null || timeline.isEmpty()) {
+      return List.of();
+    }
+    if (timeline.size() <= MAX_TIMELINE_ENTRIES) {
+      return List.copyOf(timeline);
+    }
+    return List.copyOf(timeline.subList(timeline.size() - MAX_TIMELINE_ENTRIES, timeline.size()));
+  }
+
+  /** 构造一个 SSE/时间线事件：{@code kind} 恒在首位（JSON 序列化顺序即插入顺序）。 */
+  private static Map<String, Object> event(String kind, Map<String, Object> body) {
+    Map<String, Object> event = new LinkedHashMap<>();
+    event.put("kind", kind);
+    event.putAll(body);
+    return event;
+  }
+
+  /** 终止事件：前端据此收口（关闭 streaming、渲染卡片、写入 conversationId）。 */
+  private Map<String, Object> doneEvent(Map<String, Object> response, long durationMs) {
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("conversationId", response.get("conversationId"));
+    body.put("model", response.get("model"));
+    body.put("toolCalls", response.get("toolCalls"));
+    body.put("durationMs", durationMs);
+    if (response.containsKey("proposedAction")) {
+      body.put("proposedAction", response.get("proposedAction"));
+    }
+    if (!lastProcessTimeline.get().isEmpty()) {
+      body.put("process", lastProcessTimeline.get());
+    }
+    return event("done", body);
+  }
+
+  /**
    * Copilot 是否可用（供前端决定入口可用性）。
    *
    * @return 含 {@code available} 的状态；不可用时前端应置灰并引导去「AI 大模型配置」
@@ -678,7 +938,9 @@ public class CopilotService {
   }
 
   /**
-   * 带智能体选择的对话（2026-12-13）。
+   * 对话一次（旧端点 {@code /chat} 的入口；字节兼容）。
+   *
+   * <p>委托给 {@link #orchestrate}：无事件回调 → 不发任何事件、审计与持久化口径完全一致。
    *
    * @param agentId 智能体 id（risk/compliance/remediation）；空或未知回退默认角色
    */
@@ -689,6 +951,43 @@ public class CopilotService {
       Long conversationId,
       String question,
       String agentId) {
+    return orchestrate(page, resourceType, resourceId, conversationId, question, agentId, null);
+  }
+
+  /**
+   * 共享编排体：{@code /chat} 与流式端点的唯一逻辑（含校验、上下文、工具循环、
+   * 持久化与审计）。{@code sink == null} 时不发事件（旧端点路径）。
+   *
+   * <p>事件（流式路径）：进入工具循环前发 {@code phase:thinking}；每次调用工具前发
+   * {@code tool_call}（掩码参数）、执行后发 {@code tool_result}（rows/total/error/durationMs）；
+   * 最终答案以**一个收尾全文 delta** 发出（上游 scanner 客户端无流式通路，如实如此）。
+   *
+   * <p>过程时间线（V35）：整轮的关键节点按序积累成 {@code process} 列表，随 assistant
+   * 消息持久化（{@code CopilotConversationService.appendMessage} 裁剪到 200 条）。
+   *
+   * @param sink 事件回调；null = 旧端点（不发事件）
+   * @return 与改造前 {@code /chat} 相同形状的响应
+   */
+  private Map<String, Object> orchestrate(
+      String page,
+      String resourceType,
+      String resourceId,
+      Long conversationId,
+      String question,
+      String agentId,
+      java.util.function.Consumer<Map<String, Object>> sink) {
+    List<Map<String, Object>> process = new ArrayList<>();
+    lastProcessTimeline.set(process);
+    long chatStarted = System.currentTimeMillis();
+    // SSE：thinking 阶段先于一切事件发出，前端据此立即渲染「思考中」占位；
+    // 时间线同步记一条 thinking（process 与事件同源同序）。
+    if (sink != null) {
+      sink.accept(event("phase", Map.of("phase", "thinking")));
+      Map<String, Object> thinking = new LinkedHashMap<>();
+      thinking.put("t", Instant.now().toString());
+      thinking.put("kind", "thinking");
+      process.add(thinking);
+    }
     AuthService.SessionUser actor = TenantContext.get();
     String username = actor == null ? "anonymous" : actor.username();
     requireRateLimit(username);
@@ -765,8 +1064,10 @@ public class CopilotService {
       active = conversationService.createConversation(page, type, resourceId, asked);
     }
     if (active != null) {
-      conversationService.appendMessage(active, "user", asked);
+      // user 消息不带时间线：显式走 5 参重载（时间线/耗时为空），而不是 3 参兼容入口
+      conversationService.appendMessage(active, "user", asked, List.of(), null);
     }
+    lastConversationId.set(active);
 
     // 工具循环：模型可直接回答，也可要一次精确查询。两条通路并存——
     //  ① 结构化 tool calling（响应里带 toolCalls）：按标准形态回灌；
@@ -808,6 +1109,8 @@ public class CopilotService {
           String wireName = text(call.get("name"));
           String toolName = CopilotToolNames.fromWire(wireName);
           Map<String, Object> args = argumentsOf(call.get("arguments"));
+          // SSE：调用前发 tool_call（掩码参数——凭据类键绝不进事件流）
+          emitToolCall(sink, process, toolName, args);
 
           // 动作优先且互斥：命中注册表即动作（写操作，终态），否则才算只读工具。
           // 开关关闭时**完全不认**动作名：与改造前一致，绝不因为模型这么写就去改数据。
@@ -838,9 +1141,13 @@ public class CopilotService {
           }
 
           // 只读工具：白名单再挡一次（模型可能越界调用本角色未授权的工具）
+          long toolStarted = System.currentTimeMillis();
           Map<String, Object> toolResult = CopilotAgents.allows(agent, toolName)
               ? tools.execute(toolName, args)
               : unsupportedTool(toolName, wireName);
+          long toolDurationMs = System.currentTimeMillis() - toolStarted;
+          // SSE：执行后发 tool_result（rows/total/error/durationMs）
+          emitToolResult(sink, process, toolName, toolResult, toolDurationMs);
           toolTrace.add(trace(toolName, args, toolResult));
           turns.add(Map.of("role", "tool", "tool_call_id", ids.get(i),
               "content", toolResultContent(toolResult)));
@@ -898,11 +1205,16 @@ public class CopilotService {
       }
       String tool = String.valueOf(call.get("tool"));
       Map<String, Object> args = asArgs(call.get("args"));
+      // SSE：兜底通路的工具调用同样发事件（与结构化通路同口径）
+      emitToolCall(sink, process, tool, args);
       // 纵深防御：模型可能越界调用本角色未授权的工具（提示里没列也可能臆造），
       // 执行侧再挡一次——否则角色收敛形同虚设
+      long toolStarted = System.currentTimeMillis();
       Map<String, Object> toolResult = CopilotAgents.allows(agent, tool)
           ? tools.execute(tool, args)
           : Map.of("error", "当前智能体不支持该工具：" + tool);
+      long toolDurationMs = System.currentTimeMillis() - toolStarted;
+      emitToolResult(sink, process, tool, toolResult, toolDurationMs);
       // 兜底通路也要过条数上限（同样两轮消息）
       if (!reserveRoom(history, 2 + turns.size(), 2)) {
         answer = CAP_REACHED_ANSWER;
@@ -921,9 +1233,33 @@ public class CopilotService {
       answer = CAP_REACHED_ANSWER;
     }
 
+    // SSE：最终答案按当前上游能力如实作为**一个收尾全文 delta**发出（final=true）。
+    // ScannerBusinessClient 只有阻塞式 postMap，没有流式通路——实时的是上面的
+    // tool_call/tool_result/phase 事件，答案不是逐字实时，这一点在接口文档里明确声明。
+    if (sink != null) {
+      // phase:answer：让前端把占位从「思考中」切到「组织回答」（不进时间线，answer 条目已表达）
+      sink.accept(event("phase", Map.of("phase", "answer")));
+      sink.accept(event("answer_delta",
+          Map.of("text", answer == null ? "" : answer, "final", true)));
+      Map<String, Object> answerEntry = new LinkedHashMap<>();
+      answerEntry.put("t", Instant.now().toString());
+      answerEntry.put("kind", "answer");
+      answerEntry.put("summary", "回答完成（" + (answer == null ? 0 : answer.length()) + " 字）");
+      process.add(answerEntry);
+    }
+    // 时间线同时是旧端点的持久化载体：无流式请求也要把「这轮做了什么」存进 process_json
+    if (sink == null && !process.isEmpty()) {
+      Map<String, Object> answerEntry = new LinkedHashMap<>();
+      answerEntry.put("t", Instant.now().toString());
+      answerEntry.put("kind", "answer");
+      answerEntry.put("summary", "回答完成（" + (answer == null ? 0 : answer.length()) + " 字）");
+      process.add(answerEntry);
+    }
+
     // 历史关闭时 active 为 null；历史开启但恰好触达上限时 appendMessage 返回 false（静默跳过）
     if (active != null) {
-      conversationService.appendMessage(active, "assistant", answer);
+      conversationService.appendMessage(active, "assistant", answer, process,
+          (int) Math.min(Integer.MAX_VALUE, System.currentTimeMillis() - chatStarted));
     }
 
     Map<String, Object> detail = new LinkedHashMap<>();

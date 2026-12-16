@@ -215,7 +215,7 @@ class CopilotServiceActionTest {
 
     // 落库的是服务端文案，不是原始 JSON
     ArgumentCaptor<String> persisted = ArgumentCaptor.forClass(String.class);
-    verify(conversationService).appendMessage(eq(5L), eq("assistant"), persisted.capture());
+    verify(conversationService).appendMessage(eq(5L), eq("assistant"), persisted.capture(), any(), any());
     assertEquals(answer, persisted.getValue(), "存进历史的 assistant 消息必须是同一段服务端文案");
     assertFalse(persisted.getValue().contains("{"), "历史里不得出现 JSON blob");
 
@@ -249,7 +249,7 @@ class CopilotServiceActionTest {
 
     // 历史是下一轮模型的上下文：存进 JSON 会让模型把自己「提议过」当成「已执行」
     ArgumentCaptor<String> persisted = ArgumentCaptor.forClass(String.class);
-    verify(conversationService).appendMessage(eq(5L), eq("assistant"), persisted.capture());
+    verify(conversationService).appendMessage(eq(5L), eq("assistant"), persisted.capture(), any(), any());
     assertEquals(answer, persisted.getValue());
     assertFalse(persisted.getValue().contains("{"), "历史里同样不得写入原始动作 JSON");
 
@@ -299,7 +299,7 @@ class CopilotServiceActionTest {
     verify(actionService, never()).propose(any(), any(), any(), any());
 
     ArgumentCaptor<String> persisted = ArgumentCaptor.forClass(String.class);
-    verify(conversationService).appendMessage(eq(5L), eq("assistant"), persisted.capture());
+    verify(conversationService).appendMessage(eq(5L), eq("assistant"), persisted.capture(), any(), any());
     assertFalse(persisted.getValue().contains("{"), "历史里同样不得写入原始动作 JSON");
 
     // 未知动作与角色无权是两种不同的失败：一个可能是模型幻觉/注入编造了动作 id，
@@ -333,7 +333,7 @@ class CopilotServiceActionTest {
     assertFalse(response.containsKey("proposedAction"), "提案失败时不得返回半成品 proposedAction");
 
     ArgumentCaptor<String> persisted = ArgumentCaptor.forClass(String.class);
-    verify(conversationService).appendMessage(eq(5L), eq("assistant"), persisted.capture());
+    verify(conversationService).appendMessage(eq(5L), eq("assistant"), persisted.capture(), any(), any());
     assertEquals(reason, persisted.getValue());
     assertFalse(persisted.getValue().contains("{"), "历史里不得出现原始 JSON");
   }
@@ -362,7 +362,7 @@ class CopilotServiceActionTest {
     assertFalse(response.containsKey("proposedAction"), "提案失败时不得返回半成品 proposedAction");
 
     ArgumentCaptor<String> persisted = ArgumentCaptor.forClass(String.class);
-    verify(conversationService).appendMessage(eq(5L), eq("assistant"), persisted.capture());
+    verify(conversationService).appendMessage(eq(5L), eq("assistant"), persisted.capture(), any(), any());
     assertEquals(reason, persisted.getValue());
     assertFalse(persisted.getValue().contains("{"), "历史里不得出现原始 JSON");
   }

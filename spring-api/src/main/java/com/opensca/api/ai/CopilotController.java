@@ -5,7 +5,9 @@ import com.opensca.api.permission.NoPermissionRequired;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executor;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -16,6 +18,9 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * AI Copilot 接口（单一前门）。
@@ -32,17 +37,36 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api/ai/copilot")
 public class CopilotController {
 
+  private static final Logger log = LoggerFactory.getLogger(CopilotController.class);
+
   private final CopilotService copilotService;
   private final CopilotConversationService conversationService;
   private final CopilotActionService actionService;
+  private final Executor streamExecutor;
+
+  /** 流超时上限（毫秒）：LLM 往返 × 4 轮 + 兜底，超过这个值一定已经出错了。 */
+  static final long MAX_STREAM_TIMEOUT_MS = 300_000L;
+  private static final long DEFAULT_STREAM_TIMEOUT_MS = 120_000L;
 
   public CopilotController(
       CopilotService copilotService,
       CopilotConversationService conversationService,
       CopilotActionService actionService) {
+    // Java 21：SSE 编排是长耗时阻塞调用（LLM 往返可达数十秒），用虚拟线程每请求一线程，
+    // 端点立即返回 emitter，容器线程不被占用；Tomcat 的异步超时由 emitter timeout 兜底。
+    this(copilotService, conversationService, actionService,
+        java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor());
+  }
+
+  CopilotController(
+      CopilotService copilotService,
+      CopilotConversationService conversationService,
+      CopilotActionService actionService,
+      Executor streamExecutor) {
     this.copilotService = copilotService;
     this.conversationService = conversationService;
     this.actionService = actionService;
+    this.streamExecutor = streamExecutor;
   }
 
   /**
@@ -75,6 +99,107 @@ public class CopilotController {
         request.conversationId(),
         request.question(),
         request.agentId());
+  }
+
+  /**
+   * SSE 流式对话：与 {@code /chat} 同一编排（{@link CopilotService#chatWithEvents}），
+   * 事件以 {@code event:<kind>} + {@code data:{json}} 逐条发出。
+   *
+   * <p>为什么用 GET 查询参数而不是 POST body：浏览器原生 {@code EventSource} 只支持 GET；
+   * 前端用 {@code fetch + ReadableStream}（需要带凭据与更长的超时），但保持 GET 使两种
+   * 客户端都能消费。问题文本经查询参数传输（HTTPS 下与 body 同级安全）；服务端长度
+   * 校验与 {@code /chat} 完全一致。
+   *
+   * @param timeoutMs 流超时（毫秒；上限 {@value #MAX_STREAM_TIMEOUT_MS}，默认 120s）
+   * @return {@link SseEmitter}，事件见 {@code CopilotService} 的事件契约
+   */
+  @GetMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+  @NoPermissionRequired
+  public SseEmitter chatStream(
+      @RequestParam(name = "page", required = false) String page,
+      @RequestParam(name = "resourceType", required = false) String resourceType,
+      @RequestParam(name = "resourceId", required = false) String resourceId,
+      @RequestParam(name = "conversationId", required = false) Long conversationId,
+      @RequestParam(name = "question") String question,
+      @RequestParam(name = "agentId", required = false) String agentId,
+      @RequestParam(name = "timeoutMs", required = false) Long timeoutMs) {
+    long timeout = timeoutMs == null || timeoutMs <= 0
+        ? DEFAULT_STREAM_TIMEOUT_MS
+        : Math.min(timeoutMs, MAX_STREAM_TIMEOUT_MS);
+    SseEmitter emitter = new SseEmitter(timeout);
+    // 超时即容断：容器线程杀不掉编排（虚拟线程里跑着 LLM 往返），这里只负责把 emitter
+    // 标记完成，避免半开的 HTTP 连接挂着；编排侧发现写失败会自行停止发事件。
+    emitter.onTimeout(emitter::complete);
+    emitter.onError(reason -> { });
+    streamExecutor.execute(() -> runStream(emitter, page, resourceType, resourceId,
+        conversationId, question, agentId));
+    return emitter;
+  }
+
+  /** 异步编排体：逐事件 send，收尾 complete；编排抛错时发 error 事件后 completeWithError。 */
+  private void runStream(
+      SseEmitter emitter,
+      String page,
+      String resourceType,
+      String resourceId,
+      Long conversationId,
+      String question,
+      String agentId) {
+    try {
+      Map<String, Object> response = copilotService.chatWithEvents(
+          page, resourceType, resourceId, conversationId, question, agentId,
+          event -> {
+            try {
+              emitter.send(SseEmitter.event()
+                  .name(String.valueOf(event.get("kind")))
+                  .data(eventJson(event)));
+            } catch (java.io.IOException ioEx) {
+              // 客户端断开是常态（关闭抽屉/刷新页面）：记 debug，不再向已死的流写后续事件
+              log.debug("SSE 发送失败（客户端可能已断开）: {}", ioEx.getMessage());
+              throw new java.io.UncheckedIOException(ioEx);
+            }
+          });
+      if (log.isDebugEnabled()) {
+        log.debug("Copilot 流式对话完成: conversationId={}, durationMs={}",
+            response.get("conversationId"), response.get("durationMs"));
+      }
+      emitter.complete();
+    } catch (Exception ex) {
+      // 编排或发送中途失败：把原因作为最后一个事件交给前端（降级由前端自行决定），
+      // 再以异常收尾让容器触发 onError/超时清理；绝不让异常外泄到容器日志顶层。
+      log.warn("Copilot 流式对话中断: {}", ex.getMessage());
+      try {
+        emitter.send(SseEmitter.event().name("error").data(eventJson(Map.of(
+            "kind", "error",
+            "message", ex.getMessage() == null ? "流式对话中断" : ex.getMessage()))));
+      } catch (Exception sendEx) {
+        log.debug("SSE 错误事件发送失败（客户端已断开）: {}", sendEx.getMessage());
+      }
+      emitter.completeWithError(ex);
+    }
+  }
+
+  /**
+   * 把事件序列化为 {@code data:} 载荷（{@code kind} 恒在首位，供前端与测试分派）。
+   *
+   * <p>只调用 {@link Map#keySet} 的插入顺序（LinkedHashMap）——Jackson 默认按 getter/
+   * 字段顺序序列化 Map 键，这里不再排序，保证 {@code {"kind":...}} 开头。
+   */
+  static String eventJson(Map<String, Object> event) {
+    Map<String, Object> ordered = new LinkedHashMap<>();
+    ordered.put("kind", event.get("kind"));
+    for (Map.Entry<String, Object> entry : event.entrySet()) {
+      if (!"kind".equals(entry.getKey())) {
+        ordered.put(entry.getKey(), entry.getValue());
+      }
+    }
+    try {
+      return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(ordered);
+    } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+      // 事件载荷都是基础类型（字符串/数字/布尔/小 Map），序列化失败只在极端脏数据下发生；
+      // 兜底成一个可解析的 error 事件，绝不向流里写半个 JSON。
+      return "{\"kind\":\"error\",\"message\":\"事件序列化失败\"}";
+    }
   }
 
   /**

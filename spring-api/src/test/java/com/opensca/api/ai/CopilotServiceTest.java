@@ -234,10 +234,10 @@ class CopilotServiceTest {
     assertEquals("服务端存下的回答", messages.get(2).get("content"));
     assertTrue(((String) messages.get(3).get("content")).contains("我的问题：继续问"));
 
-    // 续聊不新建会话，且回答落库
+    // 续聊不新建会话，且回答落库（V35：appendMessage 带 process/durationMs 形参）
     verify(conversationService, never()).createConversation(any(), any(), any(), any());
-    verify(conversationService).appendMessage(77L, "user", "继续问");
-    verify(conversationService).appendMessage(77L, "assistant", "ok");
+    verify(conversationService).appendMessage(77L, "user", "继续问", List.of(), null);
+    verify(conversationService).appendMessage(eq(77L), eq("assistant"), eq("ok"), any(), any());
     assertEquals(77L, result.get("conversationId"));
   }
 

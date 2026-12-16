@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   buildCopilotChatPayload,
   copilotChat,
@@ -7,6 +7,7 @@ import {
   getCopilotStatus,
   listCopilotActions,
   listCopilotConversations,
+  streamCopilotChat,
 } from '../api/client'
 
 /**
@@ -52,7 +53,61 @@ function writeStoredAgentId(id) {
 
 /** 服务端历史消息只保留 role/content，其余字段（提案等）不入历史。 */
 function toChatMessage(item) {
-  return { role: item.role, content: item.content == null ? '' : String(item.content) }
+  const message = { role: item.role, content: item.content == null ? '' : String(item.content) }
+  // 消息 id：服务端主键，折叠条 testid / 终态写回的稳定锚点；本地消息没有 id 时用下标。
+  if (item.id != null) message.id = item.id
+  // 持久化过程时间线（V35 process_json）：随会话详情一起下发，回放「AI 做了什么」。
+  // 旧消息没有 process：时间线兜底为空数组，渲染层据此不显示折叠条。
+  message.timeline = Array.isArray(item.process)
+    ? item.process.filter(Boolean)
+    : []
+  if (item.durationMs != null) message.durationMs = item.durationMs
+  return message
+}
+
+/**
+ * 流式事件 → 消息 timeline 条目（只保留渲染需要的字段）。
+ *
+ * 过程时间线是给「回看 AI 做了什么」用的：不收原始 args（可能是大对象），
+ * 收掩码后参数的可读摘要；tool_result 保留条数/耗时/失败原因。
+ * 导出共享：抽屉（CopilotDrawer）的流式通路复用同一构造，避免两边口径漂移。
+ */
+export function timelineEntryOf(event) {
+  const entry = { t: new Date().toISOString(), kind: event.kind }
+  if (event.kind === 'phase') entry.phase = event.phase || 'thinking'
+  if (event.kind === 'tool_call') {
+    entry.tool = event.tool || ''
+    entry.summary = argsSummary(event.args)
+  }
+  if (event.kind === 'tool_result') {
+    entry.tool = event.tool || ''
+    entry.ok = event.ok !== false
+    if (event.rows != null) entry.rows = event.rows
+    if (event.total != null && event.rows == null) entry.rows = event.total
+    if (event.durationMs != null) entry.durationMs = event.durationMs
+    if (event.error) entry.error = event.error
+  }
+  if (event.kind === 'answer_delta') {
+    entry.text = event.text || ''
+    entry.final = Boolean(event.final)
+  }
+  return entry
+}
+
+/** 掩码后参数的一行摘要（projectId=3, keyword=log4j）；凭据类键已由服务端掩码。 */
+function argsSummary(args) {
+  if (!args || typeof args !== 'object') return ''
+  return Object.entries(args)
+    .map(([key, value]) => `${key}=${typeof value === 'object' ? JSON.stringify(value) : String(value)}`)
+    .join(', ')
+}
+
+/** 流式结束后的最终 timeline：服务端 done 带了封顶后的 process 数组就按它收口。 */
+function finalTimeline(events, doneEvent) {
+  if (Array.isArray(doneEvent?.process) && doneEvent.process.length) {
+    return doneEvent.process.filter(Boolean)
+  }
+  return events
 }
 
 /**
@@ -77,6 +132,9 @@ export function useCopilotChat({
   const [messagesLoading, setMessagesLoading] = useState(false)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
+  // 流式回调在 streamCopilotChat 的闭包里同步推进消息；流中断后抢救「已到达的
+  // timeline」不能等 React 渲染（ref 依赖 effect 提交），所以在事件回调里同步累积。
+  const liveTimelineRef = useRef([])
   // 智能体选择：localStorage 优先，其次后端默认，最后清单第一位
   const [agentChoice, setAgentChoice] = useState(() => readStoredAgentId())
 
@@ -219,32 +277,87 @@ export function useCopilotChat({
     setSending(true)
     const nextMessages = [...messages, { role: 'user', content: question }]
     setMessages(nextMessages)
+    const payload = buildCopilotChatPayload({
+      page,
+      resourceType,
+      resourceId,
+      conversationId,
+      question,
+      agentId,
+    })
     try {
-      const data = await copilotChat(buildCopilotChatPayload({
-        page,
-        resourceType,
-        resourceId,
-        conversationId,
-        question,
-        agentId,
-      }))
-      setMessages([...nextMessages, {
+      // 流式通路：phase/tool_call/tool_result 实时进 timeline；answer_delta 实时改气泡；
+      // proposedAction 只在 done 事件落地。事件对象里 kind 恒在，分派只认它。
+      const timeline = []
+      liveTimelineRef.current = timeline
+      let streamedAnswer = ''
+      let doneEvent = null
+      let finalResponse = null
+      await streamCopilotChat(payload, (event) => {
+        if (!event || !event.kind) return
+        if (event.kind === 'done') {
+          doneEvent = event
+          return
+        }
+        timeline.push(timelineEntryOf(event))
+        if (event.kind === 'answer_delta') {
+          streamedAnswer += event.text || ''
+        }
+        setMessages([...nextMessages, {
+          role: 'assistant',
+          content: streamedAnswer,
+          streaming: true,
+          timeline: [...timeline],
+          toolCalls: [],
+          proposedAction: null,
+        }])
+      })
+      const done = doneEvent || {}
+      // 零事件流（网关截断 / 非流式响应被误路由到这里）：等价于失败，
+      // 交给降级路径走旧端点拿完整回答，绝不把空气泡当成功渲染。
+      if (doneEvent == null && streamedAnswer === '' && finalResponse == null) {
+        throw new Error('流式响应为空')
+      }
+      const answer = String(finalResponse?.answer ?? streamedAnswer ?? '')
+      const streamedMessage = {
         role: 'assistant',
-        content: String(data?.answer ?? ''),
-        toolCalls: Array.isArray(data?.toolCalls) ? data.toolCalls : [],
-        // 提案挂在它所属的这条回答上：卡片不能脱离上下文单独漂在列表顶部
-        proposedAction: data?.proposedAction || null,
-      }])
-      if (data?.conversationId) setConversationId(data.conversationId)
-      // 新开的会话（首条消息）会出现在左侧会话列表里：回答落地后刷新一次；
-      // 续聊不需要刷新（列表项的时间/条数不参与当前对话的展示）。
-      if (conversationId == null) refreshConversations()
-      return data
-    } catch (err) {
-      // 503/502/400 都在这里收口成可读文案；消息列表只保留用户那句（服务端没存成功）
-      setError(err?.message || 'AI 助手暂时不可用')
-      setMessages(nextMessages)
-      return null
+        content: answer,
+        streaming: false,
+        timeline: finalTimeline(timeline, done),
+        toolCalls: Array.isArray(done.toolCalls) ? done.toolCalls : [],
+        proposedAction: done.proposedAction || null,
+      }
+      if (done.durationMs != null) streamedMessage.durationMs = done.durationMs
+      setMessages([...nextMessages, streamedMessage])
+      if (done.conversationId != null) setConversationId(done.conversationId)
+      if (conversationId == null && done.conversationId != null) refreshConversations()
+      return { ...streamedMessage, streamed: true }
+    } catch (streamError) {
+      // 流式中断：保留已到达的部分（liveTimelineRef 在事件回调里同步累积，
+      // 不依赖 React 提交），降级调用旧 POST /chat 兜底完整回答；
+      // 两边都失败才报「暂时不可用」。
+      try {
+        const data = await copilotChat(payload)
+        const arrivedTimeline = Array.isArray(liveTimelineRef.current)
+          ? [...liveTimelineRef.current]
+          : []
+        setMessages([...nextMessages, {
+          role: 'assistant',
+          content: String(data?.answer ?? ''),
+          streaming: false,
+          timeline: arrivedTimeline,
+          toolCalls: Array.isArray(data?.toolCalls) ? data.toolCalls : [],
+          proposedAction: data?.proposedAction || null,
+        }])
+        if (data?.conversationId) setConversationId(data.conversationId)
+        if (conversationId == null) refreshConversations()
+        setError(`流式通道中断，已用普通方式完成本次回答（${streamError?.message || '未知原因'}）`)
+        return { ...(data || {}), streamed: false }
+      } catch (err) {
+        setError(err?.message || streamError?.message || 'AI 助手暂时不可用')
+        setMessages(nextMessages)
+        return null
+      }
     } finally {
       setSending(false)
     }

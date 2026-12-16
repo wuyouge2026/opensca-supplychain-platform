@@ -1137,6 +1137,14 @@ export async function copilotChat(payload) {
 }
 
 /**
+ * POST /ai/copilot/chat/stream — SSE 流式对话（实现见 ./copilotStream）。
+ *
+ * 从这里统一 re-export：Copilot 相关的网络入口都收敛在 client.js，
+ * hook/组件只 import 本模块，测试也只需 mock 这一个模块。
+ */
+export { streamCopilotChat } from './copilotStream'
+
+/**
  * POST /ai/copilot/actions/{proposalId}/confirm — 用户点「确认执行」。
  *
  * 执行的是服务端在提案时冻结的参数，不是本次请求里的任何内容；重复确认由服务端返回 409。

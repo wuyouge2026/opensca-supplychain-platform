@@ -4,6 +4,7 @@ import com.opensca.api.audit.AuditService;
 import com.opensca.api.auth.AuthService;
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.config.AppProperties;
+import com.opensca.api.config.JsonSupport;
 import com.opensca.api.security.TenantContext;
 import com.opensca.api.security.TenantScope;
 import java.sql.Timestamp;
@@ -13,6 +14,8 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -44,6 +47,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class CopilotConversationService {
 
+  private static final Logger log = LoggerFactory.getLogger(CopilotConversationService.class);
+
   private static final int MAX_TITLE_CHARS = 60;
   private static final int MAX_LIST_LIMIT = 100;
   private static final int DEFAULT_LIST_LIMIT = 30;
@@ -58,16 +63,28 @@ public class CopilotConversationService {
   private final TenantScope tenantScope;
   private final AuditService auditService;
   private final AppProperties.Copilot config;
+  private final JsonSupport json;
 
   public CopilotConversationService(
       JdbcTemplate jdbcTemplate,
       TenantScope tenantScope,
       AuditService auditService,
       AppProperties properties) {
+    this(jdbcTemplate, tenantScope, auditService, properties,
+        new JsonSupport(new com.fasterxml.jackson.databind.ObjectMapper()));
+  }
+
+  CopilotConversationService(
+      JdbcTemplate jdbcTemplate,
+      TenantScope tenantScope,
+      AuditService auditService,
+      AppProperties properties,
+      JsonSupport json) {
     this.jdbcTemplate = jdbcTemplate;
     this.tenantScope = tenantScope;
     this.auditService = auditService;
     this.config = properties.getCopilot();
+    this.json = json;
   }
 
   /** 是否启用对话历史（留存 0 天 = 关闭，仅内存会话）。 */
@@ -194,16 +211,31 @@ public class CopilotConversationService {
   }
 
   /**
-   * 追加一条消息到会话。
-   *
-   * <p>校验归属；会话不存在、历史关闭或**已达消息上限**时返回 {@code false}，不抛错。
-   * 上限判定与自增放在同一条 UPDATE 里（{@code WHERE message_count < ?}），
-   * 避免"先读后写"的并发竞态。
+   * 追加一条消息（不带时间线的兼容入口，委托给完整重载）。
    *
    * @return 是否真的写入
    */
   @Transactional
   public boolean appendMessage(Long conversationId, String role, String content) {
+    return appendMessage(conversationId, role, content, List.of(), null);
+  }
+
+  /**
+   * 追加一条消息并持久化过程时间线（V35 {@code process_json} / {@code duration_ms}）。
+   *
+   * <p>校验归属；会话不存在、历史关闭或**已达消息上限**时返回 {@code false}，不抛错。
+   * 上限判定与自增放在同一条 UPDATE 里（{@code WHERE message_count < ?}），
+   * 避免"先读后写"的并发竞态。时间线与耗时只随 assistant 消息写入
+   * （user 消息恒为 NULL）；写入前裁剪到 200 条。
+   *
+   * @param process 时间线条目（{@code {t, kind, tool?, summary?, ok?, durationMs?, rows?, error?}}）
+   * @param durationMs 整轮问答耗时（毫秒；可为 null）
+   * @return 是否真的写入
+   */
+  @Transactional
+  public boolean appendMessage(
+      Long conversationId, String role, String content,
+      List<Map<String, Object>> process, Integer durationMs) {
     if (conversationId == null || !historyEnabled()) {
       return false;
     }
@@ -222,9 +254,23 @@ public class CopilotConversationService {
     if (!"user".equals(role) && !"assistant".equals(role)) {
       throw new IllegalArgumentException("非法的消息角色: " + role);
     }
+    // 时间线只随 assistant 消息落库：user 消息的过程就是那一句问题本身，无需另存。
+    // 写入前裁剪到 200 条（CopilotService.capTimeline 是同一口径；这里兜底防御，
+    // 服务层不该信任调用方一定记得裁剪）。序列化失败按无时间线处理，不影响回答本身。
+    List<Map<String, Object>> capped =
+        "assistant".equals(role) ? CopilotService.capTimeline(process) : List.of();
+    String processJson = null;
+    if (!capped.isEmpty()) {
+      try {
+        processJson = json.write(capped);
+      } catch (RuntimeException ex) {
+        log.warn("Copilot 过程时间线序列化失败（消息正文不受影响）", ex);
+      }
+    }
     jdbcTemplate.update(
-        "INSERT INTO copilot_message (conversation_id, role, content) VALUES (?, ?, ?)",
-        conversationId, role, content == null ? "" : content);
+        "INSERT INTO copilot_message (conversation_id, role, content, process_json, duration_ms)"
+            + " VALUES (?, ?, ?, ?, ?)",
+        conversationId, role, content == null ? "" : content, processJson, durationMs);
     return true;
   }
 
@@ -253,12 +299,15 @@ public class CopilotConversationService {
 
   /**
    * 会话详情（消息按时间顺序；越权/不存在 → 404）。
+   *
+   * <p>V35：assistant 消息附带持久化的过程时间线 {@code process}（数组，没有时间线的
+   * 旧消息不含该键）与整轮耗时 {@code durationMs}；解析失败按无时间线处理（旧数据宽容）。
    */
   public Map<String, Object> getConversation(long conversationId) {
     Map<String, Object> conversation = requireOwned(conversationId);
     List<Map<String, Object>> messages = jdbcTemplate.query(
         """
-        SELECT id, role, content, created_at
+        SELECT id, role, content, process_json, duration_ms, created_at
         FROM copilot_message
         WHERE conversation_id = ?
         ORDER BY id ASC
@@ -271,11 +320,49 @@ public class CopilotConversationService {
           item.put("content", rs.getString("content"));
           Timestamp created = rs.getTimestamp("created_at");
           item.put("createdAt", created == null ? "" : created.toInstant().toString());
+          Integer durationMs = readDurationMs(rs);
+          if (durationMs != null) {
+            item.put("durationMs", durationMs);
+          }
+          List<Map<String, Object>> process = readProcess(rs.getString("process_json"));
+          if (!process.isEmpty()) {
+            item.put("process", process);
+          }
           return item;
         },
         conversationId, MAX_DETAIL_MESSAGES);
     conversation.put("messages", messages);
     return conversation;
+  }
+
+  /** {@code duration_ms} → Integer（NULL → null；前端据此不显示总耗时）。 */
+  private Integer readDurationMs(java.sql.ResultSet rs) throws java.sql.SQLException {
+    int value = rs.getInt("duration_ms");
+    return rs.wasNull() ? null : value;
+  }
+
+  /**
+   * {@code process_json} → 时间线数组。
+   *
+   * <p>宽容规则：NULL / 空白 / 非法 JSON / 结构不是数组 → 空列表（旧消息与异常数据
+   * 一律不阻断会话详情）；条目里没有 {@code kind} 的脏数据跳过。
+   */
+  private List<Map<String, Object>> readProcess(String processJson) {
+    if (processJson == null || processJson.isBlank()) {
+      return List.of();
+    }
+    List<Map<String, Object>> parsed = json.readList(processJson);
+    if (parsed.isEmpty()) {
+      return List.of();
+    }
+    List<Map<String, Object>> entries = new ArrayList<>(parsed.size());
+    for (Map<String, Object> entry : parsed) {
+      if (entry == null || entry.get("kind") == null) {
+        continue;
+      }
+      entries.add(entry);
+    }
+    return entries;
   }
 
   /** 删除会话（仅本人；越权/不存在 → 404）。 */

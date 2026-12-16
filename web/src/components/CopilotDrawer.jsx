@@ -38,8 +38,11 @@ import {
   getCopilotStatus,
   listCopilotActions,
   listCopilotConversations,
+  streamCopilotChat,
 } from '../api/client'
 import { groupForPath, pickPrompts } from '../constants/copilotPrompts'
+import { timelineEntryOf } from '../hooks/useCopilotChat'
+import CopilotTimeline from './CopilotTimeline'
 
 // 浮层宽度：固定 400px 在中文长回答下换行过密，改为随断点放大；窄屏占满全宽。
 const DRAWER_WIDTH = { xs: '100%', sm: 560, md: 640 }
@@ -732,27 +735,75 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
     const nextMessages = [...messages, { role: 'user', content: question }]
     setMessages(nextMessages)
     setInput('')
+    const payload = buildCopilotChatPayload({
+      page: pathname,
+      resourceType: context.resourceType,
+      resourceId: context.resourceId,
+      conversationId,
+      question,
+      agentId,
+    })
+    // 流式通路（与 useCopilotChat 同一套语义）：事件实时进 timeline，
+    // answer_delta 实时改气泡；中断时降级旧 POST /chat 兜底完整回答。
+    const timeline = []
+    let streamedAnswer = ''
+    let doneEvent = null
     try {
-      const data = await copilotChat(buildCopilotChatPayload({
-        page: pathname,
-        resourceType: context.resourceType,
-        resourceId: context.resourceId,
-        conversationId,
-        question,
-        agentId,
-      }))
-      setMessages([...nextMessages, { role: 'assistant', content: String(data?.answer || ''),
-        toolCalls: Array.isArray(data?.toolCalls) ? data.toolCalls : [],
-        // 提案挂在它所属的这条回答上：卡片不能脱离上下文单独漂在列表顶部
-        proposedAction: data?.proposedAction || null }])
-      if (data?.conversationId) setConversationId(data.conversationId)
-    } catch (err) {
-      setError(err.message || 'AI 助手暂时不可用')
-      setMessages(nextMessages)
+      await streamCopilotChat(payload, (event) => {
+        if (!event || !event.kind) return
+        if (event.kind === 'done') {
+          doneEvent = event
+          return
+        }
+        const entry = timelineEntryOf(event)
+        timeline.push(entry)
+        if (event.kind === 'answer_delta') {
+          streamedAnswer += event.text || ''
+        }
+        setMessages([...nextMessages, {
+          role: 'assistant',
+          content: streamedAnswer,
+          streaming: true,
+          timeline: [...timeline],
+          toolCalls: [],
+          proposedAction: null,
+        }])
+      })
+      const done = doneEvent || {}
+      const answer = String(done.answer ?? streamedAnswer ?? '')
+      setMessages([...nextMessages, {
+        role: 'assistant',
+        content: answer,
+        streaming: false,
+        timeline: Array.isArray(done.process) && done.process.length
+          ? done.process.filter(Boolean)
+          : [...timeline],
+        toolCalls: Array.isArray(done.toolCalls) ? done.toolCalls : [],
+        proposedAction: done.proposedAction || null,
+        ...(done.durationMs != null ? { durationMs: done.durationMs } : {}),
+      }])
+      if (done.conversationId != null) setConversationId(done.conversationId)
+    } catch (streamError) {
+      try {
+        const data = await copilotChat(payload)
+        setMessages([...nextMessages, {
+          role: 'assistant',
+          content: String(data?.answer || ''),
+          streaming: false,
+          timeline: [...timeline],
+          toolCalls: Array.isArray(data?.toolCalls) ? data.toolCalls : [],
+          proposedAction: data?.proposedAction || null,
+        }])
+        if (data?.conversationId) setConversationId(data.conversationId)
+        setError(`流式通道中断，已用普通方式完成本次回答（${streamError?.message || '未知原因'}）`)
+      } catch (err) {
+        setError(err.message || 'AI 助手暂时不可用')
+        setMessages(nextMessages)
+      }
     } finally {
       setSending(false)
     }
-  }, [context, conversationId, messages, pathname, sending])
+  }, [agentId, context, conversationId, messages, pathname, sending])
 
   const unavailable = status.checked && !status.available
 
@@ -1058,6 +1109,16 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
                             }}
                           >
                             {item.content}
+                            {item.streaming && Array.isArray(item.timeline) && item.timeline.length > 0 ? (
+                              <CopilotTimeline timeline={item.timeline} streaming />
+                            ) : null}
+                            {!item.streaming && Array.isArray(item.timeline) && item.timeline.length > 0 ? (
+                              <CopilotTimeline
+                                timeline={item.timeline}
+                                durationMs={item.durationMs}
+                                messageKey={item.id ?? index}
+                              />
+                            ) : null}
                             {Array.isArray(item.toolCalls) && item.toolCalls.length > 0 ? (
                               <Box sx={{ mt: 1, pt: 1, borderTop: '1px dashed', borderColor: 'divider' }}>
                                 {item.toolCalls.map((call, callIndex) => (

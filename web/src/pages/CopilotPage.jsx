@@ -27,6 +27,7 @@ import PersonOutlineIcon from '@mui/icons-material/PersonOutline'
 import SendIcon from '@mui/icons-material/Send'
 import SmartToyIcon from '@mui/icons-material/SmartToy'
 import { CopilotActionCard, formatConversationTime } from '../components/CopilotDrawer'
+import CopilotTimeline from '../components/CopilotTimeline'
 import { useCopilotChat } from '../hooks/useCopilotChat'
 
 /**
@@ -460,7 +461,17 @@ export default function CopilotPage() {
                           }}
                         >
                           {item.content}
-                          {Array.isArray(item.toolCalls) && item.toolCalls.length > 0 ? (
+                          {item.streaming && Array.isArray(item.timeline) && item.timeline.length > 0 ? (
+                            <CopilotTimeline timeline={item.timeline} streaming />
+                          ) : null}
+                          {!item.streaming && Array.isArray(item.timeline) && item.timeline.length > 0 ? (
+                            <CopilotTimeline
+                              timeline={item.timeline}
+                              durationMs={item.durationMs}
+                              messageKey={item.id ?? index}
+                            />
+                          ) : null}
+                          {!item.streaming && Array.isArray(item.toolCalls) && item.toolCalls.length > 0 ? (
                             <Box sx={{ mt: 1, pt: 1, borderTop: '1px dashed', borderColor: 'divider' }}>
                               {item.toolCalls.map((call, callIndex) => (
                                 <Typography
@@ -487,7 +498,7 @@ export default function CopilotPage() {
                     </ListItem>
                   )
                 })}
-                {sending ? (
+                {sending && !messages.some((item) => item.streaming) ? (
                   <ListItem disableGutters disablePadding>
                     <CircularProgress size={18} sx={{ mr: 1.25 }} />
                     <Typography sx={{ fontSize: 13.5, color: 'text.secondary' }}>
