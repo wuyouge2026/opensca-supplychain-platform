@@ -93,3 +93,57 @@ export async function streamCopilotChat(payload, onEvent) {
   await parseSseStream(response, onEvent)
   return response
 }
+
+/**
+ * 聊天附件大小上限（200MB）：与服务端 CopilotChatUploadService.MAX_ATTACHMENT_BYTES 同一数值。
+ * 双端一致才不会出现「前端能传、后端拒」；改动时两边必须同步。
+ */
+export const CHAT_ATTACHMENT_MAX_BYTES = 200 * 1024 * 1024
+
+/**
+ * 聊天附件允许的扩展名：与扫描中心上传通道接受的制品/图片格式对齐（zip/jar/war/tar.gz/tgz/png/jpg）。
+ */
+export const CHAT_ATTACHMENT_ACCEPT = '.zip,.jar,.war,.tar.gz,.tgz,.png,.jpg'
+
+/**
+ * 附件对话的客户端预检：超限给可读错误（不发起请求），调用方直接把 message 展示给用户。
+ *
+ * @param {File} file 用户选择的附件
+ * @throws {Error} 超过 200MB 时抛出带上限说明的错误
+ */
+export function requireAttachmentSizeWithinLimit(file) {
+  if (file && file.size > CHAT_ATTACHMENT_MAX_BYTES) {
+    const mb = (file.size / (1024 * 1024)).toFixed(1)
+    throw new Error(`附件超过大小上限 200MB（当前 ${mb} MB）；大文件请到扫描中心使用直传通道上传`)
+  }
+}
+
+/**
+ * 附件流式对话（multipart）：`POST /api/ai/copilot/chat/upload`。
+ *
+ * 与 {@link streamCopilotChat} 的差异只在请求编码：file + meta（ChatRequest 同构 JSON）
+ * 两个 part，SSE 事件流完全一致（同一 parseSseStream 解析器，契约不分叉）。
+ *
+ * @param {File} file 附件文件
+ * @param {object} payload 与 copilotChat 完全相同的请求体（另带 attachmentExpected 声明）
+ * @param {(event: object) => void} onEvent 每个解析出的 SSE 事件回调一次
+ * @returns {Promise<Response>} 原始响应
+ */
+export async function streamCopilotChatUpload(file, payload, onEvent) {
+  const token =
+    typeof window !== 'undefined' ? window.localStorage.getItem('token') || '' : ''
+  const meta = { ...payload, attachmentExpected: true }
+  const form = new FormData()
+  form.append('file', file)
+  form.append('meta', JSON.stringify(meta))
+  const response = await fetch('/api/ai/copilot/chat/upload', {
+    method: 'POST',
+    headers: {
+      Accept: 'text/event-stream',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: form,
+  })
+  await parseSseStream(response, onEvent)
+  return response
+}

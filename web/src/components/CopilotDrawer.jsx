@@ -20,6 +20,7 @@ import Tooltip from '@mui/material/Tooltip'
 import Typography from '@mui/material/Typography'
 import AddCommentOutlinedIcon from '@mui/icons-material/AddCommentOutlined'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
+import AttachFileIcon from '@mui/icons-material/AttachFile'
 import CloseIcon from '@mui/icons-material/Close'
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline'
 import HistoryIcon from '@mui/icons-material/History'
@@ -30,6 +31,7 @@ import SmartToyIcon from '@mui/icons-material/SmartToy'
 import {
   buildCopilotChatPayload,
   cancelCopilotAction,
+  CHAT_ATTACHMENT_ACCEPT,
   clearCopilotConversations,
   confirmCopilotAction,
   copilotChat,
@@ -39,6 +41,7 @@ import {
   listCopilotActions,
   listCopilotConversations,
   streamCopilotChat,
+  streamCopilotChatUpload,
 } from '../api/client'
 import { groupForPath, pickPrompts } from '../constants/copilotPrompts'
 import { timelineEntryOf } from '../hooks/useCopilotChat'
@@ -518,9 +521,12 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
   const [conversations, setConversations] = useState([])
   const [historyLoading, setHistoryLoading] = useState(false)
   const [input, setInput] = useState('')
+  // 待发送附件（单文件）：经 preflight 校验后展示为可移除 chip，随下一条消息一起发出
+  const [attachment, setAttachment] = useState(null)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
   const listRef = useRef(null)
+  const fileInputRef = useRef(null)
   const pathname = typeof window === 'undefined' ? '/' : window.location.pathname
   const context = useMemo(() => resolveContext(pathname), [pathname])
   const historyEnabled = Boolean(status.historyEnabled)
@@ -628,6 +634,7 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
     setMessages([])
     setConversationId(null)
     setInput('')
+    setAttachment(null)
     setError('')
     setView('chat')
   }, [])
@@ -670,6 +677,8 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
     setAgentId(nextId)
     setMessages([])
     setConversationId(null)
+    setInput('')
+    setAttachment(null)
     setError('')
   }
 
@@ -727,14 +736,47 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
       : context.resourceType === 'scan' ? 'scan'
       : context.page || 'default', promptOffset)
 
-  const handleSend = useCallback(async (text) => {
+  /** 附件字节数 → 可读 MB（chip 提示用；与服务端 megabytes 同一格式）。 */
+  function formatAttachmentSize(bytes) {
+    if (!Number.isFinite(bytes) || bytes <= 0) return ''
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  }
+
+  /**
+   * 选择附件：超限给可读错误并清空选择（客户端预检，双端同一 200MB 上限）。
+   * 格式白名单由 input accept 提示（.zip/.jar/.war/.tar.gz/.tgz/.png/.jpg），
+   * accept 只是选择器过滤，最终校验以大小为准。
+   */
+  const handleAttachmentChange = (event) => {
+    const file = event.target.files && event.target.files[0]
+    event.target.value = ''
+    if (!file) return
+    if (file.size > 200 * 1024 * 1024) {
+      setError(`附件超过大小上限 200MB（当前 ${(file.size / (1024 * 1024)).toFixed(1)} MB）；大文件请到扫描中心使用直传通道上传`)
+      return
+    }
+    setError('')
+    setAttachment(file)
+  }
+
+  const handleSend = useCallback(async (text, sendAttachment) => {
+    // 未显式传附件时取当前 chip（输入区发送键/建议提问都走这条路）；
+    // 显式传 null（内部降级路径）则强制纯文字。
+    const file = sendAttachment === undefined ? attachment : sendAttachment
     const question = (text || '').trim()
-    if (!question || sending) return
+    if ((!question && !file) || sending) return
     setError('')
     setSending(true)
-    const nextMessages = [...messages, { role: 'user', content: question }]
+    // 附件消息的气泡正文：有文字用文字；纯附件时给一句可读占位（服务端历史只存文字）。
+    const displayText = question || `📎 ${file?.name || '附件'}`
+    const nextMessages = [...messages, {
+      role: 'user',
+      content: displayText,
+      ...(file ? { attachment: { name: file.name, size: file.size } } : {}),
+    }]
     setMessages(nextMessages)
     setInput('')
+    setAttachment(null)
     const payload = buildCopilotChatPayload({
       page: pathname,
       resourceType: context.resourceType,
@@ -744,31 +786,53 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
       agentId,
     })
     // 流式通路（与 useCopilotChat 同一套语义）：事件实时进 timeline，
-    // answer_delta 实时改气泡；中断时降级旧 POST /chat 兜底完整回答。
+    // answer_delta 实时改气泡；带附件时走 multipart /chat/upload（SSE 同构），
+    // 失败不降级旧 JSON 端点（multipart 语义无法映射）。
     const timeline = []
     let streamedAnswer = ''
     let doneEvent = null
     try {
-      await streamCopilotChat(payload, (event) => {
-        if (!event || !event.kind) return
-        if (event.kind === 'done') {
-          doneEvent = event
-          return
-        }
-        const entry = timelineEntryOf(event)
-        timeline.push(entry)
-        if (event.kind === 'answer_delta') {
-          streamedAnswer += event.text || ''
-        }
-        setMessages([...nextMessages, {
-          role: 'assistant',
-          content: streamedAnswer,
-          streaming: true,
-          timeline: [...timeline],
-          toolCalls: [],
-          proposedAction: null,
-        }])
-      })
+      await (file
+        ? streamCopilotChatUpload(file, payload, (event) => {
+          if (!event || !event.kind) return
+          if (event.kind === 'done') {
+            doneEvent = event
+            return
+          }
+          const entry = timelineEntryOf(event)
+          timeline.push(entry)
+          if (event.kind === 'answer_delta') {
+            streamedAnswer += event.text || ''
+          }
+          setMessages([...nextMessages, {
+            role: 'assistant',
+            content: streamedAnswer,
+            streaming: true,
+            timeline: [...timeline],
+            toolCalls: [],
+            proposedAction: null,
+          }])
+        })
+        : streamCopilotChat(payload, (event) => {
+          if (!event || !event.kind) return
+          if (event.kind === 'done') {
+            doneEvent = event
+            return
+          }
+          const entry = timelineEntryOf(event)
+          timeline.push(entry)
+          if (event.kind === 'answer_delta') {
+            streamedAnswer += event.text || ''
+          }
+          setMessages([...nextMessages, {
+            role: 'assistant',
+            content: streamedAnswer,
+            streaming: true,
+            timeline: [...timeline],
+            toolCalls: [],
+            proposedAction: null,
+          }])
+        }))
       const done = doneEvent || {}
       const answer = String(done.answer ?? streamedAnswer ?? '')
       setMessages([...nextMessages, {
@@ -780,30 +844,36 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
           : [...timeline],
         toolCalls: Array.isArray(done.toolCalls) ? done.toolCalls : [],
         proposedAction: done.proposedAction || null,
+        ...(done.attachment != null ? { attachment: done.attachment } : {}),
         ...(done.durationMs != null ? { durationMs: done.durationMs } : {}),
       }])
       if (done.conversationId != null) setConversationId(done.conversationId)
     } catch (streamError) {
-      try {
-        const data = await copilotChat(payload)
-        setMessages([...nextMessages, {
-          role: 'assistant',
-          content: String(data?.answer || ''),
-          streaming: false,
-          timeline: [...timeline],
-          toolCalls: Array.isArray(data?.toolCalls) ? data.toolCalls : [],
-          proposedAction: data?.proposedAction || null,
-        }])
-        if (data?.conversationId) setConversationId(data.conversationId)
-        setError(`流式通道中断，已用普通方式完成本次回答（${streamError?.message || '未知原因'}）`)
-      } catch (err) {
-        setError(err.message || 'AI 助手暂时不可用')
+      if (file) {
+        setError(streamError?.message || '附件发送失败，请稍后重试')
         setMessages(nextMessages)
+      } else {
+        try {
+          const data = await copilotChat(payload)
+          setMessages([...nextMessages, {
+            role: 'assistant',
+            content: String(data?.answer || ''),
+            streaming: false,
+            timeline: [...timeline],
+            toolCalls: Array.isArray(data?.toolCalls) ? data.toolCalls : [],
+            proposedAction: data?.proposedAction || null,
+          }])
+          if (data?.conversationId) setConversationId(data.conversationId)
+          setError(`流式通道中断，已用普通方式完成本次回答（${streamError?.message || '未知原因'}）`)
+        } catch (err) {
+          setError(err.message || 'AI 助手暂时不可用')
+          setMessages(nextMessages)
+        }
       }
     } finally {
       setSending(false)
     }
-  }, [agentId, context, conversationId, messages, pathname, sending])
+  }, [agentId, attachment, context, conversationId, messages, pathname, sending])
 
   const unavailable = status.checked && !status.available
 
@@ -1108,6 +1178,17 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
                               color: isUser ? 'primary.contrastText' : 'text.primary',
                             }}
                           >
+                            {item.attachment ? (
+                              <Typography
+                                data-testid={`copilot-message-attachment-${index}`}
+                                sx={{ fontSize: 12.5, fontWeight: 500, mb: 0.5, opacity: 0.9 }}
+                              >
+                                📎 {item.attachment.name}
+                                {item.attachment.size
+                                  ? `（${formatAttachmentSize(item.attachment.size)}）`
+                                  : ''}
+                              </Typography>
+                            ) : null}
                             {item.content}
                             {item.streaming && Array.isArray(item.timeline) && item.timeline.length > 0 ? (
                               <CopilotTimeline timeline={item.timeline} streaming />
@@ -1221,8 +1302,19 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
                 </Box>
               </Box>
 
-              {/* 输入区：整块聚焦高亮，正文 15px，发送键 44x44 */}
+              {/* 输入区：整块聚焦高亮，正文 15px，发送键 44x44；附件按钮在输入框左侧 */}
               <Box sx={{ px: 2.5, pb: 2, pt: 0.5 }}>
+                {attachment ? (
+                  <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 0.75 }}>
+                    <Chip
+                      data-testid="copilot-attachment-chip"
+                      icon={<AttachFileIcon sx={{ fontSize: 16 }} />}
+                      label={`${attachment.name}${attachment.size ? `（${formatAttachmentSize(attachment.size)}）` : ''}`}
+                      onDelete={() => setAttachment(null)}
+                      sx={{ maxWidth: '100%', fontSize: 12.5, borderRadius: 1.5 }}
+                    />
+                  </Box>
+                ) : null}
                 <Paper
                   elevation={0}
                   variant="outlined"
@@ -1237,6 +1329,27 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
                     '&:focus-within': { borderColor: 'primary.main', boxShadow: '0 0 0 3px rgba(22,119,255,0.12)' },
                   }}
                 >
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept={CHAT_ATTACHMENT_ACCEPT}
+                    data-testid="copilot-attachment-input"
+                    style={{ display: 'none' }}
+                    onChange={handleAttachmentChange}
+                  />
+                  <Tooltip title="添加附件（zip/jar/war/tar.gz/png/jpg，≤200MB）">
+                    <span>
+                      <IconButton
+                        aria-label="copilot-attach"
+                        data-testid="copilot-attach-button"
+                        disabled={sending || unavailable}
+                        onClick={() => fileInputRef.current?.click()}
+                        sx={{ width: 36, height: 36, flexShrink: 0, mb: 0.25 }}
+                      >
+                        <AttachFileIcon />
+                      </IconButton>
+                    </span>
+                  </Tooltip>
                   <TextField
                     variant="standard"
                     fullWidth
@@ -1260,7 +1373,7 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
                   <Button
                     variant="contained"
                     aria-label="copilot-send"
-                    disabled={sending || unavailable || !input.trim()}
+                    disabled={sending || unavailable || (!input.trim() && !attachment)}
                     onClick={() => handleSend(input)}
                     sx={{ minWidth: 44, width: 44, height: 44, borderRadius: 2, flexShrink: 0 }}
                   >
@@ -1268,7 +1381,7 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
                   </Button>
                 </Paper>
                 <Typography sx={{ fontSize: 12.5, color: 'text.secondary', mt: 0.75, textAlign: 'center' }}>
-                  Enter 发送 · Shift + Enter 换行
+                  Enter 发送 · Shift + Enter 换行 · 可附扫描制品（≤200MB）
                 </Typography>
               </Box>
             </>

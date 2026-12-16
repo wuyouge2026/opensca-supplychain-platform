@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react'
+import React, { useCallback, useRef, useState } from 'react'
 import Alert from '@mui/material/Alert'
 import Avatar from '@mui/material/Avatar'
 import Box from '@mui/material/Box'
@@ -20,12 +20,14 @@ import Typography from '@mui/material/Typography'
 import { useTheme } from '@mui/material/styles'
 import useMediaQuery from '@mui/material/useMediaQuery'
 import AddCommentOutlinedIcon from '@mui/icons-material/AddCommentOutlined'
+import AttachFileIcon from '@mui/icons-material/AttachFile'
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline'
 import LightbulbOutlinedIcon from '@mui/icons-material/LightbulbOutlined'
 import MenuIcon from '@mui/icons-material/Menu'
 import PersonOutlineIcon from '@mui/icons-material/PersonOutline'
 import SendIcon from '@mui/icons-material/Send'
 import SmartToyIcon from '@mui/icons-material/SmartToy'
+import { CHAT_ATTACHMENT_ACCEPT } from '../api/client'
 import { CopilotActionCard, formatConversationTime } from '../components/CopilotDrawer'
 import CopilotTimeline from '../components/CopilotTimeline'
 import { useCopilotChat } from '../hooks/useCopilotChat'
@@ -166,6 +168,9 @@ export default function CopilotPage() {
   const narrow = useMediaQuery(theme.breakpoints.down('md'))
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [input, setInput] = useState('')
+  // 待发送附件（单文件）：chip 展示，随下一条消息一起走 multipart /chat/upload
+  const [attachment, setAttachment] = useState(null)
+  const fileInputRef = useRef(null)
 
   const chat = useCopilotChat()
   const {
@@ -195,13 +200,28 @@ export default function CopilotPage() {
 
   const handleSend = useCallback(() => {
     const question = input.trim()
-    if (!question) return
+    if (!question && !attachment) return
     setInput('')
-    send(question)
-  }, [input, send])
+    setAttachment(null)
+    send(question, attachment)
+  }, [attachment, input, send])
+
+  /** 附件选择：客户端预检 200MB（与服务端同值），超限给可读错误。 */
+  const handleAttachmentChange = useCallback((event) => {
+    const file = event.target.files && event.target.files[0]
+    event.target.value = ''
+    if (!file) return
+    if (file.size > 200 * 1024 * 1024) {
+      setError(`附件超过大小上限 200MB（当前 ${(file.size / (1024 * 1024)).toFixed(1)} MB）；大文件请到扫描中心使用直传通道上传`)
+      return
+    }
+    setError('')
+    setAttachment(file)
+  }, [setError])
 
   const startNewConversation = useCallback(() => {
     setInput('')
+    setAttachment(null)
     reset()
     setSidebarOpen(false)
   }, [reset])
@@ -460,6 +480,17 @@ export default function CopilotPage() {
                             color: isUser ? 'primary.contrastText' : 'text.primary',
                           }}
                         >
+                          {item.attachment ? (
+                            <Typography
+                              data-testid={`copilot-message-attachment-${index}`}
+                              sx={{ fontSize: 12, fontWeight: 500, mb: 0.5, opacity: 0.9 }}
+                            >
+                              📎 {item.attachment.name}
+                              {item.attachment.size
+                                ? `（${(item.attachment.size / (1024 * 1024)).toFixed(1)} MB）`
+                                : ''}
+                            </Typography>
+                          ) : null}
                           {item.content}
                           {item.streaming && Array.isArray(item.timeline) && item.timeline.length > 0 ? (
                             <CopilotTimeline timeline={item.timeline} streaming />
@@ -556,6 +587,17 @@ export default function CopilotPage() {
         {/* 输入区：整块聚焦高亮；窄屏下文本域与发送键仍在一行，不被挤出可视区 */}
         <Box sx={{ px: { xs: 1.5, md: 2 }, pt: 1, pb: 1.5 }}>
           <Box sx={{ maxWidth: 880, mx: 'auto' }}>
+            {attachment ? (
+              <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 0.75 }}>
+                <Chip
+                  data-testid="copilot-attachment-chip"
+                  icon={<AttachFileIcon sx={{ fontSize: 16 }} />}
+                  label={`${attachment.name}${attachment.size ? `（${(attachment.size / (1024 * 1024)).toFixed(1)} MB）` : ''}`}
+                  onDelete={() => setAttachment(null)}
+                  sx={{ maxWidth: '100%', fontSize: 12.5, borderRadius: 1.5 }}
+                />
+              </Box>
+            ) : null}
             <Paper
               elevation={0}
               variant="outlined"
@@ -573,6 +615,27 @@ export default function CopilotPage() {
                 },
               }}
             >
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept={CHAT_ATTACHMENT_ACCEPT}
+                data-testid="copilot-attachment-input"
+                style={{ display: 'none' }}
+                onChange={handleAttachmentChange}
+              />
+              <Tooltip title="添加附件（zip/jar/war/tar.gz/png/jpg，≤200MB）">
+                <span>
+                  <IconButton
+                    aria-label="copilot-attach"
+                    data-testid="copilot-attach-button"
+                    disabled={sending || unavailable}
+                    onClick={() => fileInputRef.current?.click()}
+                    sx={{ width: 36, height: 36, flexShrink: 0, mb: 0.25 }}
+                  >
+                    <AttachFileIcon />
+                  </IconButton>
+                </span>
+              </Tooltip>
               <TextField
                 variant="standard"
                 fullWidth
@@ -597,7 +660,7 @@ export default function CopilotPage() {
               <Button
                 variant="contained"
                 aria-label="copilot-send"
-                disabled={sending || unavailable || !input.trim()}
+                disabled={sending || unavailable || (!input.trim() && !attachment)}
                 onClick={handleSend}
                 sx={{ minWidth: 44, width: 44, height: 44, borderRadius: 2, flexShrink: 0 }}
               >
@@ -605,7 +668,7 @@ export default function CopilotPage() {
               </Button>
             </Paper>
             <Typography sx={{ fontSize: 11.5, color: 'text.secondary', mt: 0.75, textAlign: 'center' }}>
-              Enter 发送 · Shift + Enter 换行 · AI 生成内容仅供参考
+              Enter 发送 · Shift + Enter 换行 · 可附扫描制品（≤200MB） · AI 生成内容仅供参考
             </Typography>
           </Box>
         </Box>

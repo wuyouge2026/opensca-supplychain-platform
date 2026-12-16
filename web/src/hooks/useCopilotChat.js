@@ -7,7 +7,9 @@ import {
   getCopilotStatus,
   listCopilotActions,
   listCopilotConversations,
+  requireAttachmentSizeWithinLimit,
   streamCopilotChat,
+  streamCopilotChatUpload,
 } from '../api/client'
 
 /**
@@ -270,12 +272,37 @@ export function useCopilotChat({
     setError('')
   }, [agentId])
 
-  const send = useCallback(async (text) => {
+  /**
+   * 发送（流式）：text + 可选附件。
+   *
+   * 无附件 → POST /chat/stream（JSON，与改造前完全一致）；带附件 → POST /chat/upload
+   * （multipart：file + meta，SSE 事件流同构）。附件路径没有旧 POST /chat 兜底
+   * （multipart 语义无法映射到 JSON 端点），失败时只报可读错误、消息回滚。
+   *
+   * @param {string} text 问题文本
+   * @param {File|null} [file] 可选附件；超限时抛可读错误且不发送
+   * @returns {Promise<object|null>} assistant 消息；失败返回 null
+   */
+  const send = useCallback(async (text, file = null) => {
     const question = (text || '').trim()
-    if (!question || sending) return null
+    if ((!question && !file) || sending) return null
     setError('')
+    if (file) {
+      try {
+        requireAttachmentSizeWithinLimit(file)
+      } catch (sizeError) {
+        setError(sizeError?.message || '附件超过大小上限 200MB')
+        return null
+      }
+    }
     setSending(true)
-    const nextMessages = [...messages, { role: 'user', content: question }]
+    // 附件消息的气泡正文：有文字用文字；纯附件时给一句可读占位（服务端历史只存文字）。
+    const displayText = question || `📎 ${file?.name || '附件'}`
+    const nextMessages = [...messages, {
+      role: 'user',
+      content: displayText,
+      ...(file ? { attachment: { name: file.name, size: file.size } } : {}),
+    }]
     setMessages(nextMessages)
     const payload = buildCopilotChatPayload({
       page,
@@ -293,7 +320,10 @@ export function useCopilotChat({
       let streamedAnswer = ''
       let doneEvent = null
       let finalResponse = null
-      await streamCopilotChat(payload, (event) => {
+      const streamCall = file
+        ? streamCopilotChatUpload(file, payload, (event) => consume(event))
+        : streamCopilotChat(payload, (event) => consume(event))
+      function consume(event) {
         if (!event || !event.kind) return
         if (event.kind === 'done') {
           doneEvent = event
@@ -311,10 +341,11 @@ export function useCopilotChat({
           toolCalls: [],
           proposedAction: null,
         }])
-      })
+      }
+      await streamCall
       const done = doneEvent || {}
       // 零事件流（网关截断 / 非流式响应被误路由到这里）：等价于失败，
-      // 交给降级路径走旧端点拿完整回答，绝不把空气泡当成功渲染。
+      // 纯文字路径交给降级（旧端点拿完整回答）；附件路径没有 JSON 兜底，直接报错。
       if (doneEvent == null && streamedAnswer === '' && finalResponse == null) {
         throw new Error('流式响应为空')
       }
@@ -327,12 +358,19 @@ export function useCopilotChat({
         toolCalls: Array.isArray(done.toolCalls) ? done.toolCalls : [],
         proposedAction: done.proposedAction || null,
       }
+      if (done.attachment != null) streamedMessage.attachment = done.attachment
       if (done.durationMs != null) streamedMessage.durationMs = done.durationMs
       setMessages([...nextMessages, streamedMessage])
       if (done.conversationId != null) setConversationId(done.conversationId)
       if (conversationId == null && done.conversationId != null) refreshConversations()
       return { ...streamedMessage, streamed: true }
     } catch (streamError) {
+      if (file) {
+        // 附件消息不走旧 JSON 端点兜底：multipart 语义无法映射，失败即回滚气泡
+        setError(streamError?.message || '附件发送失败，请稍后重试')
+        setMessages(nextMessages)
+        return null
+      }
       // 流式中断：保留已到达的部分（liveTimelineRef 在事件回调里同步累积，
       // 不依赖 React 提交），降级调用旧 POST /chat 兜底完整回答；
       // 两边都失败才报「暂时不可用」。

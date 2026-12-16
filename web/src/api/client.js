@@ -1142,7 +1142,7 @@ export async function copilotChat(payload) {
  * 从这里统一 re-export：Copilot 相关的网络入口都收敛在 client.js，
  * hook/组件只 import 本模块，测试也只需 mock 这一个模块。
  */
-export { streamCopilotChat } from './copilotStream'
+export { streamCopilotChat, streamCopilotChatUpload, requireAttachmentSizeWithinLimit, CHAT_ATTACHMENT_ACCEPT } from './copilotStream'
 
 /**
  * POST /ai/copilot/actions/{proposalId}/confirm — 用户点「确认执行」。
