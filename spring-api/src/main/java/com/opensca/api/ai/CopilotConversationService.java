@@ -176,6 +176,28 @@ public class CopilotConversationService {
   }
 
   /**
+   * 会话持久化的编排模式（V36；续聊以它为准）。
+   *
+   * <p>越权/不存在/历史关闭一律回落 {@code single}（与 {@link #ownsConversation} 的
+   * fail-closed 语义一致：读不到就不给 deep，绝不会因读失败把会话升级成重预算模式）。
+   */
+  public String orchestrationOf(long conversationId) {
+    if (!historyEnabled() || conversationId <= 0) {
+      return "single";
+    }
+    try {
+      String value = jdbcTemplate.queryForObject(
+          "SELECT orchestration FROM copilot_conversation"
+              + " WHERE id = ? AND tenant_id = ? AND user_id = ?",
+          String.class, conversationId,
+          tenantScope.requireTenantId(), userIdOf(TenantContext.get()));
+      return normalizeOrchestration(value);
+    } catch (EmptyResultDataAccessException ex) {
+      return "single";
+    }
+  }
+
+  /**
    * 会话是否属于当前用户（同时校验租户）。
    *
    * <p>历史关闭时恒为 {@code false}：此时不存在任何可归属的会话。

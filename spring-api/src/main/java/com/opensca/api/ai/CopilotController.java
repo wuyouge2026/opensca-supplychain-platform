@@ -113,13 +113,18 @@ public class CopilotController {
   @PostMapping("/chat")
   @NoPermissionRequired
   public Map<String, Object> chat(@RequestBody ChatRequest request) {
-    return copilotService.chat(
+    return copilotService.chatWithEvents(
         request.page(),
         request.resourceType(),
         request.resourceId(),
         request.conversationId(),
         request.question(),
-        request.agentId());
+        request.agentId(),
+        List.of(),
+        request.mode(),
+        request.hitl() == null || request.hitl(),
+        request.channelId(),
+        null);
   }
 
   /**
@@ -143,6 +148,9 @@ public class CopilotController {
       @RequestParam(name = "conversationId", required = false) Long conversationId,
       @RequestParam(name = "question") String question,
       @RequestParam(name = "agentId", required = false) String agentId,
+      @RequestParam(name = "mode", required = false) String mode,
+      @RequestParam(name = "hitl", required = false) Boolean hitl,
+      @RequestParam(name = "channelId", required = false) String channelId,
       @RequestParam(name = "timeoutMs", required = false) Long timeoutMs) {
     long timeout = timeoutMs == null || timeoutMs <= 0
         ? DEFAULT_STREAM_TIMEOUT_MS
@@ -163,7 +171,7 @@ public class CopilotController {
       }
       try {
         runStream(emitter, page, resourceType, resourceId,
-            conversationId, question, agentId);
+            conversationId, question, agentId, mode, hitl, channelId, List.of());
       } finally {
         com.opensca.api.security.TenantContext.clear();
       }
@@ -192,7 +200,8 @@ public class CopilotController {
       @RequestBody ChatRequest request,
       @RequestParam(name = "timeoutMs", required = false) Long timeoutMs) {
     return chatStream(request.page(), request.resourceType(), request.resourceId(),
-        request.conversationId(), request.question(), request.agentId(), timeoutMs);
+        request.conversationId(), request.question(), request.agentId(),
+        request.mode(), request.hitl(), request.channelId(), timeoutMs);
   }
 
   /**
@@ -253,7 +262,8 @@ public class CopilotController {
       }
       try {
         runStream(emitter, meta.page(), meta.resourceType(), meta.resourceId(),
-            meta.conversationId(), meta.question(), meta.agentId(), finalAttachments);
+            meta.conversationId(), meta.question(), meta.agentId(),
+            meta.mode(), meta.hitl(), meta.channelId(), finalAttachments);
       } finally {
         com.opensca.api.security.TenantContext.clear();
       }
@@ -266,6 +276,7 @@ public class CopilotController {
    *
    * <p>{@code attachments} 非空时透传给编排（附件意图注入用户消息），并把附件回执放进
    * done 事件（前端据此提示「可到扫描中心手动登记未确认的制品」）。
+   * {@code mode}/{@code hitl}/{@code channelId} 是 V36 工具栏三参（见 ChatRequest）。
    */
   private void runStream(
       SseEmitter emitter,
@@ -274,25 +285,15 @@ public class CopilotController {
       String resourceId,
       Long conversationId,
       String question,
-      String agentId) {
-    runStream(emitter, page, resourceType, resourceId, conversationId, question, agentId,
-        List.of());
-  }
-
-  /** 附件变体：与 {@link #runStream(SseEmitter, String, String, String, Long, String, String)}
-   *  共用全部编排与事件逻辑，仅多透传 attachments 与 done 事件回执。 */
-  private void runStream(
-      SseEmitter emitter,
-      String page,
-      String resourceType,
-      String resourceId,
-      Long conversationId,
-      String question,
       String agentId,
+      String mode,
+      Boolean hitl,
+      String channelId,
       List<Map<String, Object>> attachments) {
     try {
       Map<String, Object> response = copilotService.chatWithEvents(
           page, resourceType, resourceId, conversationId, question, agentId, attachments,
+          mode, hitl == null || hitl, channelId,
           event -> {
             try {
               emitter.send(SseEmitter.event()
@@ -505,8 +506,18 @@ public class CopilotController {
    * <p>注意：早期版本还接受前端上传的 {@code history} 数组。该字段已被移除且**不再被读取**——
    * 对话历史一律以服务端存储为真相源（见 {@link CopilotService}），
    * 否则客户端可以伪造 assistant 消息污染模型上下文。旧客户端多传该字段会被忽略。
+   *
+   * <p>V36 工具栏三参（全部可选，缺省行为与改造前一致）：
+   * <ul>
+   *   <li>{@code mode}：编排模式（{@code single}/{@code deep}）；deep 仅对白名单角色生效，
+   *       续聊以会话持久化值为准；</li>
+   *   <li>{@code hitl}：人机协同开关（缺省 true=确认闸门；false=安全清单动作自动确认一次，
+   *       硬底线动作不受影响）；逐请求生效，不持久化；</li>
+   *   <li>{@code channelId}：模型通道 id（缺省=全局默认配置）；无效/停用通道 400。</li>
+   * </ul>
    */
   public record ChatRequest(
       String page, String resourceType, String resourceId, Long conversationId,
-      String question, String agentId) {}
+      String question, String agentId,
+      String mode, Boolean hitl, String channelId) {}
 }

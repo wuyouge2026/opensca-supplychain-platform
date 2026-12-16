@@ -65,16 +65,19 @@ class CopilotControllerStreamTest {
     }).when(spyEmitter).send(any(SseEmitter.SseEventBuilder.class));
     doAnswer(invocation -> null).when(spyEmitter).complete();
 
-    when(copilotService.chatWithEvents(any(), any(), any(), any(), any(), any(), anyList(), any()))
+    when(copilotService.chatWithEvents(any(), any(), any(), any(), any(), any(), anyList(),
+        any(), org.mockito.ArgumentMatchers.anyBoolean(), any(), any()))
         .thenAnswer(invocation -> {
-          Consumer<Map<String, Object>> sink = invocation.getArgument(7);
+          Consumer<Map<String, Object>> sink = invocation.getArgument(10);
           events.forEach(sink);
           return Map.of("answer", "答案", "conversationId", 7L);
         });
 
     // 生产路径：chatStream 创建自己的 emitter 并把编排提交到执行器；同步执行器下
     // 编排在 chatStream 返回前已跑完。这里只锁定「请求字段逐字透传 + emitter 非空」。
-    SseEmitter returned = controller.chatStream("none", "1", "", null, "你好", "risk", 60_000L);
+    // mode/hitl/channelId 为 V36 工具栏三参：GET 变体缺省 null（hitl 缺省 true 由控制器兜底）。
+    SseEmitter returned = controller.chatStream("none", "1", "", null, "你好", "risk",
+        null, null, null, 60_000L);
     assertThat(returned).isNotNull();
     verify(copilotService).chatWithEvents(
         org.mockito.ArgumentMatchers.eq("none"),
@@ -84,6 +87,9 @@ class CopilotControllerStreamTest {
         org.mockito.ArgumentMatchers.eq("你好"),
         org.mockito.ArgumentMatchers.eq("risk"),
         org.mockito.ArgumentMatchers.eq(java.util.List.of()),
+        org.mockito.ArgumentMatchers.eq(null),
+        org.mockito.ArgumentMatchers.eq(true),
+        org.mockito.ArgumentMatchers.eq(null),
         any(Consumer.class));
 
     // runStream 行为契约（每事件一次 send + 正常收尾调用 complete）直接对真实 emitter 验证。
@@ -112,15 +118,18 @@ class CopilotControllerStreamTest {
       Map<String, Object> response) throws java.io.IOException, Exception {
     java.lang.reflect.Method method = CopilotController.class
         .getDeclaredMethod("runStream", SseEmitter.class, String.class, String.class,
-            String.class, Long.class, String.class, String.class, java.util.List.class);
+            String.class, Long.class, String.class, String.class, String.class,
+            Boolean.class, String.class, java.util.List.class);
     method.setAccessible(true);
     org.mockito.Mockito.doAnswer(invocation -> {
-      Consumer<Map<String, Object>> sink = invocation.getArgument(7);
+      Consumer<Map<String, Object>> sink = invocation.getArgument(10);
       orchestration.accept(sink);
       return response;
-    }).when(copilotService).chatWithEvents(any(), any(), any(), any(), any(), any(), anyList(), any());
+    }).when(copilotService).chatWithEvents(any(), any(), any(), any(), any(), any(), anyList(),
+        any(), org.mockito.ArgumentMatchers.anyBoolean(), any(), any());
     try {
-      method.invoke(controller, emitter, "none", "", "", null, "你好", null, java.util.List.of());
+      method.invoke(controller, emitter, "none", "", "", null, "你好", null,
+          null, null, null, java.util.List.of());
     } catch (java.lang.reflect.InvocationTargetException wrapped) {
       Throwable cause = wrapped.getCause();
       if (cause instanceof RuntimeException runtime) {
@@ -140,14 +149,16 @@ class CopilotControllerStreamTest {
         .send(any(SseEmitter.SseEventBuilder.class));
     doAnswer(invocation -> null).when(spyEmitter).complete();
 
-    when(copilotService.chatWithEvents(any(), any(), any(), any(), any(), any(), any()))
+    when(copilotService.chatWithEvents(any(), any(), any(), any(), any(), any(), any(),
+        any(), org.mockito.ArgumentMatchers.anyBoolean(), any(), any()))
         .thenAnswer(invocation -> {
-          Consumer<Map<String, Object>> sink = invocation.getArgument(6);
+          Consumer<Map<String, Object>> sink = invocation.getArgument(10);
           sink.accept(Map.of("kind", "phase", "phase", "thinking"));
           throw new IllegalStateException("上游炸了");
         });
 
-    SseEmitter returned = controller.chatStream("none", "", "", null, "你好", null, 60_000L);
+    SseEmitter returned = controller.chatStream("none", "", "", null, "你好", null,
+        null, null, null, 60_000L);
     assertThat(returned).isNotNull();
 
     // runStream 直跑：编排抛异常 → 发 error 事件 + completeWithError，异常不外泄
@@ -165,7 +176,8 @@ class CopilotControllerStreamTest {
     // 三参构造器（生产路径）：编排被提交到后台线程，端点立刻返回 emitter。
     // 虚拟线程调度有抖动，用较大的编排耗时（600ms）远超阈值（100ms）来锁行为，
     // 避免把调度延迟误判成回归。
-    when(copilotService.chatWithEvents(any(), any(), any(), any(), any(), any(), any()))
+    when(copilotService.chatWithEvents(any(), any(), any(), any(), any(), any(), any(),
+        any(), org.mockito.ArgumentMatchers.anyBoolean(), any(), any()))
         .thenAnswer(invocation -> {
           Thread.sleep(600);
           return Map.of("answer", "ok");
@@ -177,7 +189,8 @@ class CopilotControllerStreamTest {
         mock(CopilotActionService.class));
 
     long start = System.nanoTime();
-    SseEmitter emitter = production.chatStream("none", "", "", null, "你好", null, 60_000L);
+    SseEmitter emitter = production.chatStream("none", "", "", null, "你好", null,
+        null, null, null, 60_000L);
     long elapsedMs = (System.nanoTime() - start) / 1_000_000;
 
     assertThat(emitter).isNotNull();

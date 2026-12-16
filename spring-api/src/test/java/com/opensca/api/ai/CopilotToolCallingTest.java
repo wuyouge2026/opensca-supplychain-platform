@@ -87,7 +87,7 @@ class CopilotToolCallingTest {
     config.put("llm_model", "test-model");
     when(aiConfigService.effectiveConfig()).thenReturn(config);
 
-    when(conversationService.createConversation(any(), any(), any(), any())).thenReturn(5L);
+    when(conversationService.createConversation(any(), any(), any(), any(), any())).thenReturn(5L);
 
     // 记录每一轮真正发出的请求体，再按脚本返回上游响应：契约断言只能看真正发出去的东西
     when(scanner.postMap(eq(PATH), any())).thenAnswer(invocation -> {
@@ -269,7 +269,7 @@ class CopilotToolCallingTest {
 
   @Test
   void 结构化动作调用变成提案且是终态() {
-    when(actionService.propose(eq("remediation"), eq(5L), eq("finding.review"), anyMap()))
+    when(actionService.propose(eq("remediation"), eq(5L), eq("finding.review"), anyMap(), org.mockito.ArgumentMatchers.eq(true)))
         .thenReturn(proposal());
     script(toolCalls("", call("call_9", "finding_review",
         "{\"projectKeyword\":\"ft-01\",\"status\":\"FIXED\"}")));
@@ -284,7 +284,7 @@ class CopilotToolCallingTest {
 
     @SuppressWarnings("unchecked")
     ArgumentCaptor<Map<String, Object>> args = ArgumentCaptor.forClass(Map.class);
-    verify(actionService).propose(eq("remediation"), eq(5L), eq("finding.review"), args.capture());
+    verify(actionService).propose(eq("remediation"), eq(5L), eq("finding.review"), args.capture(), org.mockito.ArgumentMatchers.eq(true));
     assertThat(args.getValue()).containsEntry("projectKeyword", "ft-01");
     assertThat(args.getValue()).containsEntry("status", "FIXED");
 
@@ -431,7 +431,7 @@ class CopilotToolCallingTest {
     Map<String, Object> response =
         service(false).chat("/", "none", "", null, "把高危标记为已修复", "remediation");
 
-    verify(actionService, never()).propose(any(), any(), any(), any());
+    verify(actionService, never()).propose(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean());
     verify(tools, never()).execute(anyString(), any());
     assertThat(response).doesNotContainKey("proposedAction");
     assertThat(response.get("answer")).isEqualTo("我做不了这个操作。");

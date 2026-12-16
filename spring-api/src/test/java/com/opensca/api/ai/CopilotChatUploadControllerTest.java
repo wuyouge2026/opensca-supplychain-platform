@@ -97,6 +97,7 @@ class CopilotChatUploadControllerTest {
             "fileName", "app.zip",
             "size", 2L,
             "objectKey", "uploads/scan_abc123/app.zip"))),
+        eq(null), org.mockito.ArgumentMatchers.eq(true), eq(null),
         any(Consumer.class));
   }
 
@@ -110,9 +111,10 @@ class CopilotChatUploadControllerTest {
 
     // 编排线程（同步直跑=请求线程）里应能看到会话；编排结束后上下文被 finally 清理
     when(copilotService.chatWithEvents(
-            any(), any(), any(), any(), any(), any(), anyList(), any()))
+            any(), any(), any(), any(), any(), any(), anyList(),
+            any(), org.mockito.ArgumentMatchers.anyBoolean(), any(), any()))
         .thenAnswer(invocation -> {
-          Consumer<Map<String, Object>> sink = invocation.getArgument(7);
+          Consumer<Map<String, Object>> sink = invocation.getArgument(10);
           sink.accept(Map.of("kind", "done", "conversationId", 9L));
           assertThat(TenantContext.get())
               .as("编排内必须能拿到请求线程捕获的会话，否则租户判定全部失败")
@@ -210,6 +212,7 @@ class CopilotChatUploadControllerTest {
         eq("纯文字问题"),
         eq(null),
         eq(List.of()),
+        eq(null), org.mockito.ArgumentMatchers.eq(true), eq(null),
         any(Consumer.class));
   }
 

@@ -65,6 +65,9 @@ public class CopilotChatUploadService {
       Long conversationId,
       String question,
       String agentId,
+      String mode,
+      Boolean hitl,
+      String channelId,
       Boolean attachmentExpected) {
 
     /** null 视为未声明（只有显式 true 才算声明了附件意图）。 */

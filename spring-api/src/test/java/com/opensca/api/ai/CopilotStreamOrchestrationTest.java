@@ -69,7 +69,7 @@ class CopilotStreamOrchestrationTest {
     config.put("llm_model", "test-model");
     when(aiConfigService.effectiveConfig()).thenReturn(config);
 
-    when(conversationService.createConversation(any(), any(), any(), any())).thenReturn(5L);
+    when(conversationService.createConversation(any(), any(), any(), any(), any())).thenReturn(5L);
 
     when(scanner.postMap(eq(PATH), any())).thenAnswer(invocation -> {
       Map<String, Object> next = scripted.pollFirst();

@@ -235,7 +235,7 @@ class CopilotServiceTest {
     assertTrue(((String) messages.get(3).get("content")).contains("我的问题：继续问"));
 
     // 续聊不新建会话，且回答落库（V35：appendMessage 带 process/durationMs 形参）
-    verify(conversationService, never()).createConversation(any(), any(), any(), any());
+    verify(conversationService, never()).createConversation(any(), any(), any(), any(), any());
     verify(conversationService).appendMessage(77L, "user", "继续问", List.of(), null);
     verify(conversationService).appendMessage(eq(77L), eq("assistant"), eq("ok"), any(), any());
     assertEquals(77L, result.get("conversationId"));
@@ -246,7 +246,7 @@ class CopilotServiceTest {
   void chatTreatsForeignConversationAsNewOne() {
     llmConfigured(true);
     when(conversationService.ownsConversation(999L)).thenReturn(false);
-    when(conversationService.createConversation(any(), any(), any(), any())).thenReturn(5L);
+    when(conversationService.createConversation(any(), any(), any(), any(), any())).thenReturn(5L);
     when(scanner.postMap(anyString(), any())).thenReturn(Map.of("answer", "ok"));
 
     Map<String, Object> result = service.chat("/", "none", "", 999L, "你好");
@@ -260,7 +260,8 @@ class CopilotServiceTest {
   @Test
   void chatReturnsNullConversationWhenHistoryDisabled() {
     llmConfigured(true);
-    when(conversationService.createConversation(any(), any(), any(), any())).thenReturn(null);
+    when(conversationService.createConversation(any(), any(), any(), any(), any()))
+        .thenReturn(null);
     when(scanner.postMap(anyString(), any())).thenReturn(Map.of("answer", "ok"));
 
     Map<String, Object> result = service.chat("/", "none", "", null, "你好");

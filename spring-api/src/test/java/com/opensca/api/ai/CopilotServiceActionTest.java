@@ -181,15 +181,15 @@ class CopilotServiceActionTest {
     assertFalse(response.containsKey("proposedAction"), "开关关闭时 /chat 不得返回 proposedAction");
     assertEquals(ACTION_JSON, String.valueOf(response.get("answer")),
         "开关关闭时行为与改造前一致：动作 JSON 原样作为回答");
-    verify(actionService, never()).propose(any(), any(), any(), any());
+    verify(actionService, never()).propose(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean());
     assertFalse(systemContent().contains("## 可执行动作"), "开关关闭时动作清单不得注入系统提示");
     assertFalse(service.actionsEnabled());
   }
 
   @Test
   void 开关开启时动作JSON变成提案且回答是服务端生成的自然语言() {
-    when(conversationService.createConversation(any(), any(), any(), any())).thenReturn(5L);
-    when(actionService.propose(eq("remediation"), eq(5L), eq("finding.review"), anyMap()))
+    when(conversationService.createConversation(any(), any(), any(), any(), any())).thenReturn(5L);
+    when(actionService.propose(eq("remediation"), eq(5L), eq("finding.review"), anyMap(), eq(true)))
         .thenReturn(proposal("p-1", 3));
     when(scanner.postMap(anyString(), any()))
         .thenReturn(Map.of("answer", ACTION_JSON, "model", "test-model"));
@@ -222,7 +222,7 @@ class CopilotServiceActionTest {
     // 动作参数原样转交 propose（解析目标由 CopilotActionService 负责，不在这里重算）
     @SuppressWarnings("unchecked")
     ArgumentCaptor<Map<String, Object>> args = ArgumentCaptor.forClass(Map.class);
-    verify(actionService).propose(eq("remediation"), eq(5L), eq("finding.review"), args.capture());
+    verify(actionService).propose(eq("remediation"), eq(5L), eq("finding.review"), args.capture(), eq(true));
     assertEquals("ft-01", args.getValue().get("projectKeyword"));
 
     assertTrue(service.actionsEnabled());
@@ -232,7 +232,7 @@ class CopilotServiceActionTest {
 
   @Test
   void 角色无该动作时不提案且用自然语言拒绝而不是回显JSON() {
-    when(conversationService.createConversation(any(), any(), any(), any())).thenReturn(5L);
+    when(conversationService.createConversation(any(), any(), any(), any(), any())).thenReturn(5L);
     when(scanner.postMap(anyString(), any())).thenReturn(Map.of("answer", ACTION_JSON));
     CopilotService service = service(true);
 
@@ -245,7 +245,7 @@ class CopilotServiceActionTest {
     assertFalse(answer.contains("finding.review"), "回答是给人看的自然语言，不暴露动作 id");
     assertTrue(answer.contains("没法执行"), "必须明确告诉用户这个操作做不了");
     assertTrue(answer.contains("查询数据") || answer.contains("页面"), "要给出可行的替代路径");
-    verify(actionService, never()).propose(any(), any(), any(), any());
+    verify(actionService, never()).propose(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean());
 
     // 历史是下一轮模型的上下文：存进 JSON 会让模型把自己「提议过」当成「已执行」
     ArgumentCaptor<String> persisted = ArgumentCaptor.forClass(String.class);
@@ -284,7 +284,7 @@ class CopilotServiceActionTest {
         "{\"action\":\"finding.delete\",\"args\":{\"projectId\":3}}";
     when(json.readMap(unknownAction))
         .thenReturn(Map.of("action", "finding.delete", "args", Map.of("projectId", 3)));
-    when(conversationService.createConversation(any(), any(), any(), any())).thenReturn(5L);
+    when(conversationService.createConversation(any(), any(), any(), any(), any())).thenReturn(5L);
     when(scanner.postMap(anyString(), any())).thenReturn(Map.of("answer", unknownAction));
     CopilotService service = service(true);
 
@@ -296,7 +296,7 @@ class CopilotServiceActionTest {
     assertFalse(answer.contains("{"), "未知动作的原始 JSON 不得回显给用户");
     assertFalse(answer.contains("finding.delete"), "回答不暴露内部动作 id");
     assertTrue(answer.contains("没法执行"), "必须明确告诉用户这个操作做不了");
-    verify(actionService, never()).propose(any(), any(), any(), any());
+    verify(actionService, never()).propose(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean());
 
     ArgumentCaptor<String> persisted = ArgumentCaptor.forClass(String.class);
     verify(conversationService).appendMessage(eq(5L), eq("assistant"), persisted.capture(), any(), any());
@@ -319,9 +319,9 @@ class CopilotServiceActionTest {
    */
   @Test
   void 无租户时提案异常变成可读答案而不是500() {
-    when(conversationService.createConversation(any(), any(), any(), any())).thenReturn(5L);
+    when(conversationService.createConversation(any(), any(), any(), any(), any())).thenReturn(5L);
     String reason = "当前账号没有租户归属，无法创建动作提案";
-    when(actionService.propose(any(), any(), any(), any()))
+    when(actionService.propose(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean()))
         .thenThrow(new NoTenantException(reason));
     when(scanner.postMap(anyString(), any())).thenReturn(Map.of("answer", ACTION_JSON));
     CopilotService service = service(true);
@@ -348,9 +348,9 @@ class CopilotServiceActionTest {
   /** 超限 / 命中 0 条 / 项目歧义的文案是给用户看的：直接作为回答，不 500，也不落 JSON。 */
   @Test
   void 提案被拒绝时把可读文案作为回答而不是抛错() {
-    when(conversationService.createConversation(any(), any(), any(), any())).thenReturn(5L);
+    when(conversationService.createConversation(any(), any(), any(), any(), any())).thenReturn(5L);
     String reason = "本次筛选命中 9 条，超过单批上限 5 条；系统不会只处理前 5 条，请缩小范围后重试";
-    when(actionService.propose(any(), any(), any(), any()))
+    when(actionService.propose(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean()))
         .thenThrow(new IllegalArgumentException(reason));
     when(scanner.postMap(anyString(), any())).thenReturn(Map.of("answer", ACTION_JSON));
     CopilotService service = service(true);
@@ -378,8 +378,8 @@ class CopilotServiceActionTest {
             "action", "finding.review",
             "tool", "findings.stats",
             "args", Map.of("projectId", 3, "status", "FIXED")));
-    when(conversationService.createConversation(any(), any(), any(), any())).thenReturn(5L);
-    when(actionService.propose(any(), any(), any(), any())).thenReturn(proposal("p-2", 2));
+    when(conversationService.createConversation(any(), any(), any(), any(), any())).thenReturn(5L);
+    when(actionService.propose(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(proposal("p-2", 2));
     when(scanner.postMap(anyString(), any())).thenReturn(Map.of("answer", both));
     CopilotService service = service(true);
 

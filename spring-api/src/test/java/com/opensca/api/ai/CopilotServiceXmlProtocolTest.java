@@ -117,7 +117,7 @@ class CopilotServiceXmlProtocolTest {
     config.put("llm_model", "test-model");
     when(aiConfigService.effectiveConfig()).thenReturn(config);
 
-    when(conversationService.createConversation(any(), any(), any(), any())).thenReturn(5L);
+    when(conversationService.createConversation(any(), any(), any(), any(), any())).thenReturn(5L);
 
     // 知识库走打包默认（mock 的 JdbcTemplate 默认返回空列表 → source=packaged）
     CopilotKnowledge knowledge = new CopilotKnowledge(mock(JdbcTemplate.class), mock(AuditService.class));
@@ -205,7 +205,7 @@ class CopilotServiceXmlProtocolTest {
 
   @Test
   void XML动作调用变成提案且回答是服务端文案() {
-    when(actionService.propose(eq("remediation"), eq(5L), eq("finding.review"), anyMap()))
+    when(actionService.propose(eq("remediation"), eq(5L), eq("finding.review"), anyMap(), org.mockito.ArgumentMatchers.eq(true)))
         .thenReturn(proposal("p-xml", 3));
     when(scanner.postMap(anyString(), any())).thenReturn(Map.of("answer", XML_ACTION_CALL));
 
@@ -223,7 +223,7 @@ class CopilotServiceXmlProtocolTest {
 
     @SuppressWarnings("unchecked")
     ArgumentCaptor<Map<String, Object>> args = ArgumentCaptor.forClass(Map.class);
-    verify(actionService).propose(eq("remediation"), eq(5L), eq("finding.review"), args.capture());
+    verify(actionService).propose(eq("remediation"), eq(5L), eq("finding.review"), args.capture(), org.mockito.ArgumentMatchers.eq(true));
     assertThat(args.getValue()).containsEntry("projectKeyword", "ft-01");
     assertThat(args.getValue()).containsEntry("status", "FIXED");
     // 动作是终态：不多问一轮模型
@@ -233,7 +233,7 @@ class CopilotServiceXmlProtocolTest {
   /** findingIds 写在参数里时是 JSON 数组文本：必须解析成数字列表，而不是字符串 "[7,8]"。 */
   @Test
   void XML参数里的JSON数组还原成Long列表() {
-    when(actionService.propose(eq("remediation"), eq(5L), eq("finding.review"), anyMap()))
+    when(actionService.propose(eq("remediation"), eq(5L), eq("finding.review"), anyMap(), org.mockito.ArgumentMatchers.eq(true)))
         .thenReturn(proposal("p-ids", 2));
     when(scanner.postMap(anyString(), any()))
         .thenReturn(Map.of("answer", XML_ACTION_WITH_FINDING_IDS));
@@ -242,7 +242,7 @@ class CopilotServiceXmlProtocolTest {
 
     @SuppressWarnings("unchecked")
     ArgumentCaptor<Map<String, Object>> args = ArgumentCaptor.forClass(Map.class);
-    verify(actionService).propose(eq("remediation"), eq(5L), eq("finding.review"), args.capture());
+    verify(actionService).propose(eq("remediation"), eq(5L), eq("finding.review"), args.capture(), org.mockito.ArgumentMatchers.eq(true));
 
     assertThat(args.getValue().get("findingIds"))
         .as("执行侧的冻结参数自检只认 JSON 数字数组，字符串数组会被直接拒绝")
@@ -317,7 +317,7 @@ class CopilotServiceXmlProtocolTest {
   void JSON动作调用行为与改造前一致() {
     String actionJson =
         "{\"action\":\"finding.review\",\"args\":{\"projectKeyword\":\"ft-01\",\"status\":\"FIXED\"}}";
-    when(actionService.propose(eq("remediation"), eq(5L), eq("finding.review"), anyMap()))
+    when(actionService.propose(eq("remediation"), eq(5L), eq("finding.review"), anyMap(), org.mockito.ArgumentMatchers.eq(true)))
         .thenReturn(proposal("p-json", 2));
     when(scanner.postMap(anyString(), any())).thenReturn(Map.of("answer", actionJson));
 
