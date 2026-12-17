@@ -45,6 +45,16 @@ public class AiConfigService {
   public static final String CHANNELS_KEY = "ai.copilot.model_channels";
   /** 模型通道的请求/视图字段名（{@code update} 的 payload 键与 {@code present} 的视图键）。 */
   public static final String CHANNELS_FIELD = "model_channels";
+  /**
+   * 通道 apiKey 的「保持原值」掩码（前端视图与回传共用）。
+   *
+   * <p>P0 修复（2026-12-17，docs/superpowers/specs/2026-12-17-audit-platform-admin.md）：
+   * 此前 {@code normalizeChannels} 把前端回传的掩码当作新密钥原样落库，导致任何一次
+   * 通道编辑都会把已存密钥覆盖成字面 "***"（数据丢失）。修复后掩码只表示
+   * 「保持已存密钥」，真实明文永远不出后端。代价：真实密钥恰好等于 "***" 无法表达，
+   * 属可接受取舍（与视图掩码语义一致）。
+   */
+  public static final String KEY_MASK = "***";
   /** 通道 JSON 的字符上限（防呆：一份失控的配置不该写穿 system_config）。 */
   static final int CHANNELS_MAX_JSON_CHARS = 64 * 1024;
 
@@ -117,8 +127,10 @@ public class AiConfigService {
     // 模型通道（V36）：JSON 文本进 → 解析、校验、归一化后结构化存出。
     // 请求字段名用 model_channels（与视图键一致），存储键是 CHANNELS_KEY（含命名空间前缀）。
     // 校验在任何写入之前完成：坏配置宁可让管理员当场改，也不落一份半成品进 system_config。
+    // P0 修复（掩码回写）：归一化需要已存通道做「***=保持原值」的还原，故先读存量。
     if (payload.containsKey(CHANNELS_FIELD)) {
-      toSave.put(CHANNELS_KEY, normalizeChannels(payload.get(CHANNELS_FIELD)));
+      toSave.put(CHANNELS_KEY,
+          normalizeChannels(payload.get(CHANNELS_FIELD), storedChannels(rawConfig())));
     }
     if (toSave.isEmpty()) {
       throw new IllegalArgumentException("没有可更新的 AI 配置项");
@@ -152,14 +164,28 @@ public class AiConfigService {
    *       id 全集内唯一（id 是前端选择器与 {@link #resolveChannel} 的主键）；</li>
    *   <li>endpoint 仅 http(s)；</li>
    *   <li>enabled 缺省 false（新通道默认不生效，管理员显式打开）；</li>
-   *   <li>apiKey 可空（空 = 回落全局密钥，见 {@link #resolveChannel}）；</li>
+   *   <li>apiKey 可空（空 = 回落全局密钥，见 {@link #resolveChannel}）；
+   *       <b>掩码 {@value #KEY_MASK} = 保持该 id 已存的密钥原值</b>（P0 修复，2026-12-17）：
+   *       前端把视图掩码原样回传表示「未改密钥」，此时还原已存明文，绝不落字面掩码——
+   *       无已存密钥（新通道或原值为空）时掩码按空处理。明文密钥照常替换。</li>
    *   <li>整体 JSON ≤ {@link #CHANNELS_MAX_JSON_CHARS}（防呆上限）。</li>
    * </ul>
    *
    * @param raw 管理员提交的 JSON 文本（前端 v1 是一个 JSON 文本域）
+   * @param existing 当前存储中的通道清单（用于「*** = 保持原值」的还原；可为空清单）
    * @return 归一化后的通道列表（保持声明顺序）
    */
-  private List<Map<String, Object>> normalizeChannels(Object raw) {
+  private List<Map<String, Object>> normalizeChannels(Object raw,
+      List<Map<String, Object>> existing) {
+    // 已存通道按 id 建索引：掩码还原只对「同 id 且已存密钥非空」生效
+    Map<String, String> existingKeys = new LinkedHashMap<>();
+    for (Map<String, Object> channel : existing) {
+      String id = String.valueOf(channel.getOrDefault("id", "")).trim();
+      String key = String.valueOf(channel.getOrDefault("apiKey", "")).trim();
+      if (!id.isEmpty()) {
+        existingKeys.put(id, key);
+      }
+    }
     if (raw == null) {
       throw new IllegalArgumentException("model_channels 不能为空（传空数组即清空通道）");
     }
@@ -212,7 +238,13 @@ public class AiConfigService {
       channel.put("name", name);
       channel.put("endpoint", endpoint);
       channel.put("model", model);
-      channel.put("apiKey", textOf(item.get("apiKey")));
+      // 掩码还原（P0 修复）：*** = 保持该 id 已存密钥；无已存密钥 → 按空（回落全局）。
+      // 明文（含空串 = 显式清除）照常落库；已存明文绝不出后端，掩码只进不出。
+      String apiKey = textOf(item.get("apiKey"));
+      if (KEY_MASK.equals(apiKey)) {
+        apiKey = existingKeys.getOrDefault(id, "");
+      }
+      channel.put("apiKey", apiKey);
       channel.put("enabled", Boolean.TRUE.equals(item.get("enabled"))
           || "true".equalsIgnoreCase(textOf(item.get("enabled"))));
       normalized.add(channel);
@@ -256,14 +288,21 @@ public class AiConfigService {
     }
   }
 
-  /** 通道的脱敏视图：apiKey 恒为 {@code ***}（已配置与否不再区分——不为爆破提供信号）。 */
+  /**
+   * 通道的脱敏视图（P0 修复，2026-12-17）：密钥明文依旧绝不回显——
+   * 有密钥 → {@code apiKey} 掩码为 {@value #KEY_MASK} 且 {@code hasKey=true}；
+   * 无密钥 → {@code apiKey} 为空串且 {@code hasKey=false}，不再伪装成掩码。
+   * 前端凭 {@code hasKey} 展示「已配置/未配置密钥」，凭掩码回传「保持原值」。
+   */
   private static Map<String, Object> channelView(Map<String, Object> channel) {
+    boolean hasKey = !String.valueOf(channel.getOrDefault("apiKey", "")).isBlank();
     Map<String, Object> view = new LinkedHashMap<>();
     view.put("id", channel.get("id"));
     view.put("name", channel.get("name"));
     view.put("endpoint", channel.get("endpoint"));
     view.put("model", channel.get("model"));
-    view.put("apiKey", "***");
+    view.put("apiKey", hasKey ? KEY_MASK : "");
+    view.put("hasKey", hasKey);
     view.put("enabled", Boolean.TRUE.equals(channel.get("enabled")));
     return view;
   }

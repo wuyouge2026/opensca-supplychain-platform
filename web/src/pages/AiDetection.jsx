@@ -47,8 +47,9 @@ const EMPTY_FORM = {
  *
  * v1 形态是一个 JSON 文本域（数组 [{id,name,endpoint,model,apiKey?,enabled}]）：
  * 服务端 update 会解析、校验（id 唯一/endpoint http(s)/必填）并结构化落库，坏 JSON 当场 400。
- * apiKey 服务端恒掩码为 ***：编辑时含 *** 的 apiKey 表示「保持原值不变」，
- * 管理员要换密钥就写新明文（或删掉 *** 以清空、回落全局密钥）。
+ * apiKey 只写不回显：服务端视图按通道给 hasKey（true → apiKey 为 ***，false → 空串）。
+ * 保存时 *** 原样回传 = 「保持已存密钥」（后端还原，绝不把掩码当新密钥落库，P0 修复 2026-12-17）；
+ * 输入新明文 = 更换密钥；写空串 = 清除（回落全局密钥）。
  */
 function ModelChannelsCard({ channels, saving, onSave, error, notice }) {
   const [text, setText] = useState('')
@@ -124,7 +125,7 @@ function ModelChannelsCard({ channels, saving, onSave, error, notice }) {
       <CardContent sx={{ pt: 0 }}>
         <Typography variant="body2" sx={{ fontSize: 13, color: 'text.secondary', mb: 1.5 }}>
           JSON 数组：{'[{id, name, endpoint, model, apiKey?, enabled}]'}。
-          apiKey <b>只写不回显</b>：列表里显示的 *** 表示「保持原值」；首个 enabled 通道是主通道，
+          apiKey <b>只写不回显</b>：*** 表示「保持已存密钥」，输入新明文即更换，写空即清除（回落全局密钥）。
           Copilot 工具栏的「模型通道」选择器按 enabled 通道渲染。
         </Typography>
         {(localError || error) ? (
@@ -133,6 +134,17 @@ function ModelChannelsCard({ channels, saving, onSave, error, notice }) {
           </Alert>
         ) : null}
         {notice ? <Alert severity="success" sx={{ mb: 1.5 }}>{notice}</Alert> : null}
+        {/* 每个通道的密钥状态（来自服务端 hasKey）：已配置→ ***，未配置→ 空；明文绝不回显 */}
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mb: 1.5 }}>
+          {(channels || []).map((channel) => (
+            <Chip
+              key={channel?.id}
+              size="small"
+              color={channel?.hasKey ? 'success' : 'default'}
+              label={`${channel?.id ?? '?'}：${channel?.hasKey ? '已配置密钥' : '未配置密钥'}`}
+            />
+          ))}
+        </Box>
         <TextField
           fullWidth
           multiline

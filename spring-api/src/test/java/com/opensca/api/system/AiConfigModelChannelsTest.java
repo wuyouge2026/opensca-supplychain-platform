@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -125,6 +126,143 @@ class AiConfigModelChannelsTest {
     assertEquals("ds", channels.get(0).get("id"));
     assertEquals(true, channels.get(0).get("enabled"));
     assertEquals(false, channels.get(1).get("enabled"));
+  }
+
+  // ── P0 修复：通道密钥掩码回写（docs/superpowers/specs/2026-12-17-audit-platform-admin.md）──
+  //
+  // 此前 normalizeChannels 把前端回传的掩码 *** 当作新密钥原样落库：
+  // 管理员编辑任一通道并保存，都会把库里的真实密钥覆盖成字面 "***"，Copilot
+  // 经 resolveChannel 拿到 *** 去鉴权必失败。以下 round-trip 测试锁死新契约：
+  // ***（trim 后）= 保持已存密钥；无已存密钥时 *** = 空（回落全局）；明文 = 替换。
+
+  /** 前端保存未改动的通道时回传掩码 ***：已存密钥必须原样保留，绝不能落字面 ***。 */
+  @Test
+  void updateWithMaskedApiKeyKeepsStoredKeyForExistingChannel() {
+    stored(storeWithChannels(
+        "[{\"id\":\"qwen\",\"name\":\"通义\",\"endpoint\":\"https://q.example.com/v1\","
+            + "\"model\":\"qwen-max\",\"apiKey\":\"sk-real-secret\",\"enabled\":true}]"));
+
+    // 前端编辑器把视图中的 *** 原样送回（含义是「保持原值」）
+    Map<String, Object> payload = new HashMap<>();
+    payload.put("model_channels",
+        "[{\"id\":\"qwen\",\"name\":\"通义改名\",\"endpoint\":\"https://q.example.com/v1\","
+            + "\"model\":\"qwen-max\",\"apiKey\":\"***\",\"enabled\":true}]");
+    service.update(payload);
+
+    Map<String, Object> saved = captureSavedPayload();
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> channels = (List<Map<String, Object>>) saved.get(AiConfigService.CHANNELS_KEY);
+    assertEquals("sk-real-secret", channels.get(0).get("apiKey"),
+        "掩码 *** 必须还原为已存密钥，而不是落字面 ***");
+  }
+
+  /** 管理员输入新明文密钥：必须替换已存密钥。 */
+  @Test
+  void updateWithNewPlaintextApiKeyReplacesStoredKey() {
+    stored(storeWithChannels(
+        "[{\"id\":\"qwen\",\"name\":\"通义\",\"endpoint\":\"https://q.example.com/v1\","
+            + "\"model\":\"qwen-max\",\"apiKey\":\"sk-old\",\"enabled\":true}]"));
+
+    Map<String, Object> payload = new HashMap<>();
+    payload.put("model_channels",
+        "[{\"id\":\"qwen\",\"name\":\"通义\",\"endpoint\":\"https://q.example.com/v1\","
+            + "\"model\":\"qwen-max\",\"apiKey\":\"sk-new\",\"enabled\":true}]");
+    service.update(payload);
+
+    Map<String, Object> saved = captureSavedPayload();
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> channels = (List<Map<String, Object>>) saved.get(AiConfigService.CHANNELS_KEY);
+    assertEquals("sk-new", channels.get(0).get("apiKey"), "新明文密钥必须替换旧密钥");
+  }
+
+  /** 新通道（库里没有对应 id）带掩码 ***：没有已存密钥可还原，按空处理（回落全局密钥）。 */
+  @Test
+  void updateWithMaskedApiKeyForNewChannelStoresEmpty() {
+    stored(new HashMap<>());
+
+    Map<String, Object> payload = new HashMap<>();
+    payload.put("model_channels",
+        "[{\"id\":\"fresh\",\"name\":\"新通道\",\"endpoint\":\"https://f.example.com/v1\","
+            + "\"model\":\"m\",\"apiKey\":\"***\",\"enabled\":false}]");
+    service.update(payload);
+
+    Map<String, Object> saved = captureSavedPayload();
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> channels = (List<Map<String, Object>>) saved.get(AiConfigService.CHANNELS_KEY);
+    assertEquals("", channels.get(0).get("apiKey"),
+        "无已存密钥时 *** 按空处理（调用方回落全局密钥），绝不落字面 ***");
+  }
+
+  /** 视图状态位：有密钥 → hasKey=true + apiKey=***；无密钥 → hasKey=false 且不再伪装成 ***。 */
+  @Test
+  void channelViewExposesHasKeyStatusAndMasksPlaintext() {
+    stored(storeWithChannels(
+        "[{\"id\":\"with-key\",\"name\":\"有密钥\",\"endpoint\":\"https://a.example.com/v1\","
+            + "\"model\":\"m\",\"apiKey\":\"sk-plain\",\"enabled\":true},"
+            + "{\"id\":\"no-key\",\"name\":\"无密钥\",\"endpoint\":\"https://b.example.com/v1\","
+            + "\"model\":\"m\",\"enabled\":false}]"));
+
+    Map<String, Object> view = service.read();
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> channels = (List<Map<String, Object>>) view.get("model_channels");
+
+    Map<String, Object> withKey = channels.get(0);
+    assertEquals(Boolean.TRUE, withKey.get("hasKey"));
+    assertEquals("***", withKey.get("apiKey"), "有密钥的通道仍以 *** 掩码展示");
+    Map<String, Object> noKey = channels.get(1);
+    assertEquals(Boolean.FALSE, noKey.get("hasKey"));
+    assertEquals("", noKey.get("apiKey"), "无密钥的通道视图不再伪装成 ***");
+    assertTrue(String.valueOf(view).indexOf("sk-plain") < 0, "视图字符串里不得出现通道密钥明文");
+  }
+
+  /**
+   * 关联方回归（Copilot → resolveChannel）：管理员保存「***=保持原值」的通道后，
+   * 再用该通道发起 Copilot 会话，resolveChannel 必须仍能给出真实密钥明文——
+   * 这是本次 P0 数据丢失事故的直接受害路径（此前拿到的是字面 ***）。
+   */
+  @Test
+  void resolveChannelStillReturnsRealKeyAfterMaskedRoundTripEdit() {
+    // mock 扫描配置存储：putMap 真正合并进 store，模拟跨请求持久化
+    Map<String, Object> store = new HashMap<>();
+    store.put("llm_api_key", "sk-global-fallback");
+    store.put(AiConfigService.CHANNELS_KEY, List.of());
+    when(scanner.getMap("/system/config")).thenAnswer(inv -> store);
+    when(scanner.putMap(eq("/system/config"), any())).thenAnswer(inv -> {
+      Object body = inv.getArgument(1);
+      if (body instanceof Map<?, ?> map) {
+        store.putAll((Map<String, Object>) map);
+      }
+      return new HashMap<>(store);
+    });
+
+    // 第一步：管理员保存通道（带明文密钥落库）
+    Map<String, Object> createPayload = new HashMap<>();
+    createPayload.put("model_channels",
+        "[{\"id\":\"qwen\",\"name\":\"通义\",\"endpoint\":\"https://q.example.com/v1\","
+            + "\"model\":\"qwen-max\",\"apiKey\":\"sk-channel-live\",\"enabled\":true}]");
+    service.update(createPayload);
+
+    // 第二步：管理员改个名字并保存，前端把 *** 回传（= 保持原值）
+    Map<String, Object> editPayload = new HashMap<>();
+    editPayload.put("model_channels",
+        "[{\"id\":\"qwen\",\"name\":\"通义（改名）\",\"endpoint\":\"https://q.example.com/v1\","
+            + "\"model\":\"qwen-max\",\"apiKey\":\"***\",\"enabled\":true}]");
+    service.update(editPayload);
+
+    // 落库检查：编辑后存储里的密钥必须是真实明文，不是字面 ***
+    ArgumentCaptor<Object> saved = ArgumentCaptor.forClass(Object.class);
+    verify(scanner, times(2)).putMap(eq("/system/config"), saved.capture());
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> storedChannels =
+        (List<Map<String, Object>>) ((Map<String, Object>) saved.getAllValues().get(1))
+            .get(AiConfigService.CHANNELS_KEY);
+    assertEquals("sk-channel-live", storedChannels.get(0).get("apiKey"),
+        "编辑后的存储值必须保留真实密钥");
+
+    // 第三步：Copilot 用该通道发起会话——内部解析必须拿到真实密钥，不是字面 ***
+    Map<String, Object> resolved = service.resolveChannel("qwen");
+    assertEquals("sk-channel-live", resolved.get("apiKey"),
+        "编辑 round-trip 后 resolveChannel 仍须返回真实密钥（此前会拿到字面 *** 导致鉴权失败）");
   }
 
   @Test

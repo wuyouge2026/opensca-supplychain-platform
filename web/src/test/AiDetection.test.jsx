@@ -92,6 +92,11 @@ describe('AI config page · 模型通道（V36）', () => {
   })
 
   it('掩码视图渲染：apiKey 显示为 *** 而不是明文（服务端恒掩码）', async () => {
+    // 注（P0 修复 2026-12-17）：此测试此前只断言 *** 被原样下发，恰好钉死了错误行为——
+    // 后端 normalizeChannels 曾把掩码当新密钥落库，导致通道编辑覆盖真实密钥。
+    // 修复后 *** 的语义是「保持已存密钥」（由后端 round-trip 测试锁死，
+    // 见 AiConfigModelChannelsTest.updateWithMaskedApiKeyKeepsStoredKeyForExistingChannel）；
+    // 本测试只负责锁视图侧契约：明文绝不渲染，掩码文案如实展示。
     getAiConfig.mockResolvedValue({
       ai_threshold: 0.8,
       model_channels: [
@@ -132,6 +137,22 @@ describe('AI config page · 模型通道（V36）', () => {
     expect(payload.model_channels).toBeTruthy()
     expect(JSON.parse(payload.model_channels)[0].id).toBe('qwen')
     await waitFor(() => expect(screen.getByText(/模型通道已保存/)).toBeTruthy())
+  })
+
+  it('通道按 hasKey 显示 已配置/未配置密钥（P0 修复：掩码不再伪装成已配置）', async () => {
+    getAiConfig.mockResolvedValue({
+      ai_threshold: 0.8,
+      model_channels: [
+        { id: 'qwen', name: '通义', endpoint: 'https://q.example.com/v1', model: 'qwen-max', apiKey: '***', hasKey: true, enabled: true },
+        { id: 'fresh', name: '新通道', endpoint: 'https://f.example.com/v1', model: 'm', apiKey: '', hasKey: false, enabled: false },
+      ],
+    })
+
+    render(<AiDetection />)
+
+    await waitFor(() => expect(screen.getByTestId('copilot-channels-card')).toBeTruthy())
+    expect(screen.getByText('qwen：已配置密钥')).toBeTruthy()
+    expect(screen.getByText('fresh：未配置密钥')).toBeTruthy()
   })
 
   it('客户端预检：重复 id 或非 JSON 直接拒绝而不发请求', async () => {
