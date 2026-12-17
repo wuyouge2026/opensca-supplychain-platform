@@ -60,6 +60,20 @@ public class ScanController {
     return scanService.getTask(id);
   }
 
+  /**
+   * 「选择已上传制品」（方案 A）：最近上传过的制品列表，供前端免重复上传直接再次扫描。
+   *
+   * <p>权限与任务列表一致（登录 + 租户过滤在 service 层，无专用动作码——读端点不消耗
+   * scan:create）。对象可能已被存储回收：不在列表阶段校验存在性（N 次 statObject），
+   * 而在创建任务时拦截并返回可读 400；前端据此清除选中回到重新上传。
+   */
+  @GetMapping("/recent-uploads")
+  public java.util.Map<String, Object> recentUploads(
+      @RequestParam(required = false) Long projectId,
+      @RequestParam(required = false) String q) {
+    return java.util.Map.of("items", scanService.recentUploads(projectId, q));
+  }
+
   @PostMapping("/{id}/cancel")
   @RequirePermission("scan:cancel")
   public ScanTaskDto cancel(@PathVariable long id) {

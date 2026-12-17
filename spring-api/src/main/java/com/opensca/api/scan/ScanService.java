@@ -199,6 +199,11 @@ public class ScanService {
   public ScanTaskDto createObjectTask(ScanController.CreateObjectScanRequest request) {
     // A-06：对象输入同样是上传扫描（CI/脚本通道），共用平台级配额
     requireUploadScanQuota();
+    // 「选择已上传制品」（方案 A）：前端拿到的是最近上传列表里的 objectKey，对象可能已被
+    // 存储生命周期策略回收。扫描器侧拿到不存在的对象只会落一条 FAILED 任务（用户要在
+    // 详情页翻错误信息才知道原因），这里提前 stat 一次 MinIO（单次请求，非列表逐行校验），
+    // 缺失直接 400 可读文案——前端据此清除选中并回退到重新上传。
+    requireUploadObjectExists(request.inputObjectKey());
     String businessTaskId = "scan_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
     return createAndDispatch(
         businessTaskId,
@@ -1363,6 +1368,86 @@ public class ScanService {
     if (!exists) {
       minioClient.makeBucket(MakeBucketArgs.builder().bucket(bucket).build());
     }
+  }
+
+  /**
+   * 「选择已上传制品」（方案 A）：按 input_object_key 重发扫描前，先确认对象仍在存储里。
+   *
+   * <p>为什么在这里而不是列表接口逐行校验：列表一页 20 条就要 20 次 statObject，MinIO
+   * 延迟直接叠进首屏；而「列表展示过、提交时没了」的窗口只有存储回收会打开，在创建这一步
+   * 挡一次就够了（单次请求，失败路径本来就是用户必须处理的）。
+   *
+   * <p>异常转义为 {@link IllegalArgumentException}（全局异常处理 → 400 可读文案）：MinIO SDK
+   * 的错误串含内部细节（响应码/报文），原样透出会泄露存储实现；这里只保留对象键，用户
+   * 能对上「哪一行选坏了」。对象存在性校验不校验租户——对象键由服务端生成（uploads/&lt;bizId&gt;/…）
+   * 且列表来源已租户隔离，伪造他人键值会 404，不构成越权。
+   */
+  private void requireUploadObjectExists(String inputObjectKey) {
+    try {
+      minioClient.statObject(io.minio.StatObjectArgs.builder()
+          .bucket(properties.getMinio().getBucket())
+          .object(inputObjectKey)
+          .build());
+    } catch (Exception ex) {
+      log.warn("制品对象不存在或读取失败 ({}): {}", inputObjectKey, ex.getMessage());
+      throw new IllegalArgumentException(
+          "所选制品已不存在于对象存储（可能已被清理），请重新上传: " + inputObjectKey);
+    }
+  }
+
+  /**
+   * 「选择已上传制品」（方案 A）：最近上传过的可用制品列表。
+   *
+   * <p>数据源是 {@code scan_task} 表本身而不是枚举 MinIO：表里已有 project / sourceObjectName /
+   * inputObjectKey / status / createdAt，一条 SQL 完成租户过滤、项目过滤与排序；枚举 MinIO
+   * 拿不到「上次扫描状态」，还要逐对象反查 scan_task 才有业务语义。列表不做对象存在性校验
+   * （那是 N 次 statObject），缺失在创建任务时（{@link #requireUploadObjectExists}）拦截。
+   *
+   * <p>去重口径：同一对象被多次扫描（input_object_key 相同）只保留最新一条——用户视角
+   * 「一个制品一行」，旧行只是同一次上传的历史扫描记录。tenant 过滤沿用本服务其余查询的
+   * 惯例（s.tenant_id = 当前会话租户；经项目 join 的租户过滤在本仓库无先例）。
+   *
+   * @param projectId 项目过滤（null = 该租户全部项目的上传制品）
+   * @param q         文件名包含过滤（大小写不敏感；null/空白 = 不过滤）
+   * @return 最多 20 条，最新扫描在前
+   */
+  public List<RecentUploadDto> recentUploads(Long projectId, String q) {
+    Long tenantId = tenantScope.requireTenantId();
+    StringBuilder sql = new StringBuilder("""
+        SELECT s.input_object_key, s.source_object_name, s.project_id, s.project_name,
+               MAX(s.id) AS last_scan_task_id,
+               SUBSTRING_INDEX(GROUP_CONCAT(s.status ORDER BY s.id DESC), ',', 1) AS last_scan_status,
+               MAX(s.created_at) AS uploaded_at
+        FROM scan_task s
+        WHERE s.input_object_key LIKE 'uploads/%' AND s.tenant_id = ?
+        """);
+    List<Object> params = new ArrayList<>(List.of(tenantId));
+    if (projectId != null) {
+      sql.append(" AND s.project_id = ?");
+      params.add(projectId);
+    }
+    if (q != null && !q.isBlank()) {
+      sql.append(" AND LOWER(s.source_object_name) LIKE ?");
+      params.add("%" + q.toLowerCase(Locale.ROOT) + "%");
+    }
+    sql.append("""
+        \nGROUP BY s.input_object_key, s.source_object_name, s.project_id, s.project_name
+        ORDER BY last_scan_task_id DESC
+        LIMIT ?
+        """);
+    params.add(20);
+    return jdbcTemplate.query(sql.toString(), recentUploadMapper(), params.toArray());
+  }
+
+  private RowMapper<RecentUploadDto> recentUploadMapper() {
+    return (rs, rowNum) -> new RecentUploadDto(
+        rs.getString("input_object_key"),
+        rs.getString("source_object_name"),
+        nullableLong(rs, "project_id"),
+        rs.getString("project_name"),
+        rs.getLong("last_scan_task_id"),
+        rs.getString("last_scan_status"),
+        instant(rs, "uploaded_at"));
   }
 
   private ScanTaskDto getByBusinessTaskId(String businessTaskId) {
