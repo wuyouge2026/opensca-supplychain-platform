@@ -477,6 +477,110 @@ public class ChecklistAssessmentService {
     return transitionResult(assessment, current, STATUS_DRAFT);
   }
 
+  /**
+   * 删除评估作业：**仅 DRAFT 可删**；SUBMITTED/REVIEWED/LOCKED 一律可读 409（先重开为 DRAFT）。
+   *
+   * <p>为什么要状态门而不是放开已提交作业的删除：提交/复核/锁定后的作业已经是审计口径的一部分
+   * （评估结论、复核人、锁定人），静默物理删除等于抹掉一段评估历史——要改就先重开为 DRAFT，
+   * 重开动作本身有审计，删的始终是"还没进入流转的草稿"。
+   *
+   * <p>级联范围（单事务，见本类 {@code @Transactional}）：按子表外键的反向顺序逐张显式删除——
+   * {@code checklist_assessment_scan / checklist_response / checklist_evidence /
+   * checklist_manual_fact / checklist_assessment_summary}，最后删 {@code checklist_assessment}
+   * 本身。子表没有 {@code tenant_id} 列，租户谓词用父表子查询兜一层
+   * （{@code assessment_id IN (SELECT id FROM checklist_assessment WHERE id = ? AND tenant_id = ?)}）：
+   * 作业查找本身已按租户 404，这是 belt-and-braces，不依赖某个子表被漏删时的 FK 报错暴露问题。
+   *
+   * <p>MinIO 证据清理是**尽力而为**：先收集 {@code object_keys}（DB 删除前），DB 级联完成后逐个
+   * 删除 {@code checklist-evidence/{tenant}/{assessment}/} 前缀下的对象（与 {@link #deleteEvidence}
+   * 同款 {@code removeObject} 模式）。对象删除失败只 WARN 不回滚——库行已经删了，把请求变成 500
+   * 只会误导调用方重试一个已经不存在的作业；残留对象可按前缀离线清理。
+   *
+   * <p><b>报告刻意保留</b>：{@code report} 行（{@code report.assessment_id} 为 ON DELETE SET NULL，
+   * V12）与其 MinIO 对象不动——报告是独立交付物，客户可能还需要它；作业删除后报告仍在报告中心，
+   * {@code assessment_id} 置 NULL 由数据库完成。
+   *
+   * @param assessmentId 作业 ID（必须属于当前租户，跨租户 404）
+   * @return {@code {assessmentId, deleted:true, evidenceCount, responsesCount}}
+   * @throws NotFoundException 作业不存在或跨租户
+   * @throws StateConflictException 非 DRAFT 状态
+   */
+  @Transactional
+  public Map<String, Object> deleteAssessment(long assessmentId) {
+    Long tenantId = tenantScope.requireTenantId();
+    AssessmentRow assessment = requireAssessment(tenantId, assessmentId);
+    String current = normalizeExistingStatus(assessment.status());
+    if (!STATUS_DRAFT.equals(current)) {
+      throw new StateConflictException("检查表作业状态为 " + current
+          + "，不可删除（已提交/已评审/已锁定的作业不可删除；请先重开为 DRAFT）");
+    }
+
+    // 证据对象键必须在 DB 删除前收集：行删了就再也查不到了
+    List<String> evidenceObjectKeys = jdbcTemplate.query(
+        "SELECT object_key FROM checklist_evidence WHERE assessment_id = ?",
+        (rs, rowNum) -> rs.getString(1), assessmentId);
+
+    // 子表删除顺序与依赖一致；租户谓词走父表子查询（子表没有 tenant_id 列）
+    String tenantSubquery =
+        " WHERE assessment_id IN "
+            + "(SELECT id FROM checklist_assessment WHERE id = ? AND tenant_id = ?)";
+    int scans = jdbcTemplate.update("DELETE FROM checklist_assessment_scan" + tenantSubquery,
+        assessmentId, tenantId);
+    int responses = jdbcTemplate.update("DELETE FROM checklist_response" + tenantSubquery,
+        assessmentId, tenantId);
+    int evidence = jdbcTemplate.update("DELETE FROM checklist_evidence" + tenantSubquery,
+        assessmentId, tenantId);
+    jdbcTemplate.update("DELETE FROM checklist_manual_fact" + tenantSubquery,
+        assessmentId, tenantId);
+    jdbcTemplate.update("DELETE FROM checklist_assessment_summary" + tenantSubquery,
+        assessmentId, tenantId);
+    int deleted = jdbcTemplate.update(
+        "DELETE FROM checklist_assessment WHERE id = ? AND tenant_id = ?",
+        assessmentId, tenantId);
+    if (deleted == 0) {
+      // 走到这里说明头行在事务内被并发删除；可读 409 而不是让用户看到一个成功但没删的假象
+      throw new StateConflictException("检查表作业状态已变更，请刷新后重试: " + assessmentId);
+    }
+
+    // 尽力清理 MinIO 证据对象（失败只告警，不回滚已提交的 DB 删除）
+    for (String objectKey : evidenceObjectKeys) {
+      if (objectKey == null || objectKey.isBlank()) {
+        continue;
+      }
+      try {
+        String bucket = properties.getMinio().getBucket();
+        minioClient.removeObject(RemoveObjectArgs.builder()
+            .bucket(bucket)
+            .object(objectKey)
+            .build());
+      } catch (Exception ex) {
+        log.warn("删除作业证据对象失败（数据库行已删除）：assessment={} objectKey={} err={}",
+            assessmentId, objectKey, ex.getMessage());
+      }
+    }
+
+    String actor = tenantScope.currentUsername();
+    Map<String, Object> detail = new LinkedHashMap<>();
+    detail.put("assessmentId", assessment.id());
+    detail.put("name", assessment.name());
+    detail.put("scope", assessment.scope());
+    detail.put("status", current);
+    detail.put("evidenceCount", evidence);
+    detail.put("responsesCount", responses);
+    detail.put("scansCount", scans);
+    detail.put("evidenceObjectsCleanup", evidenceObjectKeys.size());
+    auditService.record(actor, AuditService.ACTION_CHECKLIST_ASSESSMENT_DELETED,
+        "checklist_assessment", String.valueOf(assessmentId), detail);
+    log.info("检查表作业已删除：assessment={} name={} 应答 {} 条 / 证据 {} 条（报告行保留）",
+        assessmentId, assessment.name(), responses, evidence);
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("assessmentId", assessmentId);
+    body.put("deleted", true);
+    body.put("evidenceCount", evidence);
+    body.put("responsesCount", responses);
+    return body;
+  }
+
   /** 状态机校验并返回当前规范化状态；非法跃迁抛 409。 */
   private static String assertTransition(AssessmentRow assessment, String target) {
     String current = normalizeExistingStatus(assessment.status());

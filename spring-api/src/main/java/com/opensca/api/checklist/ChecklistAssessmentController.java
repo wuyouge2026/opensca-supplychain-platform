@@ -137,6 +137,21 @@ public class ChecklistAssessmentController {
   }
 
   /**
+   * 删除作业：仅 DRAFT 可删（SUBMITTED/REVIEWED/LOCKED 返回可读 409，请先重开为 DRAFT）。
+   *
+   * <p>级联清理五张子表（绑定扫描/应答/证据/人工事实/合成快照）并尽力删除 MinIO 证据对象；
+   * <b>报告行与其对象刻意保留</b>——报告是独立交付物，作业删除后仍在报告中心可下载。
+   *
+   * @param id 作业 ID
+   * @return {@code {assessmentId, deleted:true, evidenceCount, responsesCount}}
+   */
+  @DeleteMapping("/{id}")
+  @RequirePermission("checklist:manage")
+  public Map<String, Object> delete(@PathVariable long id) {
+    return assessmentService.deleteAssessment(id);
+  }
+
+  /**
    * 上传证据附件（multipart/form-data；字段 {@code file} 必填，{@code itemId/note/evidenceType} 可选）。
    * 文件上限 20MB；作业须属于当前租户且处于 DRAFT。
    *

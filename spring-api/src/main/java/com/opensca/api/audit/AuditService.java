@@ -76,6 +76,10 @@ public class AuditService {
   public static final String ACTION_CHECKLIST_ASSESSMENT_REOPENED =
       "CHECKLIST_ASSESSMENT_REOPENED";
 
+  /** 管理评估作业删除（仅 DRAFT 可删；级联清理子表与证据对象，报告行保留）。 */
+  public static final String ACTION_CHECKLIST_ASSESSMENT_DELETED =
+      "CHECKLIST_ASSESSMENT_DELETED";
+
   /** 管理评估证据材料上传 / 删除（P1-3）。 */
   public static final String ACTION_CHECKLIST_EVIDENCE_ADD = "CHECKLIST_EVIDENCE_ADD";
   public static final String ACTION_CHECKLIST_EVIDENCE_DELETE = "CHECKLIST_EVIDENCE_DELETE";

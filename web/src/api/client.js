@@ -630,6 +630,18 @@ export async function downloadChecklistReport(id) {
   return request(`/checklist/assessments/${id}/report/download`, { responseType: 'blob' })
 }
 
+/**
+ * DELETE /checklist/assessments/{id} — 删除评估作业（仅 DRAFT 可删）。
+ *
+ * 后端级联清理应答/证据/绑定扫描/人工事实/合成快照并尽力删除证据对象；
+ * 已生成的报告保留在报告中心。非 DRAFT 状态返回可读 409（err.status = 409）。
+ *
+ * @param id 作业 ID
+ */
+export async function deleteChecklistAssessment(id) {
+  return request(`/checklist/assessments/${id}`, { method: 'DELETE' })
+}
+
 /** GET /checklist/templates — 模板列表（含最新版本）；建作业时选版本用 */
 export async function fetchChecklistTemplates() {
   return request('/checklist/templates')

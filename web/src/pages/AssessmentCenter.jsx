@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
@@ -17,6 +17,7 @@ import InputLabel from '@mui/material/InputLabel'
 import LinearProgress from '@mui/material/LinearProgress'
 import MenuItem from '@mui/material/MenuItem'
 import Select from '@mui/material/Select'
+import Stack from '@mui/material/Stack'
 import Table from '@mui/material/Table'
 import TableBody from '@mui/material/TableBody'
 import TableCell from '@mui/material/TableCell'
@@ -24,9 +25,11 @@ import TableContainer from '@mui/material/TableContainer'
 import TableHead from '@mui/material/TableHead'
 import TableRow from '@mui/material/TableRow'
 import TextField from '@mui/material/TextField'
+import Tooltip from '@mui/material/Tooltip'
 import Typography from '@mui/material/Typography'
 import {
   createChecklistAssessment,
+  deleteChecklistAssessment,
   fetchChecklistAssessments,
   fetchChecklistTemplates,
   fetchProjects,
@@ -71,6 +74,13 @@ export default function AssessmentCenter() {
     name: '',
     assessorOrg: '',
   })
+  // 删除（2026-12-17）：仅 DRAFT 可删（后端状态门一致）；输入作业名防误删；
+  // 已生成的报告保留在报告中心——对话框里要讲清楚这个边界
+  const [deleteTarget, setDeleteTarget] = useState(null)
+  const [deleteName, setDeleteName] = useState('')
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
+  const [notice, setNotice] = useState('')
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -87,6 +97,15 @@ export default function AssessmentCenter() {
   useEffect(() => {
     load()
   }, [load])
+
+  // 从作业详情页删除成功后跳回：把跳转 state 里的成功提示抬成页面 notice
+  const location = useLocation()
+  useEffect(() => {
+    if (location.state?.notice) {
+      setNotice(location.state.notice)
+      window.history.replaceState({}, '')
+    }
+  }, [location.state])
 
   useEffect(() => {
     fetchProjects()
@@ -146,6 +165,33 @@ export default function AssessmentCenter() {
     }
   }, [form, load, navigate])
 
+  /** 删除作业：先重置确认输入，防止上次会话的残留文本直接解锁确认按钮。 */
+  const openDelete = useCallback((row) => {
+    setDeleteTarget(row)
+    setDeleteName('')
+    setDeleteError('')
+  }, [])
+
+  const confirmDelete = useCallback(async () => {
+    if (!deleteTarget) return
+    setDeleting(true)
+    setDeleteError('')
+    try {
+      const result = await deleteChecklistAssessment(deleteTarget.assessmentId)
+      setDeleteTarget(null)
+      setNotice(
+        `作业「${deleteTarget.name}」已删除（应答 ${result?.responsesCount ?? 0} 条、证据 `
+        + `${result?.evidenceCount ?? 0} 条已清理；已生成的报告保留在报告中心）`,
+      )
+      await load()
+    } catch (err) {
+      // 409 状态门等可读原因直接展示；列表保持原状（删除没成功）
+      setDeleteError(err?.response?.data?.message || err?.message || '删除失败')
+    } finally {
+      setDeleting(false)
+    }
+  }, [deleteTarget, load])
+
   return (
     <Box>
       <Box sx={{ display: 'flex', alignItems: 'center', mb: 2, gap: 2 }}>
@@ -187,6 +233,12 @@ export default function AssessmentCenter() {
       {error ? (
         <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>
           {error}
+        </Alert>
+      ) : null}
+
+      {notice ? (
+        <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNotice('')}>
+          {notice}
         </Alert>
       ) : null}
 
@@ -262,12 +314,44 @@ export default function AssessmentCenter() {
                       />
                     </TableCell>
                     <TableCell align="right">
-                      <Button
-                        size="small"
-                        onClick={() => navigate(`/checklist/assessments/${row.assessmentId}`)}
-                      >
-                        填写与报告
-                      </Button>
+                      <Stack direction="row" spacing={0.5} justifyContent="flex-end">
+                        <Button
+                          size="small"
+                          onClick={() => navigate(`/checklist/assessments/${row.assessmentId}`)}
+                        >
+                          填写与报告
+                        </Button>
+                        {canManageChecklist ? (
+                          row.status === 'DRAFT' ? (
+                            <Tooltip
+                              describeChild
+                              title="删除草稿作业（应答/证据/合成快照一并清理；已生成的报告保留）"
+                            >
+                              <Button
+                                size="small"
+                                color="error"
+                                data-testid={`assessment-delete-${row.assessmentId}`}
+                                onClick={() => openDelete(row)}
+                              >
+                                删除
+                              </Button>
+                            </Tooltip>
+                          ) : (
+                            <Tooltip describeChild title="已提交/已评审/已锁定的作业不可删除；请先重开为 DRAFT">
+                              <span>
+                                <Button
+                                  size="small"
+                                  color="error"
+                                  disabled
+                                  data-testid={`assessment-delete-${row.assessmentId}`}
+                                >
+                                  删除
+                                </Button>
+                              </span>
+                            </Tooltip>
+                          )
+                        ) : null}
+                      </Stack>
                     </TableCell>
                   </TableRow>
                 )
@@ -285,6 +369,42 @@ export default function AssessmentCenter() {
           </Table>
         </TableContainer>
       </Card>
+
+      {/* 删除确认：输入作业名防误删（后端另有 DRAFT 状态门与审计） */}
+      <Dialog open={Boolean(deleteTarget)} onClose={() => !deleting && setDeleteTarget(null)} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ fontWeight: 600 }}>删除评估作业</DialogTitle>
+        <DialogContent>
+          {deleteError && <Alert severity="error" sx={{ mb: 2 }}>{deleteError}</Alert>}
+          <Typography variant="body2">
+            确认删除作业 <b>{deleteTarget?.name}</b>（#{deleteTarget?.assessmentId}）？
+            其应答、证据附件、绑定扫描与合成快照会一并清理。
+          </Typography>
+          <Typography variant="caption" sx={{ display: 'block', mt: 1, color: 'text.secondary' }}>
+            已生成的报告不受影响，仍可在报告中心下载。此操作不可撤销。
+          </Typography>
+          <TextField
+            fullWidth
+            size="small"
+            margin="dense"
+            label="请输入作业名以确认删除"
+            aria-label="请输入作业名以确认删除"
+            value={deleteName}
+            onChange={(event) => setDeleteName(event.target.value)}
+          />
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={() => setDeleteTarget(null)} disabled={deleting}>取消</Button>
+          <Button
+            variant="contained"
+            color="error"
+            disabled={deleting || !deleteTarget || deleteName !== deleteTarget.name}
+            data-testid="assessment-delete-confirm"
+            onClick={confirmDelete}
+          >
+            {deleting ? <CircularProgress size={18} /> : '确认删除'}
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       <Dialog open={open} onClose={() => setOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle>新建评估作业</DialogTitle>

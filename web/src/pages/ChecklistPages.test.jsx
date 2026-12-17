@@ -31,6 +31,7 @@ const api = {
   recomputeChecklistSummary: vi.fn(),
   generateChecklistReport: vi.fn(),
   downloadChecklistReport: vi.fn(),
+  deleteChecklistAssessment: vi.fn(),
   previewChecklistTemplate: vi.fn(),
   commitChecklistTemplate: vi.fn(),
   releaseChecklistVersion: vi.fn(),
@@ -340,5 +341,71 @@ describe('checklist:manage 权限 gating', () => {
     // 入库被禁用的原因说明（Tooltip 悬停展示或旁注）可见
     fireEvent.mouseOver(commit.closest('span') || commit)
     expect(await screen.findByText(/没有「检查表管理」权限/)).toBeTruthy()
+  })
+})
+
+// ── 评估作业删除（2026-12-17）：仅 DRAFT 可删，类型作业名防误删，报告不受影响 ──
+describe('评估作业删除', () => {
+  it('DRAFT 行显示删除按钮：确认对话框输入作业名后调用 deleteChecklistAssessment 并刷新列表', async () => {
+    render(<MemoryRouter><AssessmentCenter /></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('button', { name: '删除' }))
+
+    // 未输入作业名时确认按钮禁用（防误删）
+    const confirm = screen.getByRole('button', { name: '确认删除' })
+    expect(confirm.disabled).toBe(true)
+
+    // MUI TextField 把 aria-label 挂在 FormControl 容器上而非 input 本身：容器内取 input
+    fireEvent.change(
+      document.querySelector('div[aria-label="请输入作业名以确认删除"] input'), {
+        target: { value: 'OpenSCA 平台自评' },
+      })
+    expect(screen.getByRole('button', { name: '确认删除' }).disabled).toBe(false)
+
+    fireEvent.click(confirm)
+    await waitFor(() =>
+      expect(api.deleteChecklistAssessment).toHaveBeenCalledWith(7))
+    // 成功后刷新列表
+    expect(api.fetchChecklistAssessments.mock.calls.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('非 DRAFT 行禁用删除并说明原因（先重开为 DRAFT）', async () => {
+    api.fetchChecklistAssessments.mockResolvedValue([
+      { assessmentId: 8, projectId: 50, projectName: 'p50', templateVersionId: 9,
+        templateVersionNo: 1, name: '已提交作业', assessorOrg: '某客户', status: 'SUBMITTED',
+        progress: { assessed: 3, total: 105 }, conflictCount: 0 },
+    ])
+    render(<MemoryRouter><AssessmentCenter /></MemoryRouter>)
+
+    const button = await screen.findByRole('button', { name: '删除' })
+    expect(button.disabled).toBe(true)
+    fireEvent.mouseOver(button.closest('span') || button)
+    expect(await screen.findByText(/请先重开为 DRAFT/)).toBeTruthy()
+    expect(api.deleteChecklistAssessment).not.toHaveBeenCalled()
+  })
+
+  it('无 checklist:manage 时不渲染删除按钮（fail-closed）', async () => {
+    api.fetchCurrentUser.mockResolvedValue({ username: 'u', roles: ['USER'], permissions: [] })
+    render(<MemoryRouter><AssessmentCenter /></MemoryRouter>)
+
+    expect(await screen.findByText('OpenSCA 平台自评')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '删除' })).toBeNull()
+  })
+
+  it('后端 409（状态门）时把可读原因展示出来且列表不刷新', async () => {
+    api.deleteChecklistAssessment.mockRejectedValue({
+      status: 409,
+      response: { data: { message: '检查表作业状态为 SUBMITTED，不可删除（已提交/已评审/已锁定的作业不可删除；请先重开为 DRAFT）' } },
+    })
+    render(<MemoryRouter><AssessmentCenter /></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('button', { name: '删除' }))
+    fireEvent.change(
+      document.querySelector('div[aria-label="请输入作业名以确认删除"] input'), {
+        target: { value: 'OpenSCA 平台自评' },
+      })
+    fireEvent.click(screen.getByRole('button', { name: '确认删除' }))
+
+    await waitFor(() => expect(screen.getByText(/请先重开为 DRAFT/)).toBeTruthy())
+    // 列表没有刷新（删除没成功）
+    expect(api.fetchChecklistAssessments.mock.calls.length).toBe(1)
   })
 })
