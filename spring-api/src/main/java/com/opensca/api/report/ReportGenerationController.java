@@ -1,5 +1,6 @@
 package com.opensca.api.report;
 
+import com.opensca.api.permission.RequirePermission;
 import java.util.List;
 import java.util.Map;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -14,6 +15,11 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * <p>与 {@link ReportCompositeController}（{@code /composite} 综合报告）并列，
  * 互不影响；下载复用既有 {@code GET /api/reports/{id}/download}。
+ *
+ * <p>权限口径（2026-12-17 审计 P1）：生成端点挂 {@code report:export}。Copilot 的
+ * report.generate 确认路径<b>不走本控制器</b>——{@code CopilotActionService.executeReport}
+ * 直接调用 {@link ReportGenerationService}，其动作级判权（{@code report:export}）在
+ * 提案闸门完成，因此本注解不影响 Copilot 路径。
  */
 @RestController
 @RequestMapping("/api/projects/{projectId}/reports")
@@ -33,6 +39,7 @@ public class ReportGenerationController {
    * @return {@code {projectId, scanTaskId, reports: [{id, name, format}], failures: [{format, reason}]}}
    */
   @PostMapping
+  @RequirePermission("report:export")
   public Map<String, Object> generate(
       @PathVariable long projectId,
       @RequestBody(required = false) GenerateReportRequest request) {

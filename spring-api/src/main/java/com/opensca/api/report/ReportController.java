@@ -1,5 +1,6 @@
 package com.opensca.api.report;
 
+import com.opensca.api.permission.RequirePermission;
 import java.util.List;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.http.ContentDisposition;
@@ -11,6 +12,14 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+/**
+ * 人工端报告查询/下载。
+ *
+ * <p>权限口径（2026-12-17 审计 P1）：下载端点挂 {@code report:export}，与权限矩阵一致——
+ * 此前该码只约束 Copilot 的 report.generate 动作，人工下载/生成端点全部无约束，
+ * 矩阵里的勾选是装饰。门户下载走 {@code /api/portal/reports/{id}/download}
+ * （{@code portal:view}，PortalController），不受本注解影响。
+ */
 @RestController
 @RequestMapping("/api/reports")
 public class ReportController {
@@ -33,6 +42,7 @@ public class ReportController {
   }
 
   @GetMapping("/{id}/download")
+  @RequirePermission("report:export")
   public ResponseEntity<InputStreamResource> download(@PathVariable long id) {
     ReportService.ReportDownload download = reportService.openDownload(id);
     String fileName = download.report().name() == null || download.report().name().isBlank()

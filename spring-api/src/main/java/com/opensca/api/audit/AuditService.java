@@ -125,6 +125,15 @@ public class AuditService {
     this.settingsService = settingsService;
   }
 
+  /** 单页上限：与既有 limit 口径一致（AuditCenter 导出按 500 取数）。 */
+  public static final int MAX_PAGE_SIZE = 500;
+
+  /** 分页查询结果：items + 总数 + 回显的分页参数（response 形状，前端 TablePagination 直接消费）。 */
+  public record PageResult(List<AuditDto> items, long total, int page, int pageSize) {}
+
+  /** 动作字典行：真实动作名 + 该动作的日志条数（下拉与错位告别的依据）。 */
+  public record ActionCount(String action, long count) {}
+
   public List<AuditDto> listAudits(String action, String targetType, int limit) {
     var sql = new StringBuilder("""
         SELECT id, actor, action, target_type, target_id, detail_json, created_at
@@ -144,6 +153,79 @@ public class AuditService {
     params.add(Math.min(limit, 500));
 
     return jdbcTemplate.query(sql.toString(), mapper(), params.toArray());
+  }
+
+  /**
+   * 服务端过滤 + 分页的审计查询（2026-12-17 审计中心 P1）。
+   *
+   * <p>三个过滤器：{@code action} 精确匹配真实动作名；{@code targetType} 精确匹配；
+   * {@code q} 对 {@code detail_json} 做 LIKE 包含匹配——审计「可追责」的核心载荷
+   * （谁改了什么、角色 before/after）从此可被检索，而不是只能翻最近 100 条。
+   *
+   * <p>总数与明细共用同一段 WHERE：谓词写两遍迟早漂移（一边过滤一边计数不过滤的 bug
+   * 用户会看到"总条数比翻页能翻到的多"）。LIKE 的通配符不转义是刻意的：{@code %} 与
+   * {@code _} 在 detail_json 文本里极少出现，且这是管理员的检索框，不是越权面——
+   * 参数化已保证它不可能变成 SQL 注入。
+   *
+   * @param action   精确动作名；空白视为不过滤
+   * @param targetType 精确目标类型；空白视为不过滤
+   * @param q        detail_json 包含的子串；空白视为不过滤
+   * @param page     从 0 开始；负数按 0 处理
+   * @param pageSize 每页条数；钳制到 [1, {@link #MAX_PAGE_SIZE}]
+   */
+  public PageResult searchAudits(String action, String targetType, String q, int page, int pageSize) {
+    int safePage = Math.max(page, 0);
+    int safeSize = Math.min(Math.max(pageSize, 1), MAX_PAGE_SIZE);
+
+    var where = new StringBuilder(" WHERE 1=1");
+    var params = new ArrayList<>();
+    if (action != null && !action.isBlank()) {
+      where.append(" AND action = ?");
+      params.add(action);
+    }
+    if (targetType != null && !targetType.isBlank()) {
+      where.append(" AND target_type = ?");
+      params.add(targetType);
+    }
+    if (q != null && !q.isBlank()) {
+      // CAST(... AS CHAR)：MySQL 8 的 JSON 列上 LIKE 会隐式转文本，显式 CAST 让意图
+      // 不依赖服务端方言（与 INSERT 侧 CAST(? AS JSON) 同一风格）
+      where.append(" AND CAST(detail_json AS CHAR) LIKE CONCAT('%', ?, '%')");
+      params.add(q.trim());
+    }
+    String baseSql = "FROM audit_log" + where;
+
+    Long total = jdbcTemplate.queryForObject(
+        "SELECT COUNT(*) " + baseSql, Long.class, params.toArray());
+
+    var listParams = new ArrayList<>(params);
+    listParams.add(safeSize);
+    listParams.add((long) safePage * safeSize);
+    List<AuditDto> items = jdbcTemplate.query(
+        "SELECT id, actor, action, target_type, target_id, detail_json, created_at "
+            + baseSql + " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+        mapper(), listParams.toArray());
+
+    return new PageResult(items, total == null ? 0 : total, safePage, safeSize);
+  }
+
+  /**
+   * 动作字典：库里真实存在的动作名 + 条数。
+   *
+   * <p>为什么不是常量清单：审计中心过去的下拉把 LOGIN/SCAN 这类想象中的动作名写死，
+   * 与库里 74 种真实动作大面积错位，选中即空表。让下拉读库，动作名错位在结构上不再可能。
+   *
+   * @return 按条数降序、同数按动作名字典序稳定排序的 {@link ActionCount} 列表
+   */
+  public List<ActionCount> listActions() {
+    return jdbcTemplate.query(
+        """
+        SELECT action, COUNT(*) AS cnt
+        FROM audit_log
+        GROUP BY action
+        ORDER BY cnt DESC, action ASC
+        """,
+        (rs, rowNum) -> new ActionCount(rs.getString("action"), rs.getLong("cnt")));
   }
 
   @Transactional

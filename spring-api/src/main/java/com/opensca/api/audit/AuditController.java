@@ -19,12 +19,19 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/audit")
 public class AuditController {
+
   private final AuditService auditService;
 
   public AuditController(AuditService auditService) {
     this.auditService = auditService;
   }
 
+  /**
+   * 旧查询接口：保持原状（action/targetType/limit，默认 100）。
+   *
+   * <p>审计中心页面已改用 {@link #search}（服务端分页 + detail_json 检索），这个入口
+   * 保留给旧调用方与脚本；response 形状（数组）与参数口径都向后兼容。
+   */
   @GetMapping
   public List<AuditDto> list(
       @RequestParam(required = false) String action,
@@ -32,5 +39,35 @@ public class AuditController {
       @RequestParam(defaultValue = "100") int limit) {
     AdminGuard.requireAdmin();
     return auditService.listAudits(action, targetType, limit);
+  }
+
+  /**
+   * 服务端过滤 + 分页的审计查询（2026-12-17 审计中心 P1）。
+   *
+   * <p>response：{@code {items, total, page, pageSize}}——{@code items} 与旧接口的元素
+   * 结构完全一致（含 detail），外层多出的四个键只增不减，旧消费方按数组消费的地方
+   * 已随页面一起迁移到本端点。
+   */
+  @GetMapping("/search")
+  public AuditService.PageResult search(
+      @RequestParam(required = false) String action,
+      @RequestParam(required = false) String targetType,
+      @RequestParam(required = false) String q,
+      @RequestParam(defaultValue = "0") int page,
+      @RequestParam(defaultValue = "20") int pageSize) {
+    AdminGuard.requireAdmin();
+    return auditService.searchAudits(action, targetType, q, page, pageSize);
+  }
+
+  /**
+   * 动作字典：库里真实存在的动作名 + 条数。
+   *
+   * <p>为什么单独一个端点而不是前端常量：动作名由各业务模块写入（74 种且会增长），
+   * 前端写死任何清单都会重演「下拉选项与真实动作名大面积错位」——这正是本次修复的问题本体。
+   */
+  @GetMapping("/actions")
+  public List<AuditService.ActionCount> actions() {
+    AdminGuard.requireAdmin();
+    return auditService.listActions();
   }
 }
