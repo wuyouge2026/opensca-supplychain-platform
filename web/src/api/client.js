@@ -1480,6 +1480,41 @@ export async function updateUser(id, patch) {
 }
 
 // ============================================================
+// 审计中心（2026-12-17 P1：服务端分页 + 动作字典 + detail 检索）
+// ============================================================
+
+/**
+ * GET /audit/search — 服务端过滤 + 分页的审计查询（仅管理员）。
+ *
+ * @param {object} filters 过滤器：action（精确动作名）/ targetType / q（detail_json 包含）；
+ *   page 从 0 开始；pageSize 服务端钳制到 [1, 500]
+ * @returns {Promise<{items: Array, total: number, page: number, pageSize: number}>}
+ *   items 元素与旧 GET /audit 一致（含 detail）
+ */
+export async function searchAuditLogs(filters = {}) {
+  const params = new URLSearchParams()
+  if (filters.action) params.set('action', filters.action)
+  if (filters.targetType) params.set('targetType', filters.targetType)
+  if (filters.q) params.set('q', filters.q)
+  params.set('page', String(filters.page ?? 0))
+  params.set('pageSize', String(filters.pageSize ?? 20))
+  return request(`/audit/search?${params.toString()}`)
+}
+
+/**
+ * GET /audit/actions — 动作字典：库里真实存在的动作名 + 条数（仅管理员）。
+ *
+ * 为什么不写成前端常量：动作名由各业务模块写入（74 种且会增长），写死任何清单都会
+ * 重演「下拉选项与真实动作名大面积错位」——选中即空表。
+ *
+ * @returns {Promise<Array<{action: string, count: number}>>} 按条数降序
+ */
+export async function fetchAuditActions() {
+  const data = await request('/audit/actions')
+  return Array.isArray(data) ? data : []
+}
+
+// ============================================================
 // 证据中心（按项目打包导出）
 // ============================================================
 
