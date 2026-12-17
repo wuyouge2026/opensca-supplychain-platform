@@ -58,6 +58,7 @@ class ScanControllerEngineSelectionTest {
         false, // enableFuzzing
         "", // fuzzingPath
         "", // fuzzingCorpusPath
+        "", // customRulesPath（断链修复新增参数；本测试关注引擎勾选，规则目录取缺省）
         "all", // scanScope
         enabledEngines,
         null); // file（本测试只验参数搬运，不落盘）

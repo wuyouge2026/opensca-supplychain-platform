@@ -192,6 +192,8 @@ public class ScanService {
         request.fuzzingPath(),
         request.fuzzingCorpusPath(),
         blankToDefault(request.scanScope(), "all"),
+        // 断链修复（2026-12-17）：multipart 入口的自定义规则目录透传（空值兜底为空串）
+        blankToEmpty(request.customRulesPath()),
         "upload");
   }
 
@@ -227,6 +229,8 @@ public class ScanService {
         request.fuzzingPath(),
         request.fuzzingCorpusPath(),
         blankToDefault(request.scanScope(), "all"),
+        // 断链修复（2026-12-17）：JSON 入口的自定义规则目录透传（空值兜底为空串）
+        blankToEmpty(request.customRulesPath()),
         "artifact");
   }
 
@@ -274,6 +278,7 @@ public class ScanService {
             request.fuzzingCorpusPath(),
             // G-17：仓库扫描范围默认全量（boundary：仓库形态不支持 direct_only）
             blankToDefault(request.scanScope(), "all"),
+            "", // 按仓库扫描暂不带自定义规则目录（v1：Copilot scan.create.upload/repo 通道不接入）
             "repo");
     markPreviewIfNeeded(task, request);
     return task;
@@ -797,10 +802,16 @@ public class ScanService {
       String fuzzingPath,
       String fuzzingCorpusPath,
       String scanScope,
+      // 自定义规则目录（2026-12-17 断链修复）：调用方兜底过空值，这里只做透传（不做任何默认值魔法）
+      String customRulesPath,
       String source) {
     // 空值兜底：调用方（尤其是直接打 JSON 接口的集成方）可能不带 flags。
     // 不兜底的话下面 flags.cnVuln() 会抛 NPE，并被外层 catch 转成一条 FAILED 任务。
     ScanController.ScanFlags effectiveFlags = flags == null ? DEFAULT_FLAGS : flags;
+    // 自定义规则目录（2026-12-17 断链修复）：空白（含 null/纯空格）归一为空串——
+    // scanner 侧按字符串字段消费（fastapi_app.py req.custom_rules_path），null 语义未定义；
+    // 空串 = 仅内置规则与 RuleHub 分发规则库。前后空白一并去掉（用户粘贴路径常见尾随空格）
+    String normalizedRulesPath = customRulesPath == null ? "" : customRulesPath.strip();
     // 引擎勾选：null 原样透传（= 全部引擎，保持历史行为）；非法值在这里抛
     // IllegalArgumentException（→ 400 可读文案），不带着坏参数去调 scanner。
     List<String> effectiveEngines = ScanEngines.normalize(enabledEngines);
@@ -837,7 +848,8 @@ public class ScanService {
         enableFuzzing,
         fuzzingPath,
         fuzzingCorpusPath,
-        blankToDefault(scanScope, "all"));
+        blankToDefault(scanScope, "all"),
+        normalizedRulesPath);
 
     try {
       // 全局 AI 配置作为默认值来源（管理员在「AI 大模型配置」中维护）；
@@ -862,6 +874,8 @@ public class ScanService {
               blankToEmpty(sourceObjectName),
               "http://spring-api:8080/api/internal/scanner/callback",
               aiModelPath,
+              // 断链修复（2026-12-17）：自定义规则目录原样透传（已在上方归一化：空白 → 空串）
+              normalizedRulesPath,
               asDouble(aiConfig.get("ai_threshold"), 0.8),
               aiEnabled,
               llmEnabled && !llmKey.isEmpty(),
@@ -987,6 +1001,8 @@ public class ScanService {
         asText(dispatch.get("fuzzingCorpusPath"), ""),
         // G-17：复测沿用原任务扫描范围
         asText(dispatch.get("scanScope"), "all"),
+        // 断链修复（2026-12-17）：复测沿用原任务的自定义规则目录（缺省键 = 空串）
+        asText(dispatch.get("customRulesPath"), ""),
         "retest");
     return new RetestDispatch(task, configRecorded);
   }
@@ -1109,7 +1125,8 @@ public class ScanService {
       boolean enableFuzzing,
       String fuzzingPath,
       String fuzzingCorpusPath,
-      String scanScope) {
+      String scanScope,
+      String customRulesPath) {
     Map<String, Object> detectors = new LinkedHashMap<>();
     detectors.put("cnVuln", flags.cnVuln());
     detectors.put("malicious", flags.malicious());
@@ -1170,6 +1187,12 @@ public class ScanService {
     // G-17：扫描范围落库，复测沿用（非 all 才写，缺省键按 all 处理）
     if (!"all".equals(blankToDefault(scanScope, "all"))) {
       config.put("scanScope", scanScope);
+    }
+    // 断链修复（2026-12-17）：自定义规则目录落库，复测沿用同一目录——
+    // 复测的结论只在两次扫描的规则口径一致时才成立；空目录不写（缺省键语义 = 未指定）。
+    // 入参已在 createAndDispatch 归一化（空白 → 空串）
+    if (!customRulesPath.isEmpty()) {
+      config.put("customRulesPath", customRulesPath);
     }
     jdbcTemplate.update(
         "UPDATE scan_task SET dispatch_json = CAST(? AS JSON) WHERE id = ?",

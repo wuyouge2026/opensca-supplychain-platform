@@ -154,6 +154,7 @@ public class ScanController {
       @RequestParam(required = false, defaultValue = "false") boolean enableFuzzing,
       @RequestParam(required = false, defaultValue = "") String fuzzingPath,
       @RequestParam(required = false, defaultValue = "") String fuzzingCorpusPath,
+      @RequestParam(required = false, defaultValue = "") String customRulesPath,
       @RequestParam(required = false, defaultValue = "all") String scanScope,
       @RequestParam(required = false) List<String> enabledEngines,
       @RequestPart("file") MultipartFile file) {
@@ -178,6 +179,7 @@ public class ScanController {
             enableActivityCheck,
             enableCicdCheck,
             enableMisconfigCheck),
+        customRulesPath,
         dastUrl,
         dastPath,
         enableIast,
@@ -243,6 +245,11 @@ public class ScanController {
       boolean enableAi,
       List<String> enabledEngines,
       ScanFlags flags,
+      /**
+       * 自定义规则目录（2026-12-17 断链修复）：multipart 入口此前没有这个参数，
+       * 前端提交的值在绑定层被丢弃。缺省 "" = 仅内置规则与 RuleHub 分发的规则库。
+       */
+      String customRulesPath,
       String dastUrl,
       String dastPath,
       boolean enableIast,
@@ -265,7 +272,31 @@ public class ScanController {
         ScanFlags flags,
         MultipartFile file) {
       this(projectId, projectName, formats, reportTemplate, enableAi, enabledEngines, flags,
-          "", "", false, "", "", false, "", "", "all", file);
+          "", "", "", false, "", "", false, "", "", "all", file);
+    }
+
+    /** 兼容既有调用方/单测（17 参形态：无 customRulesPath）。 */
+    public CreateScanRequest(
+        Long projectId,
+        String projectName,
+        String formats,
+        String reportTemplate,
+        boolean enableAi,
+        List<String> enabledEngines,
+        ScanFlags flags,
+        String dastUrl,
+        String dastPath,
+        boolean enableIast,
+        String iastPath,
+        String iastReportPath,
+        boolean enableFuzzing,
+        String fuzzingPath,
+        String fuzzingCorpusPath,
+        String scanScope,
+        MultipartFile file) {
+      this(projectId, projectName, formats, reportTemplate, enableAi, enabledEngines, flags,
+          "", dastUrl, dastPath, enableIast, iastPath, iastReportPath, enableFuzzing,
+          fuzzingPath, fuzzingCorpusPath, scanScope, file);
     }
   }
 
@@ -279,6 +310,11 @@ public class ScanController {
       boolean enableAi,
       List<String> enabledEngines,
       ScanFlags flags,
+      /**
+       * 自定义规则目录（2026-12-17 断链修复）：JSON 体此前发的 {@code custom_rules_path}
+       * 没有后端字段接住（camelCase 是本 record 族的既有命名风格）。缺省 "" = 仅内置规则。
+       */
+      String customRulesPath,
       String dastUrl,
       String dastPath,
       boolean enableIast,
@@ -301,7 +337,49 @@ public class ScanController {
         List<String> enabledEngines,
         ScanFlags flags) {
       this(projectId, projectName, inputObjectKey, sourceObjectName, formats, reportTemplate,
-          enableAi, enabledEngines, flags, "", "", false, "", "", false, "", "", "all");
+          enableAi, enabledEngines, flags, "", "", "", false, "", "", false, "", "", "all");
+    }
+
+    /** 兼容既有调用方/单测（10 参形态：仅追加 customRulesPath）。 */
+    public CreateObjectScanRequest(
+        Long projectId,
+        String projectName,
+        @NotBlank(message = "inputObjectKey 不能为空") String inputObjectKey,
+        String sourceObjectName,
+        String formats,
+        String reportTemplate,
+        boolean enableAi,
+        List<String> enabledEngines,
+        ScanFlags flags,
+        String customRulesPath) {
+      this(projectId, projectName, inputObjectKey, sourceObjectName, formats, reportTemplate,
+          enableAi, enabledEngines, flags, customRulesPath, "", "", false, "", "",
+          false, "", "", "all");
+    }
+
+    /** 兼容既有调用方/单测（18 参形态：无 customRulesPath）。 */
+    public CreateObjectScanRequest(
+        Long projectId,
+        String projectName,
+        @NotBlank(message = "inputObjectKey 不能为空") String inputObjectKey,
+        String sourceObjectName,
+        String formats,
+        String reportTemplate,
+        boolean enableAi,
+        List<String> enabledEngines,
+        ScanFlags flags,
+        String dastUrl,
+        String dastPath,
+        boolean enableIast,
+        String iastPath,
+        String iastReportPath,
+        boolean enableFuzzing,
+        String fuzzingPath,
+        String fuzzingCorpusPath,
+        String scanScope) {
+      this(projectId, projectName, inputObjectKey, sourceObjectName, formats, reportTemplate,
+          enableAi, enabledEngines, flags, "", dastUrl, dastPath, enableIast, iastPath,
+          iastReportPath, enableFuzzing, fuzzingPath, fuzzingCorpusPath, scanScope);
     }
   }
 

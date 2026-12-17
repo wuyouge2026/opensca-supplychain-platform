@@ -32,6 +32,11 @@ class ScannerClientTest {
 
   private static ScannerClient.ScannerTaskRequest sampleRequest(
       List<String> enabledEngines, String repoUrl, String repoBranch) {
+    return sampleRequest(enabledEngines, repoUrl, repoBranch, "");
+  }
+
+  private static ScannerClient.ScannerTaskRequest sampleRequest(
+      List<String> enabledEngines, String repoUrl, String repoBranch, String customRulesPath) {
     return new ScannerClient.ScannerTaskRequest(
         "biz-1",
         "1",
@@ -43,6 +48,8 @@ class ScannerClientTest {
         "sample.txt",
         "http://spring/api/internal/scanner/callback",
         "",
+        // 断链修复（2026-12-17）：custom_rules_path（ai_model_path 之后）
+        customRulesPath,
         0.8,
         false,
         false,
@@ -189,6 +196,48 @@ class ScannerClientTest {
     server.expect(requestTo(BASE_URL + "/tasks"))
         .andExpect(request -> assertThat(bodyOf(request))
             .contains("\"anonymize_paths\":true"))
+        .andRespond(withSuccess(
+            """
+            {"business_task_id":"biz-1","scanner_task_id":"scan-1","status":"queued","message":"任务已接收","queue_position":1}
+            """,
+            MediaType.APPLICATION_JSON));
+
+    new ScannerClient(builder.build(), propertiesWithToken()).createTask(sampleRequest(null));
+
+    server.verify();
+  }
+
+  /**
+   * 断链修复（2026-12-17）：{@code custom_rules_path} 必须以该字段名出现在扫描 body 里
+   * （scanner 侧 fastapi_app.py 按 {@code req.custom_rules_path} 消费）。
+   */
+  @Test
+  void createTaskShouldSerialiseCustomRulesPath() {
+    RestClient.Builder builder = RestClient.builder();
+    MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+    server.expect(requestTo(BASE_URL + "/tasks"))
+        .andExpect(request -> assertThat(bodyOf(request))
+            .contains("\"custom_rules_path\":\"/app/data/custom-rules/team\""))
+        .andRespond(withSuccess(
+            """
+            {"business_task_id":"biz-1","scanner_task_id":"scan-1","status":"queued","message":"任务已接收","queue_position":1}
+            """,
+            MediaType.APPLICATION_JSON));
+
+    new ScannerClient(builder.build(), propertiesWithToken())
+        .createTask(sampleRequest(null, "", "", "/app/data/custom-rules/team"));
+
+    server.verify();
+  }
+
+  /** 未指定规则目录时该字段为空串（与 scanner 侧字符串字段缺省一致，不发 null）。 */
+  @Test
+  void createTaskShouldSendEmptyCustomRulesPathWhenAbsent() {
+    RestClient.Builder builder = RestClient.builder();
+    MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+    server.expect(requestTo(BASE_URL + "/tasks"))
+        .andExpect(request -> assertThat(bodyOf(request))
+            .contains("\"custom_rules_path\":\"\""))
         .andRespond(withSuccess(
             """
             {"business_task_id":"biz-1","scanner_task_id":"scan-1","status":"queued","message":"任务已接收","queue_position":1}

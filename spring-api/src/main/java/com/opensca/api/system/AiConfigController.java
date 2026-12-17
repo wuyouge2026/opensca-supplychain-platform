@@ -20,10 +20,15 @@ public class AiConfigController {
 
   private final AiConfigService aiConfigService;
   private final AiConfigTestService aiConfigTestService;
+  private final AiModelDirectoryService aiModelDirectoryService;
 
-  public AiConfigController(AiConfigService aiConfigService, AiConfigTestService aiConfigTestService) {
+  public AiConfigController(
+      AiConfigService aiConfigService,
+      AiConfigTestService aiConfigTestService,
+      AiModelDirectoryService aiModelDirectoryService) {
     this.aiConfigService = aiConfigService;
     this.aiConfigTestService = aiConfigTestService;
+    this.aiModelDirectoryService = aiModelDirectoryService;
   }
 
   /**
@@ -68,5 +73,17 @@ public class AiConfigController {
   @PostMapping("/ai-config/models")
   public Map<String, Object> listModels(@RequestBody(required = false) Map<String, Object> payload) {
     return aiConfigTestService.listModels(payload == null ? Map.of() : payload);
+  }
+
+  /**
+   * 列举容器内可用的 AI 模型目录（管理员）。
+   *
+   * <p>扫描模型根目录（{@code OPENSCA_AI_MODELS_ROOT}，缺省 {@code /models}）下含
+   * {@code config.json} 的子目录，供「AI 大模型配置」页的模型路径下拉选择；
+   * 根目录缺失时返回可读空清单（不 500）。管理员判权在 {@link AiModelDirectoryService}。
+   */
+  @GetMapping("/ai-models")
+  public Map<String, Object> aiModels() {
+    return aiModelDirectoryService.read();
   }
 }

@@ -96,6 +96,10 @@ public class ScannerClient {
       String source_object_name,
       String callback_url,
       String ai_model_path,
+      // 自定义规则目录（2026-12-17 断链修复）：此前前端一直提交该字段但本 record 没有它，
+      // 值在绑定层被静默丢弃，扫描器侧 fastapi_app.py 消费 req.custom_rules_path 永远为空。
+      // 缺省 ""（空 = 仅内置规则与 RuleHub 分发规则库），语义与 scanner 侧 schema 一致
+      String custom_rules_path,
       double ai_threshold,
       boolean enable_ai,
       boolean enable_llm,
