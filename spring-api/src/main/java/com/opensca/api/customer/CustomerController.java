@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /** 客户（被评估单位）端点：客户中心页面的后端契约。 */
@@ -69,10 +70,15 @@ public class CustomerController {
     return customerService.update(id, patch);
   }
 
+  /**
+   * 删除客户（两模式）：默认严格模式（有软件/管理评估时拒绝，可读 400）；
+   * {@code ?cascade=true} 级联删除客户及全部挂接数据（软件/扫描/评估/发现/资产/拓扑/证据对象），
+   * 报告与审计日志保留，用户仅解绑。级联为破坏性操作，前端需二次确认后调用。
+   */
   @DeleteMapping("/{id}")
-  public Map<String, Object> delete(@PathVariable long id) {
-    customerService.delete(id);
-    return Map.of("deleted", true);
+  public Map<String, Object> delete(@PathVariable long id,
+                                    @RequestParam(name = "cascade", defaultValue = "false") boolean cascade) {
+    return customerService.delete(id, cascade);
   }
 
   public record CreateCustomerRequest(

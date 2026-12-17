@@ -129,12 +129,45 @@ describe('客户中心（客户维度 P1）', () => {
     })
   })
 
-  it('删除客户（ADMIN）：确认后调用 deleteCustomer', async () => {
-    api.deleteCustomer.mockResolvedValue({ deleted: true })
+  it('删除客户（ADMIN）：零引用客户确认后调用 deleteCustomer（严格模式）', async () => {
+    api.fetchCustomers.mockResolvedValue([
+      { id: 1, name: '空客户', code: 'CUST-0', softwareCount: 0, assessmentCount: 0, createdAt: '2026-11-02T10:00:00Z' },
+    ])
+    api.deleteCustomer.mockResolvedValue({ deleted: true, cascade: false })
     renderCenter()
     fireEvent.click(await screen.findByTestId('customer-delete-1'))
+    expect(screen.getByTestId('customer-delete-confirm')).toBeTruthy()
     fireEvent.click(screen.getByTestId('customer-delete-confirm'))
-    await waitFor(() => expect(api.deleteCustomer).toHaveBeenCalledWith(1))
+    await waitFor(() => expect(api.deleteCustomer).toHaveBeenCalledWith(1, { cascade: false }))
+  })
+
+  it('删除客户（有挂接数据）：出现严格/级联双按钮，级联按钮带 ?cascade=true', async () => {
+    api.fetchCustomers.mockResolvedValue([
+      { id: 1, name: '某科技有限公司', code: 'CUST-1', softwareCount: 2, assessmentCount: 1, createdAt: '2026-11-02T10:00:00Z' },
+    ])
+    api.deleteCustomer.mockResolvedValue({ deleted: true, cascade: true })
+    renderCenter()
+    fireEvent.click(await screen.findByTestId('customer-delete-1'))
+    // 零引用用例的 customer-delete-confirm 不应出现；改双按钮
+    expect(screen.queryByTestId('customer-delete-confirm')).toBeNull()
+    expect(screen.getByTestId('customer-delete-strict')).toBeTruthy()
+    expect(screen.getByTestId('customer-delete-cascade')).toBeTruthy()
+    fireEvent.click(screen.getByTestId('customer-delete-cascade'))
+    await waitFor(() => expect(api.deleteCustomer).toHaveBeenCalledWith(1, { cascade: true }))
+  })
+
+  it('删除客户（有挂接数据）：严格按钮仍走严格模式（后端会拒绝，提示先行处理）', async () => {
+    api.fetchCustomers.mockResolvedValue([
+      { id: 1, name: '某科技有限公司', code: 'CUST-1', softwareCount: 2, assessmentCount: 0, createdAt: '2026-11-02T10:00:00Z' },
+    ])
+    api.deleteCustomer.mockRejectedValue(new Error('客户下还有 2 个软件，请先迁移或删除'))
+    renderCenter()
+    fireEvent.click(await screen.findByTestId('customer-delete-1'))
+    fireEvent.click(screen.getByTestId('customer-delete-strict'))
+    await waitFor(() => expect(api.deleteCustomer).toHaveBeenCalledWith(1, { cascade: false }))
+    expect(await screen.findByText('客户下还有 2 个软件，请先迁移或删除')).toBeTruthy()
+    // 失败时对话框保持打开，可改选级联
+    expect(screen.getByTestId('customer-delete-cascade')).toBeTruthy()
   })
 
   it('删除按钮（USER）：不可见（删除仅 ADMIN）', async () => {

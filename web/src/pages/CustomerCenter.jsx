@@ -59,6 +59,28 @@ const [form, setForm] = useState(EMPTY_CUSTOMER_FORM)
 
   useEffect(() => { load() }, [])
 
+  // 删除执行（两模式）：cascade=false 严格模式（后端有挂接数据时拒绝）；
+  // cascade=true 级联删除（对话框二次确认后进入）。成功后清理激活视角并刷新列表。
+  const runDelete = async (cascade) => {
+    setDeleting(true)
+    setDeleteError('')
+    try {
+      await deleteCustomer(deleteTarget.id, { cascade })
+      if (String(localStorage.getItem('activeCustomerId') || '') === String(deleteTarget.id)) {
+        setActiveCustomerId('')
+      }
+      setDeleteTarget(null)
+      setNotice(cascade
+        ? `客户「${deleteTarget.name}」及其挂接数据已级联删除`
+        : `客户「${deleteTarget.name}」已删除`)
+      load()
+    } catch (err) {
+      setDeleteError(err.message || '删除失败')
+    } finally {
+      setDeleting(false)
+    }
+  }
+
   const handleCreate = async () => {
     if (!form.name.trim()) { setFormError('客户名称不能为空'); return }
     setSubmitting(true)
@@ -144,7 +166,8 @@ const [form, setForm] = useState(EMPTY_CUSTOMER_FORM)
         </TableContainer>
       </Card>
 
-      {/* 删除确认（防误删；后端另有引用保护：有软件/管理评估时拒绝） */}
+      {/* 删除确认（防误删）。两模式：零引用客户走严格删除；有挂接数据时提供
+          「仅删除空客户（严格）」与「级联删除（客户+全部挂接数据，不可恢复）」双按钮。 */}
       <Dialog open={Boolean(deleteTarget)} onClose={() => !deleting && setDeleteTarget(null)} maxWidth="xs" fullWidth>
         <DialogTitle sx={{ fontWeight: 600 }}>删除客户</DialogTitle>
         <DialogContent>
@@ -152,37 +175,54 @@ const [form, setForm] = useState(EMPTY_CUSTOMER_FORM)
           <Typography variant="body2">
             确认删除客户 <b>{deleteTarget?.name}</b>（{deleteTarget?.code}）？
           </Typography>
-          <Typography variant="caption" sx={{ display: 'block', mt: 1, color: 'text.secondary' }}>
-            客户下已登记软件或存在管理评估时将无法删除；若该客户正处激活视角，删除后自动退出该视角。
-          </Typography>
+          {(deleteTarget?.softwareCount ?? 0) > 0 || (deleteTarget?.assessmentCount ?? 0) > 0 ? (
+            <>
+              <Typography variant="caption" sx={{ display: 'block', mt: 1, color: 'text.secondary' }}>
+                该客户名下有 {deleteTarget?.softwareCount ?? 0} 个软件、{deleteTarget?.assessmentCount ?? 0} 份管理评估。
+                严格模式仅能删除零引用客户；级联模式会一并删除其全部软件/扫描/评估/发现/资产数据——
+                报告与审计日志保留，门户用户仅解绑不删除，<b>删除后不可恢复</b>。
+              </Typography>
+              <Typography variant="caption" sx={{ display: 'block', mt: 0.5, color: 'text.secondary' }}>
+                若该客户正处激活视角，删除后自动退出该视角。
+              </Typography>
+            </>
+          ) : (
+            <Typography variant="caption" sx={{ display: 'block', mt: 1, color: 'text.secondary' }}>
+              该客户暂无挂接的软件与管理评估，可直接删除；若该客户正处激活视角，删除后自动退出该视角。
+            </Typography>
+          )}
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2 }}>
           <Button onClick={() => setDeleteTarget(null)} disabled={deleting} sx={{ textTransform: 'none' }}>取消</Button>
-          <Button
-            variant="contained" color="error" disabled={deleting}
-            data-testid="customer-delete-confirm"
-            onClick={async () => {
-              console.log('[CC] confirm clicked, deleting start')
-              setDeleting(true)
-              setDeleteError('')
-              try {
-                await deleteCustomer(deleteTarget.id)
-                if (String(localStorage.getItem('activeCustomerId') || '') === String(deleteTarget.id)) {
-                  setActiveCustomerId('')
-                }
-                setDeleteTarget(null)
-                setNotice(`客户「${deleteTarget.name}」已删除`)
-                load()
-              } catch (err) {
-                setDeleteError(err.message || '删除失败')
-              } finally {
-                setDeleting(false)
-              }
-            }}
-            sx={{ textTransform: 'none' }}
-          >
-            {deleting ? '删除中…' : '确认删除'}
-          </Button>
+          {(deleteTarget?.softwareCount ?? 0) > 0 || (deleteTarget?.assessmentCount ?? 0) > 0 ? (
+            <>
+              <Button
+                variant="text" disabled={deleting}
+                data-testid="customer-delete-strict"
+                onClick={() => runDelete(false)}
+                sx={{ textTransform: 'none' }}
+              >
+                仅删除空客户（先自行处理挂接）
+              </Button>
+              <Button
+                variant="contained" color="error" disabled={deleting}
+                data-testid="customer-delete-cascade"
+                onClick={() => runDelete(true)}
+                sx={{ textTransform: 'none' }}
+              >
+                级联删除（客户+全部软件/项目/扫描/评估数据，报告与审计保留，不可恢复）
+              </Button>
+            </>
+          ) : (
+            <Button
+              variant="contained" color="error" disabled={deleting}
+              data-testid="customer-delete-confirm"
+              onClick={() => runDelete(false)}
+              sx={{ textTransform: 'none' }}
+            >
+              {deleting ? '删除中…' : '确认删除'}
+            </Button>
+          )}
         </DialogActions>
       </Dialog>
 

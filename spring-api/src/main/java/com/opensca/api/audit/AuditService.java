@@ -119,6 +119,8 @@ public class AuditService {
   public static final String ACTION_CUSTOMER_CREATE = "CUSTOMER_CREATE";
   public static final String ACTION_CUSTOMER_UPDATE = "CUSTOMER_UPDATE";
   public static final String ACTION_CUSTOMER_DELETE = "CUSTOMER_DELETE";
+  /** 客户级联删除（两模式删除，cascade=true）：带 counts 的删除留痕（审计追加，永不删除）。 */
+  public static final String ACTION_CUSTOMER_DELETE_CASCADE = "CUSTOMER_DELETED_CASCADE";
   private final JdbcTemplate jdbcTemplate;
   private final JsonSupport json;
   private final SystemSettingsService settingsService;

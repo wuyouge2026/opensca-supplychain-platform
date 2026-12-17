@@ -2,11 +2,17 @@ package com.opensca.api.customer;
 
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.common.NotFoundException;
+import com.opensca.api.config.AppProperties;
 import com.opensca.api.config.JsonSupport;
 import com.opensca.api.security.TenantScope;
+import io.minio.MinioClient;
+import io.minio.RemoveObjectArgs;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
@@ -22,17 +28,25 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class CustomerService {
 
+  private static final Logger log = LoggerFactory.getLogger(CustomerService.class);
+
   private final JdbcTemplate jdbcTemplate;
   private final TenantScope tenantScope;
   private final AuditService auditService;
   private final JsonSupport json;
+  /** 级联删除时清理检查表证据对象用（与 {@code ChecklistAssessmentService#deleteEvidence} 同款模式）。 */
+  private final MinioClient minioClient;
+  private final AppProperties properties;
 
   public CustomerService(JdbcTemplate jdbcTemplate, TenantScope tenantScope,
-                         AuditService auditService, JsonSupport json) {
+                         AuditService auditService, JsonSupport json,
+                         MinioClient minioClient, AppProperties properties) {
     this.jdbcTemplate = jdbcTemplate;
     this.tenantScope = tenantScope;
     this.auditService = auditService;
     this.json = json;
+    this.minioClient = minioClient;
+    this.properties = properties;
   }
 
   /** 创建客户。code 未提供时自动生成（CUST-yyyyMMdd-序号）。 */
@@ -197,11 +211,83 @@ public class CustomerService {
     return get(id);
   }
 
-  /** 删除客户：有软件或管理评估引用时拒绝（先迁移/删除归属）。 */
+  /**
+   * 删除客户（两模式删除契约）。
+   *
+   * <p><b>严格模式（默认）</b>：客户名下有软件（project）或管理评估（checklist_assessment）时
+   * 拒绝并抛出可读 {@link IllegalArgumentException}（先迁移/删除挂接数据）——这是普通 UI 路径
+   * 的安全缺省；零引用客户直接删除。
+   *
+   * <p><b>级联模式（{@code cascade=true}，前端二次确认后调用）</b>：按真实 FK 图的逆序
+   * 单事务清除全部挂接数据，顺序与谓词见 {@link #delete(long, boolean)}；报告与审计日志保留。
+   *
+   * @param id 客户 ID（必须属于当前租户，跨租户/不存在同报 404）
+   */
   @Transactional
-  public void delete(long id) {
+  public Map<String, Object> delete(long id) {
+    return delete(id, false);
+  }
+
+  /**
+   * 删除客户：严格模式（默认）见 {@link #delete(long)}；{@code cascade=true} 时按 FK 图逆序级联清除。
+   *
+   * <p>级联顺序（docs/superpowers/specs/2026-12-17-customer-cascade-delete.md，源自迁移文件
+   * FK 图 + 5 轮真实库清理的实证顺序）：
+   * {@code report → finding_retest/review → finding → checklist_assessment_scan/response/
+   * evidence/manual_fact/summary → checklist_assessment → sbom_record/scan_result →
+   * component_node/edge → asset → project_risk_score → remediation_plan → scan_task →
+   * project → sys_user(解绑) → customer}。
+   *
+   * <p>顺序依据（每条都有迁移文件依据，不是拍脑袋）：
+   * <ul>
+   *   <li>{@code report.scan_task_id} 是 RESTRICT 外键（V1），报告必须先于 scan_task 删除——
+   *       级联模式下报告是客户数据的交付物，随客户一起删（与单作业删除"报告刻意保留"不同：
+   *       那里作业没了客户还在，这里客户都没了，保留悬挂报告只会指向已删除的扫描）；</li>
+   *   <li>{@code finding_retest/finding_review.finding_id}（V1 RESTRICT）先于 finding；</li>
+   *   <li>{@code finding.asset_id} 是 ON DELETE SET NULL（V26），asset 删除时 DB 自动置空，
+   *       但我们本来就先删 finding；</li>
+   *   <li>checklist 子表（scan/response/evidence/manual_fact/summary）多为 ON DELETE CASCADE
+   *       （V12/V14），仍显式逐张删——与 {@code ChecklistAssessmentService#deleteAssessment}
+   *       同款 belt-and-braces，不为省语句依赖隐式级联；</li>
+   *   <li>{@code sbom_record/scan_result/asset/checklist_assessment_scan} 挂 project 或
+   *       scan_task（V1/V12 RESTRICT），必须在两者之前删；</li>
+   *   <li>{@code component_node/component_edge}（V9/V10）无 FK，挂 project_id/scan_task_id，
+   *       属项目数据，随客户清除；</li>
+   *   <li>{@code project_risk_score}（V29）/ {@code remediation_plan}（V32）无 FK（刻意保留
+   *       历史的设计在那两张表里被推翻：客户都删了，这些快照/计划已无归属语境，随客户清除）；</li>
+   *   <li>{@code sys_user.customer_id} 是 ON DELETE SET NULL（V28），用户行本来就不会挡删除；
+   *       我们仍显式 UPDATE 置空以拿到解绑计数进审计（用户存活——门户账号不随客户消失）；</li>
+   *   <li>audit_log 追加写、永不删除（V1 无外键），级联不触碰。</li>
+   * </ul>
+   *
+   * <p>租户/客户谓词：子表没有 {@code tenant_id} 列的走父表子查询（同
+   * {@code ChecklistAssessmentService#deleteAssessment} 的 belt-and-braces 风格）；
+   * {@code finding} 无租户列，按"project 归属 + scan_task 归属"双路谓词覆盖未归属发现的场景
+   * （V17 数据修复明确允许 {@code scan_task} 独立挂租户、{@code finding.project_id} 可空）。
+   *
+   * <p>MinIO 证据清理是<b>尽力而为</b>：DB 删除前收集 {@code checklist_evidence.object_key}
+   * （行删了就查不到了），事务内逐个 {@code removeObject}，失败只 WARN 不回滚——与
+   * {@code deleteAssessment} 同款模式；残留对象可按前缀离线清理。审计追加写不受影响。
+   *
+   * @param id 客户 ID（必须属于当前租户，跨租户/不存在同报 404）
+   * @param cascade true=级联清除全部挂接数据（破坏性，前端需二次确认）；false=严格模式
+   * @return 严格模式 {@code {deleted:true, cascade:false}}；级联模式附带计数
+   *         {@code projects/findings/assessments/reports/usersUnbound/evidenceObjects}
+   * @throws NotFoundException 客户不存在或不属于当前租户（越权不泄露存在性）
+   * @throws IllegalArgumentException 严格模式下客户名下仍有软件或管理评估
+   */
+  @Transactional
+  public Map<String, Object> delete(long id, boolean cascade) {
     Long tenantId = tenantScope.requireTenantId();
     requireCustomer(tenantId, id);
+    if (!cascade) {
+      return deleteStrict(id, tenantId);
+    }
+    return deleteCascade(id, tenantId);
+  }
+
+  /** 严格模式：有挂接数据时拒绝（可读 400），零引用时仅删客户行。 */
+  private Map<String, Object> deleteStrict(long id, Long tenantId) {
     Integer softwareCount = jdbcTemplate.queryForObject(
         "SELECT COUNT(*) FROM project WHERE customer_id = ?", Integer.class, id);
     Integer assessmentCount = jdbcTemplate.queryForObject(
@@ -212,9 +298,172 @@ public class CustomerService {
     if (assessmentCount != null && assessmentCount > 0) {
       throw new IllegalArgumentException("客户下还有 " + assessmentCount + " 份管理评估，请先处理");
     }
-    jdbcTemplate.update("DELETE FROM customer WHERE id = ?", id);
+    jdbcTemplate.update("DELETE FROM customer WHERE id = ? AND tenant_id = ?", id, tenantId);
     auditService.record(null, AuditService.ACTION_CUSTOMER_DELETE,
         "customer", String.valueOf(id), Map.of());
+    return Map.of("deleted", true, "cascade", false);
+  }
+
+  /**
+   * 级联模式：单事务按 FK 图逆序清除。顺序即上方 Javadoc；每条语句的谓词保证
+   * 只触到本租户、本客户名下的行（跨租户隔离由 requireCustomer + 谓词双重兜底）。
+   *
+   * <p>谓词片段刻意不带表别名（与测试断言共享同一文本）：无别名时内层子查询的无限定列名
+   * 按"最内层作用域优先"解析到父表自己的列，语义不变、可读性更好。
+   */
+  private Map<String, Object> deleteCascade(long id, Long tenantId) {
+    // ── 0. 客户名（审计用；客户行删了就查不到） ──
+    String customerName = jdbcTemplate.queryForObject(
+        "SELECT name FROM customer WHERE id = ? AND tenant_id = ?", String.class, id, tenantId);
+
+    // ── 1. 客户名下评估作业（客户级 scope=CUSTOMER 挂 customer_id；项目级作业的 project
+    //    行随客户删除，其头行也在这里一并按 customer_id 收集——两张口径都不漏） ──
+    List<Long> assessmentIds = jdbcTemplate.query(
+        "SELECT id FROM checklist_assessment WHERE customer_id = ? AND tenant_id = ?",
+        (rs, rowNum) -> rs.getLong("id"), id, tenantId);
+
+    // ── 2. 证据对象键必须在 DB 删除前收集（行删了就再也查不到了） ──
+    List<String> evidenceObjectKeys = List.of();
+    if (!assessmentIds.isEmpty()) {
+      String placeholders = String.join(",", java.util.Collections.nCopies(assessmentIds.size(), "?"));
+      evidenceObjectKeys = jdbcTemplate.query(
+          "SELECT object_key FROM checklist_evidence WHERE assessment_id IN (" + placeholders + ")",
+          (rs, rowNum) -> rs.getString(1), assessmentIds.toArray());
+    }
+
+    // ── 3. FK 图逆序删除（顺序依据见方法 Javadoc） ──
+    // 租户/客户谓词片段：project/scan_task/checklist_assessment 都有 tenant_id + 归属列，
+    // 子表（无 tenant_id 列）一律走父表子查询（belt-and-braces，与 deleteAssessment 同款）
+    String projectIn = "project_id IN (SELECT id FROM project WHERE tenant_id = ? AND customer_id = ?)";
+    String scanIn =
+        "scan_task_id IN (SELECT id FROM scan_task WHERE tenant_id = ?"
+            + " AND project_id IN (SELECT id FROM project WHERE tenant_id = ? AND customer_id = ?))";
+    String findingIn = projectIn + " OR " + scanIn;
+    String assessmentIn =
+        "assessment_id IN (SELECT id FROM checklist_assessment WHERE tenant_id = ? AND customer_id = ?)";
+
+    // (1) report：customer_id / assessment / scan_task 三路谓词。report 没有 tenant_id 列
+    //     （V1+V21），三路谓词各自已收窄到本客户；FK report→scan_task 为 RESTRICT（V1），
+    //     交付物随客户走，必须先于 scan_task 删除
+    int reportCount = jdbcTemplate.update(
+        "DELETE FROM report WHERE customer_id = ? OR " + assessmentIn + " OR " + scanIn,
+        id, tenantId, id, tenantId, tenantId, id);
+
+    // (2) finding_retest / finding_review：finding 的子表（V1 RESTRICT），先于 finding；
+    //     经 finding 中转（finding 无租户列，谓词走 project/scan_task 双路）
+    jdbcTemplate.update(
+        "DELETE FROM finding_retest WHERE finding_id IN (SELECT id FROM finding WHERE " + findingIn + ")",
+        tenantId, id, tenantId, tenantId, id);
+    jdbcTemplate.update(
+        "DELETE FROM finding_review WHERE finding_id IN (SELECT id FROM finding WHERE " + findingIn + ")",
+        tenantId, id, tenantId, tenantId, id);
+
+    // (3) finding：project 归属 + scan_task 归属双路谓词（finding 无租户列；V17 允许
+    //     project_id 为空但 scan_task 挂租户的行，双路覆盖）
+    int findingCount = jdbcTemplate.update(
+        "DELETE FROM finding WHERE " + findingIn, tenantId, id, tenantId, tenantId, id);
+
+    // (4) checklist 子表（V12/V14 多为 ON DELETE CASCADE，仍显式删——不依赖隐式级联）+ 头行
+    jdbcTemplate.update(
+        "DELETE FROM checklist_assessment_scan WHERE " + assessmentIn, tenantId, id);
+    jdbcTemplate.update(
+        "DELETE FROM checklist_response WHERE " + assessmentIn, tenantId, id);
+    jdbcTemplate.update(
+        "DELETE FROM checklist_evidence WHERE " + assessmentIn, tenantId, id);
+    jdbcTemplate.update(
+        "DELETE FROM checklist_manual_fact WHERE " + assessmentIn, tenantId, id);
+    jdbcTemplate.update(
+        "DELETE FROM checklist_assessment_summary WHERE " + assessmentIn, tenantId, id);
+    int assessmentCount = jdbcTemplate.update(
+        "DELETE FROM checklist_assessment WHERE customer_id = ? AND tenant_id = ?", id, tenantId);
+
+    // (5) sbom_record（project + scan_task 双挂，V1）、scan_result（scan_task，V1）
+    jdbcTemplate.update(
+        "DELETE FROM sbom_record WHERE " + scanIn + " OR " + projectIn,
+        tenantId, tenantId, id, tenantId, id);
+    jdbcTemplate.update(
+        "DELETE FROM scan_result WHERE " + scanIn, tenantId, tenantId, id);
+
+    // (6) 拓扑与资产、项目快照与整改计划（component_node/edge 无 FK 仅挂列；asset 的
+    //     finding.asset_id 引用已在第 3 步清空，ON DELETE SET NULL（V26）兜底）
+    jdbcTemplate.update(
+        "DELETE FROM component_node WHERE tenant_id = ? AND " + projectIn, tenantId, tenantId, id);
+    jdbcTemplate.update(
+        "DELETE FROM component_edge WHERE tenant_id = ? AND " + projectIn, tenantId, tenantId, id);
+    jdbcTemplate.update(
+        "DELETE FROM asset WHERE tenant_id = ? AND " + projectIn, tenantId, tenantId, id);
+    jdbcTemplate.update(
+        "DELETE FROM project_risk_score WHERE tenant_id = ? AND " + projectIn, tenantId, tenantId, id);
+    jdbcTemplate.update(
+        "DELETE FROM remediation_plan WHERE tenant_id = ? AND " + projectIn, tenantId, tenantId, id);
+
+    // (7) scan_task：子表清空后才能删（V1 各 RESTRICT 外键的父行）
+    int scanTaskCount = jdbcTemplate.update(
+        "DELETE FROM scan_task WHERE tenant_id = ? AND " + projectIn, tenantId, tenantId, id);
+
+    // (8) project：customer_id 挂接（V20 fk_project_customer）
+    int projectDeleted = jdbcTemplate.update(
+        "DELETE FROM project WHERE tenant_id = ? AND customer_id = ?", tenantId, id);
+
+    // (9) sys_user 解绑：ON DELETE SET NULL（V28）本来就不会挡删除，显式 UPDATE
+    //     为拿解绑计数；用户行存活——门户账号不随客户消失（实证清理里同样只解绑不删用户）
+    int usersUnbound = jdbcTemplate.update(
+        "UPDATE sys_user SET customer_id = NULL WHERE customer_id = ? AND tenant_id = ?", id, tenantId);
+
+    // (10) customer 本体
+    int customerDeleted = jdbcTemplate.update(
+        "DELETE FROM customer WHERE id = ? AND tenant_id = ?", id, tenantId);
+    if (customerDeleted == 0) {
+      // 并发删除兜底：头行没了就让整个事务回滚，不留半删状态
+      throw new IllegalStateException("客户已被并发删除，级联回滚: " + id);
+    }
+
+    // ── 4. MinIO 证据对象尽力清理（失败只 WARN，不回滚已提交的 DB 删除） ──
+    int removedObjects = 0;
+    for (String objectKey : evidenceObjectKeys) {
+      if (objectKey == null || objectKey.isBlank()) {
+        continue;
+      }
+      try {
+        minioClient.removeObject(RemoveObjectArgs.builder()
+            .bucket(properties.getMinio().getBucket())
+            .object(objectKey)
+            .build());
+        removedObjects++;
+      } catch (Exception ex) {
+        log.warn("客户级联删除证据对象失败（数据库行已删除）：customerId={} objectKey={} err={}",
+            id, objectKey, ex.getMessage());
+      }
+    }
+
+    // ── 5. 审计：CUSTOMER_DELETED_CASCADE + 计数（audit_log 追加写，级联不触碰） ──
+    Map<String, Object> detail = new LinkedHashMap<>();
+    detail.put("cascade", true);
+    detail.put("customerId", id);
+    detail.put("name", customerName);
+    detail.put("projects", projectDeleted);
+    detail.put("findings", findingCount);
+    detail.put("assessments", assessmentCount);
+    detail.put("reports", reportCount);
+    detail.put("scanTasks", scanTaskCount);
+    detail.put("usersUnbound", usersUnbound);
+    detail.put("evidenceObjects", removedObjects);
+    auditService.record(tenantScope.currentUsername(), AuditService.ACTION_CUSTOMER_DELETE_CASCADE,
+        "customer", String.valueOf(id), detail);
+
+    log.info("客户级联删除完成：customer={} name={} projects={} findings={} assessments={} "
+            + "reports={} scanTasks={} usersUnbound={} evidenceRemoved={}",
+        id, customerName, projectDeleted, findingCount, assessmentCount,
+        reportCount, scanTaskCount, usersUnbound, removedObjects);
+
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("deleted", true);
+    result.put("cascade", true);
+    result.put("projects", projectDeleted);
+    result.put("findings", findingCount);
+    result.put("assessments", assessmentCount);
+    result.put("reports", reportCount);
+    return result;
   }
 
   /**

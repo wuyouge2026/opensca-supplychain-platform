@@ -30,7 +30,8 @@ class CustomerServiceTest {
   private final TenantScope tenantScope = mock(TenantScope.class);
   private final AuditService auditService = mock(AuditService.class);
   private final CustomerService service = new CustomerService(
-      jdbcTemplate, tenantScope, auditService, new JsonSupport(new com.fasterxml.jackson.databind.ObjectMapper()));
+      jdbcTemplate, tenantScope, auditService, new JsonSupport(new com.fasterxml.jackson.databind.ObjectMapper()),
+      mock(io.minio.MinioClient.class), new com.opensca.api.config.AppProperties());
 
   @Test
   void 创建_自动生成编号并审计() {

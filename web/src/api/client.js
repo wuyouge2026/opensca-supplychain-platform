@@ -1614,8 +1614,9 @@ export async function updateCustomer(id, patch) {
   return request(`/customers/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch })
 }
 
-export async function deleteCustomer(id) {
-  return request(`/customers/${encodeURIComponent(id)}`, { method: 'DELETE' })
+export async function deleteCustomer(id, { cascade = false } = {}) {
+  const query = cascade ? '?cascade=true' : ''
+  return request(`/customers/${encodeURIComponent(id)}${query}`, { method: 'DELETE' })
 }
 
 /** 把已有软件（project）挂到客户下（登记客户资产）。 */
