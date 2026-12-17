@@ -118,6 +118,21 @@ describe('左侧导航 · 4 大分区平铺', () => {
     expect(screen.getByText('许可证策略')).toBeTruthy()
   })
 
+  it('资产梳理收纳「上传制品扫描」：资产是扫描的产出，盘点入口就地可达', async () => {
+    renderAt('/')
+    // 默认收起：入口不该平铺在分区顶
+    expect(screen.queryByText('上传制品扫描')).toBeNull()
+    fireEvent.click(screen.getByText('资产梳理'))
+    await waitFor(() => {
+      expect(screen.getByText('上传制品扫描')).toBeTruthy()
+      // 既有四个入口不回归
+      expect(screen.getByText('资产中心')).toBeTruthy()
+      expect(screen.getByText('SBOM 中心')).toBeTruthy()
+      expect(screen.getByText('二进制制品')).toBeTruthy()
+      expect(screen.getByText('供应链拓扑')).toBeTruthy()
+    })
+  })
+
   it('核心页面都收在各自的阶段头下（不再平铺到分区顶）', async () => {
     renderAt('/')
     // 默认全部收起：分区顶只有阶段头

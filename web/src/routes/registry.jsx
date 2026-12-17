@@ -102,6 +102,10 @@ export const PAGE_ROUTES = [
   // 两条路径共用 ScanCenter：URL 决定打开哪个 Tab（状态即 URL，刷新/分享都不丢）
   { path: '/scans', Component: ScanCenter, gate: CUSTOMER },
   { path: '/scans/history', Component: ScanCenter, gate: CUSTOMER, nav: false },
+  // 资产梳理分组的「上传制品扫描」入口（2026-12-17）：独立静态路径而非 /scans 查询串——
+  // 导航路径要过 routes.registry.test 的孤儿校验（routeToRegExp 不认查询串）；
+  // 页面读 ?projectId= 预填关联项目、?from=assets 提示返回位置，静态段排名高于 /scans/:scanId。
+  { path: '/scans/upload', Component: ScanCenter, gate: CUSTOMER },
   { path: '/scans/:scanId', Component: ScanDetail, gate: CUSTOMER },
   { path: '/scans/:scanId/result', Component: ScanResult, gate: CUSTOMER },
   { path: '/assets', Component: AssetCenter, gate: CUSTOMER },

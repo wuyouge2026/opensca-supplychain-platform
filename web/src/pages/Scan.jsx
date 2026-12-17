@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { submitScan, buildScanRequest, checkBackendStatus, uploadFileDirect, createObjectScan, fetchProjects } from '../api/client'
 import { useActiveCustomer } from '../hooks/useActiveCustomer'
 import { usePermissions } from '../hooks/usePermissions'
@@ -23,6 +23,7 @@ import MenuItem from '@mui/material/MenuItem'
 import Divider from '@mui/material/Divider'
 import CloudUploadIcon from '@mui/icons-material/CloudUpload'
 import PlayArrowIcon from '@mui/icons-material/PlayArrow'
+import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 
 const reportFormats = ['HTML', 'JSON', 'PDF']
 
@@ -85,6 +86,13 @@ const engineSwitches = [
 
 export default function Scan() {
   const navigate = useNavigate()
+  // 深链上下文（2026-12-17 资产梳理导航重构）：
+  // - ?projectId=<id>：ProjectDetail 的「发起扫描」与资产侧入口都会带上，此前被本页丢弃
+  //   （审计项）——现在预填关联项目下拉。项目列表回来后仍保持预填值（null 判定防覆盖）。
+  // - ?from=assets：来自资产梳理分组入口（/scans/upload），给一条回到资产中心的路径。
+  const [searchParams] = useSearchParams()
+  const deepLinkProjectId = searchParams.get('projectId') || ''
+  const cameFromAssets = searchParams.get('from') === 'assets'
   const [projectName, setProjectName] = useState('')
   const [projectId, setProjectId] = useState('')
   const [projects, setProjects] = useState([])
@@ -126,6 +134,14 @@ export default function Scan() {
       .catch(() => { if (mounted) setProjects([]) })
     return () => { mounted = false }
   }, [customerId])
+
+  // 深链预填：等项目列表就位再设置（setProjectId(String(id))），列表为空时同样设置——
+  // Select 显示的是"选中的值"，若项目稍后到，MUI 会用 value 去列表里找 label。
+  // null 判定：用户已手动改选时不覆盖。
+  useEffect(() => {
+    if (!deepLinkProjectId) return
+    setProjectId((prev) => (prev == null || prev === '' ? String(deepLinkProjectId) : prev))
+  }, [deepLinkProjectId])
 
   const handleFormatToggle = (fmt) => {
     setFormats(prev => ({ ...prev, [fmt]: !prev[fmt] }))
@@ -300,6 +316,23 @@ export default function Scan() {
         {/* 「批量扫描模式」入口随假页面一起删除（2026-12-15）：它指向的 /scan/batch 已重定向回
             本页，留着就是一个点回原地的死按钮。批量能力要恢复，先有后端接口再放入口。 */}
       </Box>
+
+      {/* 从资产中心/资产梳理分组进来（?from=assets）：给一条原路返回的路径。
+          只在读到 from 时渲染——普通扫描中心访问者不该看到一个无关的返回按钮。 */}
+      {cameFromAssets && (
+        <Box sx={{ mb: 1 }}>
+          <Button
+            variant="text"
+            size="small"
+            startIcon={<ArrowBackIcon />}
+            data-testid="scan-back-to-assets"
+            onClick={() => navigate('/assets')}
+            sx={{ textTransform: 'none' }}
+          >
+            返回资产中心
+          </Button>
+        </Box>
+      )}
 
       <Grid container spacing={2}>
         {/* Left Column */}

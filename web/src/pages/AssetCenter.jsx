@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
 import Card from '@mui/material/Card'
@@ -29,10 +29,21 @@ import Stack from '@mui/material/Stack'
 import SearchIcon from '@mui/icons-material/Search'
 import FileDownloadIcon from '@mui/icons-material/FileDownload'
 import AddIcon from '@mui/icons-material/Add'
+import CloudUploadIcon from '@mui/icons-material/CloudUpload'
 import { RISK_COLORS, exportCsv } from '../utils'
-import { deleteAsset, fetchAssets, fetchProjects, updateAsset, upsertAsset } from '../api/client'
+import {
+  createObjectScan,
+  deleteAsset,
+  fetchAssets,
+  fetchProjects,
+  submitScan,
+  updateAsset,
+  uploadFileDirect,
+  upsertAsset,
+} from '../api/client'
 import { useActiveCustomer } from '../hooks/useActiveCustomer'
 import { usePermissions } from '../hooks/usePermissions'
+import { Permission } from '../access/permissions'
 
 /**
  * 统计许可证分布供「许可证分析」弹窗使用。
@@ -130,6 +141,9 @@ function editableValue(value) {
 export default function AssetCenter() {
   const navigate = useNavigate()
   const customerId = useActiveCustomer()
+  // 项目过滤态即 URL（?projectId=）：扫描提交后跳详情页再返回时，过滤态随 URL 恢复
+  // ——内存态会因页面卸载丢失，URL 不会。深链 /assets?projectId=N 也能直接过滤。
+  const [searchParams, setSearchParams] = useSearchParams()
   const [search, setSearch] = useState('')
   const [assets, setAssets] = useState([])
   const [loading, setLoading] = useState(true)
@@ -143,10 +157,37 @@ export default function AssetCenter() {
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState('')
   const [notice, setNotice] = useState('')
+  // ── 项目过滤（2026-12-17 资产梳理导航重构 B2）──
+  // 后端 AssetController.list 只有 customerId 参数（无 projectId），spring-api 不在本次
+  // 改动范围 → 过滤在客户端做：fetchAssets 仍按 customerId 拉全量（租户隔离口径不变），
+  // 选中项目后前端过滤行。'' = 全部项目（原有行为）。
+  const urlProjectFilter = searchParams.get('projectId') || ''
+  const [projectFilter, setProjectFilterState] = useState(urlProjectFilter)
+  // URL → 状态单向同步（深链/返回导航生效）；状态 → URL 只在用户操作时由
+  // changeProjectFilter 写入，避免用 replace 掩盖浏览器历史。
+  useEffect(() => {
+    setProjectFilterState(urlProjectFilter)
+  }, [urlProjectFilter])
+  const setProjectFilter = (value) => {
+    setProjectFilterState(value)
+    const next = new URLSearchParams(searchParams)
+    if (value) next.set('projectId', value)
+    else next.delete('projectId')
+    setSearchParams(next, { replace: false })
+  }
+  // ── 上传制品扫描弹窗（B1）：资产是扫描的产出，盘点入口就地可达 ──
+  const [scanDialogOpen, setScanDialogOpen] = useState(false)
+  const [scanProjectId, setScanProjectId] = useState('')
+  const [scanFile, setScanFile] = useState(null)
+  const [scanSubmitting, setScanSubmitting] = useState(false)
+  const [scanError, setScanError] = useState('')
+  const scanFileInputRef = useRef(null)
   // asset:edit 是后端建档/改/删的实际权限码（AssetController @RequirePermission）。
   // fail-closed：权限未加载或加载失败时不渲染入口，而不是渲染一个点了会 403 的按钮。
   const { has, loading: permissionsLoading } = usePermissions()
   const canEditAsset = !permissionsLoading && has('asset:edit')
+  // 上传制品扫描与扫描中心同口径：服务端 POST /api/scans 要 scan:create。
+  const canCreateScan = !permissionsLoading && has(Permission.SCAN_CREATE)
 
   const loadAssets = useCallback(async () => {
     setLoading(true)
@@ -249,7 +290,76 @@ export default function AssetCenter() {
     }
   }
 
-  const filtered = assets.filter(a => !search || a.name.toLowerCase().includes(search.toLowerCase()))
+  // ── 上传制品扫描（B1）：与 Scan.jsx 提交路径完全一致 ──
+  // 直传通道：uploadFileDirect（预签名 PUT MinIO，大文件友好）→ createObjectScan（JSON 登记）；
+  // 直传失败回退 multipart（submitScan FormData，projectId+file）——两条通道后端都收 projectId。
+  // 错误处理同 Scan.jsx：403/归属校验失败直接终止并给出可操作提示，其余展示原文。
+  const openScanDialog = () => {
+    // 从当前过滤态进入：已选项目时弹窗默认归属该项目（scan-completes-set-filter 闭环的起点）
+    setScanProjectId(projectFilter || '')
+    setScanFile(null)
+    setScanError('')
+    setScanDialogOpen(true)
+  }
+
+  const handleScanSubmit = async () => {
+    if (!scanProjectId) {
+      setScanError('请选择所属项目：资产挂在项目下，不选项目扫出的清单无处归属')
+      return
+    }
+    if (!scanFile) {
+      setScanError('请选择要扫描的制品文件（源代码压缩包或安装包）')
+      return
+    }
+    setScanSubmitting(true)
+    setScanError('')
+    let task = null
+    try {
+      const objectKey = await uploadFileDirect(scanFile)
+      task = await createObjectScan({
+        projectId: Number(scanProjectId),
+        projectName: scanFile.name,
+        inputObjectKey: objectKey,
+        sourceObjectName: scanFile.name,
+        enabledEngines: undefined,
+      })
+    } catch (err) {
+      const status = err?.status || err?.response?.status
+      const msg = err?.message || err?.response?.data?.message || ''
+      if (status === 403 || msg.includes('归属不一致') || msg.includes('客户视角')) {
+        setScanSubmitting(false)
+        setScanError(`项目归属校验未通过：${msg}。请切换客户视角，或先在「项目中心」创建该项目。`)
+        return
+      }
+      // 直传失败回退 multipart（Scan.jsx 同款兜底）；回退再失败则把原因留在弹窗里
+      try {
+        const upload = new FormData()
+        upload.append('file', scanFile)
+        upload.append('projectId', String(scanProjectId))
+        upload.append('projectName', scanFile.name)
+        task = await submitScan(upload)
+      } catch (fallbackErr) {
+        setScanSubmitting(false)
+        setScanError(`扫描提交失败：${fallbackErr?.message || '未知错误'}。请稍后重试，或到扫描中心提交。`)
+        return
+      }
+    }
+    setScanSubmitting(false)
+    setScanDialogOpen(false)
+    // 成功闭环（post-scan UX 决策，见 spec）：①项目过滤切到本次扫描的项目——回到本页
+    // 立即能按项目看到新盘点出的组件；②跳转 /scans/{id} 看进度/取消。不在本页轮询
+    // （资产同步发生在扫描 COMPLETED 之后，轮询时长不可控，详情页已承载进度展示）。
+    setProjectFilter(String(task?.projectId ?? scanProjectId))
+    setNotice(`扫描任务 #${task?.id ?? '?'} 已创建，正在扫描；完成后资产清单会出现在所选项目下`)
+    navigate(`/scans/${task?.id ?? ''}`)
+  }
+
+  // 过滤链：客户范围由 fetchAssets 的 customerId 保证（服务端），项目范围在客户端过滤。
+  const filtered = assets.filter((a) => {
+    if (search && !a.name.toLowerCase().includes(search.toLowerCase())) return false
+    if (projectFilter && String(a.projectId) !== String(projectFilter)) return false
+    return true
+  })
 
   const licenseSummary = summarizeLicenses(filtered)
 
@@ -263,17 +373,31 @@ export default function AssetCenter() {
     <Box>
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2.5 }}>
         <Typography variant="h4" sx={{ fontWeight: 600 }}>资产中心</Typography>
-        {canEditAsset ? (
-          <Button
-            variant="contained"
-            startIcon={<AddIcon />}
-            aria-label="asset-create-open"
-            onClick={openCreate}
-            sx={{ textTransform: 'none', borderRadius: 6 }}
-          >
-            新建资产
-          </Button>
-        ) : null}
+        <Stack direction="row" spacing={1.5}>
+          {canCreateScan ? (
+            <Button
+              variant="outlined"
+              startIcon={<CloudUploadIcon />}
+              aria-label="asset-scan-upload"
+              data-testid="asset-scan-upload"
+              onClick={openScanDialog}
+              sx={{ textTransform: 'none', borderRadius: 6 }}
+            >
+              上传制品扫描
+            </Button>
+          ) : null}
+          {canEditAsset ? (
+            <Button
+              variant="contained"
+              startIcon={<AddIcon />}
+              aria-label="asset-create-open"
+              onClick={openCreate}
+              sx={{ textTransform: 'none', borderRadius: 6 }}
+            >
+              新建资产
+            </Button>
+          ) : null}
+        </Stack>
       </Box>
 
       {notice ? (
@@ -287,9 +411,30 @@ export default function AssetCenter() {
                 InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: 18, color: '#8c8c8c' }} /></InputAdornment> }} />
             </Grid>
             <Grid item xs={6} sm={3}>
+              {/* 项目过滤（B2）：客户范围由 fetchAssets 的 customerId 在服务端保证，
+                  项目范围在这里收窄。'' = 全部项目（改造前的默认行为）。 */}
+              <FormControl fullWidth size="small">
+                <InputLabel id="asset-project-filter-label">项目过滤</InputLabel>
+                <Select
+                  labelId="asset-project-filter-label"
+                  label="项目过滤"
+                  value={projectFilter}
+                  data-testid="asset-project-filter"
+                  onChange={(e) => setProjectFilter(e.target.value)}
+                >
+                  <MenuItem value="">全部项目</MenuItem>
+                  {projects.map((project) => (
+                    <MenuItem key={project.id} value={String(project.id)}>
+                      {`#${project.id} · ${project.name || '未命名项目'}`}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            </Grid>
+            <Grid item xs={6} sm={1.5}>
               <Button fullWidth variant="outlined" startIcon={<FileDownloadIcon />} aria-label="asset-export-csv" onClick={handleExportCsv} sx={{ textTransform: 'none', borderRadius: 6 }}>导出 CSV</Button>
             </Grid>
-            <Grid item xs={6} sm={3}>
+            <Grid item xs={6} sm={1.5}>
               <Button fullWidth variant="outlined" aria-label="asset-license-analysis" onClick={() => setLicenseOpen(true)} sx={{ textTransform: 'none', borderRadius: 6 }}>许可证分析</Button>
             </Grid>
           </Grid>
@@ -380,6 +525,68 @@ export default function AssetCenter() {
           </Table>
         </TableContainer>
       </Card>
+
+      {/* 上传制品扫描（B1）：提交路径与 Scan.jsx 完全一致（直传 → multipart 回退）。
+          成功后跳 /scans/{id} 看进度，项目过滤切到本次扫描的项目——回到本页即可按项目
+          看到新盘点出的组件（post-scan UX 决策，见 spec）。 */}
+      <Dialog open={scanDialogOpen} onClose={() => !scanSubmitting && setScanDialogOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle sx={{ fontWeight: 600 }}>上传制品扫描</DialogTitle>
+        <DialogContent>
+          {scanError && <Alert severity="error" sx={{ mb: 2 }} data-testid="asset-scan-error">{scanError}</Alert>}
+          <FormControl fullWidth size="small" sx={{ mt: 1, mb: 2 }}>
+            <InputLabel id="asset-scan-project-label">所属项目</InputLabel>
+            <Select
+              labelId="asset-scan-project-label"
+              label="所属项目"
+              value={scanProjectId}
+              onChange={(e) => setScanProjectId(e.target.value)}
+            >
+              {projects.map((project) => (
+                <MenuItem key={project.id} value={String(project.id)}>
+                  {`#${project.id} · ${project.name || '未命名项目'}`}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+          <Box
+            onClick={() => scanFileInputRef.current?.click()}
+            sx={{
+              border: '2px dashed #ccc',
+              borderRadius: 2,
+              p: 3,
+              textAlign: 'center',
+              cursor: 'pointer',
+              '&:hover': { borderColor: '#2563eb', bgcolor: '#f0f7ff' },
+            }}
+          >
+            <CloudUploadIcon sx={{ fontSize: 40, color: '#bbb', mb: 1 }} />
+            <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+              {scanFile ? scanFile.name : '点击选择源代码压缩包或安装包（.zip / .tar.gz / .jar / .exe 等）'}
+            </Typography>
+            <input
+              ref={scanFileInputRef}
+              type="file"
+              hidden
+              onChange={(event) => setScanFile(event.target.files?.[0] || null)}
+            />
+          </Box>
+          <Typography sx={{ mt: 1.5, fontSize: 12.5, color: 'text.secondary' }}>
+            提交后自动跳转扫描详情页查看进度；扫描完成并同步后，资产清单会出现在所选项目下。
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={() => setScanDialogOpen(false)} disabled={scanSubmitting} sx={{ textTransform: 'none' }}>取消</Button>
+          <Button
+            variant="contained"
+            data-testid="asset-scan-submit"
+            onClick={handleScanSubmit}
+            disabled={scanSubmitting}
+            sx={{ textTransform: 'none', borderRadius: 2 }}
+          >
+            {scanSubmitting ? '提交中…' : '开始扫描'}
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       {/* 许可证分析：基于当前列表数据现场统计，不额外取数 */}
       <Dialog open={licenseOpen} onClose={() => setLicenseOpen(false)} maxWidth="sm" fullWidth>

@@ -70,6 +70,10 @@ export const navGroups = [
         icon: <Inventory2Icon />,
         children: [
           { label: '资产中心', path: '/assets' },
+          // 资产是扫描的产出：盘点资产的第一步是上传制品跑扫描，入口必须就地可达，
+          // 否则用户在"怎么把组件盘进来"这一步找不到路（只在技术评估分组里有扫描中心）。
+          // /scans/upload 与 /scans 同渲染 ScanCenter，注册表校验见 routes.registry.test.jsx。
+          { label: '上传制品扫描', path: '/scans/upload' },
           { label: 'SBOM 中心', path: '/sbom' },
           { label: '二进制制品', path: '/binary' },
           // 拓扑是"资产之间是怎么连起来的"，属于看清资产，不属于处置。

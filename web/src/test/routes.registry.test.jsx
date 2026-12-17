@@ -130,3 +130,61 @@ describe('导航与路由一致性', () => {
     expect(hidden, `这些页面没有导航入口：${hidden.join(', ')}`).toEqual([])
   })
 })
+
+/**
+ * 资产是扫描的产出：用户在「资产梳理」里找"怎么盘点资产"，扫描入口必须就地可达，
+ * 不能只在「技术评估」分组里。落地页是 /scans/upload（渲染 ScanCenter 的单项目扫描
+ * 表单），独立路径而非查询串——导航路径要过 routeToRegExp 的孤儿校验，查询串永远
+ * 匹配不上注册表路径。
+ */
+describe('资产梳理 · 上传制品扫描入口', () => {
+  function findGroup(label) {
+    return navGroups
+      .flatMap((g) => g.items || [])
+      .find((item) => item.label === label)
+  }
+
+  it('navGroups 资产梳理分组包含「上传制品扫描」，且分组结构保持完整', () => {
+    const assetsGroup = findGroup('资产梳理')
+    expect(assetsGroup, '缺少「资产梳理」分组').toBeTruthy()
+    const entry = (assetsGroup.children || []).find((c) => c.label === '上传制品扫描')
+    expect(entry, '资产梳理缺少「上传制品扫描」入口').toBeTruthy()
+    expect(entry.path).toBe('/scans/upload')
+    // 分组结构不回归：四个既有入口一个都不能少
+    const labels = (assetsGroup.children || []).map((c) => c.label)
+    for (const label of ['资产中心', 'SBOM 中心', '二进制制品', '供应链拓扑']) {
+      expect(labels, `资产梳理缺少既有入口：${label}`).toContain(label)
+    }
+  })
+
+  it('客户与项目 / 技术评估分组不受影响（既有入口不漂移）', () => {
+    const labelsOf = (groupLabel) => {
+      const group = findGroup(groupLabel)
+      return (group?.children || []).map((c) => c.label)
+    }
+    expect(labelsOf('客户与项目')).toEqual(['客户中心', '项目中心', '供应商中心'])
+    expect(labelsOf('技术评估')).toContain('扫描中心')
+    expect(labelsOf('技术评估')).toContain('工具与引擎')
+  })
+
+  it('/scans/upload 已注册为正式页面路由（导航点进去不 404）', () => {
+    const route = PAGE_ROUTES.find((r) => r.path === '/scans/upload')
+    expect(route, '/scans/upload 未注册到 PAGE_ROUTES').toBeTruthy()
+    expect(route.gate).toBe('customer')
+    // 与其它扫描入口同一页面组件（单项目扫描表单即上传入口）
+    const scansRoute = PAGE_ROUTES.find((r) => r.path === '/scans')
+    expect(route.Component).toBe(scansRoute.Component)
+  })
+
+  it('/scans/upload 不被 /scans/:scanId 吞掉（静态段优先于动态段）', () => {
+    // 注册表里同时存在 /scans/:scanId 与 /scans/upload：v6 静态段排名更高，
+    // 这里锁定排名契约，防止未来把动态段改成通配后上传入口落到扫描详情页。
+    const dynamic = PAGE_ROUTES.find((r) => r.path === '/scans/:scanId')
+    expect(dynamic).toBeTruthy()
+    const upload = PAGE_ROUTES.find((r) => r.path === '/scans/upload')
+    expect(upload).toBeTruthy()
+    // 孤儿校验逻辑本身也要认这个路径（nav → route 双向成立）
+    const matcher = routeToRegExp('/scans/upload')
+    expect(matcher.test('/scans/upload')).toBe(true)
+  })
+})

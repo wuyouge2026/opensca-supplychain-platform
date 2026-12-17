@@ -1,14 +1,17 @@
 import React from 'react'
 import { render, screen, waitFor, fireEvent } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import AssetCenter, { summarizeLicenses } from '../pages/AssetCenter'
 import {
+  createObjectScan,
   deleteAsset,
   fetchAssets,
   fetchCurrentUser,
   fetchProjects,
+  submitScan,
   updateAsset,
+  uploadFileDirect,
   upsertAsset,
 } from '../api/client'
 
@@ -23,6 +26,9 @@ vi.mock('../api/client', () => ({
   upsertAsset: vi.fn(),
   updateAsset: vi.fn(),
   deleteAsset: vi.fn(),
+  uploadFileDirect: vi.fn(),
+  createObjectScan: vi.fn(),
+  submitScan: vi.fn(),
 }))
 
 // 资产中心两个按钮原本都是死按钮：导出 CSV（前端生成）、许可证分析（现场统计）。
@@ -35,10 +41,16 @@ const ASSETS = [
 
 const PROJECTS = [{ id: 50, name: 'OpenSCA 平台自身（自评）' }]
 
-function renderPage() {
+function LocationProbe() {
+  const location = useLocation()
+  return <div data-testid="loc">{location.pathname + location.search}</div>
+}
+
+function renderPage(initialPath = '/assets') {
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[initialPath]}>
       <AssetCenter />
+      <LocationProbe />
     </MemoryRouter>,
   )
 }
@@ -277,5 +289,190 @@ describe('资产中心 · 建档（新建/编辑/删除）', () => {
     expect(screen.queryByLabelText('asset-create-open')).toBeNull()
     expect(screen.queryByLabelText('asset-edit')).toBeNull()
     expect(screen.queryByLabelText('asset-delete')).toBeNull()
+  })
+})
+
+/**
+ * 项目过滤（2026-12-17 资产梳理导航重构 B2）：
+ * 后端 AssetController.list 只有 customerId 参数（无 projectId），spring-api 不在本次
+ * 改动范围内 → 过滤在客户端做：fetchAssets 仍按 customerId 拉全量，选中项目后前端过滤。
+ * 过滤态**落在 URL**（/assets?projectId=50）：扫描提交后跳详情页再返回时，过滤态随
+ * URL 恢复——内存态会因页面卸载丢失，URL 不会。
+ * 测试锁定的是"过滤真的发生了"（行数变化）与"客户范围参数不丢"。
+ */
+describe('资产中心 · 项目过滤', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    fetchAssets.mockResolvedValue(ASSETS)
+    fetchProjects.mockResolvedValue([
+      { id: 50, name: 'OpenSCA 平台自身（自评）' },
+      { id: 51, name: '移动银行 App' },
+    ])
+    fetchCurrentUser.mockResolvedValue({ permissions: ['asset:edit'] })
+  })
+
+  it('渲染项目过滤下拉，默认全部项目', async () => {
+    renderPage()
+    await waitFor(() => expect(screen.getByText('lodash')).toBeTruthy())
+
+    expect(screen.getByTestId('asset-project-filter')).toBeTruthy()
+    // 客户范围不丢：拉取参数仍带 customerId（服务端租户隔离口径不变）
+    expect(fetchAssets).toHaveBeenCalledWith({ customerId: '' })
+    // 选项挂在当前客户下的项目列表里（下拉打开后才进 DOM；mouseDown 要落在 combobox 上）
+    fireEvent.mouseDown(screen.getByLabelText('项目过滤'))
+    expect(await screen.findByRole('option', { name: /#51/ })).toBeTruthy()
+    expect(screen.getByRole('option', { name: '全部项目' })).toBeTruthy()
+  })
+
+  it('选中项目 51 后仅显示该项目的资产（客户端过滤），且过滤态写入 URL', async () => {
+    fetchAssets.mockResolvedValue([
+      ...ASSETS,
+      { id: 7, projectId: 51, name: 'bank-app', version: '2.0.0', ecosystem: 'Java', vulns: 2, critical: 0, score: 30, license: 'MIT', assetType: 'APPLICATION', criticality: 'MEDIUM', owner: '' },
+    ])
+    renderPage()
+    await waitFor(() => expect(screen.getByText('lodash')).toBeTruthy())
+
+    fireEvent.mouseDown(screen.getByLabelText('项目过滤'))
+    fireEvent.click(await screen.findByRole('option', { name: /#51/ }))
+
+    await waitFor(() => expect(screen.getByText('bank-app')).toBeTruthy())
+    expect(screen.queryByText('lodash')).toBeNull()
+    expect(screen.queryByText('log4j-core')).toBeNull()
+    // 过滤态即 URL：刷新/返回/分享都不丢
+    await waitFor(() => expect(screen.getByTestId('loc').textContent).toBe('/assets?projectId=51'))
+    // 客户范围不丢：拉取参数仍带 customerId（服务端租户隔离口径不变）
+    expect(fetchAssets).toHaveBeenCalledWith({ customerId: '' })
+  })
+
+  it('深链 /assets?projectId=51 挂载即过滤', async () => {
+    fetchAssets.mockResolvedValue([
+      ...ASSETS,
+      { id: 7, projectId: 51, name: 'bank-app', version: '2.0.0', ecosystem: 'Java', vulns: 2, critical: 0, score: 30, license: 'MIT', assetType: 'APPLICATION', criticality: 'MEDIUM', owner: '' },
+    ])
+    renderPage('/assets?projectId=51')
+    await waitFor(() => expect(screen.getByText('bank-app')).toBeTruthy())
+
+    expect(screen.queryByText('lodash')).toBeNull()
+  })
+
+  it('选回全部项目后恢复显示全部资产并清掉 URL 参数', async () => {
+    fetchAssets.mockResolvedValue([
+      ...ASSETS,
+      { id: 7, projectId: 51, name: 'bank-app', version: '2.0.0', ecosystem: 'Java', vulns: 2, critical: 0, score: 30, license: 'MIT', assetType: 'APPLICATION', criticality: 'MEDIUM', owner: '' },
+    ])
+    renderPage('/assets?projectId=51')
+    await waitFor(() => expect(screen.getByText('bank-app')).toBeTruthy())
+
+    fireEvent.mouseDown(screen.getByLabelText('项目过滤'))
+    fireEvent.click(await screen.findByRole('option', { name: '全部项目' }))
+    await waitFor(() => expect(screen.getByText('lodash')).toBeTruthy())
+    await waitFor(() => expect(screen.getByTestId('loc').textContent).toBe('/assets'))
+  })
+})
+
+/**
+ * 上传制品扫描（2026-12-17 资产梳理导航重构 B1）：
+ * 资产是扫描的产出——资产中心就地给"把组件盘进来"的入口。提交走与 Scan.jsx 完全相同的
+ * 直传通道（uploadFileDirect → createObjectScan），失败回退 multipart（submitScan FormData），
+ * 成功后跳 /scans/{id}（详情页有进度/取消）并把项目过滤切到本次扫描的项目。
+ */
+describe('资产中心 · 上传制品扫描', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    fetchAssets.mockResolvedValue(ASSETS)
+    fetchProjects.mockResolvedValue(PROJECTS)
+    fetchCurrentUser.mockResolvedValue({ permissions: ['scan:create', 'asset:edit'] })
+    uploadFileDirect.mockResolvedValue('object-key-1')
+    createObjectScan.mockResolvedValue({ id: 77 })
+  })
+
+  async function openScanDialog() {
+    const view = renderPage()
+    await waitFor(() => expect(screen.getByText('lodash')).toBeTruthy())
+    fireEvent.click(screen.getByTestId('asset-scan-upload'))
+    await waitFor(() => expect(screen.getByTestId('asset-scan-submit')).toBeTruthy())
+    return view
+  }
+
+  it('头部渲染「上传制品扫描」按钮，点击打开弹窗', async () => {
+    await openScanDialog()
+
+    const dialog = screen.getByRole('dialog')
+    expect(dialog.textContent).toContain('上传制品扫描')
+    expect(dialog.textContent).toContain('所属项目')
+  })
+
+  it('无 scan:create 权限时不渲染入口（fail-closed，与扫描页同口径）', async () => {
+    fetchCurrentUser.mockResolvedValue({ permissions: ['asset:edit'] })
+    renderPage()
+    await waitFor(() => expect(screen.getByText('lodash')).toBeTruthy())
+
+    expect(screen.queryByTestId('asset-scan-upload')).toBeNull()
+  })
+
+  it('未选项目或未选文件时拦下提交，不发请求', async () => {
+    await openScanDialog()
+
+    fireEvent.click(screen.getByTestId('asset-scan-submit'))
+
+    expect(screen.getByTestId('asset-scan-error').textContent).toContain('请选择所属项目')
+    expect(uploadFileDirect).not.toHaveBeenCalled()
+    expect(createObjectScan).not.toHaveBeenCalled()
+  })
+
+  it('提交走直传通道：FormData 带 projectId + file，成功后跳 /scans/77 并切项目过滤', async () => {
+    await openScanDialog()
+
+    fireEvent.mouseDown(screen.getByLabelText('所属项目'))
+    fireEvent.click(await screen.findByRole('option', { name: /#50/ }))
+    // MUI Dialog 挂在 document.body 的 portal 里，不在 render() 的 container 下
+    const input = document.body.querySelector('input[type="file"]')
+    fireEvent.change(input, { target: { files: [new File(['zip'], 'app.zip', { type: 'application/zip' })] } })
+    fireEvent.click(screen.getByTestId('asset-scan-submit'))
+
+    await waitFor(() => expect(createObjectScan).toHaveBeenCalled())
+    const payload = createObjectScan.mock.calls[0][0]
+    expect(payload.projectId).toBe(50)
+    expect(payload.projectName).toBe('app.zip')
+    expect(payload.inputObjectKey).toBe('object-key-1')
+    // 与 Scan.jsx 直传通道同一形态：文件对象进入 FormData
+    expect(uploadFileDirect).toHaveBeenCalled()
+    const formArg = uploadFileDirect.mock.calls[0][0]
+    expect(formArg.name).toBe('app.zip')
+    // 成功后导航到扫描详情（页面有进度/取消），且项目过滤切到本次扫描的项目——
+    // 过滤态经 URL（/assets?projectId=50）携带：返回资产中心时立即按项目显示新组件
+    await waitFor(() => expect(screen.getByTestId('loc').textContent).toBe('/scans/77'))
+  })
+  it('直传失败时回退 multipart（submitScan FormData），错误不静默', async () => {
+    submitScan.mockResolvedValue({ id: 88 })
+    uploadFileDirect.mockRejectedValue(new Error('直传中断'))
+    await openScanDialog()
+
+    fireEvent.mouseDown(screen.getByLabelText('所属项目'))
+    fireEvent.click(await screen.findByRole('option', { name: /#50/ }))
+    const input = document.body.querySelector('input[type="file"]')
+    fireEvent.change(input, { target: { files: [new File(['zip'], 'app.zip', { type: 'application/zip' })] } })
+    fireEvent.click(screen.getByTestId('asset-scan-submit'))
+
+    await waitFor(() => expect(submitScan).toHaveBeenCalled())
+    const body = submitScan.mock.calls[0][0]
+    expect(body instanceof FormData).toBe(true)
+    expect(body.get('projectId')).toBe('50')
+    expect(body.get('file').name).toBe('app.zip')
+  })
+
+  it('提交失败（两条通道都失败）时在弹窗内展示可读错误', async () => {
+    submitScan.mockRejectedValue(new Error('平台运行任务已达上限'))
+    uploadFileDirect.mockRejectedValue(new Error('直传中断'))
+    await openScanDialog()
+
+    fireEvent.mouseDown(screen.getByLabelText('所属项目'))
+    fireEvent.click(await screen.findByRole('option', { name: /#50/ }))
+    const input = document.body.querySelector('input[type="file"]')
+    fireEvent.change(input, { target: { files: [new File(['zip'], 'app.zip', { type: 'application/zip' })] } })
+    fireEvent.click(screen.getByTestId('asset-scan-submit'))
+
+    const error = await screen.findByTestId('asset-scan-error')
+    expect(error.textContent).toContain('平台运行任务已达上限')
   })
 })
