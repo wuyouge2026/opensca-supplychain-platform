@@ -21,6 +21,7 @@ vi.mock('../api/client', () => ({
   uploadFileDirect: vi.fn(),
   createObjectScan: vi.fn(),
   fetchProjects: vi.fn(() => Promise.resolve([])),
+  fetchRecentUploads: vi.fn(() => Promise.resolve([])),
 }))
 
 vi.mock('../hooks/useActiveCustomer', () => ({ useActiveCustomer: () => null }))

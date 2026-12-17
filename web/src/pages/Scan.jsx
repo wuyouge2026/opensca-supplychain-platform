@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { submitScan, buildScanRequest, checkBackendStatus, uploadFileDirect, createObjectScan, fetchProjects } from '../api/client'
+import { submitScan, buildScanRequest, checkBackendStatus, uploadFileDirect, createObjectScan, fetchProjects, fetchRecentUploads } from '../api/client'
 import { useActiveCustomer } from '../hooks/useActiveCustomer'
 import { usePermissions } from '../hooks/usePermissions'
 import { Permission } from '../access/permissions'
@@ -118,6 +118,14 @@ export default function Scan() {
   const [selectedFile, setSelectedFile] = useState(null)
   const [scanning, setScanning] = useState(false)
   const [uploadProgress, setUploadProgress] = useState(0)
+  // ── 选择已上传制品（方案 A，2026-12-17）：上传过一次的制品免重复上传 ──
+  // 列表来自 GET /scans/recent-uploads（scan_task 按 input_object_key 去重）。
+  // 选中后填 objectKey/sourceObjectName、禁用文件上传；提交走 createObjectScan，
+  // 与全新直传是同一条服务端路径（引擎/格式/配额行为完全一致）。
+  const [recentUploadsOpen, setRecentUploadsOpen] = useState(false)
+  const [recentUploads, setRecentUploads] = useState([])
+  const [recentLoading, setRecentLoading] = useState(false)
+  const [selectedUpload, setSelectedUpload] = useState(null)
   // 提交失败原因：此前失败会被静默吞掉并跳页，用户误以为已提交（问题清单第 10 项）
   const [submitError, setSubmitError] = useState('')
   const fileInputRef = useRef(null)
@@ -142,6 +150,28 @@ export default function Scan() {
     if (!deepLinkProjectId) return
     setProjectId((prev) => (prev == null || prev === '' ? String(deepLinkProjectId) : prev))
   }, [deepLinkProjectId])
+
+  // 最近上传列表随项目选择变化重新拉取：'' = 全局最近上传（不带 projectId 过滤）。
+  // 拉取失败静默降级为空列表——折叠区是辅助入口，不该因为它阻塞主上传流程。
+  useEffect(() => {
+    let mounted = true
+    setRecentLoading(true)
+    fetchRecentUploads({ projectId: projectId || '' })
+      .then((items) => { if (mounted) setRecentUploads(items || []) })
+      .catch(() => { if (mounted) setRecentUploads([]) })
+      .finally(() => { if (mounted) setRecentLoading(false) })
+    return () => { mounted = false }
+  }, [projectId])
+
+  const handleSelectUpload = (item) => {
+    setSelectedUpload(item)
+    // 选了已有制品就不能同时选新文件：两个来源互斥，清除按钮回到全新上传
+    setSelectedFile(null)
+  }
+
+  const handleClearSelectedUpload = () => {
+    setSelectedUpload(null)
+  }
 
   const handleFormatToggle = (fmt) => {
     setFormats(prev => ({ ...prev, [fmt]: !prev[fmt] }))
@@ -190,6 +220,48 @@ export default function Scan() {
       llmApiKey,
       // 引擎勾选（8 项，缺省全选）：进旧版 snake_case 载荷时映射为 enabled_engines
       enabledEngines: selectedEngines,
+    }
+
+    if (selectedUpload) {
+      // 选择已上传制品（方案 A）：跳过上传，直接以已有 objectKey 登记任务。
+      // 与全新直传同一条服务端路径（JSON 入口）：对象若已被清理，后端 400 可读文案，
+      // 这里展示原因并清除选中——不静默重试，让用户回到重新上传。
+      try {
+        const flags = {
+          cnVuln: Boolean(rules.cnVulnDb),
+          malicious: Boolean(rules.malwareCheck),
+          sourceRisk: Boolean(rules.sourceRisk),
+          versionPolicy: Boolean(rules.versionPolicy),
+          licenseCheck: Boolean(rules.licenseCheck),
+          secretScan: Boolean(engineFlags.secretScan),
+          provenanceCheck: Boolean(engineFlags.provenanceCheck),
+          codeClone: Boolean(engineFlags.codeClone),
+          containerCheck: Boolean(engineFlags.containerCheck),
+          lifecycleCheck: Boolean(engineFlags.lifecycleCheck),
+          activityCheck: Boolean(engineFlags.activityCheck),
+          cicdCheck: Boolean(enableCicdCheck),
+          misconfig: Boolean(engineFlags.misconfigCheck),
+        }
+        const task = await createObjectScan({
+          projectId: projectId || undefined,
+          projectName: projectName || selectedUpload.fileName,
+          inputObjectKey: selectedUpload.objectKey,
+          sourceObjectName: selectedUpload.fileName,
+          formats: Object.keys(formats).filter(f => formats[f]).map(f => f.toLowerCase()).join(','),
+          reportTemplate,
+          enableAi: Boolean(rules.aiMalwareCheck),
+          enabledEngines: selectedEngines,
+          flags,
+        })
+        setScanning(false)
+        navigate(`/scans/${task.id}`)
+        return
+      } catch (err) {
+        setScanning(false)
+        setSelectedUpload(null)
+        setSubmitError(`使用已上传制品发起扫描失败：${err?.message || err}`)
+        return
+      }
     }
 
     if (selectedFile) {
@@ -375,15 +447,102 @@ export default function Scan() {
                 sx={{ mb: 2 }}
                 placeholder="/path/to/my-project"
               />
+              {/* 选择已上传制品（方案 A）：上传过一次的制品免重复上传。
+                  折叠区默认收起：普通首次上传者不该被一个无关列表干扰。 */}
+              <Box sx={{ mb: 2 }}>
+                <Button
+                  variant="text"
+                  size="small"
+                  data-testid="recent-uploads-toggle"
+                  onClick={() => setRecentUploadsOpen((open) => !open)}
+                  sx={{ textTransform: 'none', px: 1 }}
+                >
+                  {recentUploadsOpen ? '▾' : '▸'} 或选择已上传的制品（免重复上传）
+                </Button>
+                {recentUploadsOpen && (
+                  <Box sx={{ border: '1px solid #e5e7eb', borderRadius: 2, p: 1.5, mt: 1 }}>
+                    {recentLoading && (
+                      <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                        正在加载最近上传…
+                      </Typography>
+                    )}
+                    {!recentLoading && recentUploads.length === 0 && (
+                      <Typography
+                        variant="caption"
+                        sx={{ color: 'text.secondary', display: 'block' }}
+                        data-testid="recent-uploads-empty"
+                      >
+                        暂无已上传的制品记录（上传并扫描过一次后会出现在这里）
+                      </Typography>
+                    )}
+                    {!recentLoading && recentUploads.map((item, index) => (
+                      <Box
+                        key={item.objectKey}
+                        data-testid={`recent-upload-option-${index}`}
+                        onClick={() => handleSelectUpload(item)}
+                        sx={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 1,
+                          py: 0.75,
+                          px: 1,
+                          borderRadius: 1,
+                          cursor: 'pointer',
+                          bgcolor: selectedUpload?.objectKey === item.objectKey ? '#eff6ff' : 'transparent',
+                          '&:hover': { bgcolor: '#f0f7ff' },
+                        }}
+                      >
+                        <Typography variant="body2" sx={{ fontWeight: 500, flex: 1 }}>
+                          {item.fileName}
+                        </Typography>
+                        <Chip
+                          label={item.projectName || '临时扫描'}
+                          size="small"
+                          variant="outlined"
+                          sx={{ fontSize: 11 }}
+                        />
+                        <Chip
+                          label={item.lastScanStatus || '—'}
+                          size="small"
+                          sx={{ fontSize: 11, bgcolor: '#f5f5f5' }}
+                        />
+                      </Box>
+                    ))}
+                    {selectedUpload && (
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 1 }} data-testid="recent-uploads-selected-chip">
+                        <Chip
+                          label={`使用已上传制品：${selectedUpload.fileName}`}
+                          size="small"
+                          color="primary"
+                          sx={{ fontSize: 12 }}
+                        />
+                        <Button
+                          size="small"
+                          variant="text"
+                          data-testid="recent-uploads-clear"
+                          onClick={handleClearSelectedUpload}
+                          sx={{ textTransform: 'none', minWidth: 0 }}
+                        >
+                          清除
+                        </Button>
+                      </Box>
+                    )}
+                  </Box>
+                )}
+              </Box>
               <Box
-                onClick={() => fileInputRef.current?.click()}
+                data-testid="scan-file-dropzone"
+                data-disabled={selectedUpload ? 'true' : 'false'}
+                onClick={() => { if (!selectedUpload) fileInputRef.current?.click() }}
                 sx={{
                   border: '2px dashed #ccc',
                   borderRadius: 2,
                   p: 3,
                   textAlign: 'center',
-                  cursor: 'pointer',
-                  '&:hover': { borderColor: '#2563eb', bgcolor: '#f0f7ff' },
+                  cursor: selectedUpload ? 'not-allowed' : 'pointer',
+                  opacity: selectedUpload ? 0.5 : 1,
+                  pointerEvents: selectedUpload ? 'none' : 'auto',
+                  '&:hover': { borderColor: selectedUpload ? '#ccc' : '#2563eb', bgcolor: selectedUpload ? 'transparent' : '#f0f7ff' },
                 }}
               >
                 <CloudUploadIcon sx={{ fontSize: 40, color: '#bbb', mb: 1 }} />
@@ -689,6 +848,7 @@ export default function Scan() {
                 setProjectName(''); setProjectPath('')
                 setFormats({ HTML: true, JSON: true, PDF: false })
                 setSelectedFile(null)
+                setSelectedUpload(null)
                 setSelectedEngines(ALL_ENGINE_KEYS)
                 setSubmitError('')
               }}
@@ -701,7 +861,7 @@ export default function Scan() {
                 variant="contained"
                 startIcon={scanning ? null : <PlayArrowIcon />}
                 onClick={handleStartScan}
-                disabled={scanning || (!selectedFile && !projectPath)}
+                disabled={scanning || (!selectedFile && !projectPath && !selectedUpload)}
                 sx={{ bgcolor: '#2563eb', px: 4 }}
               >
                 {scanning ? '扫描中...' : '开始扫描'}

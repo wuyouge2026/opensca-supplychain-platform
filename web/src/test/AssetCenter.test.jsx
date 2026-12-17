@@ -9,6 +9,7 @@ import {
   fetchAssets,
   fetchCurrentUser,
   fetchProjects,
+  fetchRecentUploads,
   submitScan,
   updateAsset,
   uploadFileDirect,
@@ -29,6 +30,7 @@ vi.mock('../api/client', () => ({
   uploadFileDirect: vi.fn(),
   createObjectScan: vi.fn(),
   submitScan: vi.fn(),
+  fetchRecentUploads: vi.fn(() => Promise.resolve([])),
 }))
 
 // 资产中心两个按钮原本都是死按钮：导出 CSV（前端生成）、许可证分析（现场统计）。
@@ -474,5 +476,125 @@ describe('资产中心 · 上传制品扫描', () => {
 
     const error = await screen.findByTestId('asset-scan-error')
     expect(error.textContent).toContain('平台运行任务已达上限')
+  })
+})
+
+/**
+ * 选择已上传制品（方案 A，2026-12-17）：上传过一次的制品免重复上传。
+ *
+ * 弹窗内加「或选择已上传的制品」选择器，列表按弹窗当前选中的项目过滤
+ * （scanProjectId 变化重新拉取）。选中后跳过文件与直传通道：提交直接走
+ * createObjectScan（inputObjectKey=制品对象键），不调 uploadFileDirect；
+ * 清除选中回到全新上传（200MB 预检只作用于文件通道，保持不变）。
+ */
+describe('资产中心 · 上传制品扫描 · 选择已上传制品', () => {
+  const RECENT = [
+    {
+      objectKey: 'uploads/scan_a/app.zip',
+      fileName: 'app.zip',
+      projectId: 50,
+      projectName: 'OpenSCA 平台自身（自评）',
+      lastScanTaskId: 7,
+      lastScanStatus: 'COMPLETED',
+      uploadedAt: '2026-12-17T03:00:00Z',
+    },
+  ]
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    fetchAssets.mockResolvedValue(ASSETS)
+    fetchProjects.mockResolvedValue(PROJECTS)
+    fetchCurrentUser.mockResolvedValue({ permissions: ['scan:create', 'asset:edit'] })
+    uploadFileDirect.mockResolvedValue('object-key-1')
+    createObjectScan.mockResolvedValue({ id: 77 })
+    fetchRecentUploads.mockResolvedValue(RECENT)
+  })
+
+  async function openScanDialogWithProject() {
+    renderPage()
+    await waitFor(() => expect(screen.getByText('lodash')).toBeTruthy())
+    fireEvent.click(screen.getByTestId('asset-scan-upload'))
+    await waitFor(() => expect(screen.getByTestId('asset-scan-submit')).toBeTruthy())
+    // 弹窗默认从当前过滤态带项目（'' → 需要手动选）；选 50 号项目
+    fireEvent.mouseDown(screen.getByLabelText('所属项目'))
+    fireEvent.click(await screen.findByRole('option', { name: /#50/ }))
+    await waitFor(() => expect(fetchRecentUploads).toHaveBeenCalledWith({ projectId: '50' }))
+  }
+
+  it('选择器按弹窗选中项目拉取最近上传，并渲染选项', async () => {
+    await openScanDialogWithProject()
+
+    expect(screen.getByTestId('asset-scan-recent-toggle').textContent).toContain('或选择已上传的制品')
+    fireEvent.click(screen.getByTestId('asset-scan-recent-toggle'))
+    const option = await screen.findByTestId('asset-scan-recent-option-0')
+    expect(option.textContent).toContain('app.zip')
+    expect(option.textContent).toContain('COMPLETED')
+  })
+
+  it('选中已有制品后提交：走 createObjectScan（带 objectKey），跳过直传通道', async () => {
+    await openScanDialogWithProject()
+    fireEvent.click(screen.getByTestId('asset-scan-recent-toggle'))
+    fireEvent.click(await screen.findByTestId('asset-scan-recent-option-0'))
+    // 选中后 chip + 上传区禁用
+    expect(screen.getByTestId('asset-scan-selected-chip').textContent).toContain('使用已上传制品：app.zip')
+    expect(screen.getByTestId('asset-scan-dropzone').getAttribute('data-disabled')).toBe('true')
+
+    fireEvent.click(screen.getByTestId('asset-scan-submit'))
+
+    await waitFor(() => expect(createObjectScan).toHaveBeenCalled())
+    const payload = createObjectScan.mock.calls[0][0]
+    expect(payload.projectId).toBe(50)
+    expect(payload.inputObjectKey).toBe('uploads/scan_a/app.zip')
+    expect(payload.sourceObjectName).toBe('app.zip')
+    expect(uploadFileDirect).not.toHaveBeenCalled()
+    expect(submitScan).not.toHaveBeenCalled()
+  })
+
+  it('清除选中后：上传区恢复可用，重新选文件提交走直传（200MB 预检保持）', async () => {
+    await openScanDialogWithProject()
+    fireEvent.click(screen.getByTestId('asset-scan-recent-toggle'))
+    fireEvent.click(await screen.findByTestId('asset-scan-recent-option-0'))
+    fireEvent.click(screen.getByTestId('asset-scan-recent-clear'))
+
+    expect(screen.queryByTestId('asset-scan-selected-chip')).toBeNull()
+    expect(screen.getByTestId('asset-scan-dropzone').getAttribute('data-disabled')).toBe('false')
+
+    const input = document.body.querySelector('input[type="file"]')
+    fireEvent.change(input, { target: { files: [new File(['zip'], 'app.zip', { type: 'application/zip' })] } })
+    fireEvent.click(screen.getByTestId('asset-scan-submit'))
+
+    await waitFor(() => expect(uploadFileDirect).toHaveBeenCalled())
+    expect(createObjectScan.mock.calls[0][0].inputObjectKey).toBe('object-key-1')
+  })
+
+  it('后端拒绝（对象已被清理）时在弹窗内展示错误并清除选中', async () => {
+    createObjectScan.mockRejectedValue(new Error('所选制品已不存在于对象存储（可能已被清理），请重新上传: uploads/scan_a/app.zip'))
+    await openScanDialogWithProject()
+    fireEvent.click(screen.getByTestId('asset-scan-recent-toggle'))
+    fireEvent.click(await screen.findByTestId('asset-scan-recent-option-0'))
+
+    fireEvent.click(screen.getByTestId('asset-scan-submit'))
+
+    const error = await screen.findByTestId('asset-scan-error')
+    expect(error.textContent).toContain('所选制品已不存在')
+    await waitFor(() => expect(screen.queryByTestId('asset-scan-selected-chip')).toBeNull())
+    expect(createObjectScan).toHaveBeenCalledTimes(1)
+  })
+
+  it('选中的制品其项目与弹窗项目不一致时提交被拦下（归属必须一致）', async () => {
+    fetchRecentUploads.mockResolvedValue([{
+      ...RECENT[0],
+      projectId: 43,
+      projectName: '移动银行 App',
+    }])
+    await openScanDialogWithProject()
+    fireEvent.click(screen.getByTestId('asset-scan-recent-toggle'))
+    fireEvent.click(await screen.findByTestId('asset-scan-recent-option-0'))
+
+    fireEvent.click(screen.getByTestId('asset-scan-submit'))
+
+    const error = await screen.findByTestId('asset-scan-error')
+    expect(error.textContent).toContain('项目归属不一致')
+    expect(createObjectScan).not.toHaveBeenCalled()
   })
 })

@@ -177,6 +177,23 @@ export async function createObjectScan(payload) {
   return request('/scans', { method: 'POST', body: payload })
 }
 
+/**
+ * GET /scans/recent-uploads — 「选择已上传制品」（方案 A）的最近上传列表。
+ *
+ * 数据源是 scan_task 表（按 input_object_key 去重、保留最新一次扫描），
+ * 同一对象上传过一次即可反复免上传发起扫描。projectId 可选（按项目收窄），
+ * q 可选（文件名包含过滤）。返回 { items: [{ objectKey, fileName, projectId,
+ * projectName, lastScanTaskId, lastScanStatus, uploadedAt }] }。
+ */
+export async function fetchRecentUploads({ projectId, q } = {}) {
+  const params = new URLSearchParams()
+  if (projectId) params.set('projectId', String(projectId))
+  if (q) params.set('q', String(q))
+  const qs = params.toString()
+  const body = await request(`/scans/recent-uploads${qs ? '?' + qs : ''}`)
+  return (body && body.items) || []
+}
+
 /** GET /scan/:scanId — 查询单个扫描结果 */
 export async function getScanResult(scanId) {
   return request(`/scans/${scanId}`)

@@ -36,6 +36,7 @@ import {
   deleteAsset,
   fetchAssets,
   fetchProjects,
+  fetchRecentUploads,
   submitScan,
   updateAsset,
   uploadFileDirect,
@@ -181,6 +182,13 @@ export default function AssetCenter() {
   const [scanFile, setScanFile] = useState(null)
   const [scanSubmitting, setScanSubmitting] = useState(false)
   const [scanError, setScanError] = useState('')
+  // 选择已上传制品（方案 A，2026-12-17）：上传过一次的制品免重复上传。
+  // 列表来自 GET /scans/recent-uploads，按弹窗当前选中的项目过滤；选中后提交
+  // 直接走 createObjectScan（inputObjectKey），不再上传文件。
+  const [scanRecentOpen, setScanRecentOpen] = useState(false)
+  const [scanRecents, setScanRecents] = useState([])
+  const [scanRecentsLoading, setScanRecentsLoading] = useState(false)
+  const [scanSelectedUpload, setScanSelectedUpload] = useState(null)
   const scanFileInputRef = useRef(null)
   // asset:edit 是后端建档/改/删的实际权限码（AssetController @RequirePermission）。
   // fail-closed：权限未加载或加载失败时不渲染入口，而不是渲染一个点了会 403 的按钮。
@@ -299,7 +307,38 @@ export default function AssetCenter() {
     setScanProjectId(projectFilter || '')
     setScanFile(null)
     setScanError('')
+    setScanRecentOpen(false)
+    setScanRecents([])
+    setScanSelectedUpload(null)
     setScanDialogOpen(true)
+  }
+
+  // 最近上传列表随弹窗项目选择变化重新拉取；失败静默降级为空列表（辅助入口不阻塞主流程）
+  useEffect(() => {
+    if (!scanDialogOpen) return
+    let mounted = true
+    setScanRecentsLoading(true)
+    fetchRecentUploads({ projectId: scanProjectId || '' })
+      .then((items) => { if (mounted) setScanRecents(items || []) })
+      .catch(() => { if (mounted) setScanRecents([]) })
+      .finally(() => { if (mounted) setScanRecentsLoading(false) })
+    return () => { mounted = false }
+  }, [scanDialogOpen, scanProjectId])
+
+  const handleScanSelectUpload = (item) => {
+    // 项目归属一致性在客户端先拦：制品属于别的项目时，扫出的资产会挂错项目。
+    setScanError('')
+    if (scanProjectId && item.projectId != null && String(item.projectId) !== String(scanProjectId)) {
+      setScanError(`项目归属不一致：该制品上次扫描属于项目 ${item.projectName || item.projectId}，请先切换弹窗的所属项目`)
+      return
+    }
+    setScanSelectedUpload(item)
+    // 两个来源互斥：选了已有制品就不能同时选新文件
+    setScanFile(null)
+  }
+
+  const handleScanClearUpload = () => {
+    setScanSelectedUpload(null)
   }
 
   const handleScanSubmit = async () => {
@@ -307,12 +346,35 @@ export default function AssetCenter() {
       setScanError('请选择所属项目：资产挂在项目下，不选项目扫出的清单无处归属')
       return
     }
-    if (!scanFile) {
-      setScanError('请选择要扫描的制品文件（源代码压缩包或安装包）')
+    if (!scanSelectedUpload && !scanFile) {
+      // 已有选择器守卫信息（如「项目归属不一致」）时保留原因，不用泛化提示盖掉它
+      if (!scanError) {
+        setScanError('请选择要扫描的制品文件（源代码压缩包或安装包），或从「或选择已上传的制品」里选一个')
+      }
       return
     }
     setScanSubmitting(true)
     setScanError('')
+    // 选择已上传制品（方案 A）：跳过上传，直接以已有 objectKey 登记任务。
+    // 与直传同一条服务端路径（JSON 入口）：对象若已被清理，后端 400 可读文案，
+    // 这里展示原因并清除选中——不静默重试，让用户回到重新上传。
+    if (scanSelectedUpload) {
+      try {
+        const task = await createObjectScan({
+          projectId: Number(scanProjectId),
+          projectName: scanSelectedUpload.fileName,
+          inputObjectKey: scanSelectedUpload.objectKey,
+          sourceObjectName: scanSelectedUpload.fileName,
+          enabledEngines: undefined,
+        })
+        finishScanDialog(task)
+      } catch (err) {
+        setScanSubmitting(false)
+        setScanSelectedUpload(null)
+        setScanError(`使用已上传制品发起扫描失败：${err?.message || '未知错误'}`)
+      }
+      return
+    }
     let task = null
     try {
       const objectKey = await uploadFileDirect(scanFile)
@@ -346,9 +408,13 @@ export default function AssetCenter() {
     }
     setScanSubmitting(false)
     setScanDialogOpen(false)
-    // 成功闭环（post-scan UX 决策，见 spec）：①项目过滤切到本次扫描的项目——回到本页
-    // 立即能按项目看到新盘点出的组件；②跳转 /scans/{id} 看进度/取消。不在本页轮询
-    // （资产同步发生在扫描 COMPLETED 之后，轮询时长不可控，详情页已承载进度展示）。
+    finishScanDialog(task)
+  }
+
+  // 成功闭环（post-scan UX 决策，见 spec）：①项目过滤切到本次扫描的项目——回到本页
+  // 立即能按项目看到新盘点出的组件；②跳转 /scans/{id} 看进度/取消。不在本页轮询
+  // （资产同步发生在扫描 COMPLETED 之后，轮询时长不可控，详情页已承载进度展示）。
+  const finishScanDialog = (task) => {
     setProjectFilter(String(task?.projectId ?? scanProjectId))
     setNotice(`扫描任务 #${task?.id ?? '?'} 已创建，正在扫描；完成后资产清单会出现在所选项目下`)
     navigate(`/scans/${task?.id ?? ''}`)
@@ -548,15 +614,92 @@ export default function AssetCenter() {
               ))}
             </Select>
           </FormControl>
+          {/* 选择已上传制品（方案 A）：上传过一次的制品免重复上传。
+              列表按弹窗当前项目过滤；选中后跳过文件与直传通道。 */}
+          <Box sx={{ mb: 2 }}>
+            <Button
+              variant="text"
+              size="small"
+              data-testid="asset-scan-recent-toggle"
+              onClick={() => setScanRecentOpen((open) => !open)}
+              sx={{ textTransform: 'none', px: 1 }}
+            >
+              {scanRecentOpen ? '▾' : '▸'} 或选择已上传的制品（免重复上传）
+            </Button>
+            {scanRecentOpen && (
+              <Box sx={{ border: '1px solid #e5e7eb', borderRadius: 2, p: 1.5, mt: 1 }}>
+                {scanRecentsLoading && (
+                  <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                    正在加载最近上传…
+                  </Typography>
+                )}
+                {!scanRecentsLoading && scanRecents.length === 0 && (
+                  <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block' }} data-testid="asset-scan-recent-empty">
+                    暂无已上传的制品记录（上传并扫描过一次后会出现在这里）
+                  </Typography>
+                )}
+                {!scanRecentsLoading && scanRecents.map((item, index) => (
+                  <Box
+                    key={item.objectKey}
+                    data-testid={`asset-scan-recent-option-${index}`}
+                    onClick={() => handleScanSelectUpload(item)}
+                    sx={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 1,
+                      py: 0.75,
+                      px: 1,
+                      borderRadius: 1,
+                      cursor: 'pointer',
+                      bgcolor: scanSelectedUpload?.objectKey === item.objectKey ? '#eff6ff' : 'transparent',
+                      '&:hover': { bgcolor: '#f0f7ff' },
+                    }}
+                  >
+                    <Typography variant="body2" sx={{ fontWeight: 500, flex: 1 }}>
+                      {item.fileName}
+                    </Typography>
+                    <Chip
+                      label={item.lastScanStatus || '—'}
+                      size="small"
+                      sx={{ fontSize: 11, bgcolor: '#f5f5f5' }}
+                    />
+                  </Box>
+                ))}
+                {scanSelectedUpload && (
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 1 }} data-testid="asset-scan-selected-chip">
+                    <Chip
+                      label={`使用已上传制品：${scanSelectedUpload.fileName}`}
+                      size="small"
+                      color="primary"
+                      sx={{ fontSize: 12 }}
+                    />
+                    <Button
+                      size="small"
+                      variant="text"
+                      data-testid="asset-scan-recent-clear"
+                      onClick={handleScanClearUpload}
+                      sx={{ textTransform: 'none', minWidth: 0 }}
+                    >
+                      清除
+                    </Button>
+                  </Box>
+                )}
+              </Box>
+            )}
+          </Box>
           <Box
-            onClick={() => scanFileInputRef.current?.click()}
+            data-testid="asset-scan-dropzone"
+            data-disabled={scanSelectedUpload ? 'true' : 'false'}
+            onClick={() => { if (!scanSelectedUpload) scanFileInputRef.current?.click() }}
             sx={{
               border: '2px dashed #ccc',
               borderRadius: 2,
               p: 3,
               textAlign: 'center',
-              cursor: 'pointer',
-              '&:hover': { borderColor: '#2563eb', bgcolor: '#f0f7ff' },
+              cursor: scanSelectedUpload ? 'not-allowed' : 'pointer',
+              opacity: scanSelectedUpload ? 0.5 : 1,
+              pointerEvents: scanSelectedUpload ? 'none' : 'auto',
+              '&:hover': { borderColor: scanSelectedUpload ? '#ccc' : '#2563eb', bgcolor: scanSelectedUpload ? 'transparent' : '#f0f7ff' },
             }}
           >
             <CloudUploadIcon sx={{ fontSize: 40, color: '#bbb', mb: 1 }} />
