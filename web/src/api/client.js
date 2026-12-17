@@ -916,6 +916,16 @@ export async function testAiConfig(payload = {}) {
   return request('/system/ai-config/test', { method: 'POST', body: payload })
 }
 
+/**
+ * POST /system/ai-config/models — 拉取 OpenAI 兼容网关的模型列表（管理员）。
+ * 用表单当前值（未保存也可）向网关 /models 发 GET；密钥缺省用已存配置；
+ * 可传 channelId 指定模型通道。返回 {ok, models:[...], count, normalizedEndpoint}
+ * 或 {ok:false, message}（404 = 网关不支持 /models，需手动填写模型名）。
+ */
+export async function listAiModels(payload = {}) {
+  return request('/system/ai-config/models', { method: 'POST', body: payload })
+}
+
 export async function updateAiConfig(payload) {
   return request('/system/ai-config', { method: 'PUT', body: payload })
 }

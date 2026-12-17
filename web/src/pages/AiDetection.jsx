@@ -14,6 +14,7 @@ import Grid from '@mui/material/Grid'
 import Slider from '@mui/material/Slider'
 import Switch from '@mui/material/Switch'
 import TextField from '@mui/material/TextField'
+import Autocomplete from '@mui/material/Autocomplete'
 import Typography from '@mui/material/Typography'
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline'
 import PsychologyIcon from '@mui/icons-material/Psychology'
@@ -21,9 +22,10 @@ import RefreshIcon from '@mui/icons-material/Refresh'
 import NetworkCheckIcon from '@mui/icons-material/NetworkCheck'
 import SaveIcon from '@mui/icons-material/Save'
 import SmartToyIcon from '@mui/icons-material/SmartToy'
+import CloudDownloadIcon from '@mui/icons-material/CloudDownloadOutlined'
 import Tab from '@mui/material/Tab'
 import Tabs from '@mui/material/Tabs'
-import { getAiConfig, updateAiConfig, testAiConfig } from '../api/client'
+import { getAiConfig, updateAiConfig, testAiConfig, listAiModels } from '../api/client'
 import ModelManagement from '../components/ModelManagement'
 
 /** 表单默认值（与服务端 present() 的默认值保持一致）。 */
@@ -176,6 +178,10 @@ function AiConfigPanel() {
   const [channelsError, setChannelsError] = useState('')
   // 仅在本次输入时存在；保存成功后立即清空，不回填、不落 localStorage
   const [apiKeyInput, setApiKeyInput] = useState('')
+  // 拉取模型列表：成功后作为模型名称下拉候选；绝不自动选中，手动输入的值不受影响
+  const [modelOptions, setModelOptions] = useState([])
+  const [fetchingModels, setFetchingModels] = useState(false)
+  const [modelListResult, setModelListResult] = useState(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -250,6 +256,31 @@ function AiConfigPanel() {
     }
   }
 
+  // 拉取模型列表：用表单当前值（未保存也可）查询网关 /v1/models，
+  // 成功后把模型名称变成下拉选择；失败在提示区给出可读错误（404 → 手动填写）
+  const handleListModels = async () => {
+    setFetchingModels(true)
+    setModelListResult(null)
+    setError('')
+    try {
+      const payload = {
+        llm_endpoint: form.llm_endpoint,
+        llm_timeout_seconds: form.llm_timeout_seconds,
+      }
+      // 用户本次输入了新密钥就用新密钥拉取；否则用已存密钥（后端兜底）
+      if (apiKeyInput.trim()) payload.llm_api_key = apiKeyInput.trim()
+      const data = await listAiModels(payload)
+      setModelListResult(data)
+      if (data?.ok && Array.isArray(data.models)) {
+        setModelOptions(data.models)
+      }
+    } catch (err) {
+      setModelListResult({ ok: false, message: err.message || '获取模型列表失败' })
+    } finally {
+      setFetchingModels(false)
+    }
+  }
+
   const handleClearApiKey = async () => {
     setSaving(true)
     setError('')
@@ -307,13 +338,20 @@ function AiConfigPanel() {
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
         <Typography variant="h5" sx={{ fontWeight: 600 }}>AI 大模型配置</Typography>
         <Box sx={{ display: 'flex', gap: 1 }}>
-          <Button size="small" startIcon={<RefreshIcon />} onClick={load} disabled={saving || testing}>重新加载</Button>
+          <Button size="small" startIcon={<RefreshIcon />} onClick={load} disabled={saving || testing || fetchingModels}>重新加载</Button>
           <Button
             size="small" startIcon={<NetworkCheckIcon />}
-            onClick={handleTestConnection} disabled={saving || testing}
+            onClick={handleTestConnection} disabled={saving || testing || fetchingModels}
             data-testid="ai-config-test"
           >
             {testing ? '测试中…' : '测试连接'}
+          </Button>
+          <Button
+            size="small" startIcon={<CloudDownloadIcon />}
+            onClick={handleListModels} disabled={saving || testing || fetchingModels}
+            data-testid="ai-config-list-models"
+          >
+            {fetchingModels ? '获取中…' : '获取模型列表'}
           </Button>
           <Button size="small" variant="contained" startIcon={<SaveIcon />} onClick={handleSave} disabled={saving || testing}>
             {saving ? '保存中…' : '保存'}
@@ -349,6 +387,26 @@ function AiConfigPanel() {
             <>
               <AlertTitle>连接失败{testResult.status ? `（HTTP ${testResult.status}）` : ''}</AlertTitle>
               {testResult.error || '未知错误'}
+            </>
+          )}
+        </Alert>
+      )}
+
+      {modelListResult && (
+        <Alert
+          severity={modelListResult.ok ? 'success' : 'error'}
+          sx={{ mb: 2 }} onClose={() => setModelListResult(null)}
+          data-testid="ai-config-models-result"
+        >
+          {modelListResult.ok ? (
+            <>
+              <AlertTitle>获取成功（共 {modelListResult.count} 个模型）</AlertTitle>
+              已加载到「模型名称」下拉；也可继续手动输入。实际请求：{modelListResult.normalizedEndpoint}
+            </>
+          ) : (
+            <>
+              <AlertTitle>获取模型列表失败{modelListResult.status ? `（HTTP ${modelListResult.status}）` : ''}</AlertTitle>
+              {modelListResult.message || '未知错误'}
             </>
           )}
         </Alert>
@@ -424,12 +482,25 @@ function AiConfigPanel() {
               />
               <Grid container spacing={2} sx={{ mb: 1 }}>
                 <Grid item xs={12} sm={6}>
-                  <TextField
-                    fullWidth size="small" label="模型名称"
-                    value={form.llm_model}
-                    onChange={(e) => setField('llm_model', e.target.value)}
-                    placeholder="如 deepseek-chat"
-                  />
+                  <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}>
+                    <Autocomplete
+                      freeSolo
+                      fullWidth
+                      size="small"
+                      options={modelOptions}
+                      value={form.llm_model}
+                      inputValue={form.llm_model}
+                      onInputChange={(_, value) => setField('llm_model', value || '')}
+                      onChange={(_, value) => setField('llm_model', typeof value === 'string' ? value : '')}
+                      renderInput={(params) => (
+                        <TextField
+                          {...params}
+                          label="模型名称"
+                          placeholder="如 deepseek-chat"
+                        />
+                      )}
+                    />
+                  </Box>
                 </Grid>
                 <Grid item xs={6} sm={3}>
                   <TextField

@@ -2,11 +2,12 @@ import React from 'react'
 import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import AiDetection from '../pages/AiDetection'
-import { getAiConfig, updateAiConfig } from '../api/client'
+import { getAiConfig, updateAiConfig, listAiModels } from '../api/client'
 
 vi.mock('../api/client', () => ({
   getAiConfig: vi.fn(),
   updateAiConfig: vi.fn(),
+  listAiModels: vi.fn(),
   listDatasets: vi.fn(),
   listTrainingJobs: vi.fn(),
   listModelArtifacts: vi.fn(),
@@ -158,5 +159,112 @@ describe('AI config page · 模型通道（V36）', () => {
     fireEvent.click(screen.getByTestId('copilot-channels-save'))
     await waitFor(() => expect(screen.getByText(/通道 id 重复/)).toBeTruthy())
     expect(updateAiConfig).not.toHaveBeenCalled()
+  })
+})
+
+describe('AI config page · 拉取模型列表', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    getAiConfig.mockResolvedValue({
+      ai_threshold: 0.8,
+      llm_endpoint: 'https://api.example.com/v1/chat/completions',
+      hasLlmApiKey: true,
+    })
+  })
+
+  it('点击按钮用当前表单值调用 listAiModels（输入了新密钥则一并下发）', async () => {
+    listAiModels.mockResolvedValue({ ok: true, models: ['deepseek-chat', 'deepseek-reasoner'], count: 2 })
+
+    render(<AiDetection />)
+    await waitFor(() => expect(getAiConfig).toHaveBeenCalled())
+
+    fireEvent.change(screen.getByLabelText('接口地址（Endpoint）'), {
+      target: { value: 'https://gateway.example.com/v1' },
+    })
+    fireEvent.change(screen.getByLabelText('输入新密钥'), { target: { value: 'sk-new-key' } })
+    fireEvent.click(screen.getByTestId('ai-config-list-models'))
+
+    await waitFor(() => expect(listAiModels).toHaveBeenCalled())
+    const payload = listAiModels.mock.calls[0][0]
+    expect(payload.llm_endpoint).toBe('https://gateway.example.com/v1')
+    expect(payload.llm_api_key).toBe('sk-new-key')
+    expect(payload.llm_timeout_seconds).toBe(60)
+    expect('channelId' in payload).toBe(false)
+  })
+
+  it('成功后模型名称变为可下拉选择，并提示共 N 个模型', async () => {
+    listAiModels.mockResolvedValue({
+      ok: true,
+      models: ['deepseek-chat', 'deepseek-reasoner', 'deepseek-vision'],
+      count: 3,
+    })
+
+    render(<AiDetection />)
+    await waitFor(() => expect(getAiConfig).toHaveBeenCalled())
+    fireEvent.click(screen.getByTestId('ai-config-list-models'))
+
+    await waitFor(() => expect(screen.getByText(/共 3 个模型/)).toBeTruthy())
+    // 模型名称输入框仍然可用（freeSolo：可下拉也可手输）
+    expect(screen.getByLabelText('模型名称')).toBeTruthy()
+    // 下拉包含返回的模型 id
+    fireEvent.mouseDown(screen.getByRole('combobox'))
+    expect(await screen.findByText('deepseek-reasoner')).toBeTruthy()
+  })
+
+  it('失败时在提示区展示可读错误（404 → 手动填写指引）', async () => {
+    listAiModels.mockResolvedValue({ ok: false, message: '该网关不支持 /models 模型列表端点（HTTP 404），请手动填写模型名' })
+
+    render(<AiDetection />)
+    await waitFor(() => expect(getAiConfig).toHaveBeenCalled())
+    fireEvent.click(screen.getByTestId('ai-config-list-models'))
+
+    await waitFor(() => expect(screen.getByText(/该网关不支持 \/models 模型列表端点/)).toBeTruthy())
+  })
+
+  it('从列表选中模型后，模型名称字段落入所选值（不自动选第一个）', async () => {
+    listAiModels.mockResolvedValue({
+      ok: true,
+      models: ['alpha-model', 'beta-model'],
+      count: 2,
+    })
+
+    render(<AiDetection />)
+    await waitFor(() => expect(getAiConfig).toHaveBeenCalled())
+    fireEvent.click(screen.getByTestId('ai-config-list-models'))
+    await waitFor(() => expect(screen.getByText(/共 2 个模型/)).toBeTruthy())
+
+    // 拉取成功但未主动选择时，模型名称仍为空（不自动选中第一项）
+    expect(screen.getByLabelText('模型名称').value).toBe('')
+
+    fireEvent.mouseDown(screen.getByRole('combobox'))
+    fireEvent.click(await screen.findByText('beta-model'))
+
+    await waitFor(() => expect(screen.getByLabelText('模型名称').value).toBe('beta-model'))
+  })
+
+  it('拉取进行中按钮显示「获取中…」并禁用', async () => {
+    let resolveModels
+    listAiModels.mockImplementation(() => new Promise((resolve) => { resolveModels = resolve }))
+
+    render(<AiDetection />)
+    await waitFor(() => expect(getAiConfig).toHaveBeenCalled())
+    fireEvent.click(screen.getByTestId('ai-config-list-models'))
+
+    await waitFor(() => expect(screen.getByTestId('ai-config-list-models').disabled).toBe(true))
+    expect(screen.getByText('获取中…')).toBeTruthy()
+
+    resolveModels({ ok: true, models: ['m'], count: 1 })
+    await waitFor(() => expect(screen.getByText('获取模型列表')).toBeTruthy())
+  })
+
+  it('请求异常时也展示可读错误', async () => {
+    listAiModels.mockRejectedValue(new Error('网络中断'))
+
+    render(<AiDetection />)
+    await waitFor(() => expect(getAiConfig).toHaveBeenCalled())
+    fireEvent.click(screen.getByTestId('ai-config-list-models'))
+
+    await waitFor(() => expect(screen.getByText(/网络中断/)).toBeTruthy())
+    expect(screen.getByText('获取模型列表失败')).toBeTruthy()
   })
 })
