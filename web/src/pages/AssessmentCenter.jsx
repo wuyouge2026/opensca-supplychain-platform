@@ -337,7 +337,10 @@ export default function AssessmentCenter() {
                               </Button>
                             </Tooltip>
                           ) : (
-                            <Tooltip describeChild title="已提交/已评审/已锁定的作业不可删除；请先重开为 DRAFT">
+                            <Tooltip
+                              describeChild
+                              title={`已提交/已评审/已锁定的作业不可删除。要删除「${row.name}」：请先在作业详情页评审（SUBMITTED→REVIEWED）并重开（→DRAFT），删除按钮即可用`}
+                            >
                               <span>
                                 <Button
                                   size="small"

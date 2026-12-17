@@ -379,7 +379,7 @@ describe('评估作业删除', () => {
     const button = await screen.findByRole('button', { name: '删除' })
     expect(button.disabled).toBe(true)
     fireEvent.mouseOver(button.closest('span') || button)
-    expect(await screen.findByText(/请先重开为 DRAFT/)).toBeTruthy()
+    expect(await screen.findByText(/请先在作业详情页评审（SUBMITTED→REVIEWED）并重开（→DRAFT）/)).toBeTruthy()
     expect(api.deleteChecklistAssessment).not.toHaveBeenCalled()
   })
 
