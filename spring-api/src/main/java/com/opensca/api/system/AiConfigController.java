@@ -57,4 +57,16 @@ public class AiConfigController {
   public Map<String, Object> test(@RequestBody(required = false) Map<String, Object> payload) {
     return aiConfigTestService.test(payload == null ? Map.of() : payload);
   }
+
+  /**
+   * 拉取 OpenAI 兼容网关的模型列表（管理员）。
+   *
+   * <p>请求体可空：缺省用已存配置；可携带表单未保存值（llm_endpoint/llm_api_key/
+   * llm_timeout_seconds），或 {@code channelId} 指定模型通道（通道密钥缺省回落全局密钥）。
+   * 返回 {@code {ok, models:[...], count, normalizedEndpoint}} 或 {@code {ok:false, message}}。
+   */
+  @PostMapping("/ai-config/models")
+  public Map<String, Object> listModels(@RequestBody(required = false) Map<String, Object> payload) {
+    return aiConfigTestService.listModels(payload == null ? Map.of() : payload);
+  }
 }
