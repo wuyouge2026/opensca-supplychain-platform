@@ -68,8 +68,11 @@ export function missingRootsFrom(message) {
  *  - **缺章节数据是可预期状态**：引擎需要服务侧装配的章节（标准清单/产品清单/风险与处置/证据清单等），
  *    缺了就会拒回并**逐条列出缺哪些根键**——页面把它当成"待补齐清单"展示，不当成系统故障；
  *  - **下载走流式接口**，不另开页面。
+ *
+ * 权限口径（2026-12-17 审计 P1）：重算/生成/保存章节数据都是 checklist:manage 的写端点；
+ * canManage=false 时这些按钮禁用。下载是 GET 读端点（后端无注解），保持可用。
  */
-export default function ChecklistReportTab({ assessmentId, canGenerate = true }) {
+export default function ChecklistReportTab({ assessmentId, canGenerate = true, canManage = true }) {
   const [summary, setSummary] = useState(null)
   const [notComputed, setNotComputed] = useState(false)
   const [missing, setMissing] = useState(null)
@@ -227,15 +230,19 @@ export default function ChecklistReportTab({ assessmentId, canGenerate = true })
           <Typography variant="subtitle1" sx={{ fontWeight: 600, flexGrow: 1 }}>
             合成与报告
           </Typography>
-          <Button size="small" variant="outlined" disabled={busy === 'recompute'} onClick={doRecompute}>
+          <Button size="small" variant="outlined" disabled={busy === 'recompute' || !canManage} onClick={doRecompute}>
             {busy === 'recompute' ? <CircularProgress size={16} /> : '重算合成'}
           </Button>
           <Button size="small" variant="contained"
-                  disabled={busy === 'report' || !canGenerate} onClick={doGenerate}>
+                  disabled={busy === 'report' || !canGenerate || !canManage} onClick={doGenerate}>
             {busy === 'report' ? <CircularProgress size={16} /> : '生成报告'}
           </Button>
           {/* 禁用的按钮必须自己说明缺什么，否则就是个沉默的死按钮 */}
-          {!canGenerate ? (
+          {!canManage ? (
+            <Typography variant="caption" color="text.secondary">
+              当前账号没有「检查表管理」权限（checklist:manage），写操作请联系管理员授予
+            </Typography>
+          ) : !canGenerate ? (
             <Typography variant="caption" color="text.secondary">
               需先绑定扫描任务并重算快照
             </Typography>
@@ -286,7 +293,7 @@ export default function ChecklistReportTab({ assessmentId, canGenerate = true })
             sx={{ mb: 1, fontFamily: 'monospace', fontSize: 12 }}
           />
           <Stack direction="row" spacing={1} alignItems="center">
-            <Button size="small" variant="contained" disabled={busy === 'blocks'}
+            <Button size="small" variant="contained" disabled={busy === 'blocks' || !canManage}
                     onClick={doSaveBlocks}>
               {busy === 'blocks' ? '保存中…' : '保存到作业'}
             </Button>

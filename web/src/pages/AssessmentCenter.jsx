@@ -31,6 +31,7 @@ import {
   fetchChecklistTemplates,
   fetchProjects,
 } from '../api/client'
+import { usePermissions } from '../hooks/usePermissions'
 
 /** 作业状态 → 展示色（与后端 checklist_assessment.status 对齐）。 */
 const STATUS_COLORS = {
@@ -47,9 +48,15 @@ const STATUS_COLORS = {
  * 建作业有两个前置条件（后端强制，页面提前提示）：项目属于当前租户、模板版本已发布。
  * 「版本 ID」目前要手填——后端还没有"列出版本"的接口（`GET /checklist/templates/{id}/versions`
  * 待补），发布版本时页面会给出 ID。
+ *
+ * 权限口径（2026-12-17 审计 P1）：建作业端点挂 checklist:manage，没有该权限的账号
+ * 不渲染「新建作业」入口——此前按钮可见可点、点了 403（fail-closed 原则：宁可少显示）。
+ * 列表读取不受权限约束（后端 GET 对登录用户开放）。
  */
 export default function AssessmentCenter() {
   const navigate = useNavigate()
+  const { has, loading: permissionsLoading } = usePermissions()
+  const canManageChecklist = has('checklist:manage')
   const [rows, setRows] = useState([])
   const [projects, setProjects] = useState([])
   const [templates, setTemplates] = useState([])
@@ -166,9 +173,15 @@ export default function AssessmentCenter() {
             ))}
           </Select>
         </FormControl>
-        <Button variant="contained" onClick={() => setOpen(true)}>
-          新建作业
-        </Button>
+        {permissionsLoading ? null : canManageChecklist ? (
+          <Button variant="contained" onClick={() => setOpen(true)}>
+            新建作业
+          </Button>
+        ) : (
+          <Typography variant="caption" color="text.secondary">
+            当前账号没有「检查表管理」权限（checklist:manage），新建作业请联系管理员授予。
+          </Typography>
+        )}
       </Box>
 
       {error ? (

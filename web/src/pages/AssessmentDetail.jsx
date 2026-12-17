@@ -21,6 +21,7 @@ import {
   fetchChecklistAssessment,
   fetchScanTasks,
 } from '../api/client'
+import { usePermissions } from '../hooks/usePermissions'
 import ChecklistFillTab from './ChecklistFillTab'
 import ChecklistReportTab from './ChecklistReportTab'
 
@@ -51,6 +52,9 @@ export function completedProjectScans(tasks, projectId) {
 export default function AssessmentDetail() {
   const { assessmentId } = useParams()
   const navigate = useNavigate()
+  // 绑定扫描 / 自动回填都挂 checklist:manage（后端同码）：没权限不渲染入口，而不是点了 403
+  const { has } = usePermissions()
+  const canManageChecklist = has('checklist:manage')
   const [assessment, setAssessment] = useState(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState('')
@@ -204,7 +208,7 @@ export default function AssessmentDetail() {
             <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>
               关联扫描任务
             </Typography>
-            {projectId ? (
+            {projectId && canManageChecklist ? (
               <>
                 <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap">
                   <FormControl size="small" sx={{ minWidth: 260 }} disabled={scansLoading || scanCandidates.length === 0}>
@@ -263,7 +267,7 @@ export default function AssessmentDetail() {
           <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
             <Button
               variant="contained"
-              disabled={busy === 'autofill'}
+              disabled={busy === 'autofill' || !canManageChecklist}
               onClick={doAutofill}
             >
               {busy === 'autofill' ? <CircularProgress size={18} /> : '执行自动回填'}
@@ -271,6 +275,11 @@ export default function AssessmentDetail() {
             <Typography variant="body2" color="text.secondary">
               只写机器判定与生效值，**不动人工判定**；无数据不预填。
             </Typography>
+            {!canManageChecklist ? (
+              <Typography variant="caption" color="text.secondary">
+                当前账号没有「检查表管理」权限（checklist:manage），绑定/回填请联系管理员授予。
+              </Typography>
+            ) : null}
           </Stack>
 
           {autofill ? (
@@ -300,10 +309,11 @@ export default function AssessmentDetail() {
         </CardContent>
       </Card>
 
-      <ChecklistFillTab assessmentId={assessmentId} onChanged={load} />
+      <ChecklistFillTab assessmentId={assessmentId} onChanged={load} canManage={canManageChecklist} />
 
       <ChecklistReportTab assessmentId={assessmentId}
-                           canGenerate={Boolean(assessment?.scans?.length)} />
+                           canGenerate={Boolean(assessment?.scans?.length)}
+                           canManage={canManageChecklist} />
     </Box>
   )
 }

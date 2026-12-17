@@ -27,16 +27,19 @@ const CATALOG = [
   { code: 'remediation:draft', name: '整改草稿维护', module: 'remediation', description: '创建/修改/删除整改草稿', enabled: true },
   { code: 'scan:cancel', name: '取消扫描', module: 'scan', description: '取消进行中的扫描', enabled: false },
   { code: 'scan:create', name: '发起扫描', module: 'scan', description: '创建扫描任务', enabled: true },
+  { code: 'report:export', name: '报告导出', module: 'report', description: '生成/导出项目报告（含 Copilot 报告生成动作 report.generate）', enabled: true },
 ]
 
 const ADMIN_GRANTS = CATALOG.map((p) => p.code)
 // 故意让停用项（scan:cancel）也带授权：保存时不得丢
 const USER_GRANTS = ['finding:retest', 'finding:review', 'scan:cancel', 'scan:create']
+// V28 的种子口径：CUSTOMER 只授 portal:view
+const CUSTOMER_GRANTS = ['portal:view']
 
 function matrixResponse() {
   return {
     catalog: CATALOG,
-    grants: { ADMIN: ADMIN_GRANTS, USER: USER_GRANTS },
+    grants: { ADMIN: ADMIN_GRANTS, USER: USER_GRANTS, CUSTOMER: CUSTOMER_GRANTS },
     adminAlwaysAll: true,
   }
 }
@@ -59,7 +62,7 @@ afterEach(() => {
 })
 
 describe('角色权限矩阵 · 渲染', () => {
-  it('按模块分组渲染权限矩阵（行=权限，列=ADMIN/USER）', async () => {
+  it('按模块分组渲染权限矩阵（行=权限，列=ADMIN/USER/CUSTOMER）', async () => {
     renderPage()
 
     await waitFor(() => expect(screen.getByText('风险复核')).toBeTruthy())
@@ -67,9 +70,10 @@ describe('角色权限矩阵 · 渲染', () => {
     // 同一 module 的权限归到同一组（分组标题可见）
     expect(screen.getByText('风险处置')).toBeTruthy()
     expect(screen.getByText('扫描')).toBeTruthy()
-    // 两列都渲染
+    // 三列都渲染
     expect(screen.getByText('ADMIN')).toBeTruthy()
     expect(screen.getByText('USER')).toBeTruthy()
+    expect(screen.getByText('CUSTOMER')).toBeTruthy()
   })
 
   it('提示管理员恒有全部权限，勾选只影响非管理员角色', async () => {
@@ -82,8 +86,9 @@ describe('角色权限矩阵 · 渲染', () => {
   it('说明前端按钮隐藏的覆盖范围，不让人误以为全站都按权限隐藏', async () => {
     renderPage()
 
-    const note = await screen.findByText(/按钮隐藏目前只覆盖/)
+    const note = await screen.findByText(/按钮隐藏覆盖/)
     expect(note.textContent).toContain('发起扫描')
+    expect(note.textContent).toContain('checklist:manage')
     expect(note.textContent).toContain('403')
   })
 
@@ -93,6 +98,56 @@ describe('角色权限矩阵 · 渲染', () => {
     await screen.findByText('取消扫描')
     expect(screen.getAllByText('停用').length).toBeGreaterThan(0)
     expect(screen.getByLabelText('USER scan:cancel').checked).toBe(true)
+  })
+})
+
+describe('角色权限矩阵 · CUSTOMER 只读列（2026-12-17 P1）', () => {
+  it('CUSTOMER 列展示 portal:view 归属且不可编辑', async () => {
+    renderPage()
+
+    await screen.findByText('风险复核')
+    // portal:view 不在 catalog（V28 只授给 CUSTOMER），但列必须存在并说明口径
+    expect(screen.getByText('CUSTOMER')).toBeTruthy()
+    // 门户角色说明
+    expect(screen.getByText(/门户角色的授权由后端角色级硬隔离维护/)).toBeTruthy()
+    // CUSTOMER 列全部只读
+    for (const permission of CATALOG) {
+      const box = screen.getByLabelText(`CUSTOMER ${permission.code}`)
+      expect(box.disabled).toBe(true)
+    }
+  })
+
+  it('CUSTOMER 列不随 USER 勾选联动（保存仍只发 USER 的集合）', async () => {
+    renderPage()
+
+    const review = await screen.findByLabelText('USER finding:review')
+    fireEvent.click(review)
+    fireEvent.click(screen.getByRole('button', { name: /保存/ }))
+
+    await waitFor(() => expect(request.mock.calls.some(([config]) => config.method === 'put')).toBe(true))
+    const [config] = request.mock.calls.find(([call]) => call.method === 'put')
+    expect(config.url).toBe('/system/permissions/USER')
+    expect(config.data.permissions).not.toContain('portal:view')
+  })
+})
+
+describe('角色权限矩阵 · report:export 生效范围注释（2026-12-17 P1）', () => {
+  it('report:export 行下有生效范围提示，说明三个报告端点 + Copilot + 门户口径', async () => {
+    renderPage()
+
+    const hint = await screen.findByTestId('report-export-coverage')
+    expect(hint.textContent).toContain('download')
+    expect(hint.textContent).toContain('generate')
+    expect(hint.textContent).toContain('composite')
+    expect(hint.textContent).toContain('Copilot')
+    expect(hint.textContent).toContain('portal:view')
+  })
+
+  it('非 report:export 行没有生效范围提示', async () => {
+    renderPage()
+
+    await screen.findByText('发起扫描')
+    expect(screen.getAllByTestId('report-export-coverage')).toHaveLength(1)
   })
 })
 

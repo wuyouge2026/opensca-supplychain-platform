@@ -361,7 +361,7 @@ describe('系统设置 · 用户绑定客户', () => {
     await waitFor(() => expect(screen.getByLabelText('user-customer-unbind')).toBeTruthy())
 
     expect(screen.getByLabelText('user-customer-unbind')).toBeDisabled()
-    expect(screen.getByText(/后端会拒绝自解绑/)).toBeTruthy()
+    expect(screen.getByText(/后端会拒绝自改客户绑定/)).toBeTruthy()
   })
 
   it('未绑定客户的用户：解绑按钮禁用（无可解绑项），改绑仍可用', async () => {
@@ -373,5 +373,44 @@ describe('系统设置 · 用户绑定客户', () => {
     expect(screen.getByLabelText('user-customer-unbind')).toBeDisabled()
     expect(screen.getByLabelText('user-customer-submit')).not.toBeDisabled()
     expect(screen.getByText(/当前绑定：未绑定/)).toBeTruthy()
+  })
+
+  // ── 2026-12-17 审计 P1：自操作 fail-closed ──
+  // 后端 UserAdminService.update 拒绝自改 enabled / customerId（400），此前 UI 只禁了
+  // 编辑角色与解绑，停用/启用与保存绑定点了必 400（无意义报错 + 审计噪音）。
+  it('自己的行停用/启用按钮禁用并给出可读 tooltip', async () => {
+    localStorage.setItem('user', JSON.stringify({ username: 'admin', role: 'ADMIN', roles: ['ADMIN'] }))
+    await openUserDialog()
+
+    const toggle = screen.getByLabelText('user-toggle-2')
+    expect(toggle).toBeDisabled()
+    // Tooltip 的说明文字经 MUI portal 渲染（disabled 按钮 hover 后可见）
+    fireEvent.mouseOver(toggle.closest('span') || toggle)
+    expect(await screen.findByText('不能停用或启用自己的账号，请由其他管理员操作')).toBeTruthy()
+    // 其他人的行不受影响
+    expect(screen.getByLabelText('user-toggle-7')).not.toBeDisabled()
+  })
+
+  it('自己的行绑定弹窗内「保存绑定」与「解绑」都禁用（fail-closed，不再白吃 400）', async () => {
+    localStorage.setItem('user', JSON.stringify({ username: 'admin', role: 'ADMIN', roles: ['ADMIN'] }))
+    await openUserDialog()
+
+    // 绑定入口保留（可查看自己当前的绑定），但弹窗内两个写按钮对自己的行都必须禁用
+    fireEvent.click(screen.getByLabelText('user-customer-2'))
+    await waitFor(() => expect(screen.getByLabelText('user-customer-select')).toBeTruthy())
+
+    expect(screen.getByLabelText('user-customer-submit')).toBeDisabled()
+    expect(screen.getByLabelText('user-customer-unbind')).toBeDisabled()
+    expect(screen.getByText(/后端会拒绝自改客户绑定/)).toBeTruthy()
+  })
+
+  it('非自己的行：停用/启用与绑定入口保持可用（guard 不误伤）', async () => {
+    localStorage.setItem('user', JSON.stringify({ username: 'admin', role: 'ADMIN', roles: ['ADMIN'] }))
+    updateUser.mockResolvedValue({ id: 7 })
+    await openUserDialog()
+
+    expect(screen.getByLabelText('user-toggle-7')).not.toBeDisabled()
+    expect(screen.getByLabelText('user-customer-7')).not.toBeDisabled()
+    expect(screen.getByLabelText('user-roles-8')).not.toBeDisabled()
   })
 })

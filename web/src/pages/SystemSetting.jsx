@@ -28,6 +28,7 @@ import Select from '@mui/material/Select'
 import MenuItem from '@mui/material/MenuItem'
 import FormControl from '@mui/material/FormControl'
 import InputLabel from '@mui/material/InputLabel'
+import Tooltip from '@mui/material/Tooltip'
 import SaveIcon from '@mui/icons-material/Save'
 import { getSystemSettings, updateSystemSettings, listUsers, createUser, updateUser, getLibpackInfo, getRulehubStatus, triggerRulehubUpdate, fetchCustomers } from '../api/client'
 import { formatBytes, formatDateTime } from '../utils'
@@ -916,12 +917,19 @@ export default function SystemSetting() {
                       <Button size="small" aria-label={`user-roles-${u.id}`} onClick={() => openRoleEditor(u)} disabled={isSelf(u)} sx={{ textTransform: 'none' }}>
                         编辑角色
                       </Button>
+                      {/* 自操作 fail-closed（2026-12-17 审计 P1）：后端 UserAdminService.update
+                          拒绝自改 enabled / customerId（400），停用/启用点开只会白吃 400；
+                          绑定入口保留（可查看自己当前的绑定），但弹窗内「保存绑定」对自己的行禁用 */}
                       <Button size="small" aria-label={`user-customer-${u.id}`} onClick={() => openBindingEditor(u)} sx={{ textTransform: 'none' }}>
                         {u.customerId ? '改绑客户' : '绑定客户'}
                       </Button>
-                      <Button size="small" aria-label={`user-toggle-${u.id}`} onClick={() => toggleUserEnabled(u)} sx={{ textTransform: 'none' }}>
-                        {u.enabled ? '停用' : '启用'}
-                      </Button>
+                      <Tooltip title={isSelf(u) ? '不能停用或启用自己的账号，请由其他管理员操作' : ''}>
+                        <span>
+                          <Button size="small" aria-label={`user-toggle-${u.id}`} onClick={() => toggleUserEnabled(u)} disabled={isSelf(u)} sx={{ textTransform: 'none' }}>
+                            {u.enabled ? '停用' : '启用'}
+                          </Button>
+                        </span>
+                      </Tooltip>
                       <Button size="small" aria-label={`user-reset-${u.id}`} onClick={() => resetPassword(u)} sx={{ textTransform: 'none' }}>重置口令</Button>
                     </TableCell>
                   </TableRow>
@@ -1098,7 +1106,7 @@ export default function SystemSetting() {
           </FormControl>
           {bindingEditUser && isSelf(bindingEditUser) && (
             <Typography variant="caption" sx={{ display: 'block', color: 'text.secondary' }}>
-              后端会拒绝自解绑：请由其他管理员操作。
+              后端会拒绝自改客户绑定（改绑/解绑都不行）：请由其他管理员操作。
             </Typography>
           )}
         </DialogContent>
@@ -1117,7 +1125,9 @@ export default function SystemSetting() {
             variant="contained"
             aria-label="user-customer-submit"
             onClick={handleSaveBinding}
-            disabled={bindingSubmitting}
+            /* 自绑定保存同样 fail-closed：后端拒绝自改 customerId（400），
+               点了只会白报错；与解绑按钮的禁用口径对齐 */
+            disabled={bindingSubmitting || Boolean(bindingEditUser && isSelf(bindingEditUser))}
             sx={{ textTransform: 'none', borderRadius: 2 }}
           >
             {bindingSubmitting ? '保存中…' : '保存绑定'}

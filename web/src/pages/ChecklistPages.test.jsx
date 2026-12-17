@@ -34,6 +34,9 @@ const api = {
   previewChecklistTemplate: vi.fn(),
   commitChecklistTemplate: vi.fn(),
   releaseChecklistVersion: vi.fn(),
+  // usePermissions 经 /auth/me 判定 checklist:manage：默认授予（写按钮可用），
+  // 无权限用例单独覆盖
+  fetchCurrentUser: vi.fn(),
 }
 
 vi.mock('../api/client', () => api)
@@ -74,6 +77,11 @@ const ROW = {
 
 beforeEach(() => {
   Object.values(api).forEach((fn) => fn.mockReset())
+  api.fetchCurrentUser.mockResolvedValue({
+    username: 'admin',
+    roles: ['ADMIN'],
+    permissions: ['checklist:manage'],
+  })
   api.fetchProjects.mockResolvedValue([{ id: 50, name: 'OpenSCA 平台自身（自评）' }])
   api.fetchChecklistTemplates.mockResolvedValue([
     { templateId: 9, code: 'SUPPLY-CHAIN-CHECKLIST', name: '供应链安全检查表',
@@ -247,5 +255,90 @@ describe('报告页签：章节数据持久化与未绑扫描的拦截', () => {
     // 展开面板能看到读回来的内容
     screen.getByRole('button', { name: /填写章节数据/ }).click()
     expect(await screen.findByDisplayValue(/GB\/T 43698/)).toBeTruthy()
+  })
+})
+
+// ── 2026-12-17 审计 P1：checklist:manage 前端 gating ──
+// 后端 15 个写端点挂 checklist:manage，此前前端零 guard：无权限账号看得到全部写按钮，
+// 点了 403。这里锁定「无 checklist:manage → 写按钮禁用/隐藏 + 说明；读取不受影响」。
+describe('checklist:manage 权限 gating', () => {
+  it('无 checklist:manage 时作业中心不渲染新建入口并说明原因', async () => {
+    api.fetchCurrentUser.mockResolvedValue({ username: 'u', roles: ['USER'], permissions: [] })
+    render(<MemoryRouter><AssessmentCenter /></MemoryRouter>)
+
+    await waitFor(() => expect(screen.getByText(/没有「检查表管理」权限/)).toBeTruthy())
+    expect(screen.queryByRole('button', { name: '新建作业' })).toBeNull()
+    // 读取不受影响：作业行照常渲染
+    expect(await screen.findByText('OpenSCA 平台自评')).toBeTruthy()
+  })
+
+  it('有 checklist:manage 时新建入口正常渲染（不误伤）', async () => {
+    render(<MemoryRouter><AssessmentCenter /></MemoryRouter>)
+    expect(await screen.findByRole('button', { name: '新建作业' })).toBeTruthy()
+  })
+
+  it('无 checklist:manage 时作业详情的绑定与自动回填入口收敛', async () => {
+    api.fetchCurrentUser.mockResolvedValue({ username: 'u', roles: ['USER'], permissions: [] })
+    api.fetchChecklistAssessment.mockResolvedValue({ ...ASSESSMENT, scans: [], projectId: 50 })
+    api.fetchScanTasks.mockResolvedValue([{ id: 38, projectId: 50, status: 'COMPLETED' }])
+    render(<MemoryRouter initialEntries={['/checklist/assessments/7']}><AssessmentDetail /></MemoryRouter>)
+
+    // 写入口全部消失/禁用 + 给出原因（详情页与填写页签各一条）
+    expect(screen.getAllByText(/没有「检查表管理」权限/).length).toBeGreaterThan(0)
+    expect(screen.queryByRole('button', { name: '绑定' })).toBeNull()
+    const autofill = screen.getByRole('button', { name: /执行自动回填/ })
+    expect(autofill.disabled).toBe(true)
+    // 读取不受影响：条款与判定照常展示
+    expect(await screen.findByText('C2-1')).toBeTruthy()
+  })
+
+  it('无 checklist:manage 时填写页签的保存控件禁用（只读查看）', async () => {
+    api.fetchCurrentUser.mockResolvedValue({ username: 'u', roles: ['USER'], permissions: [] })
+    render(<MemoryRouter initialEntries={['/checklist/assessments/7']}><AssessmentDetail /></MemoryRouter>)
+
+    await waitFor(() => expect(screen.findByText('C2-1')).toBeTruthy())
+    // 人工判定下拉被禁用（保存走 PUT responses，挂 checklist:manage）
+    await waitFor(() => {
+      const select = screen.getByDisplayValue('CONFORM')
+      expect(select.disabled).toBe(true)
+    })
+  })
+
+  it('无 checklist:manage 时报告页签的重算/生成禁用，下载保持可用', async () => {
+    api.fetchCurrentUser.mockResolvedValue({ username: 'u', roles: ['USER'], permissions: [] })
+    render(<MemoryRouter initialEntries={['/checklist/assessments/7']}><AssessmentDetail /></MemoryRouter>)
+
+    const recompute = await screen.findByRole('button', { name: /重算合成/ })
+    expect(recompute.disabled).toBe(true)
+    await waitFor(() => {
+      const generate = screen.getByRole('button', { name: /生成报告/ })
+      expect(generate.disabled).toBe(true)
+    })
+    // 下载是 GET 读端点（后端无注解）：保持可用，gating 不越界
+    const download = screen.getByRole('button', { name: /下载报告/ })
+    expect(download.disabled).toBe(false)
+    // 详情页与报告页签各出一条说明
+    expect(screen.getAllByText(/没有「检查表管理」权限/).length).toBeGreaterThan(0)
+  })
+
+  it('无 checklist:manage 时模板中心的入库按钮禁用', async () => {
+    api.fetchCurrentUser.mockResolvedValue({ username: 'u', roles: ['USER'], permissions: [] })
+    // preview（解析预览）端点无注解，读侧不受限：mock 一个结果让入库卡片渲染
+    api.previewChecklistTemplate.mockResolvedValue({
+      objectKey: 'k', checksum: 'c', itemCount: 1, sections: [],
+      moduleCounts: {}, autoBound: {}, substitutions: [], warnings: [],
+    })
+    render(<MemoryRouter><ChecklistTemplateCenter /></MemoryRouter>)
+
+    const input = document.querySelector('input[type="file"]')
+    Object.defineProperty(input, 'files', { value: [new File(['x'], 't.docx')] })
+    fireEvent.change(input)
+    fireEvent.click(await screen.findByRole('button', { name: /解析预览/ }))
+
+    const commit = await screen.findByRole('button', { name: /确认入库/ })
+    expect(commit.disabled).toBe(true)
+    // 入库被禁用的原因说明（Tooltip 悬停展示或旁注）可见
+    fireEvent.mouseOver(commit.closest('span') || commit)
+    expect(await screen.findByText(/没有「检查表管理」权限/)).toBeTruthy()
   })
 })

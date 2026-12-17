@@ -20,6 +20,7 @@ import TableCell from '@mui/material/TableCell'
 import TableHead from '@mui/material/TableHead'
 import TableRow from '@mui/material/TableRow'
 import TextField from '@mui/material/TextField'
+import Tooltip from '@mui/material/Tooltip'
 import Typography from '@mui/material/Typography'
 import {
   commitChecklistTemplate,
@@ -27,6 +28,7 @@ import {
   previewChecklistTemplate,
   releaseChecklistVersion,
 } from '../api/client'
+import { usePermissions } from '../hooks/usePermissions'
 
 /**
  * 检查表模板中心：上传 → 解析预览 → 确认入库 → 发布版本。
@@ -52,6 +54,10 @@ function moduleRows(modules = {}) {
 
 export default function ChecklistTemplateCenter() {
   const fileRef = useRef(null)
+  // 导入预览不入库（preview 端点无注解），但入库/发布挂 checklist:manage（后端同码）：
+  // 没权限时禁用「确认入库」与「发布该版本」，并说明原因——不再让人点了 403
+  const { has } = usePermissions()
+  const canManageChecklist = has('checklist:manage')
   const [active, setActive] = useState(0)
   const [file, setFile] = useState(null)
   const [preview, setPreview] = useState(null)
@@ -427,14 +433,18 @@ export default function ChecklistTemplateCenter() {
                 />
               </Grid>
               <Grid item xs={12} sm={2}>
-                <Button
-                  fullWidth
-                  variant="contained"
-                  disabled={busy === 'commit' || !templateCode}
-                  onClick={doCommit}
-                >
-                  {busy === 'commit' ? <CircularProgress size={18} /> : '确认入库'}
-                </Button>
+                <Tooltip title={canManageChecklist ? '' : '当前账号没有「检查表管理」权限（checklist:manage）'}>
+                  <span>
+                    <Button
+                      fullWidth
+                      variant="contained"
+                      disabled={busy === 'commit' || !templateCode || !canManageChecklist}
+                      onClick={doCommit}
+                    >
+                      {busy === 'commit' ? <CircularProgress size={18} /> : '确认入库'}
+                    </Button>
+                  </span>
+                </Tooltip>
               </Grid>
             </Grid>
           </CardContent>
@@ -464,21 +474,31 @@ export default function ChecklistTemplateCenter() {
             ) : null}
 
             <Stack direction="row" spacing={1} alignItems="center">
-              <Button
-                variant="contained"
-                color="secondary"
-                disabled={busy === 'release' || Boolean(released) || committed.idempotent}
-                onClick={doRelease}
-              >
-                {busy === 'release' ? <CircularProgress size={18} /> : '发布该版本'}
-              </Button>
-              <Typography variant="body2" color="text.secondary">
-                {released
-                  ? '已发布——可以去建评估作业了（检查表评估作业接口）。'
-                  : committed.idempotent
-                    ? '该版本此前已入库，发布状态请以接口返回为准。'
-                    : '未发布前不能基于此版本建作业。'}
-              </Typography>
+              <Tooltip title={canManageChecklist ? '' : '当前账号没有「检查表管理」权限（checklist:manage）'}>
+                <span>
+                  <Button
+                    variant="contained"
+                    color="secondary"
+                    disabled={busy === 'release' || Boolean(released) || committed.idempotent || !canManageChecklist}
+                    onClick={doRelease}
+                  >
+                    {busy === 'release' ? <CircularProgress size={18} /> : '发布该版本'}
+                  </Button>
+                </span>
+              </Tooltip>
+              {!canManageChecklist ? (
+                <Typography variant="caption" color="text.secondary">
+                  当前账号没有「检查表管理」权限（checklist:manage），发布请联系管理员授予
+                </Typography>
+              ) : (
+                <Typography variant="body2" color="text.secondary">
+                  {released
+                    ? '已发布——可以去建评估作业了（检查表评估作业接口）。'
+                    : committed.idempotent
+                      ? '该版本此前已入库，发布状态请以接口返回为准。'
+                      : '未发布前不能基于此版本建作业。'}
+                </Typography>
+              )}
             </Stack>
           </CardContent>
         </Card>

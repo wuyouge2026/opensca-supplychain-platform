@@ -72,8 +72,11 @@ export function filterRows(rows, { onlyConflict, onlyUnassessed, keyword }) {
  *  1. **留空 = 未评估**：不选就是 NOT_ASSESSED，**绝不会被当成"不符合"**（不替被评估方下结论）；
  *  2. 保存后由后端**当场重算生效值与冲突**（取更严），界面只展示返回结果，不自己算；
  *  3. **机器判定不会被人工填写覆盖**，冲突时并排展示并标出"以更严者为准"。
+ *
+ * 权限口径（2026-12-17 审计 P1）：保存端点挂 checklist:manage。canManage=false 时
+ * 保存控件禁用（只读查看），读取不受影响。
  */
-export default function ChecklistFillTab({ assessmentId, onChanged }) {
+export default function ChecklistFillTab({ assessmentId, onChanged, canManage = true }) {
   const [rows, setRows] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -267,7 +270,7 @@ export default function ChecklistFillTab({ assessmentId, onChanged }) {
           </Alert>
         ) : null}
 
-        {selected.length ? (
+        {selected.length && canManage ? (
           <Stack
             direction="row"
             spacing={1}
@@ -384,7 +387,7 @@ export default function ChecklistFillTab({ assessmentId, onChanged }) {
                         <FormControl size="small" fullWidth>
                           <Select
                             value={row.verdict || 'NOT_ASSESSED'}
-                            disabled={saving === row.itemNo}
+                            disabled={saving === row.itemNo || !canManage}
                             onChange={(event) => saveRow(row, { verdict: event.target.value })}
                           >
                             {VERDICT_OPTIONS.map((option) => (
@@ -428,6 +431,7 @@ export default function ChecklistFillTab({ assessmentId, onChanged }) {
                               fullWidth
                               label="情况说明"
                               defaultValue={row.situationNote || ''}
+                              disabled={!canManage}
                               onBlur={(event) =>
                                 event.target.value !== (row.situationNote || '') &&
                                 saveRow(row, { situationNote: event.target.value })
@@ -439,6 +443,7 @@ export default function ChecklistFillTab({ assessmentId, onChanged }) {
                               fullWidth
                               label="应答人"
                               defaultValue={row.responder || ''}
+                              disabled={!canManage}
                               onBlur={(event) =>
                                 event.target.value !== (row.responder || '') &&
                                 saveRow(row, { responder: event.target.value })
