@@ -172,7 +172,13 @@ export async function uploadFileDirect(file, onProgress) {
   return objectKey
 }
 
-/** POST /scans（JSON 体）— 以已上传对象创建扫描（直传通道的登记步骤） */
+/**
+ * POST /scans（JSON 体）— 以已上传对象创建扫描（直传通道的登记步骤）。
+ *
+ * 字段名映射（2026-12-17 断链修复）：JSON 体走 Spring 的 CreateObjectScanRequest，
+ * 该 record 族用 camelCase —— 自定义规则目录的字段是 **customRulesPath**；
+ * scanner 侧字段（custom_rules_path，snake_case）由 Spring 在派发时转换，前端不直接发。
+ */
 export async function createObjectScan(payload) {
   return request('/scans', { method: 'POST', body: payload })
 }
@@ -928,6 +934,37 @@ export async function listAiModels(payload = {}) {
 
 export async function updateAiConfig(payload) {
   return request('/system/ai-config', { method: 'PUT', body: payload })
+}
+
+/**
+ * GET /system/ai-models — 列举容器内可用的 AI 模型目录（仅管理员）。
+ *
+ * 服务端扫描模型根（OPENSCA_AI_MODELS_ROOT，缺省 /models）下含 config.json 的子目录；
+ * 根缺失时返回可读空清单（items:[]，不 500）。返回 {root, items:[{name, path, hasConfig, sizeBytes}]}。
+ */
+export async function listAiModelDirectories() {
+  return request('/system/ai-models')
+}
+
+/**
+ * GET /system/custom-rule-dirs — 列举可用的自定义规则目录（仅管理员）。
+ *
+ * 列表 = 注册表（system_config 键 ai.scan.custom_rule_dirs）∪ 规则根
+ * （OPENSCA_CUSTOM_RULES_ROOT，缺省 /app/data/custom-rules）下含 ≥1 个规则文件的子目录；
+ * source 区分 registry / auto。返回 {root, items:[{name, path, ruleFiles, source}]}。
+ */
+export async function listCustomRuleDirectories() {
+  return request('/system/custom-rule-dirs')
+}
+
+/** POST /system/custom-rule-dirs — 手动添加规则目录（body {path}，绝对路径；重复添加幂等） */
+export async function addCustomRuleDirectory(path) {
+  return request('/system/custom-rule-dirs', { method: 'POST', body: { path } })
+}
+
+/** DELETE /system/custom-rule-dirs — 从注册表移除规则目录（body {path}；只影响注册表） */
+export async function removeCustomRuleDirectory(path) {
+  return request('/system/custom-rule-dirs', { method: 'DELETE', body: { path } })
 }
 
 // ============================================================

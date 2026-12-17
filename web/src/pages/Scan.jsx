@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useRef, useState, useCallback } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { submitScan, buildScanRequest, checkBackendStatus, uploadFileDirect, createObjectScan, fetchProjects, fetchRecentUploads } from '../api/client'
+import { submitScan, buildScanRequest, checkBackendStatus, uploadFileDirect, createObjectScan, fetchProjects, fetchRecentUploads, listCustomRuleDirectories, addCustomRuleDirectory, removeCustomRuleDirectory } from '../api/client'
 import { useActiveCustomer } from '../hooks/useActiveCustomer'
 import { usePermissions } from '../hooks/usePermissions'
 import { Permission } from '../access/permissions'
@@ -21,9 +21,15 @@ import Alert from '@mui/material/Alert'
 import Chip from '@mui/material/Chip'
 import MenuItem from '@mui/material/MenuItem'
 import Divider from '@mui/material/Divider'
+import Dialog from '@mui/material/Dialog'
+import DialogTitle from '@mui/material/DialogTitle'
+import DialogContent from '@mui/material/DialogContent'
+import DialogActions from '@mui/material/DialogActions'
+import Autocomplete from '@mui/material/Autocomplete'
 import CloudUploadIcon from '@mui/icons-material/CloudUpload'
 import PlayArrowIcon from '@mui/icons-material/PlayArrow'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
+import SettingsIcon from '@mui/icons-material/Settings'
 
 const reportFormats = ['HTML', 'JSON', 'PDF']
 
@@ -133,8 +139,27 @@ export default function Scan() {
   const customerId = useActiveCustomer()
   // 发起扫描的入口显隐（fail-closed）：服务端 POST /api/scans 要 scan:create，
   // 没权限时直接不渲染提交按钮，而不是让人填完表单再吃 403。
-  const { has, loading: permissionsLoading } = usePermissions()
+  const { has, isAdmin, loading: permissionsLoading } = usePermissions()
   const canCreateScan = has(Permission.SCAN_CREATE)
+  // ── 自定义规则目录可选清单（2026-12-17 断链修复配套）──
+  // 选项来自 GET /api/system/custom-rule-dirs（注册表 ∪ 自动发现）；freeSolo 保留手输能力。
+  // 拉取失败静默降级为空清单——手输路径不受影响（列表只是辅助，不该阻塞主流程）。
+  const [ruleDirOptions, setRuleDirOptions] = useState([]) // [{name, path, ruleFiles, source}]
+  const [ruleDirsOpen, setRuleDirsOpen] = useState(false)
+  const loadRuleDirs = useCallback(async () => {
+    try {
+      const data = await listCustomRuleDirectories()
+      setRuleDirOptions(Array.isArray(data?.items) ? data.items : [])
+    } catch {
+      setRuleDirOptions([])
+    }
+  }, [])
+  useEffect(() => {
+    loadRuleDirs()
+  }, [loadRuleDirs])
+  useEffect(() => {
+    if (ruleDirsOpen) loadRuleDirs()
+  }, [ruleDirsOpen, loadRuleDirs])
   useEffect(() => {
     let mounted = true
     fetchProjects({ customerId })
@@ -251,6 +276,9 @@ export default function Scan() {
           reportTemplate,
           enableAi: Boolean(rules.aiMalwareCheck),
           enabledEngines: selectedEngines,
+          // 断链修复（2026-12-17）：CreateObjectScanRequest 是 camelCase 字段族——
+          // 此前 JSON 体发 custom_rules_path 后端没有字段接，值被静默丢弃
+          customRulesPath: customRulesDir || undefined,
           flags,
         })
         setScanning(false)
@@ -296,6 +324,8 @@ export default function Scan() {
           // JSON 入口（ScanController.CreateObjectScanRequest）里字段名是 enabledEngines 数组；
           // Spring 再把它转成 scanner 的 `enabled_engines`。不传 = 全部引擎，这里始终显式传。
           enabledEngines: selectedEngines,
+          // 断链修复（2026-12-17）：camelCase 字段（与 multipart 参数同名同义）
+          customRulesPath: customRulesDir || undefined,
           flags,
         })
         setScanning(false)
@@ -335,6 +365,9 @@ export default function Scan() {
         // 扫描引擎勾选：后端 multipart 入口的规范形态是**重复参数**
         // （enabledEngines=trivy&enabledEngines=semgrep），不是逗号拼接。
         selectedEngines.forEach((key) => upload.append('enabledEngines', key))
+        // 断链修复（2026-12-17）：multipart 入口新增 @RequestParam customRulesPath（缺省空串）；
+        // 此前 multipart 通道没有这个参数，前端填的规则目录在该通道被静默丢弃
+        upload.append('customRulesPath', customRulesDir || '')
         const task = await submitScan(upload)
         setScanning(false)
         navigate(`/scans/${task.id}`)
@@ -645,15 +678,66 @@ export default function Scan() {
           <Card sx={{ borderRadius: 2 }}>
             <CardHeader title="高级配置" titleTypographyProps={{ variant: 'subtitle1', fontWeight: 600 }} />
             <CardContent sx={{ pt: 0 }}>
-              <TextField
-                fullWidth
-                size="small"
-                label="自定义规则目录"
-                value={customRulesDir}
-                onChange={e => setCustomRulesDir(e.target.value)}
-                sx={{ mb: 2 }}
-                placeholder="./my-rules/"
-              />
+              <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1, mb: 0.5 }}>
+                <Autocomplete
+                  freeSolo
+                  fullWidth
+                  size="small"
+                  options={ruleDirOptions}
+                  // getOptionLabel 必须返回原始路径：选中/回填后输入框里是可直接提交的容器路径；
+                  // 「名称 (N 个规则文件)」的富展示只出现在下拉项（renderOption）
+                  getOptionLabel={(option) => (typeof option === 'string' ? option : String(option?.path || ''))}
+                  value={customRulesDir}
+                  inputValue={customRulesDir}
+                  onInputChange={(_, value) => setCustomRulesDir(value || '')}
+                  onChange={(_, value) => {
+                    if (typeof value === 'string') setCustomRulesDir(value)
+                    else if (value && typeof value === 'object' && value.path) setCustomRulesDir(value.path)
+                    else setCustomRulesDir('')
+                  }}
+                  renderOption={(props, option) => (
+                    <li {...props} key={option.path}>
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, width: '100%' }}>
+                        <Typography variant="body2" sx={{ flex: 1 }}>{option.name} ({option.ruleFiles} 个规则文件)</Typography>
+                        <Chip
+                          size="small"
+                          variant="outlined"
+                          label={option.source === 'registry' ? 'registry' : 'auto'}
+                          sx={{ fontSize: 10 }}
+                        />
+                      </Box>
+                    </li>
+                  )}
+                  renderInput={(params) => (
+                    <TextField
+                      {...params}
+                      label="自定义规则目录"
+                      placeholder="/app/data/custom-rules/my-rules（可手动输入）"
+                      inputProps={{ ...params.inputProps, 'data-testid': 'custom-rules-input' }}
+                    />
+                  )}
+                  data-testid="custom-rules-autocomplete"
+                />
+                {isAdmin && (
+                  <Button
+                    variant="text"
+                    size="small"
+                    startIcon={<SettingsIcon />}
+                    data-testid="manage-rule-dirs-open"
+                    onClick={() => setRuleDirsOpen(true)}
+                    sx={{ textTransform: 'none', whiteSpace: 'nowrap', mt: 0.5 }}
+                  >
+                    管理规则目录
+                  </Button>
+                )}
+              </Box>
+              <Typography
+                variant="caption"
+                sx={{ display: 'block', color: 'text.secondary', mb: 2 }}
+                data-testid="custom-rules-hint"
+              >
+                留空=仅使用内置规则与 RuleHub 分发的规则库；可下拉选择已登记/已发现的目录，或手动输入新路径
+              </Typography>
               <Grid container spacing={2} sx={{ mb: 2 }}>
                 <Grid item xs={6}>
                   <TextField
@@ -880,6 +964,141 @@ export default function Scan() {
           )}
         </Grid>
       </Grid>
+      {/* 管理规则目录（2026-12-17，ADMIN-only）：注册表持久化在扫描服务 system_config */}
+      <ManageRuleDirsDialog
+        open={ruleDirsOpen}
+        onClose={() => setRuleDirsOpen(false)}
+        onRefresh={loadRuleDirs}
+      />
     </Box>
+  )
+}
+
+/**
+ * 「管理规则目录」对话框（仅管理员）。
+ *
+ * 列出 GET /api/system/custom-rule-dirs 的合并清单（source 徽标区分 registry / auto），
+ * 手动添加走 POST（绝对路径 + ≥1 个规则文件由后端校验），移除走 DELETE（只影响注册表）。
+ * 添加/移除失败都展示后端可读消息，不静默。
+ */
+function ManageRuleDirsDialog({ open, onClose, onRefresh }) {
+  const [items, setItems] = useState([])
+  const [pathInput, setPathInput] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState(null) // {severity, text}
+
+  useEffect(() => {
+    if (!open) return
+    listCustomRuleDirectories()
+      .then((data) => setItems(Array.isArray(data?.items) ? data.items : []))
+      .catch(() => setItems([]))
+  }, [open])
+
+  const handleAdd = async () => {
+    setBusy(true)
+    setMessage(null)
+    try {
+      await addCustomRuleDirectory(pathInput.trim())
+      setMessage({ severity: 'success', text: '已添加到注册表' })
+      setPathInput('')
+      const data = await listCustomRuleDirectories()
+      setItems(Array.isArray(data?.items) ? data.items : [])
+      onRefresh()
+    } catch (err) {
+      setMessage({ severity: 'error', text: err?.message || '添加失败' })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleRemove = async (path) => {
+    setBusy(true)
+    setMessage(null)
+    try {
+      await removeCustomRuleDirectory(path)
+      setMessage({ severity: 'success', text: '已从注册表移除' })
+      const data = await listCustomRuleDirectories()
+      setItems(Array.isArray(data?.items) ? data.items : [])
+      onRefresh()
+    } catch (err) {
+      setMessage({ severity: 'error', text: err?.message || '移除失败' })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth data-testid="manage-rule-dirs-dialog">
+      <DialogTitle>管理规则目录</DialogTitle>
+      <DialogContent dividers>
+        <Typography variant="caption" sx={{ display: 'block', color: 'text.secondary', mb: 1.5 }}>
+          registry = 管理员手动登记（持久化）；auto = 规则根目录下自动发现。移除只影响登记清单，不影响磁盘文件。
+        </Typography>
+        <Box sx={{ display: 'flex', gap: 1, mb: 1.5 }}>
+          <TextField
+            fullWidth
+            size="small"
+            label="规则目录绝对路径（容器内）"
+            placeholder="/app/data/custom-rules/my-rules"
+            value={pathInput}
+            onChange={(e) => setPathInput(e.target.value)}
+            inputProps={{ 'data-testid': 'manage-rule-dirs-input' }}
+          />
+          <Button
+            variant="contained"
+            size="small"
+            onClick={handleAdd}
+            disabled={busy || !pathInput.trim()}
+            data-testid="manage-rule-dirs-add"
+          >
+            添加
+          </Button>
+        </Box>
+        {message && (
+          <Alert severity={message.severity} onClose={() => setMessage(null)} sx={{ mb: 1.5 }}>
+            {message.text}
+          </Alert>
+        )}
+        {items.length === 0 && (
+          <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+            暂无已登记/已发现的规则目录
+          </Typography>
+        )}
+        {items.map((item) => (
+          <Box
+            key={item.path}
+            sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 0.75, borderBottom: '1px solid #f0f0f0' }}
+          >
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              <Typography variant="body2">{item.name}</Typography>
+              <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block' }}>
+                {item.path} · {item.ruleFiles} 个规则文件
+              </Typography>
+            </Box>
+            <Chip
+              size="small"
+              variant="outlined"
+              label={item.source === 'registry' ? 'registry' : 'auto'}
+              sx={{ fontSize: 10 }}
+            />
+            {item.source === 'registry' && (
+              <Button
+                size="small"
+                color="warning"
+                data-testid="manage-rule-dirs-remove"
+                onClick={() => handleRemove(item.path)}
+                disabled={busy}
+                sx={{ minWidth: 0 }}
+              >
+                移除
+              </Button>
+            )}
+          </Box>
+        ))}
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>关闭</Button>
+      </DialogActions>
+    </Dialog>
   )
 }

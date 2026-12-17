@@ -1,5 +1,5 @@
 import React from 'react'
-import { render, screen, waitFor, fireEvent } from '@testing-library/react'
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import AiDetection from '../pages/AiDetection'
 import { getAiConfig, updateAiConfig, listAiModels } from '../api/client'
@@ -227,8 +227,9 @@ describe('AI config page · 拉取模型列表', () => {
     await waitFor(() => expect(screen.getByText(/共 3 个模型/)).toBeTruthy())
     // 模型名称输入框仍然可用（freeSolo：可下拉也可手输）
     expect(screen.getByLabelText('模型名称')).toBeTruthy()
-    // 下拉包含返回的模型 id
-    fireEvent.mouseDown(screen.getByRole('combobox'))
+    // 下拉包含返回的模型 id（scope 到 LLM 卡片：页面上现有两个 combobox，模型路径也是一个）
+    const llmCard = screen.getByText('LLM 大模型（AI 修复建议 / 智能分析）').closest('.MuiPaper-root')
+    fireEvent.mouseDown(within(llmCard).getByLabelText('模型名称'))
     expect(await screen.findByText('deepseek-reasoner')).toBeTruthy()
   })
 
@@ -257,7 +258,9 @@ describe('AI config page · 拉取模型列表', () => {
     // 拉取成功但未主动选择时，模型名称仍为空（不自动选中第一项）
     expect(screen.getByLabelText('模型名称').value).toBe('')
 
-    fireEvent.mouseDown(screen.getByRole('combobox'))
+    // scope 到 LLM 卡片（页面现有两个 combobox：模型路径 2026-12-17 起也是）
+    const llmCard = screen.getByText('LLM 大模型（AI 修复建议 / 智能分析）').closest('.MuiPaper-root')
+    fireEvent.mouseDown(within(llmCard).getByLabelText('模型名称'))
     fireEvent.click(await screen.findByText('beta-model'))
 
     await waitFor(() => expect(screen.getByLabelText('模型名称').value).toBe('beta-model'))

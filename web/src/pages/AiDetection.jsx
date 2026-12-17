@@ -25,7 +25,7 @@ import SmartToyIcon from '@mui/icons-material/SmartToy'
 import CloudDownloadIcon from '@mui/icons-material/CloudDownloadOutlined'
 import Tab from '@mui/material/Tab'
 import Tabs from '@mui/material/Tabs'
-import { getAiConfig, updateAiConfig, testAiConfig, listAiModels } from '../api/client'
+import { getAiConfig, updateAiConfig, testAiConfig, listAiModels, listAiModelDirectories } from '../api/client'
 import ModelManagement from '../components/ModelManagement'
 
 /** 表单默认值（与服务端 present() 的默认值保持一致）。 */
@@ -194,6 +194,28 @@ function AiConfigPanel() {
   const [modelOptions, setModelOptions] = useState([])
   const [fetchingModels, setFetchingModels] = useState(false)
   const [modelListResult, setModelListResult] = useState(null)
+  // AI 模型目录发现（2026-12-17）：GET /system/ai-models 的可选清单（freeSolo 下拉候选）。
+  // 拉取失败静默降级为空清单——手动输入路径的能力永远保留，列表只是辅助。
+  const [aiModelDirOptions, setAiModelDirOptions] = useState([])
+  const [aiModelDirCount, setAiModelDirCount] = useState(0)
+
+  // 模型目录清单随配置加载刷新一次；「刷新模型目录」按钮可手动重拉
+  const loadAiModelDirectories = useCallback(async () => {
+    try {
+      const data = await listAiModelDirectories()
+      const items = Array.isArray(data?.items) ? data.items : []
+      setAiModelDirOptions(items.map((item) => item.path).filter(Boolean))
+      setAiModelDirCount(items.length)
+    } catch {
+      // 根目录缺失/网络失败 → 0 个目录：手输路径不受影响（后端同口径，绝不 500 阻塞）
+      setAiModelDirOptions([])
+      setAiModelDirCount(0)
+    }
+  }, [])
+
+  useEffect(() => {
+    loadAiModelDirectories()
+  }, [loadAiModelDirectories])
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -442,15 +464,48 @@ function AiConfigPanel() {
               <Typography variant="body2" sx={{ color: 'text.secondary', mb: 2, fontSize: 13 }}>
                 基于 Chinese RoBERTa 预训练模型的恶意包智能检测，作为黑名单匹配的补充。
               </Typography>
-              <TextField
+              <Autocomplete
+                freeSolo
                 fullWidth
                 size="small"
-                label="模型路径（容器内绝对路径）"
+                options={aiModelDirOptions}
                 value={form.ai_model_path}
-                onChange={(e) => setField('ai_model_path', e.target.value)}
-                helperText="默认 /models/chinese-roberta-wwm-ext（由部署时的模型目录挂载提供）"
-                sx={{ mb: 2 }}
+                inputValue={form.ai_model_path}
+                onInputChange={(_, value) => setField('ai_model_path', value || '')}
+                onChange={(_, value) => setField('ai_model_path', typeof value === 'string' ? value : '')}
+                renderInput={(params) => (
+                  <TextField
+                    {...params}
+                    label="模型路径（容器内绝对路径）"
+                    placeholder="/models/chinese-roberta-wwm-ext"
+                    InputProps={{
+                      ...params.InputProps,
+                      endAdornment: (
+                        <>
+                          {params.InputProps?.endAdornment}
+                          <Button
+                            size="small"
+                            startIcon={<RefreshIcon />}
+                            data-testid="ai-models-refresh"
+                            onClick={loadAiModelDirectories}
+                            sx={{ minWidth: 0, whiteSpace: 'nowrap', mr: 0.5 }}
+                          >
+                            刷新模型目录
+                          </Button>
+                        </>
+                      ),
+                    }}
+                  />
+                )}
+                sx={{ mb: 0.5 }}
               />
+              <Typography
+                variant="caption"
+                sx={{ display: 'block', color: 'text.secondary', mb: 1.5 }}
+                data-testid="ai-models-hint"
+              >
+                已发现 {aiModelDirCount} 个模型目录；可手动输入新路径
+              </Typography>
               <Typography variant="body2" sx={{ fontSize: 13, color: 'text.secondary' }}>
                 误报判定阈值：{Number(form.ai_threshold).toFixed(2)}
               </Typography>
