@@ -263,6 +263,12 @@ services:
     volumes:
       # 离线库包（规则库/特征库）只读挂载：/api/system/libpack 与系统设置页靠它读「生效版本 + 数据日期」
       - libpack:/opt/opensca/libpack:ro
+      # AI 恶意包检测模型目录只读挂载：/api/system/ai-models 清单与扫描器 ai_model_path 消费
+      # （与 api 服务同源挂载；此前 spring-api 容器无 /models，模型清单端点返回空）
+      - ${OPENSCA_MODEL_DIR:-D:/Thinkpad/Desktop/新的/供应链/chinese-roberta-wwm-ext}:/models/chinese-roberta-wwm-ext:ro
+      - ${OPENSCA_FINE_TUNED_DIR:-D:/Thinkpad/Desktop/新的/供应链/models/fine-tuned}:/models/fine-tuned:ro
+      # 自定义规则目录根（/api/system/custom-rule-dirs 列举与扫描器 custom_rules_path 消费）
+      - ./data/custom-rules:/app/data/custom-rules
     environment:
       # Copilot 写动作开关（默认 false）。权限模型与提案/确认链路已就绪；
       # 打开后模型才可能产出「动作提案」，且必须经用户在卡片上确认才会改数据。
