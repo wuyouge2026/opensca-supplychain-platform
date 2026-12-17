@@ -567,7 +567,18 @@ export default function AssetCenter() {
               ref={scanFileInputRef}
               type="file"
               hidden
-              onChange={(event) => setScanFile(event.target.files?.[0] || null)}
+              onChange={(event) => {
+                const file = event.target.files?.[0] || null
+                if (file && file.size > 200 * 1024 * 1024) {
+                  // 与聊天附件通道同值（200MB）：multipart 通道上限，超限提前拦截给出可读提示；
+                  // 更大的制品请走扫描中心直传通道（预签名 PUT，不经过本对话框）。
+                  setScanError(`制品超过大小上限 200MB（当前 ${(file.size / (1024 * 1024)).toFixed(1)} MB）；大文件请到扫描中心使用直传通道上传`)
+                  setScanFile(null)
+                  return
+                }
+                setScanError('')
+                setScanFile(file)
+              }}
             />
           </Box>
           <Typography sx={{ mt: 1.5, fontSize: 12.5, color: 'text.secondary' }}>
