@@ -387,10 +387,15 @@ export function useCopilotChat({
       ...(file ? { attachment: { name: file.name, size: file.size } } : {}),
     }]
     setMessages(nextMessages)
+    // 工作区绑定（V36.1）：选了工作区时，本条消息的资源绑定以工作区为准——
+    // 覆盖页面级 none/''，否则会话永远以 resource_type='none' 落库，绑定只是装饰。
+    // 服务端只在**新会话首问**时取这两个字段建会话；续聊按会话持久化值走，
+    // 因此同一会话内绑定不会漂移（切换工作区本就开新对话，见 selectWorkspace）。
+    const hasWorkspace = Boolean(toolbar.workspace)
     const payload = buildCopilotChatPayload({
       page,
-      resourceType,
-      resourceId,
+      resourceType: hasWorkspace ? 'project' : resourceType,
+      resourceId: hasWorkspace ? toolbar.workspace : resourceId,
       conversationId,
       question,
       agentId,

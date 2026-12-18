@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react'
+import React, { useCallback, useMemo, useRef, useState } from 'react'
 import Alert from '@mui/material/Alert'
 import Avatar from '@mui/material/Avatar'
 import Box from '@mui/material/Box'
@@ -11,6 +11,7 @@ import IconButton from '@mui/material/IconButton'
 import List from '@mui/material/List'
 import ListItem from '@mui/material/ListItem'
 import ListItemButton from '@mui/material/ListItemButton'
+import ListSubheader from '@mui/material/ListSubheader'
 import Paper from '@mui/material/Paper'
 import TextField from '@mui/material/TextField'
 import Tooltip from '@mui/material/Tooltip'
@@ -30,6 +31,7 @@ import { CopilotActionCard, formatConversationTime } from '../components/Copilot
 import CopilotToolbar from '../components/CopilotToolbar'
 import CopilotTimeline from '../components/CopilotTimeline'
 import { useCopilotChat } from '../hooks/useCopilotChat'
+import { groupConversationsByProject } from '../utils/copilotHistory'
 
 /**
  * AI 助手独立页（2026-12-14）。
@@ -51,14 +53,78 @@ import { useCopilotChat } from '../hooks/useCopilotChat'
  */
 
 /** 会话项：标题 + 相对时间 + 消息数，当前会话高亮（aria-current + selected）。 */
+function ConversationListItem({
+  item,
+  currentId,
+  onSelect,
+  onDelete,
+}) {
+  const isCurrent = currentId != null && item.id === currentId
+  return (
+    <ListItem
+      disableGutters
+      sx={{ mb: 0.5 }}
+      secondaryAction={(
+        <Tooltip title="删除该对话">
+          <IconButton
+            edge="end"
+            size="small"
+            aria-label={`copilot-conversation-delete-${item.id}`}
+            onClick={() => onDelete(item.id)}
+            sx={{ width: 30, height: 30 }}
+          >
+            <DeleteOutlineIcon sx={{ fontSize: 17 }} />
+          </IconButton>
+        </Tooltip>
+      )}
+    >
+      <ListItemButton
+        aria-label={`copilot-conversation-${item.id}`}
+        aria-current={isCurrent ? 'page' : undefined}
+        selected={isCurrent}
+        onClick={() => onSelect(item.id)}
+        sx={{
+          borderRadius: 1.5,
+          py: 0.75,
+          pr: 4.5,
+          '&.Mui-selected': { bgcolor: 'action.selected' },
+        }}
+      >
+        <Box sx={{ minWidth: 0 }}>
+          <Typography noWrap sx={{ fontSize: 13.5, fontWeight: 500, lineHeight: 1.45 }}>
+            {item.title || '新对话'}
+          </Typography>
+          <Typography noWrap sx={{ fontSize: 11.5, color: 'text.secondary' }}>
+            {[formatConversationTime(item.updatedAt), `${item.messageCount || 0} 条消息`]
+              .filter(Boolean)
+              .join(' · ')}
+          </Typography>
+        </Box>
+      </ListItemButton>
+    </ListItem>
+  )
+}
+
+/**
+ * 会话栏：历史会话按项目分组展示（2026-12-18「会话展示与工作区项目关联」）。
+ *
+ * 分组在客户端完成（groupConversationsByProject）：项目组标题「项目：<名字>」，
+ * 「未绑定」组兜底 resource_type='none' 等非 project 会话；工作区过滤与分组
+ * 天然组合——过滤后的列表只会产出该项目的组（或仅剩未绑定组）。
+ */
 function ConversationList({
   conversations,
   loading,
   currentId,
+  workspaces,
   onSelect,
   onDelete,
   onNew,
 }) {
+  const groups = useMemo(
+    () => groupConversationsByProject(conversations, workspaces),
+    [conversations, workspaces],
+  )
   return (
     <Box
       component="aside"
@@ -104,53 +170,26 @@ function ConversationList({
         </Typography>
       ) : (
         <List dense sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 1, py: 1 }}>
-          {conversations.map((item) => {
-            const isCurrent = currentId != null && item.id === currentId
-            return (
-              <ListItem
-                key={item.id}
-                disableGutters
-                sx={{ mb: 0.5 }}
-                secondaryAction={(
-                  <Tooltip title="删除该对话">
-                    <IconButton
-                      edge="end"
-                      size="small"
-                      aria-label={`copilot-conversation-delete-${item.id}`}
-                      onClick={() => onDelete(item.id)}
-                      sx={{ width: 30, height: 30 }}
-                    >
-                      <DeleteOutlineIcon sx={{ fontSize: 17 }} />
-                    </IconButton>
-                  </Tooltip>
-                )}
+          {groups.map((group) => (
+            <React.Fragment key={group.key}>
+              <ListSubheader
+                disableSticky
+                data-testid={`copilot-history-section-${group.key}`}
+                sx={{ fontSize: 11.5, fontWeight: 600, color: 'text.secondary', lineHeight: '26px', minHeight: 26, bgcolor: 'transparent', px: 1 }}
               >
-                <ListItemButton
-                  aria-label={`copilot-conversation-${item.id}`}
-                  aria-current={isCurrent ? 'page' : undefined}
-                  selected={isCurrent}
-                  onClick={() => onSelect(item.id)}
-                  sx={{
-                    borderRadius: 1.5,
-                    py: 0.75,
-                    pr: 4.5,
-                    '&.Mui-selected': { bgcolor: 'action.selected' },
-                  }}
-                >
-                  <Box sx={{ minWidth: 0 }}>
-                    <Typography noWrap sx={{ fontSize: 13.5, fontWeight: 500, lineHeight: 1.45 }}>
-                      {item.title || '新对话'}
-                    </Typography>
-                    <Typography noWrap sx={{ fontSize: 11.5, color: 'text.secondary' }}>
-                      {[formatConversationTime(item.updatedAt), `${item.messageCount || 0} 条消息`]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </Typography>
-                  </Box>
-                </ListItemButton>
-              </ListItem>
-            )
-          })}
+                {group.label}
+              </ListSubheader>
+              {group.conversations.map((item) => (
+                <ConversationListItem
+                  key={item.id}
+                  item={item}
+                  currentId={currentId}
+                  onSelect={onSelect}
+                  onDelete={onDelete}
+                />
+              ))}
+            </React.Fragment>
+          ))}
         </List>
       )}
 
@@ -233,6 +272,14 @@ export default function CopilotPage() {
     setSidebarOpen(false)
   }, [reset])
 
+  // 当前绑定的工作区项目名（空串 = 未绑定；提示行据此显隐）
+  const workspaceName = useMemo(() => {
+    if (!toolbar.workspace) return ''
+    const found = (Array.isArray(workspaces) ? workspaces : [])
+      .find((project) => String(project?.id) === toolbar.workspace)
+    return found?.name ? String(found.name) : `#${toolbar.workspace}`
+  }, [toolbar.workspace, workspaces])
+
   const handleSelectConversation = useCallback((id) => {
     setSidebarOpen(false)
     openConversation(id)
@@ -243,6 +290,7 @@ export default function CopilotPage() {
       conversations={conversations}
       loading={conversationsLoading}
       currentId={conversationId}
+      workspaces={workspaces}
       onSelect={handleSelectConversation}
       onDelete={removeConversation}
       onNew={startNewConversation}
@@ -382,6 +430,14 @@ export default function CopilotPage() {
                     ? '大模型未配置时无法发起对话；配置完成后刷新即可使用。'
                     : '解释风险 / 扫描结果、给出修复方向，或引导你在平台内完成操作。回答依据平台只读数据。'}
                 </Typography>
+                {workspaceName ? (
+                  <Typography
+                    data-testid="copilot-workspace-binding-hint"
+                    sx={{ fontSize: 12.5, color: 'primary.main', fontWeight: 500 }}
+                  >
+                    当前会话将关联到项目：{workspaceName}
+                  </Typography>
+                ) : null}
               </Box>
             ) : (
               <List disablePadding>

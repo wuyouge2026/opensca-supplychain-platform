@@ -12,6 +12,7 @@ import IconButton from '@mui/material/IconButton'
 import List from '@mui/material/List'
 import ListItem from '@mui/material/ListItem'
 import ListItemButton from '@mui/material/ListItemButton'
+import ListSubheader from '@mui/material/ListSubheader'
 import Paper from '@mui/material/Paper'
 import TextField from '@mui/material/TextField'
 import Tooltip from '@mui/material/Tooltip'
@@ -43,6 +44,7 @@ import {
 } from '../api/client'
 import { groupForPath, pickPrompts } from '../constants/copilotPrompts'
 import { timelineEntryOf } from '../hooks/useCopilotChat'
+import { groupConversationsByProject } from '../utils/copilotHistory'
 import CopilotTimeline from './CopilotTimeline'
 import CopilotToolbar from './CopilotToolbar'
 
@@ -786,10 +788,15 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
     setMessages(nextMessages)
     setInput('')
     setAttachment(null)
+    // 工作区绑定（V36.1）：与 useCopilotChat 同一口径——选了工作区时，本条消息的
+    // 资源绑定以工作区为准（覆盖页面级 none/''），否则会话永远以 none 落库、
+    // 历史按项目过滤永远为空。服务端只在**新会话首问**取这两个字段；续聊按会话
+    // 持久化值走，绑定不漂移（切换工作区本就开新对话，见工具栏 onWorkspaceChange）。
+    const hasWorkspace = Boolean(workspace)
     const payload = buildCopilotChatPayload({
       page: pathname,
-      resourceType: context.resourceType,
-      resourceId: context.resourceId,
+      resourceType: hasWorkspace ? 'project' : context.resourceType,
+      resourceId: hasWorkspace ? workspace : context.resourceId,
       conversationId,
       question,
       agentId,
@@ -999,40 +1006,52 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
                   <Typography sx={{ fontSize: 13.5, color: 'text.secondary', px: 1, py: 1.5, lineHeight: 1.8 }}>
                     还没有历史对话。提问后会自动保存（仅你本人可见）。
                   </Typography>
-                ) : conversations.map((item) => (
-                  <ListItem
-                    key={item.id}
-                    disableGutters
-                    sx={{ mb: 0.5, alignItems: 'center' }}
-                    secondaryAction={(
-                      <Tooltip title="删除该对话">
-                        <IconButton
-                          edge="end"
-                          size="small"
-                          aria-label={`copilot-history-delete-${item.id}`}
-                          onClick={() => handleDeleteConversation(item.id)}
-                          sx={{ width: 34, height: 34 }}
-                        >
-                          <DeleteOutlineIcon fontSize="small" />
-                        </IconButton>
-                      </Tooltip>
-                    )}
-                  >
-                    <ListItemButton
-                      aria-label={`copilot-conversation-${item.id}`}
-                      onClick={() => openConversation(item.id)}
-                      sx={{ borderRadius: 2, py: 1, pr: 6 }}
+                ) : groupConversationsByProject(conversations, workspaces).map((group) => (
+                  <React.Fragment key={group.key}>
+                    {/* 项目组标题（未绑定组兜底 resource_type='none' 的会话） */}
+                    <ListSubheader
+                      disableSticky
+                      data-testid={`copilot-history-section-${group.key}`}
+                      sx={{ fontSize: 12, fontWeight: 600, color: 'text.secondary', lineHeight: '28px', minHeight: 28, bgcolor: 'background.paper', px: 1, borderRadius: 1 }}
                     >
-                      <Box sx={{ minWidth: 0 }}>
-                        <Typography noWrap sx={{ fontSize: 14.5, fontWeight: 500, mb: 0.25 }}>
-                          {item.title || '新对话'}
-                        </Typography>
-                        <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>
-                          {formatConversationTime(item.updatedAt)} · {item.messageCount || 0} 条消息
-                        </Typography>
-                      </Box>
-                    </ListItemButton>
-                  </ListItem>
+                      {group.label}
+                    </ListSubheader>
+                    {group.conversations.map((item) => (
+                      <ListItem
+                        key={item.id}
+                        disableGutters
+                        sx={{ mb: 0.5, alignItems: 'center' }}
+                        secondaryAction={(
+                          <Tooltip title="删除该对话">
+                            <IconButton
+                              edge="end"
+                              size="small"
+                              aria-label={`copilot-history-delete-${item.id}`}
+                              onClick={() => handleDeleteConversation(item.id)}
+                              sx={{ width: 34, height: 34 }}
+                            >
+                              <DeleteOutlineIcon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                        )}
+                      >
+                        <ListItemButton
+                          aria-label={`copilot-conversation-${item.id}`}
+                          onClick={() => openConversation(item.id)}
+                          sx={{ borderRadius: 2, py: 1, pr: 6 }}
+                        >
+                          <Box sx={{ minWidth: 0 }}>
+                            <Typography noWrap sx={{ fontSize: 14.5, fontWeight: 500, mb: 0.25 }}>
+                              {item.title || '新对话'}
+                            </Typography>
+                            <Typography sx={{ fontSize: 12.5, color: 'text.secondary' }}>
+                              {formatConversationTime(item.updatedAt)} · {item.messageCount || 0} 条消息
+                            </Typography>
+                          </Box>
+                        </ListItemButton>
+                      </ListItem>
+                    ))}
+                  </React.Fragment>
                 ))}
               </List>
               <Divider />
@@ -1106,6 +1125,15 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
                   <Typography sx={{ fontSize: 13.5, color: 'text.secondary', lineHeight: 1.8 }}>
                     解释当前风险 / 扫描结果、给出修复方向，或引导你在平台内完成操作。
                   </Typography>
+                  {workspace ? (
+                    <Typography
+                      data-testid="copilot-workspace-binding-hint"
+                      sx={{ fontSize: 12.5, color: 'primary.main', fontWeight: 500 }}
+                    >
+                      当前会话将关联到项目：
+                      {workspaces.find((project) => String(project?.id) === workspace)?.name || `#${workspace}`}
+                    </Typography>
+                  ) : null}
                 </Box>
               ) : (
                 <List ref={listRef} sx={{ flex: 1, overflowY: 'auto', px: 2.5, py: 2 }}>

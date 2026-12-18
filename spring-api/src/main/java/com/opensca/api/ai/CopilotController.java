@@ -363,18 +363,35 @@ public class CopilotController {
   /**
    * 我的会话列表（仅本人；按更新时间倒序；已过期的不返回）。
    *
+   * <p>V36.1 工作区绑定批次：新增 {@code resourceType}/{@code resourceId}/{@code q}
+   * 三个可选过滤参数——前端「工作区」选择器把项目映射为 {@code resourceType='project'}
+   * + {@code resourceId}，历史列表据此只拉当前绑定项目的会话（服务层 4 参重载早已支持，
+   * 此前端点只收 limit、过滤参数被静默丢弃）。过滤是会话级资源绑定的 AND 组合，
+   * 租户 + 用户隔离永远在最前；不带参数时保持 1 参旧口径（SQL 形状与改造前一致）。
+   *
    * @param limit 返回条数（1~100，默认 30）
+   * @param resourceType 按资源类型过滤（可空，如 {@code project}）
+   * @param resourceId 按资源 id 过滤（可空）
+   * @param q 标题关键词过滤（可空）
    * @return {@code {items: [...]}}；历史关闭时 items 为空
    */
   @GetMapping("/conversations")
   public Map<String, Object> listConversations(
-      @RequestParam(name = "limit", required = false) Integer limit) {
+      @RequestParam(name = "limit", required = false) Integer limit,
+      @RequestParam(name = "resourceType", required = false) String resourceType,
+      @RequestParam(name = "resourceId", required = false) String resourceId,
+      @RequestParam(name = "q", required = false) String q) {
     if (!conversationService.historyEnabled()) {
       // 关闭历史不是错误：返回空列表，前端据 /status 隐藏入口
       return Map.of("items", List.of());
     }
+    boolean hasFilter = (resourceType != null && !resourceType.isBlank())
+        || (resourceId != null && !resourceId.isBlank())
+        || (q != null && !q.isBlank());
     Map<String, Object> body = new LinkedHashMap<>();
-    body.put("items", conversationService.listConversations(limit));
+    body.put("items", hasFilter
+        ? conversationService.listConversations(limit, resourceType, resourceId, q)
+        : conversationService.listConversations(limit));
     return body;
   }
 
