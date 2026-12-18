@@ -14,6 +14,7 @@ import com.opensca.api.license.LicensePolicyService;
 import com.opensca.api.project.ProjectService;
 import com.opensca.api.report.ReportDto;
 import com.opensca.api.report.ReportService;
+import com.opensca.api.scan.RecentUploadDto;
 import com.opensca.api.scan.ScanService;
 import com.opensca.api.scan.ScanTaskDto;
 import com.opensca.api.score.ProjectRiskScoreDto;
@@ -84,6 +85,15 @@ public class CopilotTools {
               "projectId", integer("项目 id"),
               "limit", integer("返回条数（默认 5，上限 20）")),
               List.of("projectId"))),
+      Map.of(
+          "name", "scans.recentUploads",
+          "args", "projectId（可选）、q（可选：文件名片段）",
+          "desc", "列出已上传到对象存储、可直接再次发起扫描的制品（含 objectKey/项目/上次扫描状态）；"
+              + "用户引用历史制品重扫时先用本工具查 objectKey",
+          "params", schema(props(
+              "projectId", integer("项目 id（可选；不带则列当前租户全部项目的上传制品）"),
+              "q", string("文件名片段过滤（可选，大小写不敏感）")),
+              List.of())),
       Map.of(
           "name", "projects.search",
           "args", "keyword（必填：项目名称或编号的任意片段，如 \"ft-01\" 或 \"React\"）",
@@ -423,6 +433,7 @@ public class CopilotTools {
         case "findings.stats" -> findingsStats(safeArgs);
         case "checklist.summary" -> checklistSummary(safeArgs);
         case "scans.recent" -> scansRecent(safeArgs);
+        case "scans.recentUploads" -> scansRecentUploads(safeArgs);
         case "projects.search" -> projectsSearch(safeArgs);
         case "license.policy" -> licensePolicy(safeArgs);
         case "reports.list" -> reportsList(safeArgs);
@@ -620,6 +631,45 @@ public class CopilotTools {
     data.put("limit", limit);
     data.put("scans", rows);
     return ok("scans.recent", data);
+  }
+
+  /**
+   * {@code scans.recentUploads}（历史制品重扫，2026-12-18）：最近上传过的可用制品清单。
+   *
+   * <p>为什么直接复用 {@link ScanService#recentUploads}（与 {@code GET /api/scans/recent-uploads}
+   * 同一条服务路径）而不是另写查询：租户过滤（{@code tenant_id = 当前会话租户}）在服务层完成，
+   * Copilot 通道自带 TenantContext，绕过它等于绕过租户隔离。去重口径（同一 objectKey 一行、
+   * 保留最新一次扫描）与上限 20 都是服务层契约，工具只做参数收敛与行裁剪。
+   *
+   * <p>为什么行内不回传 {@code lastScanTaskId}：本工具的唯一用途是「为重扫提案取 objectKey」，
+   * 任务 id 是 scans.recent/scan.diagnose 的取数路径——省掉它，每行少一个字段，20 行的
+   * 上下文成本更低。行里必须保留 objectKey 原文：模型要逐字引用它生成 scan.create.upload
+   * 提案，禁止拼造的约束靠「键只来自本工具结果」兑现。
+   */
+  private Map<String, Object> scansRecentUploads(Map<String, Object> args) {
+    Long projectId = asLong(args.get("projectId"));
+    String q = text(args.get("q"));
+    List<RecentUploadDto> uploads = scanService.recentUploads(projectId, q);
+    List<Map<String, Object>> rows = uploads.stream()
+        .limit(MAX_ROWS)
+        .map(u -> {
+          Map<String, Object> row = new LinkedHashMap<>();
+          row.put("objectKey", u.objectKey());
+          row.put("fileName", u.fileName() == null ? "" : u.fileName());
+          row.put("projectId", u.projectId());
+          row.put("projectName", u.projectName() == null ? "" : u.projectName());
+          row.put("lastScanStatus", u.lastScanStatus() == null ? "" : u.lastScanStatus());
+          row.put("uploadedAt", String.valueOf(u.uploadedAt()));
+          return row;
+        })
+        .toList();
+    Map<String, Object> data = new LinkedHashMap<>();
+    data.put("items", rows);
+    data.put("count", rows.size());
+    if (rows.isEmpty()) {
+      data.put("hint", "没有匹配的历史制品；请用户点输入框左侧 📎 重新上传后说「请评估我刚上传的制品」");
+    }
+    return ok("scans.recentUploads", data);
   }
 
   /**

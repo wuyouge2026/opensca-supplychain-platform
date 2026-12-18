@@ -109,3 +109,86 @@ RecentUploadDto { objectKey, fileName, projectId, projectName,
 - 前端全量：`vitest run` → Test Files 77 passed（基线 76 + 新增 ScanRecentUploads.test.jsx）/
   **Tests 632 passed (0 failed)**（基线 620 + 新增 12 例）。门禁全绿，存量零回归
   （node_modules 曾处于损坏状态——pnpm 半截安装；按 package-lock 用 `npm ci` 复原后运行）。
+
+# Copilot 工具接线（历史制品重扫）（2026-12-18）
+
+## 需求
+
+用户在 Copilot 里说「用我之前上传过的 DSRA-Go 重扫」时，扫描诊断助手因拿不到真实
+objectKey 而只能拒绝（「旧对象键无法口头引用，请重新 📎 上传」）——方案的 A 端点已在，
+但 Copilot 的 scan 角色没有取数面。本轮把它接成只读工具 `scans.recentUploads`，
+仅后端（`spring-api/src/main/java/com/opensca/api/`），不触 `web/` 与 `opensca_scanner/`。
+
+## 工具契约
+
+- 名字：`scans.recentUploads`（线上名 `scans_recentUploads`，点号映射既有机制，无新映射）。
+- 参数（均可选）：`projectId`（项目过滤；不带 = 当前租户全部项目的上传制品）、
+  `q`（文件名片段，大小写不敏感包含匹配）。无必填参数——与 HTTP 端点的
+  `required=false` 两个 Query 参数一致。
+- 返回：`{ok, tool, data:{items:[{objectKey, fileName, projectId, projectName,
+  lastScanStatus, uploadedAt}], count}}`；count ≤ 20（服务层 SQL LIMIT 20 + 工具侧
+  `MAX_ROWS` 兜底再截一次）。行内**不回传** `lastScanTaskId`（本工具的唯一用途是取
+  objectKey，任务 id 走 scans.recent / scan.diagnose），保持每行紧凑。
+- 空态：`hint` 指引「点输入框左侧 📎 重新上传后说『请评估我刚上传的制品』」。
+- 分派：`CopilotTools.execute` 新增 case → `scansRecentUploads`；**直接复用
+  `ScanService.recentUploads(projectId, q)`**（与 `GET /api/scans/recent-uploads`
+  同一条服务路径），不另写查询。
+
+## 角色接线
+
+`CopilotAgents`：`scan` 角色 tools 追加 `scans.recentUploads`
+（`scan.diagnose, scans.recent, scans.recentUploads, projects.search`）；其余 9 个角色
+**不**持有（提示长度与角色收敛考虑，测试逐角色断言为 false）。读工具无新权限——
+scans 列表端点本就登录 + 租户隔离，服务层 `tenantScope.requireTenantId()` 在
+Copilot 通道同样生效（TenantContext 由会话注入）。
+
+scan 角色提示（focus）新增取数指引（两行）：
+
+> 用户引用历史制品重扫（「之前上传过的 X 重扫」）时：先用 scans.recentUploads
+> 按项目/文件名查到 objectKey，再逐字用它生成 scan.create.upload 提案
+> （objectKey 必须来自本工具结果，禁止拼造）；查不到时引导用户 📎 重新上传。
+
+并把原「口头引用的历史制品」拒绝指引收紧为「**scans.recentUploads 查不到**的制品」
+——查得到就走工具，查不到才走重传教学。`scan.create.upload` 的 `statObject`
+存在性前置校验不变：列表阶段不做对象存在性检查（N 次 statObject），键失效在
+创建提案确认时 400 可读拦截——安全底限与方案 A 原设计一致。
+
+## 安全说明（objectKey 只来自服务端查询）
+
+- objectKey 的唯一合法来源是 `scans.recentUploads` 的返回行（服务端按租户查询
+  scan_task 表产出）；提示词明确「禁止拼造」，动作层 `scan.create.upload` 的
+  存在性校验兜底——拼造/已清理的键在提案确认时必然失败且可读。
+- 租户隔离在服务层一次完成（`tenant_id = 当前会话租户`），工具层只做参数收敛与
+  行裁剪，不绕过 scoping；服务异常经 execute 的统一 catch 转 `ok=false + 原因`，
+  不向模型泄漏栈。
+- 工具名 `scans.recentUploads` 内部名不含下划线，线上名映射保持单射
+  （`CopilotToolNamesTest` 全量遍历钉住）。
+
+## 测试（纯 JUnit + Mockito）
+
+- `CopilotToolsTest`（新增 5 例 + 更新 1 例）：
+  `scansRecentUploadsDelegatesToServiceAndPassesItemsThrough`（mock ScanService，
+  verify 租户内调用签名 `recentUploads(7L,"app")`、objectKey 原文透传、行内无
+  lastScanTaskId）、`…WithoutArgsQueriesTenantWide`（两参 null 透传）、
+  `…CapsAtServiceLimit20`（30 条 mock 只回 20）、`…ServiceFailureIsReadable`、
+  `…InDefinitionsWithTerseSchema`（定义存在、必填为空、描述含 objectKey）、
+  `toolNamesMatchDefinitions` 更新（清单加 `scans.recentUploads`）。
+- `CopilotAgentsTest`（改 1 + 新 2）：scan 角色 tools containsExactly 更新；
+  `历史制品清单工具只属于scan角色`（scan=true，其余 9 角色逐个 false）；
+  `scan角色提示包含历史制品重扫的取数指引`（focus 含 scans.recentUploads /
+  scan.create.upload / 禁止拼造 / 重新上传）。
+- `CopilotPromptSizeTest`：注释补批次⑤实测值（PROMPT_CAP 保持 12000 不变）。
+- `CapabilityCenterControllerTest`：能力中心暴露的 copilotTools 总数 23 → 24
+  （既有断言随清单更新）。
+- TDD：先写测试跑 RED（9 失败：未知工具回退 / 角色清单不符 / focus 缺指引 /
+  allows=false），实现后 GREEN。
+
+## 测试输出（本轮实测）
+
+- 后端全量：`mvn -B -ntp test`（JAVA_HOME=jdk-21.0.13.1+2）→
+  **Tests run: 1158, Failures: 0, Errors: 0, Skipped: 4 — BUILD SUCCESS**
+  （基线 1151 + 新增/更新 7：CopilotToolsTest 5 新 1 改、CopilotAgentsTest 1 新 1 改、
+  CapabilityCenterControllerTest 1 改）。
+- 提示长度（`CopilotPromptSizeTest` 打印）：scan **11471**（原 11192，+279：工具
+  清单一行 + focus 指引）、risk 10251 / remediation 10250 / asset 10165 /
+  report 10072（不变）——scan 距 12000 约 529 余量，无需提额。

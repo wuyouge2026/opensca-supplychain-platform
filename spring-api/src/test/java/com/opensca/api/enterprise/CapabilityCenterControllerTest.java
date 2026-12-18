@@ -66,8 +66,9 @@ class CapabilityCenterControllerTest {
     assertThat(knowledge.get("intelLastCollect")).isEqualTo("2026-12-12T08:00:00Z");
     Map<?, ?> skills = (Map<?, ?>) result.get("skills");
     // 工具总数随角色扩面（2026-12-13：4 → 7 → 12；批次 ① 新增 9 个只读查询工具 → 21；
-    // 2026-12-16 技能机制新增 skill / skill_script → 23）
-    assertThat((List<?>) skills.get("copilotTools")).hasSize(23);
+    // 2026-12-16 技能机制新增 skill / skill_script → 23；
+    // 2026-12-18 scan 角色接历史制品重扫只读工具 scans.recentUploads → 24）
+    assertThat((List<?>) skills.get("copilotTools")).hasSize(24);
   }
 
   @Test

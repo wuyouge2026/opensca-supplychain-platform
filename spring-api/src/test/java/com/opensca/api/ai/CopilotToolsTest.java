@@ -27,6 +27,7 @@ import com.opensca.api.graph.GraphService;
 import com.opensca.api.license.LicensePolicyService;
 import com.opensca.api.project.ProjectService;
 import com.opensca.api.report.ReportService;
+import com.opensca.api.scan.RecentUploadDto;
 import com.opensca.api.scan.ScanService;
 import com.opensca.api.scan.ScanTaskDto;
 import com.opensca.api.score.ProjectRiskScoreDto;
@@ -200,6 +201,109 @@ class CopilotToolsTest {
     assertEquals(25L, first.get("scanTaskId"), "取该项目的最近几条（按 id 倒序）");
   }
 
+  // ── scans.recentUploads（历史制品重扫，2026-12-18）────────────────────
+
+  /** 服务返回的样例行：字段与 RecentUploadDto 记录组件一一对应。 */
+  private static RecentUploadDto upload(String objectKey, String fileName, Long projectId,
+      String projectName, String status) {
+    return new RecentUploadDto(objectKey, fileName, projectId, projectName,
+        900L + objectKey.length(), status, Instant.parse("2026-12-17T08:00:00Z"));
+  }
+
+  @Test
+  void scansRecentUploadsDelegatesToServiceAndPassesItemsThrough() {
+    when(scanService.recentUploads(7L, "app")).thenReturn(List.of(
+        upload("uploads/b1/DSRA-Go.zip", "DSRA-Go.zip", 7L, "项目7", "COMPLETED"),
+        upload("uploads/b2/app2.zip", "app2.zip", 7L, "项目7", "FAILED")));
+
+    Map<String, Object> result = tools.execute("scans.recentUploads",
+        Map.of("projectId", 7, "q", "app"));
+
+    assertEquals(Boolean.TRUE, result.get("ok"));
+    assertEquals("scans.recentUploads", result.get("tool"), "失败时也要回写工具名，成功同样带");
+    verify(scanService).recentUploads(7L, "app");
+    @SuppressWarnings("unchecked")
+    Map<String, Object> data = (Map<String, Object>) result.get("data");
+    assertEquals(2, data.get("count"), "count 与 items 行数一致");
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> items = (List<Map<String, Object>>) data.get("items");
+    assertEquals(2, items.size());
+    Map<String, Object> row = items.get(0);
+    // objectKey 必须原样透传：模型要逐字引用它生成 scan.create.upload 提案
+    assertEquals("uploads/b1/DSRA-Go.zip", row.get("objectKey"));
+    assertEquals("DSRA-Go.zip", row.get("fileName"));
+    assertEquals(7L, row.get("projectId"));
+    assertEquals("项目7", row.get("projectName"));
+    assertEquals("COMPLETED", row.get("lastScanStatus"));
+    assertEquals("2026-12-17T08:00:00Z", row.get("uploadedAt"));
+    assertFalse(row.containsKey("lastScanTaskId"), "行内不回传 lastScanTaskId，保持每行紧凑");
+  }
+
+  @Test
+  void scansRecentUploadsWithoutArgsQueriesTenantWide() {
+    when(scanService.recentUploads(isNull(), isNull())).thenReturn(List.of(
+        upload("uploads/b1/DSRA-Go.zip", "DSRA-Go.zip", 7L, "项目7", "COMPLETED")));
+
+    Map<String, Object> result = tools.execute("scans.recentUploads", Map.of());
+
+    assertEquals(Boolean.TRUE, result.get("ok"));
+    // 两参都可省：不带 projectId = 全租户（服务层按当前会话租户过滤）
+    verify(scanService).recentUploads(null, null);
+    assertEquals(1, ((Map<?, ?>) result.get("data")).get("count"));
+  }
+
+  @Test
+  void scansRecentUploadsCapsAtServiceLimit20() {
+    // 服务层 SQL 里 LIMIT 20；工具侧兜底再截一次，防服务契约变化时撑爆上下文
+    List<RecentUploadDto> rows = new ArrayList<>();
+    for (int i = 1; i <= 30; i++) {
+      rows.add(upload("uploads/b/x" + i + ".zip", "x" + i + ".zip", (long) i, "项目" + i,
+          "COMPLETED"));
+    }
+    when(scanService.recentUploads(isNull(), isNull())).thenReturn(rows);
+
+    @SuppressWarnings("unchecked")
+    Map<String, Object> data = (Map<String, Object>) tools.execute(
+        "scans.recentUploads", Map.of()).get("data");
+
+    assertEquals(CopilotTools.MAX_ROWS, data.get("count"), "30 条只回 20（工具侧兜底封顶）");
+    assertEquals(CopilotTools.MAX_ROWS, ((List<?>) data.get("items")).size());
+  }
+
+  @Test
+  void scansRecentUploadsServiceFailureIsReadable() {
+    // 未登录 / 无租户：服务层抛异常 → ok=false + 原因，不把栈丢给模型
+    when(scanService.recentUploads(isNull(), isNull()))
+        .thenThrow(new RuntimeException("tenant missing"));
+
+    Map<String, Object> result = tools.execute("scans.recentUploads", Map.of());
+
+    assertEquals(Boolean.FALSE, result.get("ok"));
+    assertEquals("scans.recentUploads", result.get("tool"));
+    assertTrue(String.valueOf(result.get("error")).contains("tenant missing"));
+  }
+
+  @Test
+  void scansRecentUploadsInDefinitionsWithTerseSchema() {
+    // 定义存在且必填集合为空（两参都可选）；契约文本提到 objectKey 与 scan.create.upload 的衔接
+    Map<String, Object> definition = null;
+    for (Map<String, Object> item : CopilotTools.DEFINITIONS) {
+      if ("scans.recentUploads".equals(item.get("name"))) {
+        definition = item;
+        break;
+      }
+    }
+    assertTrue(definition != null, "scans.recentUploads 必须登记在 DEFINITIONS");
+    @SuppressWarnings("unchecked")
+    Map<String, Object> paramsMap = (Map<String, Object>) definition.get("params");
+    @SuppressWarnings("unchecked")
+    Map<String, Object> properties = (Map<String, Object>) paramsMap.get("properties");
+    assertEquals(Set.of("projectId", "q"), properties.keySet(), "参数只有 projectId 与 q");
+    assertEquals(List.of(), paramsMap.get("required"), "两参均可选，不允许标必填");
+    String desc = String.valueOf(definition.get("desc"));
+    assertTrue(desc.contains("objectKey"), "描述要说清返回里有可直接复用的 objectKey");
+  }
+
   @Test
   void checklistSummaryReturnsSnapshot() {
     when(assessmentService.summarySnapshot(9L))
@@ -222,7 +326,8 @@ class CopilotToolsTest {
 
   @Test
   void toolNamesMatchDefinitions() {
-    assertEquals(List.of("findings.stats", "checklist.summary", "scans.recent", "projects.search",
+    assertEquals(List.of("findings.stats", "checklist.summary", "scans.recent",
+            "scans.recentUploads", "projects.search",
             "license.policy", "reports.list", "findings.top", "scan.diagnose",
             "supplier.risk", "assets.list", "graph.deps", "review.status",
             "compliance.baselines", "compliance.controls", "compliance.check",

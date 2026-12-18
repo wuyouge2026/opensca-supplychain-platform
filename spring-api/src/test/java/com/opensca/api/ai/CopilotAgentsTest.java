@@ -42,9 +42,10 @@ class CopilotAgentsTest {
         .containsExactly("license.policy", "projects.search");
     assertThat(CopilotAgents.find("report").tools())
         .containsExactly("reports.list", "findings.stats", "projects.search", "evidence.list");
-    // 诊断助手拿诊断工具 + 任务列表 + 项目搜索（不拿 findings/检查表）
+    // 诊断助手拿诊断工具 + 任务列表 + 历史制品清单 + 项目搜索（不拿 findings/检查表）
     assertThat(CopilotAgents.find("scan").tools())
-        .containsExactly("scan.diagnose", "scans.recent", "projects.search");
+        .containsExactly("scan.diagnose", "scans.recent", "scans.recentUploads",
+            "projects.search");
     // 供应商助手查供应商聚合；资产助手查组件（含按资产查风险与 SBOM）；跟踪助手查复核进展与草稿
     assertThat(CopilotAgents.find("supplier").tools())
         .containsExactly("supplier.risk", "projects.search", "findings.stats");
@@ -101,6 +102,40 @@ class CopilotAgentsTest {
     assertThat(CopilotAgents.allows(compliance, "scans.recent")).isFalse();
     assertThat(CopilotAgents.allows(compliance, null)).isFalse();
     assertThat(CopilotAgents.allows(null, "checklist.summary")).isFalse();
+  }
+
+  /**
+   * scans.recentUploads 只发给 scan 角色（2026-12-18）。
+   *
+   * <p>历史制品清单是「为重扫提案取 objectKey」的专用取数面：其他角色拿到它只会
+   * 平白增加提示长度与选错工具的概率（与角色收敛的初衷一致）。skill/script 这类
+   * 元能力才走 PRIVILEGED_TOOLS 全角色开放。
+   */
+  @Test
+  void 历史制品清单工具只属于scan角色() {
+    assertThat(CopilotAgents.allows(CopilotAgents.find("scan"), "scans.recentUploads")).isTrue();
+    for (String id : List.of("risk", "compliance", "remediation", "license",
+        "supplier", "asset", "dependency", "tracking", "report")) {
+      assertThat(CopilotAgents.allows(CopilotAgents.find(id), "scans.recentUploads"))
+          .as("%s 角色不应持有 scans.recentUploads", id)
+          .isFalse();
+    }
+  }
+
+  /**
+   * scan 角色提示必须教「引用历史制品重扫」的完整取数链路（2026-12-18）。
+   *
+   * <p>实测缺口：用户说「用我之前上传过的 DSRA-Go 重扫」→ 模型因拿不到 objectKey 而拒绝
+   * （「旧对象键无法口头引用」）。接上 scans.recentUploads 后，提示必须钉住三件事：
+   * 先查 objectKey、逐字引用查得的键生成提案、查不到时才引导 📎 重传。
+   */
+  @Test
+  void scan角色提示包含历史制品重扫的取数指引() {
+    assertThat(CopilotAgents.find("scan").focus())
+        .contains("scans.recentUploads")
+        .contains("scan.create.upload")
+        .contains("禁止拼造")
+        .contains("重新上传");
   }
 
   @Test

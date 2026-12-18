@@ -61,6 +61,11 @@ class CopilotPromptSizeTest {
    * <p>批次④（2026-12-18）给 scan focus 追加两条示例句/重传指引、给分工清单序言追加一行
    * 显式指路后实测：scan 11192（新最坏）、risk 10251、remediation 10250、asset 10165、
    * report 10072——scan 距 12000 仍有约 800 余量，无需提额。
+   *
+   * <p>批次⑤（2026-12-18）给 scan 角色接只读工具 scans.recentUploads（历史制品重扫：
+   * 工具清单一行 + focus 取数指引两条）后实测：scan 11471（仍最坏，+279）、risk 10251、
+   * remediation 10250、asset 10165、report 10072（其余四角色不动）——距 12000 约 529 余量，
+   * 无需提额；scan 再次增长前先考虑裁既有描述。
    */
   static final int PROMPT_CAP = 12_000;
 
