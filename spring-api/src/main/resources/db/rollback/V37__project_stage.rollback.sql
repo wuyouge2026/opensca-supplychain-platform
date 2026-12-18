@@ -1,0 +1,14 @@
+-- 回滚 V37：移除项目七阶段编排层（手工执行，Flyway 不会自动运行）。
+--
+-- 执行顺序：
+--   本迁移只创建 project_stage 一张表、不写 permission/role_permission 授权行，
+--   回滚只需 DROP 本表，没有授权行要先删。
+--
+-- 警告（数据丢失）：DROP TABLE project_stage 会删掉全部项目的阶段实例与状态留痕
+--   （含 started_at/completed_at/owner/note）。如需保留历史，请先备份：
+--     CREATE TABLE project_stage_backup_v37 AS SELECT * FROM project_stage;
+--
+-- 正确顺序：先回退 ProjectStageController/ProjectStageService 等依赖本表与
+--   ProjectService 阶段实例化钩子的代码并重启服务，再执行本脚本；否则服务查询会报
+--   Unknown table。
+DROP TABLE IF EXISTS project_stage;

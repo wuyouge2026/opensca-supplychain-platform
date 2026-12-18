@@ -21,17 +21,37 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class ProjectService {
+  private static final org.slf4j.Logger log =
+      org.slf4j.LoggerFactory.getLogger(ProjectService.class);
+
   private final JdbcTemplate jdbcTemplate;
   private final AuditService auditService;
   private final TenantScope tenantScope;
   private final CustomerScope customerScope;
+  private final ProjectStageService projectStageService;
 
   public ProjectService(JdbcTemplate jdbcTemplate, AuditService auditService, TenantScope tenantScope,
       CustomerScope customerScope) {
+    this(jdbcTemplate, auditService, tenantScope, customerScope, null);
+  }
+
+  /**
+   * 完整构造器：{@code projectStageService} 为七阶段编排层的入口，建项目后自动实例化。
+   *
+   * <p>保留旧四参构造器：不依赖阶段编排的调用方（旧单测等）仍可装配；生产由 Spring
+   * 按本构造器装配（多构造器时须显式 {@code @Autowired}，与 ReportService 同口径），
+   * 阶段实例化随之生效。
+   *
+   * @param projectStageService 可空；null 时建项目不实例化阶段（向后兼容的装配口径）
+   */
+  @org.springframework.beans.factory.annotation.Autowired
+  public ProjectService(JdbcTemplate jdbcTemplate, AuditService auditService, TenantScope tenantScope,
+      CustomerScope customerScope, ProjectStageService projectStageService) {
     this.jdbcTemplate = jdbcTemplate;
     this.auditService = auditService;
     this.tenantScope = tenantScope;
     this.customerScope = customerScope;
+    this.projectStageService = projectStageService;
   }
 
   public List<ProjectDto> listProjects(Long customerId) {
@@ -138,7 +158,28 @@ public class ProjectService {
     long projectId = keyHolder.getKey().longValue();
     auditService.record("system", "CREATE_PROJECT", "project", String.valueOf(projectId),
         Map.of("name", request.name(), "code", code));
+    instantiateStagesQuietly(projectId);
     return getProject(projectId);
+  }
+
+  /**
+   * 建项目后自动实例化七阶段（P0 编排骨架，2026-12-18）。
+   *
+   * <p>为什么吞掉异常而不让建项目失败：阶段编排是「过程增强」，不是项目存在的准入条件；
+   * 阶段表不可用（迁移未跑、DB 抖动）不应把用户挡在项目创建之外。失败只记 warn——
+   * 存量项目在阶段列表端点会经 {@link ProjectStageService#ensureStages} 惰性补齐，
+   * 所以这里失败的后果只是新项目暂时看不到阶段时间线，不是数据缺口。
+   */
+  private void instantiateStagesQuietly(long projectId) {
+    if (projectStageService == null) {
+      return;
+    }
+    try {
+      projectStageService.ensureStages(projectId);
+    } catch (RuntimeException ex) {
+      log.warn("建项目后实例化七阶段失败（项目仍创建成功，阶段可经列表端点惰性补齐）: projectId={}",
+          projectId, ex);
+    }
   }
 
   /**
