@@ -103,12 +103,13 @@ class CopilotActionServiceUploadScanTest {
   // ── 注册表契约 ─────────────────────────────────────────────
 
   @Test
-  void 上传扫描动作已登记且只有扫描助手能提案() {
+  void 上传扫描动作已登记且scan与risk角色可提案() {
     CopilotActionRegistry.ActionDef action = CopilotActionRegistry.find("scan.create.upload");
     assertThat(action).as("附件对话是上传扫描的唯一聊天入口，动作必须已登记").isNotNull();
     assertThat(action.permission()).isEqualTo("scan:create");
     assertThat(CopilotActionRegistry.belongsToAgent("scan", "scan.create.upload")).isTrue();
-    assertThat(CopilotActionRegistry.belongsToAgent("risk", "scan.create.upload")).isFalse();
+    // risk（默认角色）也允许提案上传扫描：用户在默认会话说「评估刚上传的制品」就要出提案卡
+    assertThat(CopilotActionRegistry.belongsToAgent("risk", "scan.create.upload")).isTrue();
     assertThat(CopilotActionRegistry.belongsToAgent("report", "scan.create.upload")).isFalse();
   }
 

@@ -390,4 +390,69 @@ class CopilotServiceActionTest {
     verify(tools, never()).execute(anyString(), any());
     verify(scanner, times(1)).postMap(eq("/internal/copilot/chat"), any());
   }
+
+  /**
+   * risk（默认角色）输出的扫描动作载荷必须照常提案（2026-12-18）。
+   *
+   * <p>风险助手自获准提案三个扫描动作（scan.create.repo / scan.create.upload / scan.cancel）起，
+   * 用户在默认会话里说「帮我执行扫描」就要出提案卡，不必切到扫描诊断助手。这是行为面（/chat 全链路），
+   * 注册表的纯逻辑收敛由 {@code CopilotActionRegistryTest#批次2动作的角色收敛} 与
+   * {@code CopilotActionServiceUploadScanTest} 钉住。
+   */
+  @Test
+  void risk角色输出的扫描动作照常提案() {
+    String repoScanAction =
+        "{\"action\":\"scan.create.repo\",\"args\":{\"projectId\":9,"
+            + "\"repoUrl\":\"https://git.example.com/a/b.git\"}}";
+    when(json.readMap(anyString()))
+        .thenReturn(
+            Map.of(
+                "action", "scan.create.repo",
+                "args", Map.of("projectId", 9, "repoUrl", "https://git.example.com/a/b.git")));
+    when(conversationService.createConversation(any(), any(), any(), any(), any())).thenReturn(5L);
+    when(actionService.propose(eq("risk"), eq(5L), eq("scan.create.repo"), anyMap(), eq(true)))
+        .thenReturn(
+            Map.of(
+                "proposalId", "p-scan-1",
+                "actionId", "scan.create.repo",
+                "actionName", "发起仓库扫描",
+                "summary", "仓库 https://git.example.com/a/b.git（每项目并发仓库扫描上限 2）",
+                "targetCount", 1,
+                "expiresAt", "2026-12-18T18:00:00Z"));
+    when(scanner.postMap(anyString(), any())).thenReturn(Map.of("answer", repoScanAction));
+    CopilotService service = service(true);
+
+    Map<String, Object> response =
+        service.chat("/", "none", "", null, "请为项目 9 发起对 https://git.example.com/a/b.git 的扫描", "risk");
+
+    @SuppressWarnings("unchecked")
+    Map<String, Object> proposed = (Map<String, Object>) response.get("proposedAction");
+    assertNotNull(proposed, "risk 提案 scan.create.repo 必须返回 proposedAction");
+    assertEquals("p-scan-1", proposed.get("proposalId"));
+
+    String answer = String.valueOf(response.get("answer"));
+    assertFalse(answer.contains("{"), "回答必须是服务端生成的文案，不能是模型原始 JSON");
+    assertFalse(answer.contains("scan.create.repo"), "回答不暴露动作 id");
+    assertTrue(answer.contains("发起仓库扫描"), "文案必须说明动作名");
+    assertTrue(answer.contains("确认"), "文案必须提示用户确认后才会执行");
+
+    verify(actionService)
+        .propose(
+            eq("risk"),
+            eq(5L),
+            eq("scan.create.repo"),
+            org.mockito.ArgumentMatchers.argThat(
+                args ->
+                    args != null
+                        && Integer.valueOf(9).equals(args.get("projectId"))
+                        && "https://git.example.com/a/b.git".equals(args.get("repoUrl"))),
+            eq(true));
+
+    verify(scanner, times(1)).postMap(eq("/internal/copilot/chat"), any());
+
+    assertTrue(systemContent().contains("## 可执行动作"), "risk 有扫描动作，协议必须注入");
+    assertTrue(systemContent().contains("scan.create.repo"), "risk 的动作清单里必须有 scan.create.repo");
+    assertFalse(systemContent().contains("finding.review"),
+        "risk 的动作清单里仍不得出现 finding.review（角色收敛不变）");
+  }
 }

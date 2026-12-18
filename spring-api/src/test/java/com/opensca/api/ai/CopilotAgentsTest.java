@@ -62,8 +62,8 @@ class CopilotAgentsTest {
         .containsExactly("findings.stats", "findings.top", "projects.search");
     // 批次 ①：风险助手拿统一评分与趋势；合规助手拿基线/控制项/合规检查
     assertThat(CopilotAgents.find("risk").tools())
-        .containsExactly("findings.stats", "scans.recent", "projects.search",
-            "risk.score", "risk.scoreHistory");
+        .containsExactly("findings.stats", "scans.recent", "scans.recentUploads",
+            "projects.search", "risk.score", "risk.scoreHistory");
     assertThat(CopilotAgents.find("compliance").tools())
         .containsExactly("checklist.summary", "projects.search",
             "compliance.baselines", "compliance.controls", "compliance.check");
@@ -105,21 +105,53 @@ class CopilotAgentsTest {
   }
 
   /**
-   * scans.recentUploads 只发给 scan 角色（2026-12-18）。
+   * scans.recentUploads 只发给 scan 与 risk 角色（2026-12-18）。
    *
-   * <p>历史制品清单是「为重扫提案取 objectKey」的专用取数面：其他角色拿到它只会
+   * <p>历史制品清单是「为重扫提案取 objectKey」的专用取数面：scan 用它处理「之前上传过的 X 重扫」；
+   * risk 自获准提案扫描动作（scan.create.repo / scan.create.upload / scan.cancel）起同样需要它——
+   * 没有它，risk 面对口头引用的历史制品拿不到真实 objectKey，只能拒绝。其余角色拿到它只会
    * 平白增加提示长度与选错工具的概率（与角色收敛的初衷一致）。skill/script 这类
    * 元能力才走 PRIVILEGED_TOOLS 全角色开放。
    */
   @Test
-  void 历史制品清单工具只属于scan角色() {
+  void 历史制品清单工具只属于scan与risk角色() {
     assertThat(CopilotAgents.allows(CopilotAgents.find("scan"), "scans.recentUploads")).isTrue();
-    for (String id : List.of("risk", "compliance", "remediation", "license",
+    assertThat(CopilotAgents.allows(CopilotAgents.find("risk"), "scans.recentUploads")).isTrue();
+    for (String id : List.of("compliance", "remediation", "license",
         "supplier", "asset", "dependency", "tracking", "report")) {
       assertThat(CopilotAgents.allows(CopilotAgents.find(id), "scans.recentUploads"))
           .as("%s 角色不应持有 scans.recentUploads", id)
           .isFalse();
     }
+  }
+
+  /**
+   * risk 角色提示必须教「引用历史制品重扫」的完整取数链路（2026-12-18）。
+   *
+   * <p>risk 获准提案扫描动作后，与 scan 同一条链路：先查 objectKey、逐字引用查得的键生成提案、
+   * 查不到时才引导 📎 重传——没有取数指引，risk 只会复述「旧对象键无法口头引用」然后卡住用户。
+   */
+  @Test
+  void risk角色提示包含历史制品重扫的取数指引() {
+    assertThat(CopilotAgents.find("risk").focus())
+        .contains("scans.recentUploads")
+        .contains("scan.create.upload")
+        .contains("重新上传");
+  }
+
+  /**
+   * risk 角色提示必须钉住模糊扫描请求的示例句（2026-12-18）。
+   *
+   * <p>risk 现在能提案扫描，但「帮我执行扫描」这类模糊请求仍需引导成可提案的具体形式：
+   * 仓库扫描要拿到仓库地址、制品扫描要 📎 附件或历史 objectKey。示例句与 scan 角色同款。
+   */
+  @Test
+  void risk角色提示包含扫描提案的引导示例() {
+    assertThat(CopilotAgents.find("risk").focus())
+        .contains("仓库扫描示例")
+        .contains("请为项目 <id> 发起对 <仓库地址> 的仓库扫描")
+        .contains("制品扫描示例")
+        .contains("请评估我刚上传的制品，项目用 <id>");
   }
 
   /**

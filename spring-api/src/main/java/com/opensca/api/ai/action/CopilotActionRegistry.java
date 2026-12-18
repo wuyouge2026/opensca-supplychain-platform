@@ -58,8 +58,15 @@ public final class CopilotActionRegistry {
   /** 按仓库发起扫描动作 id（批次②）：上传制品走 scan.create.upload（附件对话通道）。 */
   public static final String SCAN_CREATE_REPO = "scan.create.repo";
 
-  /** 允许提案仓库扫描的角色：扫描诊断助手（本就负责 scans.recent / scan.diagnose）。 */
-  private static final Set<String> SCAN_CREATE_REPO_AGENTS = Set.of("scan");
+  /**
+   * 允许提案仓库扫描的角色：扫描诊断助手与风险评估助手。
+   *
+   * <p>为什么扩到 risk（2026-12-18）：risk 是对话的默认入口，用户在默认会话里说「帮我执行扫描」
+   * 时，此前只能答「我的写动作仅限建档」并让用户切换助手——这是被实测卡住的路径。发起扫描与
+   * 建档同属「评估全流程的第一步」，与 risk 既有建档动作（{@link #CUSTOMER_CREATE}）同一职责面；
+   * scan 保留：扫描诊断仍是发起/取消扫描的主责助手，两者并列。
+   */
+  private static final Set<String> SCAN_CREATE_REPO_AGENTS = Set.of("scan", "risk");
 
   /**
    * 上传制品扫描动作 id（附件对话通道）。
@@ -71,14 +78,20 @@ public final class CopilotActionRegistry {
    */
   public static final String SCAN_CREATE_UPLOAD = "scan.create.upload";
 
-  /** 允许提案上传制品扫描的角色：与仓库扫描同为扫描诊断助手（发起扫描是同一职责面）。 */
-  private static final Set<String> SCAN_CREATE_UPLOAD_AGENTS = Set.of("scan");
+  /**
+   * 允许提案上传制品扫描的角色：与仓库扫描同为扫描诊断与风险评估助手（发起扫描是同一职责面）。
+   *
+   * <p>risk 同步扩入（2026-12-18）：附件对话入口在所有助手里都存在，risk 的工具清单带
+   * {@code scans.recentUploads} 后能按「之前上传过的制品」查到真实 objectKey 再提案；
+   * 没有该工具时 risk 只能拒绝口头引用，扩动作不扩工具反而会卡住用户。
+   */
+  private static final Set<String> SCAN_CREATE_UPLOAD_AGENTS = Set.of("scan", "risk");
 
   /** 取消扫描动作 id（批次②）。 */
   public static final String SCAN_CANCEL = "scan.cancel";
 
-  /** 允许提案取消扫描的角色：扫描诊断助手。 */
-  private static final Set<String> SCAN_CANCEL_AGENTS = Set.of("scan");
+  /** 允许提案取消扫描的角色：扫描诊断助手与风险评估助手（与发起扫描同一批扩展，2026-12-18）。 */
+  private static final Set<String> SCAN_CANCEL_AGENTS = Set.of("scan", "risk");
 
   /**
    * 客户建档动作 id（批次③）。

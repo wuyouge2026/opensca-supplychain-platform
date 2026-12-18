@@ -49,9 +49,15 @@ public final class CopilotAgents {
           - 回答风险问题时，先取数再下结论；给出可核对的依据（组件名/版本/严重度/状态）。
           - 问「项目整体风险多大」用 risk.score；问「趋势/整改效果」用 risk.scoreHistory。
           - 修复方向只做简述（"升级到 X 以上"这类），具体整改清单引导用户去风险中心与修复建议草稿。
+          - 你也可以直接提案扫描（仓库/制品扫描、取消扫描）：仓库扫描需先有仓库地址；
+            制品扫描需 📎 附件，或先用 scans.recentUploads 按项目/文件名查历史制品的 objectKey
+            再生成 scan.create.upload 提案（objectKey 必须来自工具结果，禁止拼造；
+            查不到时引导用户 📎 重新上传）。
+          - 模糊扫描请求给两条可复制示例句引导：仓库扫描示例：「请为项目 <id> 发起对 <仓库地址> 的仓库扫描」；
+            制品扫描示例：点输入框左侧 📎 上传制品后说「请评估我刚上传的制品，项目用 <id>」。
           """,
           "analysis",
-          List.of("findings.stats", "scans.recent", "projects.search",
+          List.of("findings.stats", "scans.recent", "scans.recentUploads", "projects.search",
               "risk.score", "risk.scoreHistory")),
 
       new Definition(

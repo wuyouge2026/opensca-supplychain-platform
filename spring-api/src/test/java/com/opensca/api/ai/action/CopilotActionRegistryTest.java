@@ -122,26 +122,37 @@ class CopilotActionRegistryTest {
 
   @Test
   void 批次2动作的角色收敛() {
+    // risk（默认角色）自本次扩展起同样可以提案这三个扫描动作：用户在默认会话里说「帮我执行扫描」
+    // 就能出提案卡，不必切助手；scan 保留（仍是扫描诊断的职责面），两者并列。
     assertThat(CopilotActionRegistry.belongsToAgent("report", "report.generate")).isTrue();
     assertThat(CopilotActionRegistry.belongsToAgent("scan", "scan.create.repo")).isTrue();
+    assertThat(CopilotActionRegistry.belongsToAgent("risk", "scan.create.repo")).isTrue();
     assertThat(CopilotActionRegistry.belongsToAgent("scan", "scan.cancel")).isTrue();
+    assertThat(CopilotActionRegistry.belongsToAgent("risk", "scan.cancel")).isTrue();
 
-    // 上传扫描不可提案（聊天上下文没有文件上传），也不存在 scan.create 动作 id
+    // 不存在 scan.create 动作 id
     assertThat(CopilotActionRegistry.find("scan.create")).isNull();
 
     // 其余角色不得提案这三个动作：跨域写操作（报告助手取消扫描等）会把「解释」误变成「改数据」
-    List<String> others = List.of("risk", "compliance", "license", "supplier", "asset", "dependency");
+    List<String> others = List.of("compliance", "license", "supplier", "asset", "dependency");
     assertThat(others)
         .allSatisfy(
             agent ->
                 assertThat(CopilotActionRegistry.belongsToAgent(agent, "report.generate"))
                     .as("非报告角色 %s 不得提案 report.generate", agent)
                     .isFalse());
-    assertThat(List.of("risk", "remediation", "tracking", "report"))
+    assertThat(List.of("remediation", "tracking", "report", "license", "supplier"))
         .allSatisfy(
             agent ->
                 assertThat(CopilotActionRegistry.belongsToAgent(agent, "scan.cancel"))
-                    .as("非扫描诊断角色 %s 不得提案 scan.cancel", agent)
+                    .as("非扫描/风险角色 %s 不得提案 scan.cancel", agent)
+                    .isFalse());
+    assertThat(List.of("compliance", "remediation", "license", "supplier", "asset",
+            "dependency", "tracking", "report"))
+        .allSatisfy(
+            agent ->
+                assertThat(CopilotActionRegistry.belongsToAgent(agent, "scan.create.repo"))
+                    .as("非扫描/风险角色 %s 不得提案 scan.create.repo", agent)
                     .isFalse());
   }
 
