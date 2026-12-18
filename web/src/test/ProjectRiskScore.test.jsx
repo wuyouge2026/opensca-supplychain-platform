@@ -15,6 +15,12 @@ vi.mock('../api/score', () => ({
   fetchProjectRiskScore: vi.fn(),
   fetchProjectRiskScoreHistory: vi.fn(),
 }))
+// 评估阶段时间线（2026-12-18 P0）：ProjectDetail 现在挂了 ProjectStageTimeline，
+// 未 mock 会发起真实请求拖慢用例；这里默认给空态，阶段自身的契约在 ProjectStageTimeline.test.jsx
+vi.mock('../api/stages', () => ({
+  fetchProjectStages: vi.fn().mockResolvedValue({ projectId: 7, projectName: '风险评分测试项目', items: [] }),
+  advanceProjectStage: vi.fn(),
+}))
 
 const PROJECT = { id: 7, name: '风险评分测试项目', code: 'risk-score-p', status: 'ACTIVE' }
 

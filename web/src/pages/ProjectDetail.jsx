@@ -15,6 +15,7 @@ import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import { formatDateTime } from '../utils'
 import request from '../sdk/request'
 import { fetchProjectRiskScore, fetchProjectRiskScoreHistory } from '../api/score'
+import ProjectStageTimeline from './ProjectStageTimeline'
 
 const BASIS_LABELS = {
   BOTH: '技术 + 管理',
@@ -261,6 +262,12 @@ export default function ProjectDetail() {
               )}
             </Box>
           )}
+        </CardContent>
+      </Card>
+      {/* 评估阶段时间线（2026-12-18 P0 编排骨架）：独立加载失败不破坏项目页 */}
+      <Card sx={{ borderRadius: 2, mb: 2 }} data-testid="project-stage-card">
+        <CardContent>
+          <ProjectStageTimeline projectId={projectId} />
         </CardContent>
       </Card>
       <Card sx={{ borderRadius: 2 }}>

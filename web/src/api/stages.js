@@ -1,0 +1,59 @@
+import request from '../sdk/request'
+
+/**
+ * 项目七阶段编排 API（2026-12-18 P0 编排骨架，独立模块不改 api/client.js）。
+ *
+ * 与 api/score.js 同一口径：把服务端中文可读消息提到 err.message 并保留 status，
+ * 页面据此区分 404（项目不存在/跨租户）与普通网络错误。
+ */
+async function stageRequest(config) {
+  try {
+    const res = await request(config)
+    return res.data
+  } catch (err) {
+    const message =
+      err.response?.data?.message ||
+      err.response?.data?.error ||
+      err.message ||
+      '阶段时间线加载失败'
+    const error = new Error(message)
+    error.status = err.response?.status
+    error.response = err.response
+    throw error
+  }
+}
+
+/**
+ * GET /projects/:projectId/stages — 七阶段时间线（含每阶段 dataSummary）。
+ *
+ * 存量项目（七阶段实例化之前创建的）首次访问时由服务端惰性补齐。
+ *
+ * @param {string|number} projectId 项目 ID
+ * @returns {Promise<object>} { projectId, projectName, items: [{ stageNo, stageKey, stageName,
+ *   status, owner, note, startedAt, completedAt, dataSummary }] }
+ */
+export async function fetchProjectStages(projectId) {
+  return stageRequest({
+    method: 'get',
+    url: `/projects/${encodeURIComponent(projectId)}/stages`,
+  })
+}
+
+/**
+ * POST /projects/:projectId/stages/:stageNo/status — 推进阶段状态（需 project:edit）。
+ *
+ * P0 最小状态机：PENDING→IN_PROGRESS→COMPLETED；任意→BLOCKED；BLOCKED→IN_PROGRESS；
+ * COMPLETED 终态；前序阶段未全部 COMPLETED 时 409（顺序门禁骨架）。
+ *
+ * @param {string|number} projectId 项目 ID
+ * @param {number} stageNo 阶段号 1..7
+ * @param {{status: string, owner?: string, note?: string}} body 目标状态与可选 owner/note
+ * @returns {Promise<object>} 推进后的阶段行
+ */
+export async function advanceProjectStage(projectId, stageNo, body) {
+  return stageRequest({
+    method: 'post',
+    url: `/projects/${encodeURIComponent(projectId)}/stages/${stageNo}/status`,
+    data: body,
+  })
+}
