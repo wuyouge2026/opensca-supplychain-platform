@@ -117,6 +117,11 @@ public class ScannerClient {
       String semgrep_path,
       String semgrep_config,
       String osvscanner_path,
+      // G-02 休眠引擎供给（2026-12-18）：depreach（模块目录）与 jelly（可执行文件）。
+      // 此前两个值只进容器环境、从不进请求体，镜像内装好的引擎永远「未启用」
+      // （任务 136 复盘）。空串 = 引擎关闭；下发路径须满足扫描侧 scan_guard 白名单。
+      String depreach_path,
+      String jelly_path,
       boolean enable_cicd_check,
       boolean enable_secret_scan,
       boolean enable_provenance_check,

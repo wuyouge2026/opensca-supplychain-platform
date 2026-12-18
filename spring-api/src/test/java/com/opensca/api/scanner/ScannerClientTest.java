@@ -37,6 +37,22 @@ class ScannerClientTest {
 
   private static ScannerClient.ScannerTaskRequest sampleRequest(
       List<String> enabledEngines, String repoUrl, String repoBranch, String customRulesPath) {
+    return sampleRequest(enabledEngines, repoUrl, repoBranch, customRulesPath, "", "");
+  }
+
+  /**
+   * G-02 休眠引擎供给（2026-12-18）：depreach/jelly 路径随请求下发。
+   *
+   * @param depreachPath DepReach 模块目录（site-packages）；空串 = 引擎关闭
+   * @param jellyPath Jelly 可执行文件路径；空串 = 引擎关闭
+   */
+  private static ScannerClient.ScannerTaskRequest sampleRequest(
+      List<String> enabledEngines,
+      String repoUrl,
+      String repoBranch,
+      String customRulesPath,
+      String depreachPath,
+      String jellyPath) {
     return new ScannerClient.ScannerTaskRequest(
         "biz-1",
         "1",
@@ -66,6 +82,9 @@ class ScannerClientTest {
         "/usr/local/bin/semgrep",
         "auto",
          "/usr/local/bin/osv-scanner",
+         // G-02（2026-12-18）：depreach_path 在 osvscanner_path 之后、jelly_path 在其后
+         depreachPath,
+         jellyPath,
          false, // enable_cicd_check
          false, // enable_secret_scan
          false, // enable_provenance_check
@@ -245,6 +264,53 @@ class ScannerClientTest {
             MediaType.APPLICATION_JSON));
 
     new ScannerClient(builder.build(), propertiesWithToken()).createTask(sampleRequest(null));
+
+    server.verify();
+  }
+
+  /**
+   * G-02 休眠引擎供给（2026-12-18）：depreach_path / jelly_path 必须以这些字段名
+   * 出现在扫描 body 里——scanner 侧 DepReachStage/JellyStage 按
+   * {@code engine.depreach_path} / {@code engine.jelly_path} 判定启用，
+   * Spring 不下发时永远为空，镜像内装好的引擎永远「未启用」（任务 136 复盘）。
+   */
+  @Test
+  void createTaskShouldSerialiseDepreachAndJellyPaths() {
+    RestClient.Builder builder = RestClient.builder();
+    MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+    server.expect(requestTo(BASE_URL + "/tasks"))
+        .andExpect(request -> assertThat(bodyOf(request))
+            .contains("\"depreach_path\":\"/usr/local/lib/python3.13/site-packages\"")
+            .contains("\"jelly_path\":\"/opt/jelly/bin/jelly\""))
+        .andRespond(withSuccess(
+            """
+            {"business_task_id":"biz-1","scanner_task_id":"scan-1","status":"queued","message":"任务已接收","queue_position":1}
+            """,
+            MediaType.APPLICATION_JSON));
+
+    new ScannerClient(builder.build(), propertiesWithToken())
+        .createTask(sampleRequest(null, "", "", "",
+            "/usr/local/lib/python3.13/site-packages", "/opt/jelly/bin/jelly"));
+
+    server.verify();
+  }
+
+  /** 未配置休眠引擎时两个字段为空串（与 scanner 侧字符串字段缺省一致，不发 null）。 */
+  @Test
+  void createTaskShouldSendEmptyDepreachAndJellyPathsWhenAbsent() {
+    RestClient.Builder builder = RestClient.builder();
+    MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+    server.expect(requestTo(BASE_URL + "/tasks"))
+        .andExpect(request -> assertThat(bodyOf(request))
+            .contains("\"depreach_path\":\"\"")
+            .contains("\"jelly_path\":\"\""))
+        .andRespond(withSuccess(
+            """
+            {"business_task_id":"biz-1","scanner_task_id":"scan-1","status":"queued","message":"任务已接收","queue_position":1}
+            """,
+            MediaType.APPLICATION_JSON));
+
+    new ScannerClient(builder.build(), propertiesWithToken()).createTask(sampleRequest());
 
     server.verify();
   }

@@ -895,6 +895,10 @@ public class ScanService {
               blankToEmpty(properties.getScanner().getSemgrepPath()),
               "auto",
               blankToEmpty(properties.getScanner().getOsvscannerPath()),
+              // G-02 休眠引擎供给（2026-12-18）：depreach/jelly 路径从部署配置透传，
+              // 空串 = 引擎关闭（镜像未预置时的旧行为）
+              blankToEmpty(properties.getScanner().getDepreachPath()),
+              blankToEmpty(properties.getScanner().getJellyPath()),
               effectiveFlags.cicdCheck(),
               effectiveFlags.secretScan(),
               effectiveFlags.provenanceCheck(),

@@ -428,9 +428,17 @@ def call_chat_completion(
             if response.status_code == 404
             else ""
         )
+        # 上游错误体透传（截断防刷屏）：网关类上游（magpie 等）502 的响应体里通常有
+        # 具体原因（上游推理服务挂/排队超时/模型名不存在），只透状态码会让排障退化成猜。
+        body_snippet = ""
+        try:
+            body_snippet = (response.text or "").strip().replace("\n", " ")[:300]
+        except Exception:  # noqa: BLE001 —— 读响应体失败不影响主流程
+            body_snippet = ""
         raise HTTPException(
             status_code=502,
-            detail=f"大模型返回错误（HTTP {response.status_code}）{hint}",
+            detail=f"大模型返回错误（HTTP {response.status_code}）{hint}"
+                   + (f"；上游响应：{body_snippet}" if body_snippet else ""),
         )
 
     try:

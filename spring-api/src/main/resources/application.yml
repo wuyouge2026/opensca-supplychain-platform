@@ -84,6 +84,10 @@ opensca:
     trivy-path: ${SCANNER_TRIVY_PATH:}
     semgrep-path: ${SCANNER_SEMGREP_PATH:}
     osvscanner-path: ${SCANNER_OSVSCANNER_PATH:}
+    # G-02 休眠引擎供给（2026-12-18）：镜像内已预置 depreach/jelly；为空则引擎关闭。
+    # 路径经扫描侧 scan_guard 白名单校验（fail-closed），白名单外的路径会被整单拒绝。
+    depreach-path: ${SCANNER_DEPREACH_PATH:}
+    jelly-path: ${SCANNER_JELLY_PATH:}
     # 供应链拓扑计算端点（扫描服务内部图接口）：算法在扫描服务侧实现，本服务只取数并转发
     graph-url: ${SCANNER_GRAPH_URL:http://localhost:8000/api/internal/graph/supply-chain}
   # 规则库/特征库中心（RuleHub）：平台规则更新统一对接的独立服务

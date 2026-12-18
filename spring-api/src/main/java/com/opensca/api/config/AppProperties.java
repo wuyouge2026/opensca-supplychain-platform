@@ -265,6 +265,13 @@ public class AppProperties {
     private String trivyPath = "";
     private String semgrepPath = "";
     private String osvscannerPath = "";
+    // G-02 休眠引擎供给（2026-12-18）：镜像内已预置 depreach（pip 装进 site-packages）
+    // 与 jelly（/opt/jelly/bin）。此前值只进容器环境、无绑定无透传，扫描侧
+    // DepReachStage/JellyStage 的 should_run() 永远判 False（任务 136「未启用」复盘）。
+    // 空串 = 引擎关闭；下发路径须满足扫描侧 scan_guard 白名单（site-packages 在模块根、
+    // /opt/jelly/bin 在工具根，均属默认放行）。
+    private String depreachPath = "";
+    private String jellyPath = "";
 
     /** 调用扫描服务内部接口（/api/internal/**）的共享凭据，由部署方注入。 */
     private String internalToken = "";
@@ -315,6 +322,22 @@ public class AppProperties {
 
     public void setOsvscannerPath(String osvscannerPath) {
       this.osvscannerPath = osvscannerPath;
+    }
+
+    public String getDepreachPath() {
+      return depreachPath;
+    }
+
+    public void setDepreachPath(String depreachPath) {
+      this.depreachPath = depreachPath;
+    }
+
+    public String getJellyPath() {
+      return jellyPath;
+    }
+
+    public void setJellyPath(String jellyPath) {
+      this.jellyPath = jellyPath;
     }
 
     public String getInternalToken() {
