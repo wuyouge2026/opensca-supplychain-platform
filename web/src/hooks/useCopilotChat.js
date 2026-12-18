@@ -12,6 +12,7 @@ import {
   streamCopilotChat,
   streamCopilotChatUpload,
 } from '../api/client'
+import { clearCopilotDraft, readCopilotDraft, writeCopilotDraft } from '../utils/copilotDraft'
 
 /**
  * AI 助手对话状态机（**无 JSX**，供 pages/CopilotPage 使用）。
@@ -150,12 +151,15 @@ function finalTimeline(events, doneEvent) {
  * @param {string} [options.page] 页面标识（后端据此选提示词组）；默认 /copilot
  * @param {string} [options.resourceType] 上下文资源类型，助手页固定 none
  * @param {string} [options.resourceId] 上下文资源 id，助手页固定空
+ * @param {string} [options.draftStorageKey] 输入框草稿的 sessionStorage 键（按表面区分，
+ *   独立页/抽屉各一个键，互不覆盖）；不传则草稿不持久化（'' 值让读写工具直接短路）
  * @returns {object} 状态 + 动作
  */
 export function useCopilotChat({
   page = '/copilot',
   resourceType = 'none',
   resourceId = '',
+  draftStorageKey = '',
 } = {}) {
   const [status, setStatus] = useState({ available: false, checked: false })
   const [messages, setMessages] = useState([])
@@ -167,6 +171,18 @@ export function useCopilotChat({
   const [messagesLoading, setMessagesLoading] = useState(false)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
+  // 输入框草稿：sessionStorage 持久化（键由调用方按表面传入），路由切换/刷新后找回
+  // 未发送的文字。初始值直接从存储回填；写入在 updateInput 里逐键同步（sessionStorage
+  // 写入廉价，崩溃/刷新也不丢字，防抖反而引入"最后几个字符未落盘"的窗口）。
+  const [input, setInputState] = useState(() => readCopilotDraft(draftStorageKey))
+  const updateInput = useCallback((value) => {
+    setInputState(value)
+    writeCopilotDraft(draftStorageKey, value)
+  }, [draftStorageKey])
+  const clearInput = useCallback(() => {
+    setInputState('')
+    clearCopilotDraft(draftStorageKey)
+  }, [draftStorageKey])
   // 流式回调在 streamCopilotChat 的闭包里同步推进消息；流中断后抢救「已到达的
   // timeline」不能等 React 渲染（ref 依赖 effect 提交），所以在事件回调里同步累积。
   const liveTimelineRef = useRef([])
@@ -353,7 +369,8 @@ export function useCopilotChat({
     setMessages([])
     setConversationId(null)
     setError('')
-  }, [agentId])
+    clearInput()
+  }, [agentId, clearInput])
 
   /**
    * 发送（流式）：text + 可选附件。
@@ -366,10 +383,17 @@ export function useCopilotChat({
    * @param {File|null} [file] 可选附件；超限时抛可读错误且不发送
    * @returns {Promise<object|null>} assistant 消息；失败返回 null
    */
-  const send = useCallback(async (text, file = null) => {
+  const send = useCallback(async (text, file = null, options = {}) => {
     const question = (text || '').trim()
     if ((!question && !file) || sending) return null
     setError('')
+    // 发送前备份草稿：发送是乐观清空（先清输入+存储再发请求），失败时用它把文字
+    // 原样放回输入框与 sessionStorage——错误重试不丢字。
+    const draftBackup = String(options.draftBackup ?? '')
+    const restoreDraft = () => {
+      setInputState(draftBackup)
+      writeCopilotDraft(draftStorageKey, draftBackup)
+    }
     if (file) {
       try {
         requireAttachmentSizeWithinLimit(file)
@@ -461,6 +485,7 @@ export function useCopilotChat({
         // 附件消息不走旧 JSON 端点兜底：multipart 语义无法映射，失败即回滚气泡
         setError(streamError?.message || '附件发送失败，请稍后重试')
         setMessages(nextMessages)
+        restoreDraft()
         return null
       }
       // 流式中断：保留已到达的部分（liveTimelineRef 在事件回调里同步累积，
@@ -486,12 +511,13 @@ export function useCopilotChat({
       } catch (err) {
         setError(err?.message || streamError?.message || 'AI 助手暂时不可用')
         setMessages(nextMessages)
+        restoreDraft()
         return null
       }
     } finally {
       setSending(false)
     }
-  }, [agentId, conversationId, messages, page, refreshConversations, resourceId, resourceType,
+  }, [agentId, conversationId, draftStorageKey, messages, page, refreshConversations, resourceId, resourceType,
     sending, toolbar])
 
   /**
@@ -502,11 +528,13 @@ export function useCopilotChat({
     const value = projectId ? String(projectId) : ''
     updateToolbar({ workspace: value })
     setWorkspaceFilter(value)
-    // 工作区绑定影响的是"之后的会话"；切换即开新对话（与切角色同一理由——上下文不漂移）
+    // 工作区绑定影响的是"之后的会话"；切换即开新对话（与切角色同一理由——上下文不漂移）。
+    // 草稿属于被丢弃的上下文：输入框与 sessionStorage 键一并清空。
     setMessages([])
     setConversationId(null)
     setError('')
-  }, [updateToolbar])
+    clearInput()
+  }, [clearInput, updateToolbar])
 
   /** 编排模式切换：deep 仅白名单角色可用（服务端兜底忽略），切换即开新对话。 */
   const selectMode = useCallback((mode) => {
@@ -516,7 +544,8 @@ export function useCopilotChat({
     setMessages([])
     setConversationId(null)
     setError('')
-  }, [toolbar.mode, updateToolbar])
+    clearInput()
+  }, [clearInput, toolbar.mode, updateToolbar])
 
   /** 人机协同开关（逐请求生效，不重置会话）。 */
   const setHitl = useCallback((hitl) => {
@@ -613,6 +642,12 @@ export function useCopilotChat({
     sending,
     error,
     setError,
+    // 输入框草稿：updateInput 逐键同步 sessionStorage；clearInput 供"乐观清空"与
+    // 上下文切换用（键清除）；inputDraftBackup 传给 send，失败时按它恢复草稿
+    input,
+    setInput: updateInput,
+    clearInput,
+    inputDraftBackup: input,
     send,
     reset,
     openConversation,

@@ -32,6 +32,7 @@ import CopilotToolbar from '../components/CopilotToolbar'
 import CopilotTimeline from '../components/CopilotTimeline'
 import { useCopilotChat } from '../hooks/useCopilotChat'
 import { groupConversationsByProject } from '../utils/copilotHistory'
+import { COPILOT_PAGE_DRAFT_KEY } from '../utils/copilotDraft'
 
 /**
  * AI 助手独立页（2026-12-14）。
@@ -205,12 +206,11 @@ export default function CopilotPage() {
   const theme = useTheme()
   const narrow = useMediaQuery(theme.breakpoints.down('md'))
   const [sidebarOpen, setSidebarOpen] = useState(false)
-  const [input, setInput] = useState('')
   // 待发送附件（单文件）：chip 展示，随下一条消息一起走 multipart /chat/upload
   const [attachment, setAttachment] = useState(null)
   const fileInputRef = useRef(null)
 
-  const chat = useCopilotChat()
+  const chat = useCopilotChat({ draftStorageKey: COPILOT_PAGE_DRAFT_KEY })
   const {
     status,
     unavailable,
@@ -242,15 +242,21 @@ export default function CopilotPage() {
     removeConversation,
     recordActionOutcome,
     recordProposalOutcome,
+    // 草稿持久化：input/setInput/clearInput 与 sessionStorage 同步（copilot.draft.page）
+    input,
+    setInput,
+    clearInput,
+    inputDraftBackup,
   } = chat
 
   const handleSend = useCallback(() => {
     const question = input.trim()
     if (!question && !attachment) return
-    setInput('')
+    // 乐观清空（输入+存储键一并清）；请求失败时 send 内部按 inputDraftBackup 恢复草稿
+    clearInput()
     setAttachment(null)
-    send(question, attachment)
-  }, [attachment, input, send])
+    send(question, attachment, { draftBackup: inputDraftBackup })
+  }, [attachment, clearInput, input, inputDraftBackup, send])
 
   /** 附件选择：客户端预检 200MB（与服务端同值），超限给可读错误。 */
   const handleAttachmentChange = useCallback((event) => {
@@ -266,11 +272,12 @@ export default function CopilotPage() {
   }, [setError])
 
   const startNewConversation = useCallback(() => {
-    setInput('')
+    // 新建对话 = 放弃当前草稿（属于被重置的上下文）：输入框与存储键一并清空
+    clearInput()
     setAttachment(null)
     reset()
     setSidebarOpen(false)
-  }, [reset])
+  }, [clearInput, reset])
 
   // 当前绑定的工作区项目名（空串 = 未绑定；提示行据此显隐）
   const workspaceName = useMemo(() => {

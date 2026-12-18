@@ -45,6 +45,7 @@ import {
 import { groupForPath, pickPrompts } from '../constants/copilotPrompts'
 import { timelineEntryOf } from '../hooks/useCopilotChat'
 import { groupConversationsByProject } from '../utils/copilotHistory'
+import { COPILOT_DRAWER_DRAFT_KEY, clearCopilotDraft, readCopilotDraft, writeCopilotDraft } from '../utils/copilotDraft'
 import CopilotTimeline from './CopilotTimeline'
 import CopilotToolbar from './CopilotToolbar'
 
@@ -528,7 +529,17 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
   const [channelId, setChannelId] = useState('')
   const [conversations, setConversations] = useState([])
   const [historyLoading, setHistoryLoading] = useState(false)
-  const [input, setInput] = useState('')
+  // 输入框草稿：sessionStorage 持久化（copilot.draft.drawer），浏览器刷新后找回未发送
+  // 的文字。初始值从存储回填；写入在 setInputDraft 里逐键同步（写入廉价，不设防抖）。
+  const [input, setInputState] = useState(() => readCopilotDraft(COPILOT_DRAWER_DRAFT_KEY))
+  const setInputDraft = (value) => {
+    setInputState(value)
+    writeCopilotDraft(COPILOT_DRAWER_DRAFT_KEY, value)
+  }
+  const clearInputDraft = () => {
+    setInputState('')
+    clearCopilotDraft(COPILOT_DRAWER_DRAFT_KEY)
+  }
   // 待发送附件（单文件）：经 preflight 校验后展示为可移除 chip，随下一条消息一起发出
   const [attachment, setAttachment] = useState(null)
   const [sending, setSending] = useState(false)
@@ -644,7 +655,8 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
   const startNewConversation = useCallback(() => {
     setMessages([])
     setConversationId(null)
-    setInput('')
+    // 新建对话 = 放弃当前草稿（属于被重置的上下文）：输入框与存储键一并清空
+    clearInputDraft()
     setAttachment(null)
     setError('')
     setView('chat')
@@ -688,7 +700,8 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
     setAgentId(nextId)
     setMessages([])
     setConversationId(null)
-    setInput('')
+    // 草稿属于被丢弃的上下文：输入框与 sessionStorage 键一并清空
+    clearInputDraft()
     setAttachment(null)
     setError('')
   }
@@ -786,7 +799,10 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
       ...(file ? { attachment: { name: file.name, size: file.size } } : {}),
     }]
     setMessages(nextMessages)
-    setInput('')
+    // 乐观清空（输入+存储键一并清）；流式/兜底都失败时按本备份恢复草稿（重试不丢字）
+    setInputState('')
+    clearCopilotDraft(COPILOT_DRAWER_DRAFT_KEY)
+    const draftBackup = question
     setAttachment(null)
     // 工作区绑定（V36.1）：与 useCopilotChat 同一口径——选了工作区时，本条消息的
     // 资源绑定以工作区为准（覆盖页面级 none/''），否则会话永远以 none 落库、
@@ -872,6 +888,7 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
       if (file) {
         setError(streamError?.message || '附件发送失败，请稍后重试')
         setMessages(nextMessages)
+        restoreDrawerDraft(draftBackup)
       } else {
         try {
           const data = await copilotChat(payload)
@@ -888,12 +905,22 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
         } catch (err) {
           setError(err.message || 'AI 助手暂时不可用')
           setMessages(nextMessages)
+          restoreDrawerDraft(draftBackup)
         }
       }
     } finally {
       setSending(false)
     }
   }, [agentId, attachment, channelId, context, conversationId, hitl, messages, mode, pathname, sending])
+
+  /**
+   * 发送失败后恢复草稿：把备份文字放回输入框与 sessionStorage（错误重试不丢字）。
+   * 空串时同样走 writeCopilotDraft（其空值分支=removeItem），不会留脏键。
+   */
+  const restoreDrawerDraft = (value) => {
+    setInputState(value)
+    writeCopilotDraft(COPILOT_DRAWER_DRAFT_KEY, value)
+  }
 
   const unavailable = status.checked && !status.available
 
@@ -1317,10 +1344,11 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
                     mode={mode}
                     onModeChange={(next) => {
                       setMode(next)
-                      // 与切角色同一理由：编排模式改变上下文语义，切换即开新对话
+                      // 与切角色同一理由：编排模式改变上下文语义，切换即开新对话。
+                      // 草稿属于被丢弃的上下文：输入框与存储键一并清空。
                       setMessages([])
                       setConversationId(null)
-                      setInput('')
+                      clearInputDraft()
                       setAttachment(null)
                       setError('')
                     }}
@@ -1331,7 +1359,8 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
                       setWorkspace(next)
                       setMessages([])
                       setConversationId(null)
-                      setInput('')
+                      // 草稿属于被丢弃的上下文：输入框与存储键一并清空
+                      clearInputDraft()
                       setAttachment(null)
                       setError('')
                     }}
@@ -1401,7 +1430,7 @@ export default function CopilotDrawer({ open: controlledOpen, onOpenChange } = {
                     placeholder={unavailable ? '未配置大模型，暂不可用' : '输入问题…'}
                     value={input}
                     disabled={sending || unavailable}
-                    onChange={(event) => setInput(event.target.value)}
+                    onChange={(event) => setInputDraft(event.target.value)}
                     onKeyDown={(event) => {
                       if (event.key === 'Enter' && !event.shiftKey) {
                         event.preventDefault()
