@@ -57,6 +57,10 @@ class CopilotPromptSizeTest {
    * project.create / remediation.generate / asset.create）后实测：risk 9118（新最坏）、
    * remediation 9117、scan 9091、asset 9032、report 8939——距 12000 仍有约 2900 余量，
    * 无需再次提额。
+   *
+   * <p>批次④（2026-12-18）给 scan focus 追加两条示例句/重传指引、给分工清单序言追加一行
+   * 显式指路后实测：scan 11192（新最坏）、risk 10251、remediation 10250、asset 10165、
+   * report 10072——scan 距 12000 仍有约 800 余量，无需提额。
    */
   static final int PROMPT_CAP = 12_000;
 
@@ -149,6 +153,61 @@ class CopilotPromptSizeTest {
         .contains("许可证合规助手")
         .contains("修复建议助手")
         .contains("风险评估助手");
+  }
+
+  /**
+   * scan 角色提示必须给「模糊扫描请求」可执行的示例句。
+   *
+   * <p>实测缺口（2026-12-18）：scan 助手 + 「帮我执行全流程的扫描任务」（工作区已绑定项目）→
+   * 模型调 scans.recent 后回了一篇「原因/二选一」长文，但**没有给出用户下一句该说什么**。
+   * 提示里钉两个示例句后，模糊请求必须落到「复制即可用」的下一句话上。
+   */
+  @Test
+  void scan角色提示包含模糊扫描请求的示例句() {
+    service(scanner, aiConfigService).chat("/", "none", "", null, "帮我执行全流程的扫描任务", "scan");
+
+    assertThat(systemContent())
+        .as("模糊扫描请求必须给出可复制执行的示例句，而不是只给二选一论文")
+        .contains("仓库扫描示例")
+        .contains("请为项目 <id> 发起对 <仓库地址> 的仓库扫描")
+        .contains("制品扫描示例")
+        .contains("请评估我刚上传的制品，项目用 <id>");
+  }
+
+  /**
+   * scan 角色提示必须教「口头引用历史制品」的正确重传方式。
+   *
+   * <p>实测缺口（2026-12-18）：scan 助手 + 「请为项目 69 的 uploads/scan_xxx/smoke-app2.zip
+   * 发起扫描」→ 模型正确拒绝（对象键必须来自本轮附件），但只说「把文件作为附件发给我」，
+   * 没讲完整流程（📎 重传 → 系统给对象键 → 再生成提案）。钉一句固定话术后，拒绝即教学。
+   */
+  @Test
+  void scan角色提示包含口头引用历史制品的重传指引() {
+    service(scanner, aiConfigService).chat("/", "none", "", null,
+        "请为项目 69 的 uploads/scan_xxx/smoke-app2.zip 发起扫描", "scan");
+
+    assertThat(systemContent())
+        .as("口头引用历史制品被拒后，必须教用户 📎 重传与对象键机制，而不是只说『发给我』")
+        .contains("重新选择该制品文件")
+        .contains("旧对象键无法口头引用");
+  }
+
+  /**
+   * 分工清单必须带扫描/报告/合规的显式指路行。
+   *
+   * <p>实测缺口（2026-12-18）：risk 助手 + 「帮我执行全流程的扫描任务」→ 模型正确说
+   * 「我的写动作仅限创建客户/创建项目」，但**没告诉用户哪个助手能扫描**——分工清单一行一条
+   * 的描述没有回答「我现在该切到谁」。开头钉一行常用指路后，越界回答必带切换目的地。
+   */
+  @Test
+  void 分工清单包含扫描报告合规的指路行() {
+    service(scanner, aiConfigService).chat("/", "none", "", null, "帮我执行全流程的扫描任务", "risk");
+
+    assertThat(systemContent())
+        .as("越界回答必须给出切换目的地：扫描/报告/合规三类的指路行要钉在分工清单开头")
+        .contains("发起/取消扫描请切到『扫描诊断助手』")
+        .contains("生成报告请切到『报告解读助手』")
+        .contains("合规评估请切到『合规评估助手』");
   }
 
   /**
