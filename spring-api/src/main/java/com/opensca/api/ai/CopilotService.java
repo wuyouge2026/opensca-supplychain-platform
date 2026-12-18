@@ -1017,6 +1017,32 @@ public class CopilotService {
     status.put("agentGroups", CopilotAgents.GROUPS);
     // V36 工具栏：深度委派白名单（前端据此禁用非白名单角色的编排模式选择器）
     status.put("deepAgents", DEEP_MODE_AGENTS);
+    // V36 工具栏：模型通道清单（enabled 视图，apiKey 掩码不回显——前端「模型通道」下拉的数据源）。
+    // 修复：此前 status 不吐通道清单，前端 enabledChannels 恒为空 → 工具栏永远只有「默认通道」，
+    // 管理员注册的 17 个通道一个都选不了。
+    List<Map<String, Object>> enabledChannels = new ArrayList<>();
+    try {
+        Map<String, Object> view = aiConfigService.read();
+        Object channels = view.get("model_channels");
+        if (channels instanceof List<?> list) {
+            for (Object item : list) {
+                if (item instanceof Map<?, ?> channel
+                        && Boolean.TRUE.equals(channel.get("enabled"))) {
+                    Map<String, Object> entry = new LinkedHashMap<>();
+                    entry.put("id", channel.get("id"));
+                    entry.put("name", channel.get("name"));
+                    entry.put("model", channel.get("model"));
+                    entry.put("enabled", true);
+                    entry.put("hasKey", channel.get("hasKey"));
+                    enabledChannels.add(entry);
+                }
+            }
+        }
+    } catch (Exception ex) {
+        // 通道视图读取失败不影响 Copilot 可用性：下拉退化为仅「默认通道」
+        log.warn("读取模型通道清单失败（模型通道下拉将只显示默认通道）: {}", ex.getMessage());
+    }
+    status.put("enabledChannels", enabledChannels);
     return status;
   }
 
