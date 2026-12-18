@@ -66,8 +66,17 @@ class CopilotPromptSizeTest {
    * 工具清单一行 + focus 取数指引两条）后实测：scan 11471（仍最坏，+279）、risk 10251、
    * remediation 10250、asset 10165、report 10072（其余四角色不动）——距 12000 约 529 余量，
    * 无需提额；scan 再次增长前先考虑裁既有描述。
+   *
+   * <p><b>为什么从 12000 提到 12500（批次⑥，2026-12-18）：</b>risk（默认角色）获准提案三个
+   * 扫描动作（scan.create.repo / scan.create.upload / scan.cancel）后，其动作清单从 2 条变
+   * 5 条——动作协议按动作线性增长（每动作一条 id+说明+JSON 参数 schema，约 700 字符），
+   * 仅结构增长即 +2075，新增的引导要点（制品扫描取数/示例句）只占 ~340。即使删光引导
+   * risk 也到 ~11986，逼近 12000；所以裁提示词救不回这个量级，与批次②③的提额先例一致
+   * （动作参数说明是模型正确填参的唯一来源，删不得）。取 12500 的依据：仍远低于 scanner
+   * 的 20000 单条硬上限（risk 实测 12326，余量 7674 ≈ 硬上限的 38%），给对话历史与本轮
+   * 消息留足空间。
    */
-  static final int PROMPT_CAP = 12_000;
+  static final int PROMPT_CAP = 12_500;
 
   private ScannerBusinessClient scanner;
   private AiConfigService aiConfigService;
