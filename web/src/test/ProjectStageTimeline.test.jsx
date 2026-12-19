@@ -129,6 +129,47 @@ describe('项目详情 · 评估阶段时间线', () => {
     expect(screen.getByText('资产接入')).toBeTruthy()
   })
 
+  it('门禁 409 时整列渲染失败规则（P1）', async () => {
+    const user = userEvent.setup()
+    const gateFailures = [
+      { rule: 'sbom_transparency_no_sbom', message: '透明化未完成：尚未生成 SBOM' },
+      { rule: 'risk_grading_no_report', message: '风险定级未完成：尚未生成风险报告' },
+    ]
+    advanceProjectStage.mockRejectedValue(
+      Object.assign(new Error('阶段 4 准出条件未通过：'), {
+        status: 409,
+        gate: { passed: false, failures: gateFailures },
+      }),
+    )
+    render(<ProjectStageTimeline projectId="7" />)
+
+    await screen.findByText('SBOM 透明化')
+    await user.click(screen.getAllByRole('button', { name: '标记完成' })[0])
+    await user.click(await screen.findByRole('button', { name: '确认' }))
+
+    const area = await screen.findByTestId('stage-gate-failures-2')
+    expect(area).toBeTruthy()
+    // 全量失败规则一次可见，不只第一条（渲染带「· 」前缀，用子串匹配）
+    expect(screen.getByText(/透明化未完成：尚未生成 SBOM/)).toBeTruthy()
+    expect(screen.getByText(/风险定级未完成：尚未生成风险报告/)).toBeTruthy()
+    // 顶部 notice 仍显示服务端消息（gate 区标题也含「准出」，用完整短语区分）
+    expect(screen.getByText('阶段 4 准出条件未通过：')).toBeTruthy()
+  })
+
+  it('COMPLETED 阶段带 reopened 标记时渲染回环徽章（P1）', async () => {
+    fetchProjectStages.mockResolvedValue({
+      ...STAGES,
+      items: STAGES.items.map((s, i) => (
+        i === 0 ? { ...s, reopened: true, reopenReason: '检测到复测回环（RETEST_RESOLVED）' } : s)),
+    })
+    render(<ProjectStageTimeline projectId="7" />)
+
+    const badge = await screen.findByTestId('stage-reopen-badge-1')
+    expect(badge.textContent).toContain('回环待复核')
+    // 非回环阶段没有徽章
+    expect(screen.queryByTestId('stage-reopen-badge-2')).toBeNull()
+  })
+
   it('接口失败时展示错误 Alert 不破坏页面', async () => {
     fetchProjectStages.mockRejectedValue(new Error('阶段时间线加载失败'))
     render(<ProjectStageTimeline projectId="7" />)

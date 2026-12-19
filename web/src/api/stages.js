@@ -18,6 +18,9 @@ async function stageRequest(config) {
       '阶段时间线加载失败'
     const error = new Error(message)
     error.status = err.response?.status
+    // 门禁 409（P1）：保留完整 gate 结构 {passed, failures:[{rule, message}]}，
+    // 时间线把失败规则整列渲染，不只第一条
+    error.gate = err.response?.data?.gate || null
     error.response = err.response
     throw error
   }
@@ -43,7 +46,10 @@ export async function fetchProjectStages(projectId) {
  * POST /projects/:projectId/stages/:stageNo/status — 推进阶段状态（需 project:edit）。
  *
  * P0 最小状态机：PENDING→IN_PROGRESS→COMPLETED；任意→BLOCKED；BLOCKED→IN_PROGRESS；
- * COMPLETED 终态；前序阶段未全部 COMPLETED 时 409（顺序门禁骨架）。
+ * COMPLETED 终态；前序阶段未全部 COMPLETED 时 409（顺序门禁）。
+ *
+ * P1 数据门禁：COMPLETED 前按阶段准出条件判定（资产/扫描/SBOM/报告/整改/哈希），
+ * 未过时 409 且 err.gate = {passed:false, failures:[{rule, message}]}（全量失败规则）。
  *
  * @param {string|number} projectId 项目 ID
  * @param {number} stageNo 阶段号 1..7

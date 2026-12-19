@@ -12,14 +12,15 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 项目七阶段编排接口（P0 骨架，2026-12-18）。
+ * 项目七阶段编排接口（P1：数据门禁 + 回环标记，2026-12-18）。
  *
  * <p>读取对所有可访问项目的登录用户开放（与 GET /projects 同一面）；状态推进要求
  * {@code project:edit}（V23 已种子的既有权限点，不新增权限串）。读写都按当前租户过滤，
  * 跨租户按不存在 404。
  *
- * <p>阶段门禁自动判定（准入/准出数据驱动）与六态流转是 P1——本控制器只暴露
- * P0 的实例化读取与最小状态推进。
+ * <p>P1 新增：COMPLETED 推进经数据门禁判定（未过 409，body 带全量失败规则）；
+ * 列表响应的 COMPLETED 阶段 2/3/4 带只读 {@code reopened}/{@code reopenReason}
+ * 回环标记。项目状态六态流转在 ProjectController。
  */
 @RestController
 @RequestMapping("/api/projects/{projectId}/stages")
@@ -46,8 +47,13 @@ public class ProjectStageController {
   }
 
   /**
-   * 推进阶段状态（P0 最小状态机：PENDING→IN_PROGRESS→COMPLETED；任意→BLOCKED；
-   * BLOCKED→IN_PROGRESS；COMPLETED 终态；顺序门禁骨架——前序未全部 COMPLETED 时 409）。
+   * 推进阶段状态（P0 最小状态机 + P1 数据门禁：PENDING→IN_PROGRESS→COMPLETED；
+   * 任意→BLOCKED；BLOCKED→IN_PROGRESS；COMPLETED 终态；顺序门禁 + 阶段准出门禁）。
+   *
+   * <p>门禁 409 的留痕：推进事务因 {@code GateRejectedException} 回滚，note 标记与
+   * 审计（{@code PROJECT_STAGE_GATE_REJECTED}）在 catch 里经
+   * {@link ProjectStageService#recordGateRejection} 补记（独立调用）；留痕自身失败
+   * 只记 warn，绝不把 409 变成 500。
    *
    * @param projectId 项目 ID（必须属于当前租户）
    * @param stageNo   阶段号 1..7
@@ -60,7 +66,12 @@ public class ProjectStageController {
       @PathVariable long projectId,
       @PathVariable int stageNo,
       @Valid @RequestBody StatusChangeRequest request) {
-    return projectStageService.changeStatus(projectId, stageNo, request);
+    try {
+      return projectStageService.changeStatus(projectId, stageNo, request);
+    } catch (com.opensca.api.common.GateRejectedException rejected) {
+      projectStageService.recordGateRejection(projectId, stageNo, rejected.failures());
+      throw rejected;
+    }
   }
 
   /**

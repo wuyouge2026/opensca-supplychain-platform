@@ -1,6 +1,7 @@
 package com.opensca.api.project;
 
 import com.opensca.api.audit.AuditService;
+import com.opensca.api.common.GateRejectedException;
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.common.StateConflictException;
 import com.opensca.api.security.TenantScope;
@@ -24,7 +25,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 项目七阶段编排层（P0 骨架，2026-12-18）。
+ * 项目七阶段编排层（P1：阶段门禁数据驱动判定 + 回环记录，2026-12-18）。
  *
  * <p>把路线图（docs/superpowers/specs/2026-12-18-roadmap-final-no-third-party.md §二）的
  * 七阶段显式实例化到每个项目：建项目自动写入 7 行（阶段 1 自动开始），存量项目经
@@ -33,15 +34,21 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li><b>实例化</b>：7 行一条参数化批量 INSERT，幂等键 {@code uk_stage(project_id, stage_no)}
  *       + 先 COUNT 兜底；审计 {@code PROJECT_STAGE_INSTANTIATED}。</li>
  *   <li><b>读取</b>：{@link #listStages} 租户隔离（跨租户按不存在 404），每阶段带防御式
- *       {@code dataSummary}（取数失败/缺数据 → null 字段或 null 摘要，绝不 500）。</li>
- *   <li><b>状态推进</b>（P0 最小集）：PENDING→IN_PROGRESS→COMPLETED 主路径，任意（非终态）
- *       →BLOCKED，BLOCKED→IN_PROGRESS 打回；COMPLETED 为终态；COMPLETED 还要求此前所有
- *       阶段已 COMPLETED（顺序门禁的骨架——数据驱动的准入/准出判定是 P1）。
- *       每次推进审计 {@code PROJECT_STAGE_STATUS_CHANGED}（from/to/stageNo）。</li>
+ *       {@code dataSummary}（取数失败/缺数据 → null 字段或 null 摘要，绝不 500）；
+ *       P1 起对 COMPLETED 的阶段 2/3/4 派生只读 {@code reopened} 回环标记
+ *       （关闭后有更新扫描任务 → true + reopenReason，不改落库状态）。</li>
+ *   <li><b>状态推进</b>：PENDING→IN_PROGRESS→COMPLETED 主路径，任意（非终态）
+ *       →BLOCKED，BLOCKED→IN_PROGRESS 打回；COMPLETED 为终态。两道门禁叠加：
+ *       ① P0 顺序门禁（前序阶段全部 COMPLETED）；② P1 数据门禁——目标阶段自身的
+ *       准出条件从真实数据判定（{@link #evaluateCompletionGate}），未满足抛
+ *       {@code GateRejectedException}（409 + 全量失败规则列表，不只第一条）。
+ *       每次推进审计 {@code PROJECT_STAGE_STATUS_CHANGED}；通过时门禁结论随 note
+ *       留痕进审计 detail，拒绝时由控制器经 {@link #recordGateRejection} 补记
+ *       （主事务已回滚，不能靠同一事务留痕）。</li>
  * </ul>
  *
- * <p>不在此处表达的 P1 内容：阶段门禁自动判定（用扫描/可达性/SBOM/整改数据判准入准出）、
- * 项目状态六态流转、门禁结论字段。
+ * <p>项目状态六态流转（草稿/进行中/待整改/待验证/已闭环/已归档）在 ProjectService，
+ * 不在此处表达。
  */
 @Service
 public class ProjectStageService {
@@ -71,6 +78,8 @@ public class ProjectStageService {
   public static final String ACTION_STAGE_INSTANTIATED = "PROJECT_STAGE_INSTANTIATED";
   /** 审计动作：状态推进（detail 记 from/to/stageNo）。 */
   public static final String ACTION_STAGE_STATUS_CHANGED = "PROJECT_STAGE_STATUS_CHANGED";
+  /** 审计动作：门禁拒绝留痕（独立于推进审计——主事务已回滚，单独补记）。 */
+  public static final String ACTION_STAGE_GATE_REJECTED = "PROJECT_STAGE_GATE_REJECTED";
 
   /** 阶段行投影（列表与推进共用同一 SELECT，保证口径一致）。 */
   public record StageRow(int stageNo, String stageKey, String stageName, String status,
@@ -82,12 +91,23 @@ public class ProjectStageService {
   private final JdbcTemplate jdbcTemplate;
   private final TenantScope tenantScope;
   private final AuditService auditService;
+  /** 制品哈希惰性补算（阶段 7 门禁专用）；P0 三参构造器传 null，门禁按缺失口径失败。 */
+  private final ArtifactHashResolver artifactHashResolver;
 
+  /** P0 兼容构造：无哈希解析器（阶段 7 门禁按「哈希未留档」可读口径失败）。 */
   public ProjectStageService(JdbcTemplate jdbcTemplate, TenantScope tenantScope,
       AuditService auditService) {
+    this(jdbcTemplate, tenantScope, auditService, null);
+  }
+
+  /** P1 完整构造：装配制品哈希惰性补算实现（scan 包适配器；多构造器时显式 @Autowired）。 */
+  @org.springframework.beans.factory.annotation.Autowired
+  public ProjectStageService(JdbcTemplate jdbcTemplate, TenantScope tenantScope,
+      AuditService auditService, ArtifactHashResolver artifactHashResolver) {
     this.jdbcTemplate = jdbcTemplate;
     this.tenantScope = tenantScope;
     this.auditService = auditService;
+    this.artifactHashResolver = artifactHashResolver;
   }
 
   // ── 实例化 ───────────────────────────────────────────────
@@ -172,7 +192,12 @@ public class ProjectStageService {
 
     List<Map<String, Object>> items = new ArrayList<>(rows.size());
     for (StageRow row : rows) {
-      items.add(toItem(row, summaries.get(row.stageNo())));
+      Map<String, Object> item = toItem(row, summaries.get(row.stageNo()));
+      // 回环记录（P1，只读派生）：COMPLETED 阶段关闭后发生更新的扫描 → reopened 标记。
+      // 不改落库状态（P0 的 COMPLETED 语义不变），flag 只是「回环发生了」的信息展示。
+      item.put("reopened", deriveReopened(row, projectId));
+      item.put("reopenReason", deriveReopenReason(row, projectId));
+      items.add(item);
     }
 
     Map<String, Object> result = new LinkedHashMap<>();
@@ -196,19 +221,82 @@ public class ProjectStageService {
     return item;
   }
 
+  // ── 回环记录（只读派生，P1） ─────────────────────────────
+
+  /**
+   * COMPLETED 阶段 2/3/4 关闭后是否有更新的扫描任务（created_at > completed_at）。
+   *
+   * <p>复测/重扫回环已经存在（finding_retest 即平台的重扫闭环）；本方法把回环在阶段层
+   * 变为可见：阶段关了之后又跑了一次扫描，说明该阶段的「完成」建立在旧数据上。
+   * 只做信息展示——不自动回写阶段状态（P0 语义不变），探测失败降级 false 不拖垮列表。
+   *
+   * <p>只针对阶段 2/3/4（自动化检测/依赖治理/SBOM）：它们的完成以扫描结果为依据，
+   * 重扫才构成「数据比阶段结论新」；阶段 1/5/6/7 的完成依据不是扫描任务本身。
+   */
+  private boolean deriveReopened(StageRow row, long projectId) {
+    if (!STATUS_COMPLETED.equals(row.status())
+        || row.completedAt() == null
+        || (row.stageNo() != 2 && row.stageNo() != 3 && row.stageNo() != 4)) {
+      return false;
+    }
+    try {
+      List<Long> newer = jdbcTemplate.query(
+          """
+          SELECT id FROM scan_task
+          WHERE project_id = ? AND created_at > ?
+          ORDER BY id DESC LIMIT 1
+          """,
+          (rs, rowNum) -> rs.getLong(1), projectId, Timestamp.from(row.completedAt()));
+      return !newer.isEmpty();
+    } catch (RuntimeException ex) {
+      log.warn("回环探测失败（降级为未回环）: projectId={} stageNo={}", projectId, row.stageNo(), ex);
+      return false;
+    }
+  }
+
+  /**
+   * 回环原因：能查到完成时点之后的 RETEST_RESOLVED 审计（该项目的 finding 复测收口）
+   * 就归因复测回环；查不到但确有更新扫描时给通用文案。
+   */
+  private String deriveReopenReason(StageRow row, long projectId) {
+    if (!deriveReopened(row, projectId)) {
+      return null;
+    }
+    try {
+      List<Long> audits = jdbcTemplate.query(
+          """
+          SELECT a.id FROM audit_log a
+          WHERE a.action = 'RETEST_RESOLVED' AND a.created_at > ?
+            AND a.target_id IN (SELECT CAST(id AS CHAR) FROM finding WHERE project_id = ?)
+          LIMIT 1
+          """,
+          (rs, rowNum) -> rs.getLong(1), Timestamp.from(row.completedAt()), projectId);
+      if (!audits.isEmpty()) {
+        return "检测到复测回环（RETEST_RESOLVED）";
+      }
+    } catch (RuntimeException ex) {
+      log.warn("回环原因归因失败（用通用文案）: projectId={} stageNo={}", projectId, row.stageNo(), ex);
+    }
+    return "检测到更新的扫描任务";
+  }
+
   // ── 状态推进 ─────────────────────────────────────────────
 
   /**
-   * 推进阶段状态（P0 最小状态机）。
+   * 推进阶段状态（P0 最小状态机 + P1 数据门禁）。
    *
    * <p>允许：PENDING→IN_PROGRESS、IN_PROGRESS→COMPLETED、任意非终态→BLOCKED、
-   * BLOCKED→IN_PROGRESS；COMPLETED 为终态；不允许回 PENDING。COMPLETED 还要求前序
-   * 阶段全部 COMPLETED（顺序门禁骨架）。非法跃迁/顺序不满足 →
-   * {@link StateConflictException}（409）；非法状态名 → {@link IllegalArgumentException}（400）。
+   * BLOCKED→IN_PROGRESS；COMPLETED 为终态；不允许回 PENDING。COMPLETED 要求两道门禁
+   * 全过：① 前序阶段全部 COMPLETED（P0 顺序门禁骨架）；② 目标阶段自身的准出条件从
+   * 真实数据判定（{@link #evaluateCompletionGate}）。任一不过 →
+   * {@link StateConflictException} / {@code GateRejectedException}（409，可读文案；
+   * 门禁 409 的 body 带全量失败规则列表）；非法状态名 →
+   * {@link IllegalArgumentException}（400）。
    *
    * <p>时间戳口径：started_at 只在首次进入 IN_PROGRESS 时写（BLOCKED→IN_PROGRESS 且从未
    * 开始过也计首次）；completed_at 只在进入 COMPLETED 时写。owner/note 传值则覆盖，
-   * 不传（null/空白）保留原值。每次推进写审计。
+   * 不传（null/空白）保留原值。COMPLETED 时门禁结论追加进 note 留痕（{@code 门禁通过
+   * <UTC时间>}）；每次推进写审计（detail 带 gate 结论）。
    */
   @Transactional
   public Map<String, Object> changeStatus(long projectId, int stageNo,
@@ -230,6 +318,16 @@ public class ProjectStageService {
 
     validateTransition(current, target, stageNo, projectId);
 
+    // P1 数据门禁：只在进入 COMPLETED 时判定（P0 顺序门禁已在 validateTransition 内）
+    Map<String, Object> gate = null;
+    if (STATUS_COMPLETED.equals(target)) {
+      gate = evaluateCompletionGate(stageNo, projectId);
+      if (!Boolean.TRUE.equals(gate.get("passed"))) {
+        List<Map<String, Object>> failures = gateFailures(gate);
+        throw new GateRejectedException(buildGateMessage(stageNo, failures), failures);
+      }
+    }
+
     Instant now = Instant.now();
     Instant startedAt = row.startedAt() != null
         ? row.startedAt()
@@ -241,6 +339,11 @@ public class ProjectStageService {
     String note = request.note() != null && !request.note().isBlank()
         ? normalizeNote(request.note())
         : row.note();
+    // 门禁结论随 note 留痕（P1）：通过时追加「门禁通过 <UTC>」，同一事务写入，
+    // 拒绝走不到这里（由控制器经 recordGateRejection 补记，见方法注释）。
+    if (gate != null) {
+      note = appendGateToNote(note, true, List.of(), now);
+    }
 
     jdbcTemplate.update(
         """
@@ -262,11 +365,253 @@ public class ProjectStageService {
     detail.put("toStatus", target);
     detail.put("owner", owner);
     detail.put("note", note);
+    if (gate != null) {
+      detail.put("gate", gate);
+    }
     auditService.record(tenantScope.currentUsername(), ACTION_STAGE_STATUS_CHANGED,
         "project_stage", String.valueOf(projectId), detail);
 
     return toItem(new StageRow(stageNo, row.stageKey(), row.stageName(), target, owner, note,
         startedAt, completedAt), null);
+  }
+
+  /**
+   * 门禁拒绝留痕（独立调用，非主事务）：推进事务因 409 回滚，note 标记与审计在这里补记。
+   *
+   * <p>为什么不在 changeStatus 里写：同一事务里先抛异常后写留痕不可能——回滚会连带把
+   * 留痕也吞掉。控制器 catch {@code GateRejectedException} 后调本方法；本方法自身
+   * 吞掉一切异常（留痕失败只记 warn，绝不把可读的 409 变成 500）。
+   */
+  public void recordGateRejection(long projectId, int stageNo,
+      List<Map<String, Object>> failures) {
+    try {
+      jdbcTemplate.update(
+          """
+          UPDATE project_stage
+             SET note = CONCAT(COALESCE(note, ''), ?)
+           WHERE project_id = ? AND stage_no = ? AND tenant_id = ?
+          """,
+          appendGateToNote(null, false, failures, Instant.now()),
+          projectId, stageNo, tenantScope.requireTenantId());
+      Map<String, Object> detail = new LinkedHashMap<>();
+      detail.put("projectId", projectId);
+      detail.put("stageNo", stageNo);
+      detail.put("failures", failures == null ? List.of() : failures);
+      auditService.record(tenantScope.currentUsername(), ACTION_STAGE_GATE_REJECTED,
+          "project_stage", String.valueOf(projectId), detail);
+    } catch (RuntimeException ex) {
+      log.warn("门禁拒绝留痕失败（不影响 409 响应）: projectId={} stageNo={}",
+          projectId, stageNo, ex);
+    }
+  }
+
+  /** note 留痕口径：通过/拒绝都带 UTC 时间戳，拒绝额外列出失败规则消息。 */
+  private static String appendGateToNote(String base, boolean passed,
+      List<Map<String, Object>> failures, Instant at) {
+    StringBuilder sb = new StringBuilder(base == null || base.isBlank() ? "" : base.trim());
+    sb.append(sb.isEmpty() ? "" : "；");
+    sb.append(passed ? "门禁通过 " : "门禁未过 ").append(at.toString());
+    if (!passed) {
+      for (Map<String, Object> failure : failures) {
+        sb.append("｜").append(failure.get("message"));
+      }
+    }
+    return sb.toString();
+  }
+
+  private static String buildGateMessage(int stageNo, List<Map<String, Object>> failures) {
+    StringBuilder sb = new StringBuilder("阶段 ").append(stageNo).append(" 准出条件未通过：");
+    for (Map<String, Object> failure : failures) {
+      sb.append("「").append(failure.get("message")).append("」");
+    }
+    return sb.toString();
+  }
+
+  @SuppressWarnings("unchecked")
+  private static List<Map<String, Object>> gateFailures(Map<String, Object> gate) {
+    Object value = gate.get("failures");
+    return value instanceof List ? (List<Map<String, Object>>) value : List.of();
+  }
+
+  /**
+   * 阶段准出条件判定（P1，数据驱动）：按阶段号用现有数据回答「这个阶段能不能 COMPLETED」。
+   *
+   * <p>口径与 {@code dataSummary} 同源（同一批表，不引入新数据源）：
+   * <ol>
+   *   <li>1 资产接入：资产 ≥1 或扫描任务 ≥1（制品即资产来源）。</li>
+   *   <li>2 自动化检测：存在至少一次 COMPLETED 扫描（0 发现也过——完成以「跑过且收口」为准）。</li>
+   *   <li>3 依赖治理：存在 COMPLETED 扫描即可判定；<b>不强制</b> depreach 发现数
+   *       （可达性仅 Java/JS/Python 引擎提供，其它语言无结论，如实口径）。</li>
+   *   <li>4 SBOM 透明化：SBOM 记录 ≥1。</li>
+   *   <li>5 风险定级：项目口径的报告 ≥1。</li>
+   *   <li>6 闭环处置：无强制数据条件（整改计划可选）；有 OPEN 的 critical/high 发现且
+   *       无对应处置计划才拦（规则口径：该类发现未进入整改闭环）。</li>
+   *   <li>7 可信验证：最近上传制品任务的 SHA-256 已留档；缺失时先惰性补算
+   *       （{@link ArtifactHashResolver}，单对象流式哈希），补不出给可读文案。</li>
+   * </ol>
+   *
+   * @return {@code {passed: boolean, failures: [{rule, message}]}}——全部失败规则一次给出
+   */
+  public Map<String, Object> evaluateCompletionGate(int stageNo, long projectId) {
+    List<Map<String, Object>> failures = new ArrayList<>();
+    try {
+      switch (stageNo) {
+        case 1 -> gateAssetIntake(projectId, failures);
+        case 2 -> gateAutoScan(projectId, failures);
+        case 3 -> gateDepGovernance(projectId, failures);
+        case 4 -> gateSbomTransparency(projectId, failures);
+        case 5 -> gateRiskGrading(projectId, failures);
+        case 6 -> gateClosedLoop(projectId, failures);
+        case 7 -> gateTrustedVerify(projectId, failures);
+        default -> { /* 未知阶段号：不设数据门禁（阶段号合法性由调用方先行校验） */ }
+      }
+    } catch (RuntimeException ex) {
+      // fail-closed：门禁取数失败不能静默放行（那等于没有门禁）；
+      // 折叠为统一失败规则，重试通常可恢复。
+      log.warn("门禁取数失败（fail-closed）: projectId={} stageNo={}", projectId, stageNo, ex);
+      failures.clear();
+      failures.add(Map.of("rule", "gate_evaluation_failed",
+          "message", "门禁数据评估失败，请稍后重试"));
+    }
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("passed", failures.isEmpty());
+    result.put("failures", failures);
+    return result;
+  }
+
+  /** 阶段 1：资产 ≥1 或扫描 ≥1（制品即资产来源）。 */
+  private void gateAssetIntake(long projectId, List<Map<String, Object>> failures) {
+    Integer assetCount = jdbcTemplate.queryForObject(
+        "SELECT COUNT(*) FROM asset WHERE project_id = ?", Integer.class, projectId);
+    Integer scanCount = assetCount != null && assetCount > 0 ? 0 : jdbcTemplate.queryForObject(
+        "SELECT COUNT(*) FROM scan_task WHERE project_id = ?", Integer.class, projectId);
+    if ((assetCount == null || assetCount == 0) && (scanCount == null || scanCount == 0)) {
+      failures.add(Map.of("rule", "asset_intake_no_data",
+          "message", "资产接入未完成：项目下无资产/扫描记录"));
+    }
+  }
+
+  /** 阶段 2/3 共用：存在至少一次 COMPLETED 扫描（0 发现也过）。 */
+  private void requireCompletedScan(long projectId, String rule, String message,
+      List<Map<String, Object>> failures) {
+    Integer completed = jdbcTemplate.queryForObject(
+        "SELECT COUNT(*) FROM scan_task WHERE project_id = ? AND status = 'COMPLETED'",
+        Integer.class, projectId);
+    if (completed == null || completed == 0) {
+      failures.add(Map.of("rule", rule, "message", message));
+    }
+  }
+
+  /** 阶段 2：有 COMPLETED 扫描即过（0 发现也算完成）。 */
+  private void gateAutoScan(long projectId, List<Map<String, Object>> failures) {
+    requireCompletedScan(projectId, "auto_scan_no_completed_scan",
+        "自动化检测未完成：尚无已完成的扫描任务", failures);
+  }
+
+  /**
+   * 阶段 3：有 COMPLETED 扫描即过——不强制 depreach 发现数（可达性结论只有
+   * Java/JS/Python 引擎产出，其它语言无结论，如实口径不伪造）。
+   */
+  private void gateDepGovernance(long projectId, List<Map<String, Object>> failures) {
+    requireCompletedScan(projectId, "dep_governance_no_scan",
+        "依赖治理未完成：尚无扫描结果可判定", failures);
+  }
+
+  /** 阶段 4：SBOM 记录 ≥1。 */
+  private void gateSbomTransparency(long projectId, List<Map<String, Object>> failures) {
+    Integer count = jdbcTemplate.queryForObject(
+        "SELECT COUNT(*) FROM sbom_record WHERE project_id = ?", Integer.class, projectId);
+    if (count == null || count == 0) {
+      failures.add(Map.of("rule", "sbom_transparency_no_sbom",
+          "message", "透明化未完成：尚未生成 SBOM"));
+    }
+  }
+
+  /** 阶段 5：项目口径的报告 ≥1（报告经 scan_task 归属项目，与 dataSummary 同链）。 */
+  private void gateRiskGrading(long projectId, List<Map<String, Object>> failures) {
+    Integer count = jdbcTemplate.queryForObject(
+        """
+        SELECT COUNT(*) FROM report r
+         WHERE r.scan_task_id IN (SELECT st.id FROM scan_task st WHERE st.project_id = ?)
+        """,
+        Integer.class, projectId);
+    if (count == null || count == 0) {
+      failures.add(Map.of("rule", "risk_grading_no_report",
+          "message", "风险定级未完成：尚未生成风险报告"));
+    }
+  }
+
+  /**
+   * 阶段 6：默认放行（整改计划可选——无发现的项自然闭环）；
+   * 存在 OPEN 的 critical/high 发现且无对应处置计划才拦。
+   */
+  private void gateClosedLoop(long projectId, List<Map<String, Object>> failures) {
+    Integer unhandled = jdbcTemplate.queryForObject(
+        """
+        SELECT COUNT(*) FROM finding f
+         WHERE f.project_id = ?
+           AND LOWER(f.severity) IN ('critical', 'high')
+           AND LOWER(f.status) NOT IN
+               ('fixed', 'false_positive', 'wont_fix', 'closed', 'accepted', 'resolved')
+           AND NOT EXISTS (SELECT 1 FROM remediation_plan rp WHERE rp.finding_id = f.id)
+        """,
+        Integer.class, projectId);
+    if (unhandled != null && unhandled > 0) {
+      failures.add(Map.of("rule", "closed_loop_unhandled_high_risk",
+          "message", "存在高危未闭环发现且无处置计划"));
+    }
+  }
+
+  /**
+   * 阶段 7：最近上传制品任务的 SHA-256 已留档即过；缺失（历史行）先惰性补算一次
+   * （单对象流式哈希，{@link ArtifactHashResolver}），补不出给可读文案；无上传制品
+   * 任务给「尚无上传制品的扫描任务」。
+   */
+  private void gateTrustedVerify(long projectId, List<Map<String, Object>> failures) {
+    Long latest = latestArtifactScanTaskId(projectId);
+    if (latest == null) {
+      failures.add(Map.of("rule", "trusted_verify_no_scan",
+          "message", "可信验证未完成：尚无上传制品的扫描任务"));
+      return;
+    }
+    String sha = artifactSha256Of(latest);
+    if (sha != null && !sha.isBlank()) {
+      return;
+    }
+    sha = artifactHashResolver == null ? null : artifactHashResolver.ensureSha256(latest);
+    if (sha == null || sha.isBlank()) {
+      failures.add(Map.of("rule", "trusted_verify_no_artifact_hash",
+          "message", "制品哈希未留档，请重新上传制品或等待补算"));
+    }
+  }
+
+  /** 指定任务的留档哈希（行缺失/列为 null 都返回 null）。 */
+  private String artifactSha256Of(long scanTaskId) {
+    try {
+      Map<String, Object> task = jdbcTemplate.queryForMap(
+          "SELECT artifact_sha256 FROM scan_task WHERE id = ?", scanTaskId);
+      Object sha = task.get("artifact_sha256");
+      return sha == null ? null : String.valueOf(sha);
+    } catch (EmptyResultDataAccessException missingRow) {
+      return null;
+    }
+  }
+
+  /** 最近一次「上传制品」扫描任务 ID（uploads/ 前缀；repo 扫描无制品不算）。 */
+  private Long latestArtifactScanTaskId(long projectId) {
+    try {
+      Map<String, Object> task = jdbcTemplate.queryForMap(
+          """
+          SELECT id FROM scan_task
+           WHERE project_id = ? AND input_object_key LIKE 'uploads/%'
+           ORDER BY id DESC LIMIT 1
+          """,
+          projectId);
+      Object id = task.get("id");
+      return id instanceof Number number ? number.longValue() : null;
+    } catch (EmptyResultDataAccessException noArtifactTask) {
+      return null;
+    }
   }
 
   /**
@@ -320,7 +665,7 @@ public class ProjectStageService {
         case 4 -> summarizeSbomTransparency(projectId);
         case 5 -> summarizeRiskGrading(projectId);
         case 6 -> summarizeClosedLoop(projectId);
-        case 7 -> summarizeTrustedVerify();
+        case 7 -> summarizeTrustedVerify(projectId);
         default -> null;
       };
     } catch (RuntimeException ex) {
@@ -427,18 +772,34 @@ public class ProjectStageService {
   }
 
   /**
-   * 阶段 7 可信验证：制品 SHA-256 哈希留档。
+   * 阶段 7 可信验证：最近一次上传制品扫描任务的 SHA-256 留档（V38）。
    *
-   * <p><b>降级口径（路线图 §五）</b>：P0 时点平台还没有「上传制品 SHA-256 留档」的存储列
-   * （checklist_evidence.checksum 是证据文件的，不是制品的）——这里如实返回
-   * {@code artifactSha256=null, artifactSha256Available=false} 并注明，绝不伪造哈希。
-   * 哈希计算与留档是后续切片的工作；密码学验签（cosign/SLSA L3）按路线图明确不做。
+   * <p><b>P1 口径</b>：读最近一次 uploads/ 任务的 {@code scan_task.artifact_sha256}
+   * （上传/登记时点由 ScanService 计算）。哈希已留档 → 展示前 16 位；缺失（历史行）
+   * → {@code artifactSha256=null, artifactSha256Available=false} + 可读说明
+   * （用户重新上传制品或由门禁惰性补算 {@code ensureArtifactSha256}）；repo 扫描
+   * 与无扫描 → null + 无任务口径。绝不伪造哈希；密码学验签（cosign/SLSA L3）
+   * 按路线图明确不做。
    */
-  private Map<String, Object> summarizeTrustedVerify() {
+  private Map<String, Object> summarizeTrustedVerify(long projectId) {
     Map<String, Object> summary = new LinkedHashMap<>();
-    summary.put("artifactSha256", null);
-    summary.put("artifactSha256Available", false);
-    summary.put("note", "制品 SHA-256 哈希留档能力尚未上线（P0 不建哈希），如实标注为 null");
+    Long latest = latestArtifactScanTaskId(projectId);
+    if (latest == null) {
+      summary.put("artifactSha256", null);
+      summary.put("artifactSha256Available", false);
+      summary.put("note", "尚无上传制品的扫描任务（制品哈希在上传/登记时点留档）");
+      return summary;
+    }
+    String sha = artifactSha256Of(latest);
+    if (sha == null || sha.isBlank()) {
+      summary.put("artifactSha256", null);
+      summary.put("artifactSha256Available", false);
+      summary.put("note", "制品哈希未留档（历史任务），可重新上传制品或等待补算");
+      return summary;
+    }
+    summary.put("artifactSha256", sha);
+    summary.put("artifactSha256Available", true);
+    summary.put("latestScanTaskId", latest);
     return summary;
   }
 

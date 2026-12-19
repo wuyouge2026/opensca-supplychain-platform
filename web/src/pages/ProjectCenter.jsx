@@ -27,6 +27,7 @@ import SearchIcon from '@mui/icons-material/Search'
 import AddIcon from '@mui/icons-material/Add'
 import { RISK_COLORS, getLevelFromScore, formatDateTime } from '../utils'
 import { fetchProjects, upsertProject, fetchCustomers } from '../api/client'
+import { changeProjectStatus, PROJECT_STATUS_LABELS } from '../api/projects'
 import { useActiveCustomer } from '../hooks/useActiveCustomer'
 
 function normalizeProject(project) {
@@ -41,6 +42,8 @@ function normalizeProject(project) {
     score,
     level: project.latest_level || project.level || getLevelFromScore(score),
     lastScan: project.last_scan_at || project.updated_at || project.created_at || '',
+    // 项目状态六态（P1）：存量行仍是 ACTIVE，DRAFT 只出现在新创建的项目上
+    status: String(project.status || 'ACTIVE').toUpperCase(),
   }
 }
 
@@ -122,7 +125,7 @@ export default function ProjectCenter() {
     setSubmitting(true)
     setFormError('')
     try {
-      await upsertProject({
+      const created = await upsertProject({
         name,
         code: form.code.trim(),
         supplierName: form.supplierName.trim(),
@@ -131,6 +134,16 @@ export default function ProjectCenter() {
         // 客户归属：表单选择优先；表单未选时回落到当前激活客户上下文
         customerId: form.customerId || customerId || null,
       })
+      // P1 六态：创建端点写 status='DRAFT'，创建后立即激活（失败不阻断——项目已存在，
+      // 用户可在详情页用「状态推进」手动激活）
+      const createdId = created?.id
+      if (createdId) {
+        try {
+          await changeProjectStatus(createdId, { status: 'ACTIVE', reason: '创建后自动激活' })
+        } catch (activateErr) {
+          console.warn('[ProjectCenter] 创建后自动激活失败（可在详情页手动推进）:', activateErr)
+        }
+      }
       setCreateOpen(false)
       setForm(EMPTY_FORM)
       setNotice(`项目「${name}」已创建`)
@@ -140,7 +153,7 @@ export default function ProjectCenter() {
     } finally {
       setSubmitting(false)
     }
-  }, [form, loadProjects])
+  }, [form, loadProjects, customerId])
 
   const filtered = projects.filter(p => !search || p.name.toLowerCase().includes(search.toLowerCase()))
 
@@ -203,6 +216,7 @@ export default function ProjectCenter() {
             <TableHead>
               <TableRow>
                 <TableCell>项目名称</TableCell>
+                <TableCell>状态</TableCell>
                 <TableCell>版本</TableCell>
                 <TableCell align="center">扫描次数</TableCell>
                 <TableCell align="center">组件数</TableCell>
@@ -215,21 +229,21 @@ export default function ProjectCenter() {
             <TableBody>
               {loading && (
                 <TableRow>
-                  <TableCell colSpan={8} align="center" sx={{ py: 4 }}>
+                  <TableCell colSpan={9} align="center" sx={{ py: 4 }}>
                     <CircularProgress size={24} />
                   </TableCell>
                 </TableRow>
               )}
               {!loading && error && (
                 <TableRow>
-                  <TableCell colSpan={8}>
+                  <TableCell colSpan={9}>
                     <Alert severity="error">{error}</Alert>
                   </TableCell>
                 </TableRow>
               )}
               {!loading && !error && filtered.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={8} align="center" sx={{ py: 4, color: 'text.secondary' }}>
+                  <TableCell colSpan={9} align="center" sx={{ py: 4, color: 'text.secondary' }}>
                     暂无项目数据
                   </TableCell>
                 </TableRow>
@@ -239,6 +253,12 @@ export default function ProjectCenter() {
                 return (
                   <TableRow key={p.id} hover sx={{ cursor: 'pointer' }} onClick={() => navigate(`/projects/${p.id}`)}>
                     <TableCell><Typography variant="body2" sx={{ fontWeight: 500 }}>{p.name}</Typography></TableCell>
+                    <TableCell>
+                      {/* 项目状态六态 chip（P1）：草稿/进行中/待整改/待验证/已闭环/已归档 */}
+                      <Chip size="small" variant="outlined" sx={{ fontSize: 11 }}
+                        label={PROJECT_STATUS_LABELS[p.status] || p.status}
+                        data-testid={`project-status-cell-${p.id}`} />
+                    </TableCell>
                     <TableCell><Typography variant="caption">{p.version}</Typography></TableCell>
                     <TableCell align="center"><Chip label={p.scans} size="small" variant="outlined" sx={{ fontSize: 11 }} /></TableCell>
                     <TableCell align="center">{p.components}</TableCell>

@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import ProjectCenter from '../pages/ProjectCenter'
 import { fetchProjects, upsertProject } from '../api/client'
+import { changeProjectStatus } from '../api/projects'
 
 vi.mock('../hooks/usePermissions', () => ({
   usePermissions: () => ({ permissions: [], loading: false, has: () => true }),
@@ -17,12 +18,32 @@ vi.mock('../api/client', () => ({
   upsertProject: vi.fn(),
   fetchCustomers: vi.fn().mockResolvedValue([]),
 }))
+vi.mock('../api/projects', () => ({
+  changeProjectStatus: vi.fn(),
+  PROJECT_STATUS_LABELS: {
+    DRAFT: '草稿', ACTIVE: '进行中', PENDING_FIX: '待整改',
+    PENDING_VERIFY: '待验证', CLOSED_LOOP: '已闭环', ARCHIVED: '已归档',
+  },
+  PROJECT_STATUS_TRANSITIONS: {
+    DRAFT: ['ACTIVE'], ACTIVE: ['PENDING_FIX', 'PENDING_VERIFY'],
+    PENDING_FIX: ['ACTIVE', 'PENDING_VERIFY'], PENDING_VERIFY: ['CLOSED_LOOP'],
+    CLOSED_LOOP: ['ARCHIVED'], ARCHIVED: ['ACTIVE'],
+  },
+  PROJECT_STATUS_COLORS: {
+    DRAFT: 'default', ACTIVE: 'primary', PENDING_FIX: 'warning',
+    PENDING_VERIFY: 'info', CLOSED_LOOP: 'success', ARCHIVED: 'default',
+  },
+}))
 
 // 「新建项目」按钮曾经是个没有任何 onClick 的死按钮（点了没反应）。
 // 这里锁定修复后的契约：必须打开表单、前端先拦空名称、只提交后端定义的白名单字段、
 // 成功后关闭弹窗并刷新列表、失败时展示服务端可读错误且不关闭弹窗。
+// P1 六态：创建后自动激活（DRAFT→ACTIVE），列表带状态列。
 
-const SEED = [{ id: 1, name: 'seed-project-t1', code: 'seed-project-t1', status: 'active' }]
+const SEED = [
+  { id: 1, name: 'seed-project-t1', code: 'seed-project-t1', status: 'ACTIVE' },
+  { id: 2, name: 'draft-project-t2', code: 'draft-project-t2', status: 'DRAFT' },
+]
 
 function renderPage() {
   return render(
@@ -106,5 +127,32 @@ describe('项目中心 · 新建项目', () => {
     renderPage()
 
     await waitFor(() => expect(screen.getByText('项目数据加载失败')).toBeTruthy())
+  })
+
+  it('列表带项目状态列（六态中文标签）', async () => {
+    renderPage()
+
+    await waitFor(() => expect(screen.getByTestId('project-status-cell-1')).toBeTruthy())
+    expect(screen.getByTestId('project-status-cell-1').textContent).toBe('进行中')
+    expect(screen.getByTestId('project-status-cell-2').textContent).toBe('草稿')
+    expect(screen.getByText('状态')).toBeTruthy()
+  })
+
+  it('创建成功后自动激活（DRAFT→ACTIVE），失败不阻断创建流程', async () => {
+    upsertProject.mockResolvedValue({ id: 9, name: '新项目A' })
+    // 首次自动激活失败（网络抖动）：不应让用户看到创建失败
+    changeProjectStatus.mockRejectedValueOnce(new Error('激活超时'))
+    await openDialog()
+
+    fireEvent.change(screen.getByLabelText(/项目名称/), { target: { value: '新项目A' } })
+    fireEvent.click(screen.getByLabelText('project-create-submit'))
+
+    await waitFor(() => expect(changeProjectStatus).toHaveBeenCalledWith(9, {
+      status: 'ACTIVE',
+      reason: '创建后自动激活',
+    }))
+    // 弹窗关闭 + 列表刷新照常
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByText(/项目「新项目A」已创建/)).toBeTruthy()
   })
 })

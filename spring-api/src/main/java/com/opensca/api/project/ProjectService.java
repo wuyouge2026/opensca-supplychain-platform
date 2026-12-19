@@ -1,6 +1,7 @@
 package com.opensca.api.project;
 
 import com.opensca.api.common.NotFoundException;
+import com.opensca.api.common.StateConflictException;
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.customer.CustomerScope;
 import com.opensca.api.security.TenantScope;
@@ -12,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -141,8 +143,8 @@ public class ProjectService {
     jdbcTemplate.update(con -> {
       var ps = con.prepareStatement(
           """
-          INSERT INTO project (tenant_id, workspace_id, name, code, supplier_name, owner, description, customer_id)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO project (tenant_id, workspace_id, name, code, supplier_name, owner, description, customer_id, status)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT')
           """,
           new String[] {"id"});
       ps.setObject(1, tenantId);
@@ -205,6 +207,108 @@ public class ProjectService {
       return ps;
     }, keyHolder);
     return keyHolder.getKey().longValue();
+  }
+
+  /**
+   * 项目状态六态流转（P1，2026-12-18）。
+   *
+   * <p>六态：{@code DRAFT(草稿)} / {@code ACTIVE(进行中)} / {@code PENDING_FIX(待整改)} /
+   * {@code PENDING_VERIFY(待验证)} / {@code CLOSED_LOOP(已闭环)} / {@code ARCHIVED(已归档)}。
+   *
+   * <p><b>流转矩阵</b>（javadoc 即契约，非法跃迁一律 409 并列出允许目标）：
+   * <pre>
+   *   DRAFT          → ACTIVE（激活；DRAFT 是新项目创建态，不直接进整改/验证）
+   *   ACTIVE         → PENDING_FIX（发现高危未处置风险，进入整改）
+   *   ACTIVE         → PENDING_VERIFY（整改完成后提交验证）
+   *   PENDING_FIX    → ACTIVE（整改打回/风险处置完毕，回到进行中）
+   *   PENDING_FIX    → PENDING_VERIFY（整改后待验证）
+   *   PENDING_VERIFY → CLOSED_LOOP（验证通过，闭环）
+   *   CLOSED_LOOP    → ARCHIVED（归档）
+   *   ARCHIVED       → ACTIVE（归档恢复/重新立项）
+   * </pre>
+   * 其余组合均非法。存量项目（V38 之前建的）行值保持 ACTIVE，本方法只对显式调用负责；
+   * 新项目由 {@link #createProject} 写 status='DRAFT'，前端创建后调本方法激活。
+   *
+   * <p>权限与审计：控制器挂 {@code project:edit}；每次合法推进写审计
+   * {@code PROJECT_STATUS_CHANGED}（from/to/reason）。非法状态名 400（前置校验，不查库）。
+   *
+   * @param request 目标状态 + 可选原因（审计留痕）
+   * @return {@code {projectId, from, to, reason}}
+   * @throws NotFoundException 项目不存在或不属于当前租户（跨租户按不存在 404）
+   * @throws StateConflictException 非法跃迁（409，文案列出允许目标）
+   * @throws IllegalArgumentException 非法状态名（400）
+   */
+  public Map<String, Object> changeProjectStatus(long projectId,
+      ProjectController.ProjectStatusChangeRequest request) {
+    String target = normalizeProjectStatus(request.status());
+    Long tenantId = tenantScope.requireTenantId();
+
+    // 归属校验 + 当前状态读取：一条查询，跨租户按不存在 404
+    List<String> currentRows = jdbcTemplate.query(
+        "SELECT status FROM project WHERE id = ? AND tenant_id = ?",
+        (rs, rowNum) -> rs.getString("status"), projectId, tenantId);
+    if (currentRows.isEmpty()) {
+      throw new NotFoundException("项目不存在或不属于当前租户: " + projectId);
+    }
+    String from = currentRows.get(0) == null
+        ? "ACTIVE" : currentRows.get(0).trim().toUpperCase(Locale.ROOT);
+    if (!PROJECT_STATUSES.contains(from)) {
+      // 历史脏值按非法状态冲突处理，不静默放行
+      throw new StateConflictException("项目当前状态不合法: " + from);
+    }
+
+    List<String> allowed = List.copyOf(
+        PROJECT_TRANSITIONS.getOrDefault(from, Map.of()).keySet());
+    if (!allowed.contains(target)) {
+      throw new StateConflictException(
+          "项目状态不允许从 " + from + " 变更为 " + target + "（允许: " + String.join("/", allowed) + "）");
+    }
+
+    jdbcTemplate.update(
+        "UPDATE project SET status = ? WHERE id = ? AND tenant_id = ?",
+        target, projectId, tenantId);
+
+    String reason = request.reason() == null ? "" : request.reason().trim();
+    Map<String, Object> detail = new java.util.LinkedHashMap<>();
+    detail.put("projectId", projectId);
+    detail.put("from", from);
+    detail.put("to", target);
+    detail.put("reason", reason);
+    auditService.record(tenantScope.currentUsername(), ACTION_PROJECT_STATUS_CHANGED,
+        "project", String.valueOf(projectId), detail);
+
+    Map<String, Object> result = new java.util.LinkedHashMap<>();
+    result.put("projectId", projectId);
+    result.put("from", from);
+    result.put("to", target);
+    result.put("reason", reason);
+    return result;
+  }
+
+  /** 六态合法值（大小写不敏感，统一上浮）。 */
+  public static final Set<String> PROJECT_STATUSES = Set.of(
+      "DRAFT", "ACTIVE", "PENDING_FIX", "PENDING_VERIFY", "CLOSED_LOOP", "ARCHIVED");
+
+  /** 流转矩阵：from → (to → 允许)。与方法 javadoc 的矩阵一一对应，改这里必须同步改注释。 */
+  private static final Map<String, Map<String, String>> PROJECT_TRANSITIONS = Map.of(
+      "DRAFT", Map.of("ACTIVE", "激活项目"),
+      "ACTIVE", Map.of("PENDING_FIX", "进入整改", "PENDING_VERIFY", "整改完成待验证"),
+      "PENDING_FIX", Map.of("ACTIVE", "回到进行中", "PENDING_VERIFY", "整改后待验证"),
+      "PENDING_VERIFY", Map.of("CLOSED_LOOP", "验证通过闭环"),
+      "CLOSED_LOOP", Map.of("ARCHIVED", "归档"),
+      "ARCHIVED", Map.of("ACTIVE", "归档恢复"));
+
+  /** 审计动作：项目状态六态流转（P1）。 */
+  public static final String ACTION_PROJECT_STATUS_CHANGED = "PROJECT_STATUS_CHANGED";
+
+  private static String normalizeProjectStatus(String raw) {
+    String value = raw == null ? "" : raw.trim().toUpperCase(Locale.ROOT);
+    if (!PROJECT_STATUSES.contains(value)) {
+      throw new IllegalArgumentException(
+          "项目状态不合法: " + raw
+              + "（允许值: DRAFT/ACTIVE/PENDING_FIX/PENDING_VERIFY/CLOSED_LOOP/ARCHIVED）");
+    }
+    return value;
   }
 
   private String normalizeCode(String code, String name) {

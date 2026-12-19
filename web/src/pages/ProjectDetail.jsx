@@ -11,10 +11,19 @@ import Button from '@mui/material/Button'
 import Grid from '@mui/material/Grid'
 import CircularProgress from '@mui/material/CircularProgress'
 import Alert from '@mui/material/Alert'
+import TextField from '@mui/material/TextField'
+import Dialog from '@mui/material/Dialog'
+import DialogTitle from '@mui/material/DialogTitle'
+import DialogContent from '@mui/material/DialogContent'
+import DialogActions from '@mui/material/DialogActions'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
+import MenuItem from '@mui/material/MenuItem'
 import { formatDateTime } from '../utils'
 import request from '../sdk/request'
 import { fetchProjectRiskScore, fetchProjectRiskScoreHistory } from '../api/score'
+import { changeProjectStatus, PROJECT_STATUS_LABELS, PROJECT_STATUS_TRANSITIONS, PROJECT_STATUS_COLORS } from '../api/projects'
+import { Permission } from '../access/permissions'
+import { usePermissions as usePermissionsHook } from '../hooks/usePermissions'
 import ProjectStageTimeline from './ProjectStageTimeline'
 
 const BASIS_LABELS = {
@@ -56,6 +65,8 @@ export default function ProjectDetail() {
   const { projectId } = useParams()
   const navigate = useNavigate()
   const [tab, setTab] = React.useState(0)
+  const { has, loading: permissionsLoading } = usePermissionsHook()
+  const canEdit = !permissionsLoading && has(Permission.PROJECT_EDIT)
   const [project, setProject] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -65,6 +76,12 @@ export default function ProjectDetail() {
   // 评分历史趋势：独立加载，失败只降级为细微提示，不影响主评分卡
   const [riskHistory, setRiskHistory] = useState([])
   const [riskHistoryError, setRiskHistoryError] = useState('')
+  // 项目状态六态流转（P1）：推进控件（project:edit gated）+ 原因输入 + 409 可读展示
+  const [statusAdvanceOpen, setStatusAdvanceOpen] = useState(false)
+  const [statusTarget, setStatusTarget] = useState('')
+  const [statusReason, setStatusReason] = useState('')
+  const [statusError, setStatusError] = useState('')
+  const [statusAdvancing, setStatusAdvancing] = useState(false)
 
   useEffect(() => {
     let mounted = true
@@ -103,6 +120,28 @@ export default function ProjectDetail() {
     return () => { mounted = false }
   }, [projectId])
 
+  /** 状态推进（P1 六态）：合法目标从 PROJECT_STATUS_TRANSITIONS 取；409 文案进错误区。 */
+  const submitStatusChange = async () => {
+    if (!statusTarget) return
+    setStatusAdvancing(true)
+    setStatusError('')
+    try {
+      await changeProjectStatus(projectId, {
+        status: statusTarget,
+        reason: statusReason.trim() || undefined,
+      })
+      setStatusAdvanceOpen(false)
+      setStatusTarget('')
+      setStatusReason('')
+      const res = await request.get('/projects/' + projectId)
+      setProject(res.data)
+    } catch (err) {
+      setStatusError(err.message || '状态推进失败')
+    } finally {
+      setStatusAdvancing(false)
+    }
+  }
+
   if (loading) return <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}><CircularProgress /></Box>
   if (error) return <Box sx={{ p: 3 }}><Alert severity="error">{error}</Alert></Box>
   if (!project) return null
@@ -122,6 +161,20 @@ export default function ProjectDetail() {
           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <Box>
               <Typography variant="h4" sx={{ fontWeight: 600 }}>{project.name || projectId}</Typography>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 0.5, flexWrap: 'wrap' }}>
+                {/* 项目状态六态 chip（P1）+ 推进入口（project:edit gated） */}
+                <Chip size="small"
+                  color={PROJECT_STATUS_COLORS[project.status] || 'default'}
+                  label={PROJECT_STATUS_LABELS[project.status] || project.status || '进行中'}
+                  data-testid="project-status-chip" />
+                {canEdit && (project.status === 'DRAFT' || (PROJECT_STATUS_TRANSITIONS[project.status] || []).length > 0) && (
+                  <Button size="small" variant="outlined" sx={{ textTransform: 'none' }}
+                    data-testid="project-status-advance-open"
+                    onClick={() => { setStatusAdvanceOpen(true); setStatusTarget(''); setStatusReason(''); setStatusError('') }}>
+                    状态推进
+                  </Button>
+                )}
+              </Box>
               <Typography variant="body2" sx={{ color: 'text.secondary', mt: 0.5 }}>
                 {project.code ? `编号: ${project.code}` : ''}
                 {project.updatedAt ? ` | 最后更新: ${formatDateTime(project.updatedAt)}` : ''}
@@ -151,6 +204,41 @@ export default function ProjectDetail() {
           )}
         </CardContent>
       </Card>
+      {/* 项目状态六态推进（P1）：合法目标只展示矩阵内选项；非法跃迁 409 文案进错误区 */}
+      <Dialog open={statusAdvanceOpen} onClose={() => !statusAdvancing && setStatusAdvanceOpen(false)} maxWidth="xs" fullWidth>
+        <DialogTitle>项目状态推进</DialogTitle>
+        <DialogContent>
+          {statusError && (
+            <Alert severity="error" sx={{ mb: 2 }} data-testid="project-status-error">{statusError}</Alert>
+          )}
+          <TextField
+            select fullWidth label="目标状态" size="small" sx={{ mt: 1, mb: 2 }}
+            value={statusTarget}
+            onChange={(e) => setStatusTarget(e.target.value)}
+            inputProps={{ 'data-testid': 'project-status-target-select' }}
+          >
+            {(PROJECT_STATUS_TRANSITIONS[project.status] || []).map((target) => (
+              <MenuItem key={target} value={target}>
+                {PROJECT_STATUS_LABELS[target] || target}
+              </MenuItem>
+            ))}
+          </TextField>
+          <TextField
+            fullWidth label="原因（可选，审计留痕）" size="small" multiline minRows={2}
+            value={statusReason}
+            onChange={(e) => setStatusReason(e.target.value)}
+            inputProps={{ 'data-testid': 'project-status-reason-input' }}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setStatusAdvanceOpen(false)} disabled={statusAdvancing}>取消</Button>
+          <Button variant="contained" disabled={statusAdvancing || !statusTarget}
+            data-testid="project-status-advance-submit"
+            onClick={submitStatusChange}>
+            {statusAdvancing ? '推进中…' : '确认推进'}
+          </Button>
+        </DialogActions>
+      </Dialog>
       <Card sx={{ borderRadius: 2, mb: 2 }} data-testid="risk-score-card">
         <CardContent>
           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>

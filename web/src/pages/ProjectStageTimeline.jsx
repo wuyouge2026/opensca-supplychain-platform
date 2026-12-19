@@ -62,20 +62,24 @@ function describeSummary(summary) {
     parts.push(`整改中 ${summary.planOpenCount ?? 0} · 已完成 ${summary.planDoneCount ?? 0}`)
   }
   if (Number.isFinite(summary.retestCount)) parts.push(`复测 ${summary.retestCount}`)
-  if (summary.artifactSha256Available === false && summary.note) return summary.note
+  // 哈希未留档时后端给可读口径（null + note），原样展示；留档时展示前 16 位
+  if (!summary.artifactSha256 && summary.note) return summary.note
   if (summary.artifactSha256) parts.push(`制品 SHA-256 ${String(summary.artifactSha256).slice(0, 16)}…`)
   return parts.length > 0 ? parts.join(' · ') : null
 }
 
-/** 阶段 7 的降级口径提示（无哈希留档能力时如实标注，而不是渲染空行）。 */
+/**
+ * 哈希未留档的可读口径行（后端 dataSummary 给 null + note）：独立渲染为弱化文字。
+ */
 function isDeferredHashNote(summary) {
-  return Boolean(summary && summary.artifactSha256Available === false && summary.note)
+  return Boolean(summary && !summary.artifactSha256 && summary.note)
 }
 
 /**
- * 单阶段推进按钮组（P0 最小状态机）：
+ * 单阶段推进按钮组（P0 最小状态机 + P1 数据门禁）：
  * PENDING → 开始；IN_PROGRESS → 标记完成 / 标记受阻；BLOCKED → 解除受阻；
  * COMPLETED 为终态，不再提供按钮。owner/note 经对话框随手留痕。
+ * 「标记完成」遇数据门禁未过（409 gate）时把失败规则整列渲染在阶段行错误区。
  */
 function StageActions({ projectId, stage, onAdvanced, onNotify }) {
   const [busy, setBusy] = useState(false)
@@ -83,9 +87,11 @@ function StageActions({ projectId, stage, onAdvanced, onNotify }) {
   const [pendingStatus, setPendingStatus] = useState('')
   const [note, setNote] = useState('')
   const [owner, setOwner] = useState('')
+  const [gateFailures, setGateFailures] = useState(null)
 
   const run = async (status, extra = {}) => {
     setBusy(true)
+    setGateFailures(null)
     try {
       await advanceProjectStage(projectId, stage.stageNo, {
         status,
@@ -97,6 +103,10 @@ function StageActions({ projectId, stage, onAdvanced, onNotify }) {
       setOwner('')
       onAdvanced()
     } catch (err) {
+      // 门禁 409：整列渲染失败规则（api/stages.js 已把 body.gate 提到 err.gate）
+      if (err.gate && Array.isArray(err.gate.failures) && err.gate.failures.length > 0) {
+        setGateFailures(err.gate.failures)
+      }
       onNotify(err.message || '推进失败')
     } finally {
       setBusy(false)
@@ -138,6 +148,21 @@ function StageActions({ projectId, stage, onAdvanced, onNotify }) {
   return (
     <Box sx={{ display: 'flex', gap: 1, mt: 1, flexWrap: 'wrap' }}>
       {buttons}
+      {gateFailures && (
+        <Alert severity="error" sx={{ mt: 1, width: '100%' }}
+          onClose={() => setGateFailures(null)}
+          data-testid={`stage-gate-failures-${stage.stageNo}`}>
+          <Typography variant="caption" sx={{ fontWeight: 600 }}>
+            阶段准出条件未通过
+          </Typography>
+          {gateFailures.map((f, i) => (
+            <Typography key={i} variant="caption" sx={{ display: 'block' }}
+              data-testid={`stage-gate-failure-rule-${i}`}>
+              {`· ${f.message || f.rule}`}
+            </Typography>
+          ))}
+        </Alert>
+      )}
       <Dialog open={dialogOpen} onClose={() => !busy && setDialogOpen(false)} maxWidth="xs" fullWidth>
         <DialogTitle>
           {pendingStatus === 'COMPLETED' ? '标记阶段完成' : '标记阶段受阻'}（{stage.stageName}）
@@ -209,7 +234,7 @@ export default function ProjectStageTimeline({ projectId }) {
     <Box data-testid="project-stage-timeline">
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
         <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
-          评估七阶段（建项目自动实例化；阶段门禁自动判定将在 P1 加入）
+          评估七阶段（建项目自动实例化；阶段完成需通过数据门禁判定）
         </Typography>
       </Box>
       {notice && (
@@ -237,6 +262,13 @@ export default function ProjectStageTimeline({ projectId }) {
                   </Typography>
                   <Chip size="small" color={meta.color} label={meta.label}
                     data-testid="project-stage-status-chip" />
+                  {/* 回环标记（P1，只读派生）：阶段关闭后又跑过扫描，完成结论建立在旧数据上 */}
+                  {stage.reopened === true && (
+                    <Chip size="small" color="warning" variant="outlined"
+                      label="🔄 回环待复核"
+                      title={stage.reopenReason || '检测到更新的扫描任务'}
+                      data-testid={`stage-reopen-badge-${stage.stageNo}`} />
+                  )}
                   {stage.owner && (
                     <Chip size="small" variant="outlined" label={stage.owner}
                       data-testid={`project-stage-owner-${stage.stageNo}`} />

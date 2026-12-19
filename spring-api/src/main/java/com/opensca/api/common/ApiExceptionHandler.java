@@ -1,6 +1,7 @@
 package com.opensca.api.common;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -54,6 +55,26 @@ public class ApiExceptionHandler {
   @ExceptionHandler(StateConflictException.class)
   public ResponseEntity<Map<String, Object>> stateConflict(StateConflictException ex) {
     return error(HttpStatus.CONFLICT, ex.getMessage());
+  }
+
+  /**
+   * 阶段准出门禁未通过 → 409，body 额外带完整失败规则列表。
+   *
+   * <p>为什么单独建异常而不是把 failures 塞进 StateConflictException：门禁 409 的价值在
+   * 「一次看到全部未满足的准出条件」（前端整列渲染），普通 409 只有一条 message；
+   * 响应形如 {@code {message, gate:{passed:false, failures:[{rule, message}]}}}。
+   */
+  @ExceptionHandler(GateRejectedException.class)
+  public ResponseEntity<Map<String, Object>> gateRejected(GateRejectedException ex) {
+    Map<String, Object> body = new java.util.LinkedHashMap<>();
+    body.put("timestamp", Instant.now().toString());
+    body.put("status", HttpStatus.CONFLICT.value());
+    body.put("error", HttpStatus.CONFLICT.getReasonPhrase());
+    body.put("message", ex.getMessage() == null ? "" : ex.getMessage());
+    body.put("gate", Map.of(
+        "passed", false,
+        "failures", ex.failures() == null ? List.of() : ex.failures()));
+    return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
   }
 
   /** 频次超限（登录防爆破）→ 429，与 401 分开便于客户端提示"稍后再试"。 */

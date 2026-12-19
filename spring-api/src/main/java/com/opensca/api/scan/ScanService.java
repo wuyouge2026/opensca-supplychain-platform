@@ -169,7 +169,7 @@ public class ScanService {
     String businessTaskId = "scan_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
     String sourceName = sanitizeFileName(file.getOriginalFilename());
     String inputObjectKey = "uploads/" + businessTaskId + "/" + sourceName;
-    uploadToMinio(file, inputObjectKey);
+    String artifactSha256 = uploadToMinio(file, inputObjectKey);
     return createAndDispatch(
         businessTaskId,
         request.projectId(),
@@ -194,7 +194,8 @@ public class ScanService {
         blankToDefault(request.scanScope(), "all"),
         // 断链修复（2026-12-17）：multipart 入口的自定义规则目录透传（空值兜底为空串）
         blankToEmpty(request.customRulesPath()),
-        "upload");
+        "upload",
+        artifactSha256);
   }
 
   @Transactional
@@ -207,6 +208,10 @@ public class ScanService {
     // 缺失直接 400 可读文案——前端据此清除选中并回退到重新上传。
     requireUploadObjectExists(request.inputObjectKey());
     String businessTaskId = "scan_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+    // 直传登记：平台本地没有字节，读一次桶把 SHA-256 留档（V38）。对象读取失败
+    // 不阻断登记——哈希留 null，阶段 7 门禁可惰性补算（ensureArtifactSha256）。
+    String artifactSha256 = sha256OfObject(
+        properties.getMinio().getBucket(), request.inputObjectKey());
     return createAndDispatch(
         businessTaskId,
         request.projectId(),
@@ -231,7 +236,8 @@ public class ScanService {
         blankToDefault(request.scanScope(), "all"),
         // 断链修复（2026-12-17）：JSON 入口的自定义规则目录透传（空值兜底为空串）
         blankToEmpty(request.customRulesPath()),
-        "artifact");
+        "artifact",
+        artifactSha256);
   }
 
   /**
@@ -279,7 +285,8 @@ public class ScanService {
             // G-17：仓库扫描范围默认全量（boundary：仓库形态不支持 direct_only）
             blankToDefault(request.scanScope(), "all"),
             "", // 按仓库扫描暂不带自定义规则目录（v1：Copilot scan.create.upload/repo 通道不接入）
-            "repo");
+            "repo",
+            null); // 仓库扫描没有平台经手的制品，无哈希可留档（V38 口径）
     markPreviewIfNeeded(task, request);
     return task;
   }
@@ -805,6 +812,40 @@ public class ScanService {
       // 自定义规则目录（2026-12-17 断链修复）：调用方兜底过空值，这里只做透传（不做任何默认值魔法）
       String customRulesPath,
       String source) {
+    return createAndDispatch(
+        businessTaskId, projectId, projectName, inputObjectKey, sourceObjectName,
+        formatsText, reportTemplate, enableAi, enabledEngines, flags, dastUrl, dastPath,
+        repoUrl, repoBranch, enableIast, iastPath, iastReportPath, enableFuzzing,
+        fuzzingPath, fuzzingCorpusPath, scanScope, customRulesPath, source, null);
+  }
+
+  private ScanTaskDto createAndDispatch(
+      String businessTaskId,
+      Long projectId,
+      String projectName,
+      String inputObjectKey,
+      String sourceObjectName,
+      String formatsText,
+      String reportTemplate,
+      boolean enableAi,
+      List<String> enabledEngines,
+      ScanController.ScanFlags flags,
+      String dastUrl,
+      String dastPath,
+      String repoUrl,
+      String repoBranch,
+      boolean enableIast,
+      String iastPath,
+      String iastReportPath,
+      boolean enableFuzzing,
+      String fuzzingPath,
+      String fuzzingCorpusPath,
+      String scanScope,
+      // 自定义规则目录（2026-12-17 断链修复）：调用方兜底过空值，这里只做透传（不做任何默认值魔法）
+      String customRulesPath,
+      String source,
+      // 制品 SHA-256（V38）：multipart 上传算好透传 / 直传登记预先算好；repo 扫描为 null
+      String artifactSha256) {
     // 空值兜底：调用方（尤其是直接打 JSON 接口的集成方）可能不带 flags。
     // 不兜底的话下面 flags.cnVuln() 会抛 NPE，并被外层 catch 转成一条 FAILED 任务。
     ScanController.ScanFlags effectiveFlags = flags == null ? DEFAULT_FLAGS : flags;
@@ -822,6 +863,10 @@ public class ScanService {
     Long ownedProjectId = requireOwnedProjectForSession(projectId);
     String resolvedProjectName = resolveProjectName(ownedProjectId, projectName);
     String outputPrefix = "results/" + businessTaskId;
+    // 哈希来源：multipart 上传算好的（调用方透传）；直传登记由 createObjectTask 预先算好；
+    // repo 扫描无制品 → null。上传路径算失败也落 null（门禁可惰性补算）。
+    String artifactSha256Local = artifactSha256 != null && !artifactSha256.isBlank()
+        && !inputObjectKey.isBlank() ? artifactSha256 : null;
     Long id = insertCreatedTask(
         businessTaskId,
         ownedProjectId,
@@ -829,7 +874,8 @@ public class ScanService {
         inputObjectKey,
         outputPrefix,
         blankToEmpty(sourceObjectName),
-        formats);
+        formats,
+        artifactSha256Local);
 
     // 引擎开关与报告模板落库：复测据此复用原任务的引擎配置（见 persistDispatchConfig）
     persistDispatchConfig(
@@ -1007,8 +1053,29 @@ public class ScanService {
         asText(dispatch.get("scanScope"), "all"),
         // 断链修复（2026-12-17）：复测沿用原任务的自定义规则目录（缺省键 = 空串）
         asText(dispatch.get("customRulesPath"), ""),
-        "retest");
+        "retest",
+        // 哈希继承（V38）：复测输入 = 原任务的同一制品；基线行哈希已留档就直接沿用，
+        // 没有留档（历史行）则复用惰性补算——不为复测重读对象，失败留 null 走门禁补算
+        retestArtifactSha256(source));
     return new RetestDispatch(task, configRecorded);
+  }
+
+  /** 复测任务的制品哈希：沿用原任务（缺则惰性补算），无制品输入时 null。 */
+  private String retestArtifactSha256(RetestSource source) {
+    if (source.inputObjectKey() == null || source.inputObjectKey().isBlank()) {
+      return null;
+    }
+    Long sourceTaskId = loadRetestSourceTaskId(source);
+    // 原任务已不存在（历史数据/对象键不匹配）时无从补算——留 null，门禁给可读文案
+    return sourceTaskId == null ? null : ensureArtifactSha256(sourceTaskId);
+  }
+
+  /** 按制品键反查原任务 ID（复测源记录不带 id；查不到按 null 走门禁补算口径）。 */
+  private Long loadRetestSourceTaskId(RetestSource source) {
+    List<Long> ids = jdbcTemplate.query(
+        "SELECT id FROM scan_task WHERE input_object_key = ? ORDER BY id DESC LIMIT 1",
+        (rs, rowNum) -> rs.getLong(1), source.inputObjectKey());
+    return ids.isEmpty() ? null : ids.get(0);
   }
 
   /** 复测派发结果：新任务 + 是否复用了原任务记录的引擎开关。 */
@@ -1284,16 +1351,17 @@ public class ScanService {
       String inputObjectKey,
       String outputPrefix,
       String sourceObjectName,
-      List<String> formats) {
+      List<String> formats,
+      String artifactSha256) {
     KeyHolder keyHolder = new GeneratedKeyHolder();
     jdbcTemplate.update(con -> {
       var ps = con.prepareStatement(
           """
           INSERT INTO scan_task (
             business_task_id, project_id, project_name, input_object_key, output_prefix,
-            source_object_name, formats_json, status, progress, tenant_id
+            source_object_name, formats_json, status, progress, tenant_id, artifact_sha256
           )
-          VALUES (?, ?, ?, ?, ?, ?, CAST(? AS JSON), 'CREATED', 0, ?)
+          VALUES (?, ?, ?, ?, ?, ?, CAST(? AS JSON), 'CREATED', 0, ?, ?)
           """,
           new String[] {"id"});
       ps.setString(1, businessTaskId);
@@ -1305,6 +1373,8 @@ public class ScanService {
       ps.setString(7, json.write(formats));
       // 任务直接归属当前租户：无项目的扫描（project_id 为空）也必须对自己可见（审计 F-3）
       ps.setObject(8, tenantScope.requireTenantId());
+      // 制品 SHA-256 留档（V38）：上传/登记时点计算；repo 扫描与算失败的路径为 null
+      ps.setString(9, artifactSha256);
       return ps;
     }, keyHolder);
     return keyHolder.getKey().longValue();
@@ -1328,14 +1398,26 @@ public class ScanService {
         "scan_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
     String sourceName = sanitizeFileName(file.getOriginalFilename());
     String objectKey = "uploads/" + businessTaskId + "/" + sourceName;
-    uploadToMinio(file, objectKey);
-    return java.util.Map.of("fileName", sourceName, "objectKey", objectKey);
+    String sha256 = uploadToMinio(file, objectKey);
+    return java.util.Map.of("fileName", sourceName, "objectKey", objectKey, "sha256", sha256);
   }
 
-  private void uploadToMinio(MultipartFile file, String objectKey) {
+  /**
+   * 落一件制品到对象存储并流式计算 SHA-256，返回十六进制哈希。
+   *
+   * <p>为什么在流上边传边算而不是事后重读：制品可达 600MB，重读一遍既费带宽又拖上传
+   * 延迟；DigestInputStream 包一层，同一份字节同时写 MinIO 与摘要器。哈希留档
+   * （{@code scan_task.artifact_sha256}，V38）是阶段 7「可信验证」门禁的数据源；
+   * 算失败不阻断上传——哈希留 null（可由门禁惰性补算），上传本身继续。
+   */
+  private String uploadToMinio(MultipartFile file, String objectKey) {
     try {
       ensureBucket();
-      try (InputStream stream = file.getInputStream()) {
+      java.security.MessageDigest digest =
+          java.security.MessageDigest.getInstance("SHA-256");
+      try (InputStream raw = file.getInputStream();
+           java.security.DigestInputStream stream =
+               new java.security.DigestInputStream(raw, digest)) {
         minioClient.putObject(PutObjectArgs.builder()
             .bucket(properties.getMinio().getBucket())
             .object(objectKey)
@@ -1343,9 +1425,81 @@ public class ScanService {
             .contentType(file.getContentType() == null ? "application/octet-stream" : file.getContentType())
             .build());
       }
+      return hexOf(digest.digest());
     } catch (Exception e) {
+      log.warn("制品上传（SHA-256 留档降级为 null）: objectKey={} 原因: {}", objectKey, e.getMessage());
       throw new IllegalArgumentException("上传 MinIO 失败: " + e.getMessage(), e);
     }
+  }
+
+  /**
+   * 对指定对象流式计算 SHA-256（读桶 → 摘要）；对象缺失/读取失败返回 null。
+   *
+   * <p>消费方：直传登记（预签名通道浏览器 PUT 直达 MinIO，平台本地没有字节，只能
+   * 读一次算）与历史行惰性补算（阶段 7 门禁调用）。单对象点读，不做批量回填。
+   */
+  private String sha256OfObject(String bucket, String objectKey) {
+    try {
+      java.security.MessageDigest digest =
+          java.security.MessageDigest.getInstance("SHA-256");
+      try (InputStream stream = minioClient.getObject(
+          io.minio.GetObjectArgs.builder().bucket(bucket).object(objectKey).build())) {
+        byte[] buffer = new byte[8192];
+        int read;
+        while ((read = stream.read(buffer)) != -1) {
+          digest.update(buffer, 0, read);
+        }
+      }
+      return hexOf(digest.digest());
+    } catch (Exception ex) {
+      log.warn("制品对象 SHA-256 计算失败（留 null）: objectKey={} 原因: {}", objectKey, ex.getMessage());
+      return null;
+    }
+  }
+
+  private static String hexOf(byte[] digest) {
+    StringBuilder hex = new StringBuilder(digest.length * 2);
+    for (byte b : digest) {
+      hex.append(Character.forDigit((b >> 4) & 0xF, 16));
+      hex.append(Character.forDigit(b & 0xF, 16));
+    }
+    return hex.toString();
+  }
+
+  /**
+   * 制品 SHA-256 惰性补算（阶段 7 门禁调用，P1）：任务已有哈希直接返回；历史行读
+   * 对象存储流式算一次、落库、返回；对象已被生命周期策略回收或失败返回 null——
+   * 门禁据此给可读文案「重新上传制品或等待补算」，绝不伪造哈希。
+   *
+   * @param scanTaskId 扫描任务 ID（不做租户过滤：调用方为门禁评估，任务已按项目圈定）
+   * @return 64 位十六进制 SHA-256；补不出时 null
+   */
+  public String ensureArtifactSha256(long scanTaskId) {
+    Map<String, Object> task;
+    try {
+      task = jdbcTemplate.queryForMap(
+          "SELECT input_object_key, artifact_sha256 FROM scan_task WHERE id = ?", scanTaskId);
+    } catch (EmptyResultDataAccessException missing) {
+      return null;
+    }
+    Object existing = task.get("artifact_sha256");
+    if (existing != null && !String.valueOf(existing).isBlank()) {
+      return String.valueOf(existing);
+    }
+    String objectKey = task.get("input_object_key") == null
+        ? "" : String.valueOf(task.get("input_object_key"));
+    if (!objectKey.startsWith("uploads/")) {
+      // repo 扫描没有平台经手的制品，无可算对象
+      return null;
+    }
+    String sha = sha256OfObject(properties.getMinio().getBucket(), objectKey);
+    if (sha == null || sha.isBlank()) {
+      return null;
+    }
+    jdbcTemplate.update(
+        "UPDATE scan_task SET artifact_sha256 = ? WHERE id = ?", sha, scanTaskId);
+    log.info("制品 SHA-256 惰性补算完成: scanTaskId={}", scanTaskId);
+    return sha;
   }
 
   /**

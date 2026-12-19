@@ -437,7 +437,7 @@ class ProjectStageServiceTest {
     Map<String, Object> expected = new java.util.LinkedHashMap<>();
     expected.put("artifactSha256", null);
     expected.put("artifactSha256Available", false);
-    expected.put("note", "制品 SHA-256 哈希留档能力尚未上线（P0 不建哈希），如实标注为 null");
+    expected.put("note", "尚无上传制品的扫描任务（制品哈希在上传/登记时点留档）");
     assertThat(items.get(6).get("dataSummary")).isEqualTo(expected);
   }
 
