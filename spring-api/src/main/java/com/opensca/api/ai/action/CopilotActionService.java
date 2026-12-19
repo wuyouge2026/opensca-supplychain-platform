@@ -1703,7 +1703,8 @@ public class CopilotActionService {
    */
   private static final String SELECT_PENDING =
       """
-      SELECT id, action_id, args_json, preview_json, target_count, status, expires_at, created_at
+      SELECT id, conversation_id, action_id, args_json, preview_json, target_count, status,
+             expires_at, created_at
       FROM copilot_action_proposal
       WHERE tenant_id = ? AND user_id = ? AND status = 'PENDING' AND expires_at > ?
       ORDER BY created_at DESC
