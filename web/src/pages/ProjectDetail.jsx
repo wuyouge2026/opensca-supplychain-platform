@@ -25,6 +25,7 @@ import { changeProjectStatus, PROJECT_STATUS_LABELS, PROJECT_STATUS_TRANSITIONS,
 import { Permission } from '../access/permissions'
 import { usePermissions as usePermissionsHook } from '../hooks/usePermissions'
 import ProjectStageTimeline from './ProjectStageTimeline'
+import ProjectExceptionCard from './ProjectExceptionCard'
 
 const BASIS_LABELS = {
   BOTH: '技术 + 管理',
@@ -356,6 +357,12 @@ export default function ProjectDetail() {
       <Card sx={{ borderRadius: 2, mb: 2 }} data-testid="project-stage-card">
         <CardContent>
           <ProjectStageTimeline projectId={projectId} />
+        </CardContent>
+      </Card>
+      {/* 例外审批卡片（2026-12-19 P2-b）：独立加载失败不破坏项目页 */}
+      <Card sx={{ borderRadius: 2, mb: 2 }} data-testid="project-exception-card">
+        <CardContent>
+          <ProjectExceptionCard projectId={projectId} />
         </CardContent>
       </Card>
       <Card sx={{ borderRadius: 2 }}>
