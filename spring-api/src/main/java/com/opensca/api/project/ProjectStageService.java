@@ -93,21 +93,31 @@ public class ProjectStageService {
   private final AuditService auditService;
   /** 制品哈希惰性补算（阶段 7 门禁专用）；P0 三参构造器传 null，门禁按缺失口径失败。 */
   private final ArtifactHashResolver artifactHashResolver;
+  /** 跨阶段证据自动采集（P2-a）；P0/P1 双参构造器传 null，COMPLETED 转换不采证。 */
+  private final ProjectStageEvidenceService evidenceService;
 
-  /** P0 兼容构造：无哈希解析器（阶段 7 门禁按「哈希未留档」可读口径失败）。 */
+  /** P0 兼容构造：无哈希解析器、无证据自动采集。 */
   public ProjectStageService(JdbcTemplate jdbcTemplate, TenantScope tenantScope,
       AuditService auditService) {
-    this(jdbcTemplate, tenantScope, auditService, null);
+    this(jdbcTemplate, tenantScope, auditService, null, null);
   }
 
-  /** P1 完整构造：装配制品哈希惰性补算实现（scan 包适配器；多构造器时显式 @Autowired）。 */
-  @org.springframework.beans.factory.annotation.Autowired
+  /** P1 兼容构造：有哈希解析器、无证据自动采集。 */
   public ProjectStageService(JdbcTemplate jdbcTemplate, TenantScope tenantScope,
       AuditService auditService, ArtifactHashResolver artifactHashResolver) {
+    this(jdbcTemplate, tenantScope, auditService, artifactHashResolver, null);
+  }
+
+  /** P2 完整构造：装配制品哈希补算与证据自动采集（多构造器时显式 @Autowired）。 */
+  @org.springframework.beans.factory.annotation.Autowired
+  public ProjectStageService(JdbcTemplate jdbcTemplate, TenantScope tenantScope,
+      AuditService auditService, ArtifactHashResolver artifactHashResolver,
+      ProjectStageEvidenceService evidenceService) {
     this.jdbcTemplate = jdbcTemplate;
     this.tenantScope = tenantScope;
     this.auditService = auditService;
     this.artifactHashResolver = artifactHashResolver;
+    this.evidenceService = evidenceService;
   }
 
   // ── 实例化 ───────────────────────────────────────────────
@@ -370,6 +380,18 @@ public class ProjectStageService {
     }
     auditService.record(tenantScope.currentUsername(), ACTION_STAGE_STATUS_CHANGED,
         "project_stage", String.valueOf(projectId), detail);
+
+    // P2-a 自动采证（best-effort）：阶段 COMPLETED 时把该阶段 dataSummary 对应的产物登记为
+    // 证据（如阶段 2 完成 → 最近扫描的 result_object_key 登记 scan_result）。失败只记日志，
+    // 绝不把已成功的推进变成 500（采证是附加信息，不在推进事务的关键路径上）。
+    if (STATUS_COMPLETED.equals(target) && evidenceService != null) {
+      try {
+        evidenceService.collectAutoEvidence(projectId, stageNo);
+      } catch (RuntimeException ex) {
+        log.warn("阶段证据自动采集异常（不阻断推进）: projectId={} stageNo={}",
+            projectId, stageNo, ex);
+      }
+    }
 
     return toItem(new StageRow(stageNo, row.stageKey(), row.stageName(), target, owner, note,
         startedAt, completedAt), null);

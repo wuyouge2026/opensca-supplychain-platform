@@ -1,0 +1,90 @@
+package com.opensca.api.project;
+
+import com.opensca.api.permission.RequirePermission;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import java.util.Map;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+
+/**
+ * 跨阶段证据接口（2026-12-19 P2-a，V39）。
+ *
+ * <p>挂 {@code /api/projects/{projectId}/stages/{stageNo}/evidence}：读取对所有可访问项目
+ * 的登录用户开放（与 GET /projects/stages 同一面）；手工上传要求 {@code project:edit}
+ * （V23 已种子的既有权限点）；删除仅创建者或 ADMIN（服务层判定）。读写都按当前租户过滤，
+ * 跨租户按不存在 404。
+ */
+@RestController
+@RequestMapping("/api/projects/{projectId}/stages/{stageNo}/evidence")
+public class ProjectStageEvidenceController {
+
+  private final ProjectStageEvidenceService evidenceService;
+
+  public ProjectStageEvidenceController(ProjectStageEvidenceService evidenceService) {
+    this.evidenceService = evidenceService;
+  }
+
+  /**
+   * 某阶段的证据列表（自动采集与手工登记都在这里，按登记时间倒序）。
+   *
+   * @param projectId 项目 ID（必须属于当前租户，否则 404）
+   * @param stageNo   阶段号 1..7（越界 400）
+   * @return {@code {projectId, stageNo, projectName, items: [{id, stageNo, evidenceType,
+   *         fileOrLink, sha256, description, createdBy, createdAt}]}}
+   */
+  @GetMapping
+  public Map<String, Object> list(@PathVariable long projectId, @PathVariable int stageNo) {
+    return evidenceService.list(projectId, stageNo);
+  }
+
+  /**
+   * 手工上传证据：multipart 文件或 JSON 链接二选一（都给或都缺 → 400）。
+   *
+   * <p>multipart 走 MinIO {@code evidence/{tenant}/{project}/{stage}/} 路径，上传时点
+   * 流式计算 SHA-256 落库；链接型证据平台不持有内容，SHA-256 如实留空。
+   *
+   * @param projectId 项目 ID（必须属于当前租户）
+   * @param stageNo   阶段号 1..7
+   * @param file      multipart 文件（与 link 二选一）
+   * @param request   JSON 链接体（与 file 二选一；description 可选说明）
+   * @return 登记后的证据元数据
+   */
+  @PostMapping
+  @RequirePermission("project:edit")
+  public Map<String, Object> addManual(
+      @PathVariable long projectId,
+      @PathVariable int stageNo,
+      @RequestParam(value = "file", required = false) MultipartFile file,
+      @Valid @RequestBody(required = false) EvidenceLinkRequest request) {
+    return evidenceService.addManual(
+        projectId, stageNo, file, request == null ? null : request.link(),
+        request == null ? null : request.description());
+  }
+
+  /**
+   * 删除证据（仅创建者或 ADMIN；审计 {@code STAGE_EVIDENCE_DELETED}）。
+   *
+   * @return {@code {evidenceId, deleted: true}}
+   */
+  @DeleteMapping("/{evidenceId}")
+  @RequirePermission("project:edit")
+  public Map<String, Object> delete(
+      @PathVariable long projectId,
+      @PathVariable int stageNo,
+      @PathVariable long evidenceId) {
+    return evidenceService.delete(projectId, stageNo, evidenceId);
+  }
+
+  /** JSON 链接登记体（multipart 的另一路；link 必填，description 可选）。 */
+  public record EvidenceLinkRequest(
+      @NotBlank(message = "链接不能为空") String link,
+      String description) {}
+}
