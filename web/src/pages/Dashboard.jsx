@@ -112,6 +112,9 @@ export default function Dashboard() {
 
   const kpi = entData?.kpi || {}
   const trend = entData?.trend || []
+  // 例外审批汇总（P3，2026-12-19）：ACTIVE 未闭环例外持续展示——文档 §8.3「例外接受必须
+  // 设置有效期并到期复核，在客户级风险汇总中持续展示」的仪表盘落点
+  const exceptions = entData?.exceptions || { active: 0, expiringSoon30d: 0, expired: 0 }
 
   // 后端 severity_distribution 是 rows 数组（[{name,value}]），且 severity 值大小写/中英文混杂；
   // 归一化为 {critical,high,medium,low,info} 供饼图消费（遗留对接问题，2026-11-04 修复）
@@ -356,6 +359,38 @@ export default function Dashboard() {
                       <Button size="small" sx={{ mt: 1 }} onClick={() => navigate('/projects')}>
                         查看全部项目 →
                       </Button>
+                    </Box>
+                  )}
+                </CardContent>
+              </Card>
+            </Grid>
+
+            {/* 例外审批汇总（P3，2026-12-19）：ACTIVE 例外持续展示（文档 §8.3 口径） */}
+            <Grid item xs={12} md={6}>
+              <Card sx={{ borderRadius: 2 }} data-testid="dashboard-exceptions-card">
+                <CardContent>
+                  <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>例外审批汇总</Typography>
+                  {exceptions.active === 0 && exceptions.expired === 0 ? (
+                    <Typography color="text.secondary" sx={{ py: 4, textAlign: 'center' }}>
+                      暂无例外审批记录
+                    </Typography>
+                  ) : (
+                    <Box sx={{ display: 'flex', gap: 3, justifyContent: 'space-around', py: 2 }}>
+                      <Box sx={{ textAlign: 'center' }}>
+                        <Typography variant="h4" sx={{ fontWeight: 700, color: '#FA8C16' }}
+                          data-testid="dashboard-exceptions-active">{exceptions.active}</Typography>
+                        <Typography variant="caption" color="text.secondary">生效中</Typography>
+                      </Box>
+                      <Box sx={{ textAlign: 'center' }}>
+                        <Typography variant="h4" sx={{ fontWeight: 700, color: '#FAAD14' }}
+                          data-testid="dashboard-exceptions-expiring">{exceptions.expiringSoon30d}</Typography>
+                        <Typography variant="caption" color="text.secondary">30 天内到期</Typography>
+                      </Box>
+                      <Box sx={{ textAlign: 'center' }}>
+                        <Typography variant="h4" sx={{ fontWeight: 700, color: '#8C8C8C' }}
+                          data-testid="dashboard-exceptions-expired">{exceptions.expired}</Typography>
+                        <Typography variant="caption" color="text.secondary">已过期</Typography>
+                      </Box>
                     </Box>
                   )}
                 </CardContent>
