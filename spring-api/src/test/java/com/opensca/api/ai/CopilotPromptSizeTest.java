@@ -75,8 +75,15 @@ class CopilotPromptSizeTest {
    * （动作参数说明是模型正确填参的唯一来源，删不得）。取 12500 的依据：仍远低于 scanner
    * 的 20000 单条硬上限（risk 实测 12326，余量 7674 ≈ 硬上限的 38%），给对话历史与本轮
    * 消息留足空间。
+   *
+   * <p><b>为什么从 12500 提到 13500（批次⑦，2026-12-19）：</b>新增阶段门禁助手与
+   * 例外与 VEX 助手两智能体（analysis 组）及 stages.list / exceptions.list 两只读工具后，
+   * 分工清单（roster）每个角色都带、多两行；两角色 focus 文本块整段进提示。risk 原本
+   * 12326 距 12500 余量不足必然超限；裁既有描述省不出这个量级（角色说明是模型正确指路的
+   * 唯一来源，提额先例 9000→12000→12500）。取 13500 的依据：仍远低于 scanner 的 20000
+   * 单条硬上限，给对话历史与本轮消息留足空间；各角色实测值见本测试打印。
    */
-  static final int PROMPT_CAP = 12_500;
+  static final int PROMPT_CAP = 13_500;
 
   private ScannerBusinessClient scanner;
   private AiConfigService aiConfigService;
@@ -132,7 +139,7 @@ class CopilotPromptSizeTest {
     // risk（批次③建档两动作）、asset（批次③资产创建动作）。五个都要测：动作清单按角色过滤，
     // 最长的角色会随动作增删而漂移，只钉一个角色挡不住下一次增长。
     for (String agent : List.of("remediation", "scan", "report", "risk", "asset",
-        "sbom", "provenance", "triage", "upstream")) {
+        "sbom", "provenance", "triage", "upstream", "stages", "vex")) {
       // 每个角色用一套新 mock：systemContent() 里 verify(scanner) 只允许一次调用
       scanner = mock(ScannerBusinessClient.class);
       when(scanner.postMap(anyString(), any())).thenReturn(Map.of("answer", "好的。"));
@@ -145,7 +152,7 @@ class CopilotPromptSizeTest {
           .as("agent=%s 的系统提示超过 scanner 的 20000 字符上限会让整轮对话 400", agent)
           .isLessThan(SCANNER_MAX_MESSAGE_CHARS);
       assertThat(length)
-          .as("agent=%s 的系统提示超过实测上限（12000）——若是有意放宽，请同步更新 PROMPT_CAP 的注释依据", agent)
+          .as("agent=%s 的系统提示超过实测上限（" + PROMPT_CAP + "）——若是有意放宽，请同步更新 PROMPT_CAP 的注释依据", agent)
           .isLessThan(PROMPT_CAP);
     }
   }

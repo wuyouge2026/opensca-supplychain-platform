@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -23,6 +24,8 @@ import com.opensca.api.evidence.EvidenceService;
 import com.opensca.api.finding.FindingDto;
 import com.opensca.api.finding.FindingService;
 import com.opensca.api.project.ProjectDto;
+import com.opensca.api.project.ProjectExceptionService;
+import com.opensca.api.project.ProjectStageService;
 import com.opensca.api.graph.GraphService;
 import com.opensca.api.license.LicensePolicyService;
 import com.opensca.api.project.ProjectService;
@@ -38,6 +41,7 @@ import com.opensca.api.sbom.SbomDto;
 import com.opensca.api.sbom.SbomService;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -75,6 +79,8 @@ class CopilotToolsTest {
   private ProjectRiskScoreService riskScoreService;
   private EvidenceService evidenceService;
   private SbomService sbomService;
+  private ProjectStageService stageService;
+  private ProjectExceptionService exceptionService;
   private CopilotTools tools;
 
   @BeforeEach
@@ -93,11 +99,14 @@ class CopilotToolsTest {
     riskScoreService = mock(ProjectRiskScoreService.class);
     evidenceService = mock(EvidenceService.class);
     sbomService = mock(SbomService.class);
+    stageService = mock(ProjectStageService.class);
+    exceptionService = mock(ProjectExceptionService.class);
     // 用真实序列化：长度上限是按真实结果长度算的
     tools = new CopilotTools(findingService, scanService, assessmentService,
         projectService, licensePolicyService, reportService,
         assetService, remediationDraftService, graphService,
         scanner, complianceService, riskScoreService, evidenceService, sbomService,
+        stageService, exceptionService,
         new JsonSupport(new ObjectMapper()));
   }
 
@@ -332,7 +341,7 @@ class CopilotToolsTest {
             "supplier.risk", "assets.list", "graph.deps", "review.status",
             "compliance.baselines", "compliance.controls", "compliance.check",
             "risk.score", "risk.scoreHistory", "sbom.list", "evidence.list",
-            "remediation.list", "findings.byAsset",
+            "remediation.list", "findings.byAsset", "stages.list", "exceptions.list",
             // 渐进式披露（2026-12-16）：skill 的线上名恰好是 skill_script（下划线），往返无损
             "skill", "skill.script"),
         CopilotTools.names());
@@ -1063,5 +1072,261 @@ class CopilotToolsTest {
     Map<?, ?> row = (Map<?, ?>) ((List<?>) data.get("assets")).get(0);
     assertEquals("minimist", row.get("name"));
     assertEquals(2L, row.get("assetId"), "行内要带 assetId 供 findings.byAsset 链式查询");
+  }
+
+  // ── stages.list / exceptions.list（七阶段编排 + 例外审批，2026-12-19）──────
+
+  /** ProjectExceptionService.list 返回的例外行（字段与服务端 items 形状一致）。 */
+  private static Map<String, Object> exceptionRow(long id, String status, String reason,
+      String compensation, String validUntil) {
+    Map<String, Object> row = new java.util.LinkedHashMap<>();
+    row.put("id", id);
+    row.put("projectId", 3L);
+    row.put("findingId", null);
+    row.put("riskLevel", "high");
+    row.put("reason", reason);
+    row.put("compensation", compensation);
+    row.put("approver", "王审批");
+    row.put("validUntil", validUntil);
+    row.put("expired", "EXPIRED".equals(status));
+    row.put("status", status);
+    row.put("createdBy", "admin");
+    row.put("createdAt", Instant.parse("2026-12-19T00:00:00Z"));
+    return row;
+  }
+
+  @Test
+  void stagesList返回阶段行与外层统计() {
+    Map<String, Object> summary = new java.util.LinkedHashMap<>();
+    summary.put("findingCount", 12);
+    Map<String, Object> stage2 = new java.util.LinkedHashMap<>();
+    stage2.put("stageNo", 2);
+    stage2.put("stageKey", "auto_scan");
+    stage2.put("stageName", "自动化检测");
+    stage2.put("status", "COMPLETED");
+    stage2.put("owner", "张三");
+    stage2.put("note", "trivy 扫描完成");
+    stage2.put("startedAt", Instant.parse("2026-12-19T01:00:00Z"));
+    stage2.put("completedAt", Instant.parse("2026-12-19T02:00:00Z"));
+    stage2.put("dataSummary", summary);
+    stage2.put("reopened", true);
+    stage2.put("reopenReason", "检测到复测回环（RETEST_RESOLVED）");
+    Map<String, Object> payload = new java.util.LinkedHashMap<>();
+    payload.put("projectId", 3L);
+    payload.put("projectName", "项目3");
+    payload.put("items", List.of(stage2));
+    when(stageService.listStages(3L)).thenReturn(payload);
+
+    Map<String, Object> result = tools.execute("stages.list", Map.of("projectId", 3));
+
+    assertEquals(Boolean.TRUE, result.get("ok"));
+    Map<?, ?> data = (Map<?, ?>) result.get("data");
+    assertEquals(3L, data.get("projectId"));
+    assertEquals("项目3", data.get("projectName"));
+    assertEquals(1, data.get("total"));
+    assertEquals(1, data.get("returned"));
+    assertEquals(CopilotTools.DEFAULT_ROWS * 2, data.get("limit"), "缺省 limit 为 DEFAULT_ROWS*2");
+    Map<?, ?> row = (Map<?, ?>) ((List<?>) data.get("stages")).get(0);
+    assertEquals(2, row.get("stageNo"));
+    assertEquals("auto_scan", row.get("stageKey"));
+    assertEquals("自动化检测", row.get("stageName"));
+    assertEquals("COMPLETED", row.get("status"));
+    assertEquals(Boolean.TRUE, row.get("reopened"), "回环标记要透传");
+    assertEquals("检测到复测回环（RETEST_RESOLVED）", row.get("reopenReason"));
+    assertEquals(12, ((Map<?, ?>) row.get("dataSummary")).get("findingCount"), "dataSummary 原样透传");
+    assertFalse(row.containsKey("owner"), "owner/note 可省略省 token");
+    assertFalse(row.containsKey("note"), "owner/note 可省略省 token");
+  }
+
+  @Test
+  void stagesList空阶段记录给补齐提示且dataSummary置空Map() {
+    Map<String, Object> stage1 = new java.util.LinkedHashMap<>();
+    stage1.put("stageNo", 1);
+    stage1.put("stageKey", "asset_intake");
+    stage1.put("stageName", "资产接入");
+    stage1.put("status", "IN_PROGRESS");
+    stage1.put("dataSummary", null);
+    stage1.put("reopened", false);
+    stage1.put("reopenReason", null);
+    Map<String, Object> payload = new java.util.LinkedHashMap<>();
+    payload.put("projectId", 3L);
+    payload.put("projectName", "项目3");
+    payload.put("items", List.of(stage1));
+    when(stageService.listStages(3L)).thenReturn(payload);
+
+    Map<String, Object> result = tools.execute("stages.list", Map.of("projectId", 3));
+
+    assertEquals(Boolean.TRUE, result.get("ok"));
+    Map<?, ?> data = (Map<?, ?>) result.get("data");
+    Map<?, ?> row = (Map<?, ?>) ((List<?>) data.get("stages")).get(0);
+    Map<?, ?> summary = (Map<?, ?>) row.get("dataSummary");
+    assertTrue(summary != null && summary.isEmpty(), "dataSummary 为 null 时要放空 Map，避免模型读到 null");
+    assertFalse(data.containsKey("hint"), "有阶段记录时不给补齐提示");
+  }
+
+  @Test
+  void stagesList无阶段时给自动补齐hint() {
+    Map<String, Object> payload = new java.util.LinkedHashMap<>();
+    payload.put("projectId", 3L);
+    payload.put("projectName", "项目3");
+    payload.put("items", List.of());
+    when(stageService.listStages(3L)).thenReturn(payload);
+
+    Map<String, Object> result = tools.execute("stages.list", Map.of("projectId", 3));
+
+    assertEquals(Boolean.TRUE, result.get("ok"));
+    Map<?, ?> data = (Map<?, ?>) result.get("data");
+    assertEquals(0, data.get("total"));
+    assertTrue(String.valueOf(data.get("hint")).contains("阶段"), "空态要给可操作提示");
+  }
+
+  @Test
+  void stagesList按limit封顶截断() {
+    List<Map<String, Object>> items = new ArrayList<>();
+    for (int i = 1; i <= 30; i++) {
+      Map<String, Object> stage = new java.util.LinkedHashMap<>();
+      stage.put("stageNo", i);
+      stage.put("stageKey", "s" + i);
+      stage.put("stageName", "阶段" + i);
+      stage.put("status", "PENDING");
+      stage.put("dataSummary", null);
+      stage.put("reopened", false);
+      stage.put("reopenReason", null);
+      items.add(stage);
+    }
+    Map<String, Object> payload = new java.util.LinkedHashMap<>();
+    payload.put("projectId", 3L);
+    payload.put("projectName", "项目3");
+    payload.put("items", items);
+    when(stageService.listStages(3L)).thenReturn(payload);
+
+    Map<String, Object> result = tools.execute("stages.list", Map.of("projectId", 3, "limit", 100));
+
+    assertEquals(Boolean.TRUE, result.get("ok"));
+    Map<?, ?> data = (Map<?, ?>) result.get("data");
+    assertEquals(30, data.get("total"));
+    assertEquals(CopilotTools.MAX_ROWS, data.get("limit"), "limit 100 按上限 20 封顶");
+    assertEquals(CopilotTools.MAX_ROWS, data.get("returned"));
+    assertEquals(CopilotTools.MAX_ROWS, ((List<?>) data.get("stages")).size());
+  }
+
+  @Test
+  void stagesList缺必填projectId时拒绝且不触达服务() {
+    Map<String, Object> result = tools.execute("stages.list", Map.of());
+    assertEquals(Boolean.FALSE, result.get("ok"));
+    assertTrue(String.valueOf(result.get("error")).contains("projectId"));
+    verify(stageService, never()).listStages(anyLong());
+  }
+
+  @Test
+  void stagesList跨租户项目NotFound可读() {
+    when(stageService.listStages(9L)).thenThrow(new NotFoundException("项目不存在: 9"));
+
+    Map<String, Object> result = tools.execute("stages.list", Map.of("projectId", 9));
+
+    assertEquals(Boolean.FALSE, result.get("ok"));
+    assertEquals("项目不存在: 9", result.get("error"), "越权与不存在同一句话，不泄露存在性");
+    assertFalse(String.valueOf(result.get("error")).contains("Exception"), "不把栈丢给模型");
+  }
+
+  @Test
+  void exceptionsList返回例外行并透传服务顺序() {
+    when(exceptionService.list(3L)).thenReturn(new java.util.LinkedHashMap<>(Map.of(
+        "projectId", 3L,
+        "projectName", "项目3",
+        "items", List.of(
+            exceptionRow(1L, "ACTIVE", "嵌入式固件无法升级", "网络隔离补偿", "2027-06-30"),
+            exceptionRow(2L, "EXPIRED", "旧证书无法更换", "已下线该组件", "2026-11-30")))));
+
+    Map<String, Object> result = tools.execute("exceptions.list", Map.of("projectId", 3));
+
+    assertEquals(Boolean.TRUE, result.get("ok"));
+    verify(exceptionService).list(3L);
+    Map<?, ?> data = (Map<?, ?>) result.get("data");
+    assertEquals(3L, data.get("projectId"));
+    assertEquals("项目3", data.get("projectName"));
+    assertEquals(2, data.get("total"));
+    assertEquals(2, data.get("returned"));
+    List<?> rows = (List<?>) data.get("exceptions");
+    assertEquals(2, rows.size());
+    Map<?, ?> active = (Map<?, ?>) rows.get(0);
+    assertEquals(1L, active.get("id"));
+    assertEquals("ACTIVE", active.get("status"), "ACTIVE 在前是服务层口径，工具不重排");
+    assertEquals("嵌入式固件无法升级", active.get("reason"), "行字段全保留");
+    assertEquals("2027-06-30", active.get("validUntil"));
+    assertEquals(Boolean.FALSE, active.get("expired"));
+    assertEquals("2026-12-19T00:00:00Z", active.get("createdAt"),
+        "时间字段转字符串：工具载荷不含 java.time 对象，不依赖 mapper 的 jsr310 注册");
+  }
+
+  @Test
+  void exceptionsList截断reason与compensation到120字符() {
+    when(exceptionService.list(3L)).thenReturn(new java.util.LinkedHashMap<>(Map.of(
+        "projectId", 3L,
+        "projectName", "项目3",
+        "items", List.of(exceptionRow(5L, "ACTIVE", "长".repeat(300), "补".repeat(300), "2027-01-31")))));
+
+    Map<String, Object> result = tools.execute("exceptions.list", Map.of("projectId", 3));
+
+    assertEquals(Boolean.TRUE, result.get("ok"));
+    Map<?, ?> row = (Map<?, ?>) ((List<?>) ((Map<?, ?>) result.get("data")).get("exceptions")).get(0);
+    assertEquals(120, String.valueOf(row.get("reason")).length(), "reason 截到 ~120 字符");
+    assertEquals(120, String.valueOf(row.get("compensation")).length(), "compensation 截到 ~120 字符");
+  }
+
+  @Test
+  void exceptionsList按limit封顶且无例外时给创建指引hint() {
+    when(exceptionService.list(3L)).thenReturn(new java.util.LinkedHashMap<>(Map.of(
+        "projectId", 3L, "projectName", "项目3", "items", List.of())));
+
+    Map<String, Object> emptyResult = tools.execute("exceptions.list", Map.of("projectId", 3));
+
+    assertEquals(Boolean.TRUE, emptyResult.get("ok"));
+    Map<?, ?> emptyData = (Map<?, ?>) emptyResult.get("data");
+    assertEquals(0, emptyData.get("total"));
+    assertTrue(String.valueOf(emptyData.get("hint")).contains("例外"), "空态要给可操作提示");
+  }
+
+  @Test
+  void exceptionsList缺必填projectId时拒绝且不触达服务() {
+    Map<String, Object> result = tools.execute("exceptions.list", Map.of());
+    assertEquals(Boolean.FALSE, result.get("ok"));
+    assertTrue(String.valueOf(result.get("error")).contains("projectId"));
+    verify(exceptionService, never()).list(anyLong());
+  }
+
+  @Test
+  void exceptionsList服务异常转可读失败() {
+    when(exceptionService.list(9L)).thenThrow(new RuntimeException("tenant missing"));
+
+    Map<String, Object> result = tools.execute("exceptions.list", Map.of("projectId", 9));
+
+    assertEquals(Boolean.FALSE, result.get("ok"));
+    assertEquals("exceptions.list", result.get("tool"), "失败时也要回写工具名");
+    assertTrue(String.valueOf(result.get("error")).contains("tenant missing"), "异常信息转可读原因");
+    assertFalse(String.valueOf(result.get("error")).contains("Exception"), "不把栈丢给模型");
+  }
+
+  @Test
+  void stagesList与exceptionsList的定义与必填参数声明() {
+    for (String toolName : List.of("stages.list", "exceptions.list")) {
+      Map<String, Object> definition = null;
+      for (Map<String, Object> item : CopilotTools.DEFINITIONS) {
+        if (toolName.equals(item.get("name"))) {
+          definition = item;
+          break;
+        }
+      }
+      assertTrue(definition != null, toolName + " 必须登记在 DEFINITIONS");
+      @SuppressWarnings("unchecked")
+      Map<String, Object> paramsMap = (Map<String, Object>) definition.get("params");
+      @SuppressWarnings("unchecked")
+      Map<String, Object> properties = (Map<String, Object>) paramsMap.get("properties");
+      assertTrue(properties.containsKey("projectId"), toolName + " 必须声明 projectId");
+      @SuppressWarnings("unchecked")
+      Map<String, Object> projectParam = (Map<String, Object>) properties.get("projectId");
+      assertEquals("integer", projectParam.get("type"), "projectId 是 integer");
+      assertEquals(List.of("projectId"), paramsMap.get("required"), toolName + " 的 projectId 必填");
+    }
   }
 }

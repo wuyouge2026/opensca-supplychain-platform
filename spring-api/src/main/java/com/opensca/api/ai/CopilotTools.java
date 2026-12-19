@@ -9,9 +9,11 @@ import com.opensca.api.evidence.EvidenceService;
 import com.opensca.api.finding.FindingDto;
 import com.opensca.api.finding.FindingService;
 import com.opensca.api.project.ProjectDto;
+import com.opensca.api.project.ProjectExceptionService;
 import com.opensca.api.graph.GraphService;
 import com.opensca.api.license.LicensePolicyService;
 import com.opensca.api.project.ProjectService;
+import com.opensca.api.project.ProjectStageService;
 import com.opensca.api.report.ReportDto;
 import com.opensca.api.report.ReportService;
 import com.opensca.api.scan.RecentUploadDto;
@@ -259,6 +261,25 @@ public class CopilotTools {
               "componentName", string("组件名片段（与 projectId 搭配，替代 assetId）")),
               List.of())),
       Map.of(
+          "name", "stages.list",
+          "args", "projectId（必填）、limit（可选，默认 10，上限 20）",
+          "desc", "某项目七阶段评估编排的状态与门禁结果：各阶段状态/数据摘要/回环标记（reopened）；"
+              + "回答『评估走到哪一步』『哪个阶段被门禁卡住』『要不要补证据』用本工具",
+          "params", schema(props(
+              "projectId", integer("项目 id（可由 projects.search 解析）"),
+              "limit", integer("返回条数（默认 10，上限 20）")),
+              List.of("projectId"))),
+      Map.of(
+          "name", "exceptions.list",
+          "args", "projectId（必填）、limit（可选，默认 10，上限 20）",
+          "desc", "某项目的例外审批清单（对应发现/风险级别/原因/补偿措施/审批人/有效期/状态，ACTIVE 在前）："
+              + "回答『有哪些例外豁免』『例外的有效期到什么时候』用本工具；"
+              + "例外由管理员在界面创建/撤销，本工具只读",
+          "params", schema(props(
+              "projectId", integer("项目 id（可由 projects.search 解析）"),
+              "limit", integer("返回条数（默认 10，上限 20）")),
+              List.of("projectId"))),
+      Map.of(
           "name", "skill",
           "args", "name（必填：技能名，如 dengbao-baseline-guide）",
           "desc", "加载一个技能的完整操作手册（正文 + 分节 + 附件清单）：系统提示里的"
@@ -292,6 +313,8 @@ public class CopilotTools {
   private final ProjectRiskScoreService riskScoreService;
   private final EvidenceService evidenceService;
   private final SbomService sbomService;
+  private final ProjectStageService projectStageService;
+  private final ProjectExceptionService projectExceptionService;
   private final JsonSupport json;
 
   public CopilotTools(
@@ -309,6 +332,8 @@ public class CopilotTools {
       ProjectRiskScoreService riskScoreService,
       EvidenceService evidenceService,
       SbomService sbomService,
+      ProjectStageService projectStageService,
+      ProjectExceptionService projectExceptionService,
       JsonSupport json) {
     this.findingService = findingService;
     this.scanService = scanService;
@@ -324,6 +349,8 @@ public class CopilotTools {
     this.riskScoreService = riskScoreService;
     this.evidenceService = evidenceService;
     this.sbomService = sbomService;
+    this.projectStageService = projectStageService;
+    this.projectExceptionService = projectExceptionService;
     this.json = json;
   }
 
@@ -452,6 +479,8 @@ public class CopilotTools {
         case "evidence.list" -> evidenceList(safeArgs);
         case "remediation.list" -> remediationList(safeArgs);
         case "findings.byAsset" -> findingsByAsset(safeArgs);
+        case "stages.list" -> stagesList(safeArgs);
+        case "exceptions.list" -> exceptionsList(safeArgs);
         case "skill" -> skillTool(safeArgs);
         case "skill.script" -> skillScriptTool(safeArgs);
         default -> fail(tool, "未知工具；可用：" + String.join("、", names()));
@@ -467,8 +496,9 @@ public class CopilotTools {
    * 技能协作者（渐进式披露）：由 {@code CopilotService} 构造后注入（setter，
    * 不改本类 15 参构造器）。
    *
-   * <p>为什么是可选注而不是构造依赖：CopilotTools 是 21 个只读查询工具的家，技能机制是
-   * 批次后加的横切面；把它做成可空协作者，所有既有测试（mock CopilotTools 的）不受影响，
+   * <p>为什么是可选注而不是构造依赖：CopilotTools 是 24 个只读查询工具的家（含
+   * stages.list / exceptions.list，2026-12-19），技能机制是批次后加的横切面；把它做成
+   * 可空协作者（setter，不改本类 17 参构造器），所有既有测试（mock CopilotTools 的）不受影响，
    * 未注入时工具返回「不可用」而不是 NPE。
    */
   private CopilotSkillService skillService;
@@ -1390,6 +1420,109 @@ public class CopilotTools {
       return false;
     }
     return actual.toLowerCase(Locale.ROOT).contains(wanted.toLowerCase(Locale.ROOT));
+  }
+
+  /**
+   * 七阶段评估编排清单（复用 {@link ProjectStageService#listStages}：租户隔离在服务层，
+   * 跨租户按不存在 404）。
+   *
+   * <p>行字段只保留「回答评估走到哪一步」所需的最小集：stageNo/stageKey/stageName/status/
+   * reopened/reopenReason/dataSummary；owner/note 是管理留痕字段，行内省掉省 token。
+   * dataSummary 若为 null 放空 Map（模型读到 null 值容易臆造阶段数据）。limit 缺省
+   * DEFAULT_ROWS*2；七阶段固定 7 行，封顶只是防服务契约变化的兜底。
+   */
+  private Map<String, Object> stagesList(Map<String, Object> args) {
+    Long projectId = asLong(args.get("projectId"));
+    if (projectId == null) {
+      return fail("stages.list", "缺少必填参数 projectId（可先用 projects.search 解析）");
+    }
+    int limit = limitOf(args.get("limit"), DEFAULT_ROWS * 2);
+    Map<String, Object> payload = projectStageService.listStages(projectId);
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> items = (List<Map<String, Object>>) payload.getOrDefault("items", List.of());
+    List<Map<String, Object>> rows = items.stream()
+        .limit(limit)
+        .map(CopilotTools::stageRow)
+        .toList();
+    Map<String, Object> data = new LinkedHashMap<>();
+    data.put("projectId", payload.getOrDefault("projectId", projectId));
+    data.put("projectName", payload.get("projectName"));
+    data.put("total", items.size());
+    data.put("returned", rows.size());
+    data.put("limit", limit);
+    data.put("stages", rows);
+    if (rows.isEmpty()) {
+      data.put("hint", "项目尚无阶段记录：首次查看阶段面板时会自动补齐");
+    }
+    return ok("stages.list", data);
+  }
+
+  /** 阶段行裁剪：只保留状态/门禁判定所需字段（owner/note 可省略省 token）。 */
+  private static Map<String, Object> stageRow(Map<String, Object> item) {
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("stageNo", item.get("stageNo"));
+    row.put("stageKey", item.get("stageKey"));
+    row.put("stageName", item.get("stageName"));
+    row.put("status", item.get("status"));
+    row.put("reopened", item.get("reopened"));
+    row.put("reopenReason", item.get("reopenReason"));
+    Object summary = item.get("dataSummary");
+    row.put("dataSummary", summary instanceof Map<?, ?> ? summary : Map.of());
+    return row;
+  }
+
+  /**
+   * 例外审批清单（复用 {@link ProjectExceptionService#list}：租户隔离与惰性到期复核都在
+   * 服务层，跨租户按不存在 404；ACTIVE 在前是服务层排序口径，工具不重排）。
+   *
+   * <p>行字段全保留（模型要答「有效期到什么时候」），但 reason/compensation 是登记文案、
+   * 服务层最长 500 字符，这里截到约 120 字符防长文案撑爆上下文；截断后模型要全文可引导
+   * 用户到项目详情页看例外登记。
+   */
+  private Map<String, Object> exceptionsList(Map<String, Object> args) {
+    Long projectId = asLong(args.get("projectId"));
+    if (projectId == null) {
+      return fail("exceptions.list", "缺少必填参数 projectId（可先用 projects.search 解析）");
+    }
+    int limit = limitOf(args.get("limit"), DEFAULT_ROWS * 2);
+    Map<String, Object> payload = projectExceptionService.list(projectId);
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> items = (List<Map<String, Object>>) payload.getOrDefault("items", List.of());
+    List<Map<String, Object>> rows = items.stream()
+        .limit(limit)
+        .map(CopilotTools::exceptionRowCopy)
+        .toList();
+    Map<String, Object> data = new LinkedHashMap<>();
+    data.put("projectId", payload.getOrDefault("projectId", projectId));
+    data.put("projectName", payload.get("projectName"));
+    data.put("total", items.size());
+    data.put("returned", rows.size());
+    data.put("limit", limit);
+    data.put("exceptions", rows);
+    if (rows.isEmpty()) {
+      data.put("hint", "该项目没有登记例外审批；例外由管理员在项目详情页创建");
+    }
+    return ok("exceptions.list", data);
+  }
+
+  /** 例外行裁剪：字段全保留，reason/compensation 截到 ~120 字符，时间字段转字符串。 */
+  private static Map<String, Object> exceptionRowCopy(Map<String, Object> item) {
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.putAll(item);
+    row.put("reason", clipped(item.get("reason"), 120));
+    row.put("compensation", clipped(item.get("compensation"), 120));
+    // createdAt 服务层给 Instant：转成 ISO 字符串（与 scanRow/sbom.list 同款惯例），
+    // 工具载荷不含 java.time 对象，不依赖注入 mapper 是否注册 jsr310 模块
+    row.put("createdAt", item.get("createdAt") == null ? "" : String.valueOf(item.get("createdAt")));
+    return row;
+  }
+
+  /** 把字符串截到 maxChars（按 code point 计），null/非字符串原样返回。 */
+  private static Object clipped(Object value, int maxChars) {
+    if (!(value instanceof String raw) || raw.length() <= maxChars) {
+      return value;
+    }
+    return raw.substring(0, Math.min(raw.offsetByCodePoints(0, maxChars), raw.length()));
   }
 
   /** 控制项清单的默认基线（与扫描服务历史默认映射一致）。 */

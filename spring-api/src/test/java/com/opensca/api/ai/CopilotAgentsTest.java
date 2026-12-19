@@ -16,13 +16,13 @@ import org.junit.jupiter.api.Test;
 class CopilotAgentsTest {
 
   @Test
-  void 十四个预置角色齐全() {
+  void 十六个预置角色齐全() {
     List<Map<String, Object>> all = CopilotAgents.all();
-    assertThat(all).hasSize(14);
+    assertThat(all).hasSize(16);
     assertThat(all).extracting(m -> m.get("id"))
         .containsExactly("risk", "compliance", "remediation", "license",
             "scan", "supplier", "asset", "dependency", "tracking", "report",
-            "sbom", "provenance", "triage", "upstream");
+            "sbom", "provenance", "triage", "upstream", "stages", "vex");
   }
 
   @Test
@@ -82,6 +82,12 @@ class CopilotAgentsTest {
     assertThat(CopilotAgents.find("upstream").tools())
         .containsExactly("supplier.risk", "assets.list", "graph.deps", "findings.stats",
             "projects.search");
+    // 2026-12-19 七阶段编排（P0–P3）：阶段门禁助手查进度/门禁/证据缺口；
+    // 例外与 VEX 助手查例外清单与 VEX 判定口径
+    assertThat(CopilotAgents.find("stages").tools())
+        .containsExactly("stages.list", "projects.search", "evidence.list");
+    assertThat(CopilotAgents.find("vex").tools())
+        .containsExactly("exceptions.list", "projects.search", "findings.top");
   }
 
   @Test
@@ -134,7 +140,7 @@ class CopilotAgentsTest {
     assertThat(CopilotAgents.allows(CopilotAgents.find("risk"), "scans.recentUploads")).isTrue();
     for (String id : List.of("compliance", "remediation", "license",
         "supplier", "asset", "dependency", "tracking", "report",
-        "sbom", "provenance", "triage", "upstream")) {
+        "sbom", "provenance", "triage", "upstream", "stages", "vex")) {
       assertThat(CopilotAgents.allows(CopilotAgents.find(id), "scans.recentUploads"))
           .as("%s 角色不应持有 scans.recentUploads", id)
           .isFalse();
@@ -195,7 +201,8 @@ class CopilotAgentsTest {
         CopilotAgents.find("asset"), CopilotAgents.find("dependency"),
         CopilotAgents.find("tracking"), CopilotAgents.find("report"),
         CopilotAgents.find("sbom"), CopilotAgents.find("provenance"),
-        CopilotAgents.find("triage"), CopilotAgents.find("upstream"))) {
+        CopilotAgents.find("triage"), CopilotAgents.find("upstream"),
+        CopilotAgents.find("stages"), CopilotAgents.find("vex"))) {
       assertThat(agent.focus()).isNotBlank();
       assertThat(agent.name()).isNotBlank();
       assertThat(agent.description()).isNotBlank();

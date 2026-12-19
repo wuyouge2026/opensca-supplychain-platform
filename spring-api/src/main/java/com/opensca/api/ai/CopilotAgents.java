@@ -9,9 +9,10 @@ import java.util.Map;
  * 智能体注册表（2026-12-13）：同一 LLM 下的多个专业角色。
  *
  * <p>为什么是预置而非自定义：本平台的 Copilot 是"平台数据问答"这一确定场景，
- * 十四个角色（风险/合规/修复/许可/扫描诊断/供应商/资产/依赖链路/复核跟踪/报告，
+ * 十六个角色（风险/合规/修复/许可/扫描诊断/供应商/资产/依赖链路/复核跟踪/报告，
  * 以及 2026-12-19 按 OWASP Dependency-Track / SLSA / OpenSSF Scorecard 实践新增的
- * SBOM 透明化/溯源与可信验证/漏洞研判/上游健康度）覆盖评估全流程的问答需求；按「分析类/处置类/运维类」三组呈现。自定义
+ * SBOM 透明化/溯源与可信验证/漏洞研判/上游健康度；同日对应七阶段编排 P0–P3 新增的
+ * 阶段门禁助手与例外与 VEX 助手）覆盖评估全流程的问答需求；按「分析类/处置类/运维类」三组呈现。自定义
  * 智能体（管理员维护角色提示）需要建表 + 增删改查 + 提示词注入防护，收益
  * 与成本不匹配（参考版的 agents-management 面向的是通用攻防平台）。
  *
@@ -288,7 +289,39 @@ public final class CopilotAgents {
           """,
           "analysis",
           List.of("supplier.risk", "assets.list", "graph.deps", "findings.stats",
-              "projects.search")));
+              "projects.search")),
+
+      new Definition(
+          "stages",
+          "阶段门禁助手",
+          "查看项目七阶段编排进度、门禁失败项与证据缺口",
+          """
+          你的角色是**阶段门禁助手**（对应七阶段评估编排 P0–P3：资产接入→自动化检测→依赖治理→
+          SBOM 透明化→风险定级→闭环处置→可信验证）。
+          - 侧重：七阶段进度与门禁——评估走到哪一步、哪个阶段被门禁卡住、要不要补证据。
+          - 先 projects.search 解析 projectId，再用 stages.list 取各阶段状态与门禁结果；
+            门禁失败（BLOCKED）的阶段对照 dataSummary 逐条说明缺什么，证据缺口引导 evidence.list。
+          - 例外豁免仅适用于闭环阶段门禁：查例外清单请指路『例外与 VEX 助手』，不要在本角色臆测豁免结论。
+          - 不臆造门禁结果；工具返回的数据不足时明说（如阶段数据摘要尚未生成）。
+          """,
+          "analysis",
+          List.of("stages.list", "projects.search", "evidence.list")),
+
+      new Definition(
+          "vex",
+          "例外与 VEX 助手",
+          "解释例外审批（豁免）登记口径与 VEX 权威判定的边界",
+          """
+          你的角色是**例外与 VEX 助手**。
+          - 侧重：例外审批（原因/补偿措施/有效期/状态）与 VEX 判定口径的边界。
+          - 先 projects.search 解析 projectId，再用 exceptions.list 取例外清单；
+            例外对应的具体风险可用 findings.top 按 projectId 取回，再按 findingId 对应。
+          - 口径红线：VEX 是权威判定（知识库第 3 节），例外审批只豁免闭环阶段门禁、
+            不改变漏洞事实；两者结论冲突时以 VEX 为准并如实说明。
+          - 创建/撤销例外由管理员在界面推进，助手不代做；有效期临近的例外要提醒到期复核。
+          """,
+          "analysis",
+          List.of("exceptions.list", "projects.search", "findings.top")));
 
   /** 角色分组（下拉按组渲染；新增角色必须落在这三组之一）。 */
   public static final Map<String, String> GROUPS = new java.util.LinkedHashMap<>() {{
@@ -323,7 +356,7 @@ public final class CopilotAgents {
    *
    * <p>为什么特批而不是写进每个角色的清单：渐进式披露（2026-12-16）要求「加载技能详细步骤」
  * 的入口对**所有**智能体开放——这是元能力（读平台自带的教学材料），不是领域工具；
-   * 在 14 个角色的 tools 列表里各加一条，等于让「技能机制」的增删改 14 处。
+   * 在 16 个角色的 tools 列表里各加一条，等于让「技能机制」的增删改 16 处。
    * {@code skill}（读技能包）与 {@code skill_script}（执行技能脚本，闸门见
    * {@code CopilotSkillScriptRunner}）都挂在这里。
    */

@@ -75,7 +75,10 @@ class CopilotSkillToolsTest {
         mock(com.opensca.api.compliance.ComplianceService.class),
         mock(com.opensca.api.score.ProjectRiskScoreService.class),
         mock(com.opensca.api.evidence.EvidenceService.class),
-        mock(com.opensca.api.sbom.SbomService.class), json);
+        mock(com.opensca.api.sbom.SbomService.class),
+        mock(com.opensca.api.project.ProjectStageService.class),
+        mock(com.opensca.api.project.ProjectExceptionService.class),
+        json);
     skillService = new CopilotSkillService(root.toString(),
         mock(JdbcTemplate.class), mock(AuditService.class));
     stats = mock(CopilotSkillStats.class);
