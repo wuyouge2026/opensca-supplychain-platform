@@ -671,6 +671,54 @@ describe('Copilot 动作确认卡片', () => {
     expect(screen.queryByText(/上限 5/)).toBeNull()
   })
 
+  it('例外卡带 findingId 的预览行按中文标签显示，不被 finding 形状早返回吞掉', () => {
+    // exception.create 的 preview 行带 findingId（关联的具体风险）但没有 severity/title：
+    // finding 分支早返回会把整行吞成空串。收紧条件后落到通用渲染，字段出中文标签。
+    render(<CopilotActionCard proposal={stageActionProposal({
+      proposalId: 'p-exception-finding',
+      actionId: 'exception.create',
+      actionName: '起草例外审批',
+      summary: '将为风险「原型污染漏洞」（#6）起草例外审批（high，有效期至 2026-02-28）。',
+      preview: [{
+        findingId: 6,
+        projectId: 7,
+        riskLevel: 'high',
+        validUntil: '2026-02-28',
+      }],
+    })} />)
+
+    const rows = screen.getAllByTestId('copilot-action-preview-item')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].textContent).toContain('关联发现：#6')
+    expect(rows[0].textContent).toContain('风险级别：high')
+    expect(rows[0].textContent).toContain('有效期至：2026-02-28')
+    expect(rows[0].textContent).not.toContain('findingId')
+    expect(rows[0].textContent).not.toContain('riskLevel')
+    expect(rows[0].textContent).not.toContain('validUntil')
+  })
+
+  it('阶段流转卡不说「动作：标记为」（status 是目标状态且已在预览行显示）', () => {
+    // stage.transition 的 frozen status 是目标状态（如 COMPLETED），reviewStatusLabel 会原样
+    // 透出成「标记为「COMPLETED」」——语义错；该行只在 finding 动作时渲染。
+    // status 下发形态与 pending() 对齐（frozen 状态原样进响应，finding 卡靠它显示）。
+    render(<CopilotActionCard proposal={stageActionProposal({
+      proposalId: 'p-stage-actline',
+      status: 'COMPLETED',
+      preview: [{
+        projectId: 7,
+        stageNo: 3,
+        fromStatus: 'IN_PROGRESS',
+        status: 'COMPLETED',
+        owner: '李四',
+      }],
+    })} />)
+
+    expect(screen.queryByText(/^动作：标记为/)).toBeNull()
+    // 目标状态仍要能核对：预览行「状态：COMPLETED」承担
+    const rows = screen.getAllByTestId('copilot-action-preview-item')
+    expect(rows[0].textContent).toContain('状态：COMPLETED')
+  })
+
   it('COMPLETED 门禁预检失败的预览行按中文标签透出门禁详情', () => {
     render(<CopilotActionCard proposal={stageActionProposal({
       proposalId: 'p-gate',

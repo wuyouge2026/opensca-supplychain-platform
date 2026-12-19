@@ -416,7 +416,9 @@ public class ProjectStageService {
    * <p>异常口径如实化（Task 4 复审 R1，2026-12-19）：正常失败（留痕的 update 失败）被方法体
    * catch 吞掉、409 保持可读；极窄边界（audit 写失败）会在 commit 边界抛
    * {@code UnexpectedRollbackException} 冒泡——调用点若在 confirm 事务内，409 降级 500
-   * （无数据损坏）。真库验证留待集成测试。
+   * （无数据损坏）。真库行为已于 2026-12-19 e2e 实证：阶段 4 SBOM 门禁拒绝后
+   * PROJECT_STAGE_GATE_REJECTED 审计与 note 留痕落库、阶段状态未变、提案保持 PENDING；
+   * 本仓库无 @SpringBootTest 基建，自动化集成用例仍缺，后续建基建时补。
    */
   @Transactional(propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
   public void recordGateRejection(long projectId, int stageNo,

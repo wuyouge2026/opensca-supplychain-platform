@@ -471,10 +471,13 @@ class ProjectStageServiceTest {
    * 回滚一起丢失。控制器先例成立的前提（端点无事务包裹）在 confirm 里不存在。
    * 本方法自带 catch(RuntimeException)：正常失败（留痕的 update 失败）被吞掉、409 保持可读；
    * 极窄边界（audit 写失败）会在 commit 边界抛 UnexpectedRollbackException 冒泡——调用点若在
-   * confirm 事务内，409 降级 500（无数据损坏）。真库验证留待集成测试。
+   * confirm 事务内，409 降级 500（无数据损坏）。真库行为已于 2026-12-19 e2e 实证：
+   * 阶段 4 SBOM 门禁拒绝后 PROJECT_STAGE_GATE_REJECTED 审计与 note 留痕落库、阶段状态未变、
+   * 提案保持 PENDING。
    *
    * <p>结构断言而非真库集成：本仓库无 @SpringBootTest 基建；「注解在不在」是编译产物的静态
-   * 事实。真库下的「独立提交/外层回滚不吞留痕」行为验证留待集成测试。
+   * 事实。真库下的「独立提交/外层回滚不吞留痕」行为已于 2026-12-19 e2e 实证；
+   * 自动化集成用例仍缺，后续建基建时补。
    */
   @Test
   void 门禁拒绝留痕标注REQUIRES_NEW以脱离confirm回滚事务() {

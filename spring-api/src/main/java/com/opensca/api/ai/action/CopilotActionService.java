@@ -2331,8 +2331,9 @@ public class CopilotActionService {
         throw new StateConflictException(
             "提案冻结的证据链接非法（" + orEmpty(linkUrl) + "），不会执行；请重新发起提案");
       }
+      // 审计 source=copilot：与 addFromUpload 的审计口径对齐（backlog 2026-12-20）
       evidence = projectStageEvidenceService.addManual(
-          projectId, stageNo, null, linkUrl, descriptionOrNull);
+          projectId, stageNo, null, linkUrl, descriptionOrNull, "copilot");
     } else {
       if (objectKey == null || objectKey.isBlank()
           || !objectKey.startsWith("uploads/")) {
@@ -2501,6 +2502,10 @@ public class CopilotActionService {
       item.put("targetCount", row.get("targetCount"));
       item.put("projectName", orEmpty(text(frozen.get("projectName"))));
       item.put("status", orEmpty(text(frozen.get("status"))));
+      // status 是「动作参数里的状态」（finding 复核目标 / 阶段目标状态），finding 卡前端直接消费；
+      // proposalStatus 才是提案自身的生命周期状态——SELECT_PENDING 只取 PENDING，故恒为 PENDING，
+      // 显式命名消除两个状态共用一个键的歧义。
+      item.put("proposalStatus", row.get("status"));
       item.put("comment", orEmpty(text(frozen.get("comment"))));
       // 批次②动作没有 status/comment（卡片主体是摘要）；旧提案没有 summary 时退化为空串
       item.put("summary", orEmpty(text(frozen.get("summary"))));

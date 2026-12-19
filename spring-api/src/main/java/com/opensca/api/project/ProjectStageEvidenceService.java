@@ -185,20 +185,37 @@ public class ProjectStageEvidenceService {
   @Transactional
   public Map<String, Object> addManual(long projectId, int stageNo,
       MultipartFile file, String link, String description) {
-    return addManual(projectId, stageNo, file, link, description, TYPE_MANUAL_UPLOAD);
+    return addManual(projectId, stageNo, file, link, description, "manual");
   }
 
   /**
-   * 手工登记的内部实现（类型受控：只允许 manual_upload，防伪造自动采集口径）。
+   * 手工登记证据（带审计 source 口径）。
+   *
+   * <p>控制器两个调用点走 5 参重载（source=manual，行为不变）；copilot 执行器传 copilot，
+   * 与 addFromUpload 的审计口径对齐（backlog 2026-12-20）。
+   *
+   * @param auditSource 审计 detail 的 source 值（manual / copilot）
    */
   @Transactional
-  Map<String, Object> addManual(long projectId, int stageNo,
-      MultipartFile file, String link, String description, String requestedType) {
+  public Map<String, Object> addManual(long projectId, int stageNo,
+      MultipartFile file, String link, String description, String auditSource) {
+    return addManualInternal(projectId, stageNo, file, link, description,
+        TYPE_MANUAL_UPLOAD, auditSource);
+  }
+
+  /**
+   * 手工登记的内部实现（类型受控：只允许 manual_upload，防伪造自动采集口径；
+   * 审计 source 按调用方口径记录）。
+   */
+  @Transactional
+  Map<String, Object> addManualInternal(long projectId, int stageNo,
+      MultipartFile file, String link, String description, String evidenceTypeRequested,
+      String auditSource) {
     Long tenantId = tenantScope.requireTenantId();
     requireStageNo(stageNo);
-    if (!TYPE_MANUAL_UPLOAD.equals(requestedType)) {
+    if (!TYPE_MANUAL_UPLOAD.equals(evidenceTypeRequested)) {
       throw new IllegalArgumentException(
-          "手工登记的证据类型只允许 manual_upload: " + requestedType);
+          "手工登记的证据类型只允许 manual_upload: " + evidenceTypeRequested);
     }
     requireProjectName(tenantId, projectId);
     String actor = tenantScope.currentUsername();
@@ -238,7 +255,7 @@ public class ProjectStageEvidenceService {
     detail.put("fileOrLink", fileOrLink);
     detail.put("sha256", sha256);
     detail.put("description", normalizedDescription);
-    detail.put("source", "manual");
+    detail.put("source", auditSource == null || auditSource.isBlank() ? "manual" : auditSource);
     auditService.record(actor, ACTION_STAGE_EVIDENCE_ADDED,
         "project_stage_evidence", String.valueOf(evidenceId), detail);
     log.info("阶段证据已登记：project={} stage={} evidence={} fileOrLink={}",

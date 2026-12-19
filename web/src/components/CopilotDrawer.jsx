@@ -207,6 +207,7 @@ const PREVIEW_FIELD_LABELS = {
   severity: '严重级别',
   title: '标题',
   comment: '备注',
+  findingId: '关联发现',
   // 2026-12-19 阶段编排三动作（stage.transition / evidence.add / exception.create）的冻结字段。
   // status 保持「状态」不复用「目标状态」：scan.cancel 的 preview 也下发 status（当前状态），
   // 一个键只能有一个标签，目标语义由 fromStatus（当前状态）对照得出。
@@ -246,12 +247,15 @@ function formatPreviewValue(value) {
  * - finding 行（finding.review / finding.retest / remediation.generate）：保持原有「级别 组件 标题」；
  * - 字段行（report.generate / scan.* / *.create 的 {name, code} 等）：「名称：X  编号：Y」；
  * - 纯字符串行：原样展示。
+ *
+ * exception.create 行也带 findingId（关联的具体风险）但没有 severity/title：finding 分支
+ * 必须以「有 severity/title」为准——否则该行会被早返回吞成空串，落到通用渲染出中文标签。
  */
 function describePreviewRow(item) {
   if (typeof item === 'string') return item.trim()
   if (typeof item === 'number') return String(item)
   if (!item || typeof item !== 'object' || Array.isArray(item)) return ''
-  if (item.findingId != null) {
+  if (item.findingId != null && (item.severity != null || item.title != null)) {
     return `${item.severity ?? ''} ${item.componentName ?? ''} ${item.title ?? ''}`.trim()
   }
   return Object.entries(item)
@@ -428,7 +432,7 @@ export function CopilotActionCard({ proposal, onOutcome }) {
       <Typography sx={{ fontSize: 12.5, color: 'text.secondary', mt: 0.5 }}>
         {isFindingAction ? `影响 ${targetCount} 条（上限 5）` : `本次执行 ${targetCount} 项`}
       </Typography>
-      {statusLabel ? (
+      {isFindingAction && statusLabel ? (
         <Typography sx={{ fontSize: 12.5, color: 'text.secondary', mt: 0.25 }}>
           动作：标记为「{statusLabel}」
         </Typography>

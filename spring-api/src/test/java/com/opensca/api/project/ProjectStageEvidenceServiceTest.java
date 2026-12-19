@@ -201,6 +201,44 @@ class ProjectStageEvidenceServiceTest {
         .hasMessageContaining("二选一");
   }
 
+  @Test
+  void 链接登记_审计source按传入口径落detail_copilot执行器传copilot() throws Exception {
+    // copilot 执行器与手工端点共用本方法，审计 detail 的 source 必须按调用方口径落：
+    // 手工端点走 5 参重载保持 manual，执行器走 6 参重载传 copilot（与 addFromUpload 对齐）。
+    stubProjectExists("演示项目");
+    stubKeyHolderInserts(7L);
+
+    service.addManual(PROJECT_ID, STAGE_NO, null,
+        "https://repo.example/report.pdf", "外部评审报告", "copilot");
+
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<Map<String, Object>> detail = ArgumentCaptor.forClass(Map.class);
+    verify(auditService).record(eq("alice"),
+        eq(ProjectStageEvidenceService.ACTION_STAGE_EVIDENCE_ADDED),
+        eq("project_stage_evidence"), anyString(), detail.capture());
+    assertThat(detail.getValue())
+        .as("审计 detail 的 source 是调用方口径（copilot），不是硬编码 manual")
+        .containsEntry("source", "copilot");
+  }
+
+  @Test
+  void 手工端点走的5参重载_审计source保持manual() throws Exception {
+    stubProjectExists("演示项目");
+    stubKeyHolderInserts(7L);
+
+    service.addManual(PROJECT_ID, STAGE_NO, null,
+        "https://repo.example/report.pdf", "外部评审报告");
+
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<Map<String, Object>> detail = ArgumentCaptor.forClass(Map.class);
+    verify(auditService).record(eq("alice"),
+        eq(ProjectStageEvidenceService.ACTION_STAGE_EVIDENCE_ADDED),
+        eq("project_stage_evidence"), anyString(), detail.capture());
+    assertThat(detail.getValue())
+        .as("控制器两个调用点行为不变：5 参重载审计 source 仍是 manual")
+        .containsEntry("source", "manual");
+  }
+
   // ── 列表与租户隔离 ────────────────────────────────────────
 
   @Test
@@ -413,8 +451,10 @@ class ProjectStageEvidenceServiceTest {
   void 手工登记_证据类型必须manual_upload_防伪造自动采集口径() {
     stubProjectExists("演示项目");
 
-    assertThatThrownBy(() -> service.addManual(
-        PROJECT_ID, STAGE_NO, null, "https://repo.example/x", null, "scan_result"))
+    // 类型守卫在 addManualInternal（backlog 2026-12-20：6 参公开重载的第 6 参改为审计
+    // source 口径，证据类型在公开重载里固定为 manual_upload，守卫随实现改名）。
+    assertThatThrownBy(() -> service.addManualInternal(
+        PROJECT_ID, STAGE_NO, null, "https://repo.example/x", null, "scan_result", "manual"))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("manual_upload");
   }

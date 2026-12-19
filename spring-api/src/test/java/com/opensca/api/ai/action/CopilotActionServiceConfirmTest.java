@@ -680,8 +680,10 @@ class CopilotActionServiceConfirmTest {
   @Test
   void 阶段流转门禁拒绝时留痕并抛冲突异常而不是折成ok为false() {
     // 事务归属由 recordGateRejection 的 REQUIRES_NEW 保证（ProjectStageServiceTest 结构断言钉住）：
-    // 本用例在 mock 层只钉「调用序列」——catch 后先补留痕再包装 409；真库下「独立提交、
-    // confirm 整体回滚不吞留痕」的集成行为验证留待集成测试（本仓库无 @SpringBootTest 基建）。
+    // 本用例在 mock 层只钉「调用序列」——catch 后先补留痕再包装 409；真库行为已于 2026-12-19
+    // e2e 实证：阶段 4 SBOM 门禁拒绝后 PROJECT_STAGE_GATE_REJECTED 审计与 note 留痕落库、
+    // 阶段状态未变、提案保持 PENDING。本仓库无 @SpringBootTest 基建，自动化集成用例仍缺，
+    // 后续建基建时补。
     when(permissionService.grantedTo(anySet()))
         .thenReturn(java.util.Set.of("finding:review", "project:edit"));
     List<Map<String, Object>> failures = List.of(
@@ -803,14 +805,15 @@ class CopilotActionServiceConfirmTest {
     evidence.put("id", 33L);
     evidence.put("fileOrLink", "https://example.com/audit.pdf");
     when(evidenceService.addManual(eq(9L), eq(2), any(), eq("https://example.com/audit.pdf"),
-            eq("外部审计报告"))).thenReturn(evidence);
+            eq("外部审计报告"), eq("copilot"))).thenReturn(evidence);
     when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
 
     Map<String, Object> result = service.confirm(PROPOSAL_ID);
 
-    // file=null：链接型证据平台不持有内容，multipart 参数必须为 null（二选一约束靠它成立）
+    // file=null：链接型证据平台不持有内容，multipart 参数必须为 null（二选一约束靠它成立）；
+    // 第 6 参 auditSource=copilot：执行器链路的审计口径与 addFromUpload 对齐
     verify(evidenceService).addManual(eq(9L), eq(2), eq(null),
-        eq("https://example.com/audit.pdf"), eq("外部审计报告"));
+        eq("https://example.com/audit.pdf"), eq("外部审计报告"), eq("copilot"));
     assertThat(result).containsEntry("executed", true);
     @SuppressWarnings("unchecked")
     List<Map<String, Object>> results = (List<Map<String, Object>>) result.get("results");

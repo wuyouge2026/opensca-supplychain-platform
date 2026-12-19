@@ -525,6 +525,27 @@ class CopilotActionServiceBatch2Test {
         .containsEntry("summary", "将取消项目「支付平台」的扫描任务 #101（当前状态 RUNNING）。");
   }
 
+  @Test
+  void 待确认列表显式下发提案生命周期proposalStatus且status保持动作参数值() {
+    // status 键是「动作参数里的状态」（finding 复核目标 / 阶段目标状态），前端 finding 卡直接
+    // 消费；提案自身的生命周期状态不能覆写它——SELECT_PENDING 只取 PENDING，显式命名
+    // proposalStatus 消除「两个状态共用一个键」的歧义。
+    Map<String, Object> row =
+        proposalRow(
+            "finding.review",
+            json.write(Map.of("status", "FIXED", "comment", "升级到 2.17.1")),
+            json.write(List.of(Map.of("findingId", 11, "title", "原型污染漏洞", "severity", "high"))));
+    when(jdbcTemplate.query(anyString(), any(RowMapper.class), any(Object[].class)))
+        .thenReturn(List.of(row));
+
+    Map<String, Object> item = service.pending().get(0);
+
+    assertThat(item)
+        .as("proposalStatus 是提案生命周期状态（恒 PENDING）；status 仍是动作参数里的状态")
+        .containsEntry("proposalStatus", "PENDING")
+        .containsEntry("status", "FIXED");
+  }
+
   // ── helpers ────────────────────────────────────────────────
 
   private void givenProposal(String actionId, Map<String, Object> frozen) {
