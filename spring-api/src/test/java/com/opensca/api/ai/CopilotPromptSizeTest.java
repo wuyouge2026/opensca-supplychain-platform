@@ -90,6 +90,7 @@ class CopilotPromptSizeTest {
    * 删不得；禁止为压线删关键语义——提案≠执行/防拼造/ADMIN 边界）。取 14500 的依据：仍远低于
    * scanner 的 20000 单条硬上限（stages 实测 14270，余量 5730 ≈ 硬上限的 28%），给对话历史与
    * 本轮消息留足空间；提额先例 9000→12000→12500→13500→14500，各角色实测值见本测试打印。
+   * 注意：stages 距 cap 仅余 230，动 stages focus/动作协议前先跑本测试。
    */
   static final int PROMPT_CAP = 14_500;
 
