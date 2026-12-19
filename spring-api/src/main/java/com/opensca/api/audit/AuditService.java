@@ -11,6 +11,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Service;
@@ -18,6 +20,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class AuditService {
+
+  private static final Logger log = LoggerFactory.getLogger(AuditService.class);
 
   /**
    * 审计开关自身的变更动作：它不被开关屏蔽。
@@ -241,12 +245,37 @@ public class AuditService {
         && !settingsService.auditLogEnabled()) {
       return;
     }
+    String resolvedActor = resolveActor(actor);
     jdbcTemplate.update(
         """
-        INSERT INTO audit_log (actor, action, target_type, target_id, detail_json)
-        VALUES (?, ?, ?, ?, CAST(? AS JSON))
+        INSERT INTO audit_log (actor, action, target_type, target_id, detail_json, tenant_id)
+        VALUES (?, ?, ?, ?, CAST(? AS JSON), ?)
         """,
-        resolveActor(actor), action, targetType, targetId, json.write(detail == null ? Map.of() : detail));
+        resolvedActor, action, targetType, targetId, json.write(detail == null ? Map.of() : detail),
+        actorTenantId(resolvedActor));
+  }
+
+  /**
+   * 审计行的租户 ID（P2-c：audit_log 落库即带客户隔离标识）。
+   *
+   * <p>audit_log 没有业务归属链，只能按操作人推断（与 V41 回填同源：
+   * {@code actor → sys_user.tenant_id}）；操作人是 {@code system} / 已删用户时
+   * 如实返回 null（列可空，fail-closed）。失败只 WARN 不阻断审计——审计绝不能因为
+   * 一次附加标识的取数失败而丢留痕。
+   */
+  private Long actorTenantId(String actor) {
+    if (actor == null || "system".equals(actor)) {
+      return null;
+    }
+    try {
+      List<Long> tenantIds = jdbcTemplate.query(
+          "SELECT tenant_id FROM sys_user WHERE username = ?",
+          (rs, rowNum) -> rs.getObject(1) == null ? null : rs.getLong(1), actor);
+      return tenantIds.isEmpty() ? null : tenantIds.get(0);
+    } catch (RuntimeException ex) {
+      log.warn("操作人租户 ID 读取失败（audit_log.tenant_id 留 NULL）: actor={}", actor, ex);
+      return null;
+    }
   }
 
   /**

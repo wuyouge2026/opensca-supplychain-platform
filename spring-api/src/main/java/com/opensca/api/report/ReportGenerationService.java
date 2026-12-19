@@ -177,7 +177,7 @@ public class ReportGenerationService {
 
       try {
         putObject(objectKey, content, contentType(format, extension));
-        long reportId = insertReport(scan.id(), scan.businessTaskId(), name, format, objectKey);
+        long reportId = insertReport(tenantId, scan.id(), scan.businessTaskId(), name, format, objectKey);
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("id", reportId);
         item.put("name", name);
@@ -315,21 +315,30 @@ public class ReportGenerationService {
   /**
    * 登记 report 行：沿用扫描任务的 business_task_id；assessment_id 留空（NULL），
    * 使标准报告经 {@code scan_task_id → scan_task → project} 归属到项目/租户。
+   *
+   * <p>P2-c：tenant_id 落库即带客户隔离标识（生成入口的 tenantId 已验过项目归属，
+   * 直接传值；缺省时经 scan_task 链补一次；推导不出如实 NULL——与 V41 回填同口径）。
    */
-  private long insertReport(long scanTaskId, String businessTaskId, String name,
+  private long insertReport(Long tenantId, long scanTaskId, String businessTaskId, String name,
                             String format, String objectKey) {
+    Long effectiveTenantId = tenantId != null ? tenantId : scanTaskTenantId(scanTaskId);
     KeyHolder keyHolder = new GeneratedKeyHolder();
     jdbcTemplate.update(con -> {
       var ps = con.prepareStatement(
           """
-          INSERT INTO report (scan_task_id, business_task_id, name, format, object_key)
-          VALUES (?, ?, ?, ?, ?)
+          INSERT INTO report (scan_task_id, business_task_id, name, format, object_key, tenant_id)
+          VALUES (?, ?, ?, ?, ?, ?)
           """, new String[] {"id"});
       ps.setLong(1, scanTaskId);
       ps.setString(2, businessTaskId);
       ps.setString(3, name);
       ps.setString(4, format);
       ps.setString(5, objectKey);
+      if (effectiveTenantId == null) {
+        ps.setNull(6, java.sql.Types.BIGINT);
+      } else {
+        ps.setLong(6, effectiveTenantId);
+      }
       return ps;
     }, keyHolder);
     Number key = keyHolder.getKey();
@@ -337,6 +346,23 @@ public class ReportGenerationService {
       throw new IllegalStateException("报告登记未返回主键");
     }
     return key.longValue();
+  }
+
+  /**
+   * 扫描任务的租户 ID（P2-c：report 直查标识的兜底链，与 V41 回填同源）。
+   * 任务行缺失或 tenant_id 为 NULL 时如实返回 null；失败只 WARN 不阻断登记。
+   */
+  private Long scanTaskTenantId(long scanTaskId) {
+    try {
+      List<Long> tenantIds = jdbcTemplate.query(
+          "SELECT tenant_id FROM scan_task WHERE id = ?",
+          (rs, rowNum) -> rs.getObject(1) == null ? null : rs.getLong(1), scanTaskId);
+      return tenantIds.isEmpty() ? null : tenantIds.get(0);
+    } catch (RuntimeException ex) {
+      log.warn("扫描任务租户 ID 读取失败（report.tenant_id 留 NULL）: scanTaskId={}",
+          scanTaskId, ex);
+      return null;
+    }
   }
 
   /** 对象键：{@code reports/standard/<tenantId>/<projectId>/<timestamp>.<ext>}（同扩展名重复时加序号）。 */

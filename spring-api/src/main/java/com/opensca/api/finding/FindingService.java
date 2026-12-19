@@ -1061,12 +1061,13 @@ public class FindingService {
 
       jdbcTemplate.update(
           """
-          INSERT INTO finding (scan_task_id, project_id, asset_id, rule_id, title, severity, component_name, component_version, status, raw_json)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', CAST(? AS JSON))
+          INSERT INTO finding (scan_task_id, project_id, asset_id, rule_id, title, severity, component_name, component_version, status, raw_json, tenant_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', CAST(? AS JSON), ?)
           """,
           scanTaskId, projectId, resolveAssetId(projectId, compNameCol, compVersionCol),
           ruleIdCol.isBlank() ? null : ruleIdCol,
-          titleCol, severityCol, compNameCol, compVersionCol, raw);
+          titleCol, severityCol, compNameCol, compVersionCol, raw,
+          scanTaskTenantId(scanTaskId));
       inserted++;
     }
     // 不做静默丢弃：跳过多少条、夹取了多少条都要能看到，便于核对口径
@@ -1076,6 +1077,31 @@ public class FindingService {
           inserted, relinked, skipped, clamped, projectId);
     }
     return inserted + relinked;
+  }
+
+  /**
+   * 扫描任务的租户 ID（P2-c：finding 落库即带客户隔离标识，供未来直查/导出）。
+   *
+   * <p>归属链与 V41 回填同源（scan_task_id → scan_task.tenant_id）；任务行缺失或
+   * tenant_id 为 NULL 时如实返回 null（列可空，fail-closed：NULL 对租户查询不可见），
+   * 绝不猜、不归哨兵租户。每次入库点查一次——发现入库是低频批量（每任务一次回调），
+   * 单次点查可忽略；不做调用方缓存，避免跨任务串号。
+   *
+   * <p>查询失败只 WARN 并返回 null：tenant_id 是附加标识（P2-c 刻意不改查询，既有
+   * 链式隔离不依赖它），异常上抛会把这个 {@code @Transactional} 批次标记为
+   * rollback-only，整批发现一起回滚（与 {@link #resolveAssetId} 同一口径）。
+   */
+  private Long scanTaskTenantId(long scanTaskId) {
+    try {
+      List<Long> tenantIds = jdbcTemplate.query(
+          "SELECT tenant_id FROM scan_task WHERE id = ?",
+          (rs, rowNum) -> rs.getObject(1) == null ? null : rs.getLong(1), scanTaskId);
+      return tenantIds.isEmpty() ? null : tenantIds.get(0);
+    } catch (RuntimeException ex) {
+      log.warn("扫描任务租户 ID 读取失败（finding.tenant_id 留 NULL）: scanTaskId={}",
+          scanTaskId, ex);
+      return null;
+    }
   }
 
   /**
