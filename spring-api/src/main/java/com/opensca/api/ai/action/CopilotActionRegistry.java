@@ -39,9 +39,14 @@ public final class CopilotActionRegistry {
   /** 复测动作 id（v2）。 */
   public static final String FINDING_RETEST = "finding.retest";
 
-  /** 允许提案复测的角色：修复与跟踪。 */
+  /**
+   * 允许提案复测的角色：修复与跟踪。
+   *
+   * <p>2026-12-19 扩入 stages（阶段编排助手）：阶段门禁复核需要沿评估主线发起复测；
+   * 原授权角色不变。
+   */
   private static final Set<String> FINDING_RETEST_AGENTS =
-      Set.of("remediation", "tracking");
+      Set.of("remediation", "tracking", "stages");
 
   /** 报告生成动作 id（批次②）：标准报告 / 综合报告共用一个动作，按 reportType 路由。 */
   public static final String REPORT_GENERATE = "report.generate";
@@ -52,8 +57,11 @@ public final class CopilotActionRegistry {
    * <p>为什么只给 report：报告属于「解读/产出证据」的职责面，风险/合规助手提案报告会把
    * 「解释评分」误变成「生成文件」；上传扫描没有对应的动作（聊天上下文没有文件上传），
    * 综合报告的评估作业也只在报告助手的工具清单里有 reports.list 可解析。
+   *
+   * <p>2026-12-19 扩入 stages（阶段编排助手）：门禁复核材料按「最近扫描→报告」取证，
+   * 报告是其主线的产出物；原授权角色不变。
    */
-  private static final Set<String> REPORT_GENERATE_AGENTS = Set.of("report");
+  private static final Set<String> REPORT_GENERATE_AGENTS = Set.of("report", "stages");
 
   /** 按仓库发起扫描动作 id（批次②）：上传制品走 scan.create.upload（附件对话通道）。 */
   public static final String SCAN_CREATE_REPO = "scan.create.repo";
@@ -65,8 +73,11 @@ public final class CopilotActionRegistry {
    * 时，此前只能答「我的写动作仅限建档」并让用户切换助手——这是被实测卡住的路径。发起扫描与
    * 建档同属「评估全流程的第一步」，与 risk 既有建档动作（{@link #CUSTOMER_CREATE}）同一职责面；
    * scan 保留：扫描诊断仍是发起/取消扫描的主责助手，两者并列。
+   *
+   * <p>2026-12-19 扩入 stages（阶段编排助手）：阶段门禁复核按评估主线推进（扫描→报告→复测），
+   * 与 {@link #FINDING_RETEST_AGENTS} 的扩权理由一致；原授权角色不变。
    */
-  private static final Set<String> SCAN_CREATE_REPO_AGENTS = Set.of("scan", "risk");
+  private static final Set<String> SCAN_CREATE_REPO_AGENTS = Set.of("scan", "risk", "stages");
 
   /**
    * 上传制品扫描动作 id（附件对话通道）。
@@ -84,8 +95,12 @@ public final class CopilotActionRegistry {
    * <p>risk 同步扩入（2026-12-18）：附件对话入口在所有助手里都存在，risk 的工具清单带
    * {@code scans.recentUploads} 后能按「之前上传过的制品」查到真实 objectKey 再提案；
    * 没有该工具时 risk 只能拒绝口头引用，扩动作不扩工具反而会卡住用户。
+   *
+   * <p>2026-12-19 扩入 stages（阶段编排助手）：评估主线推进同样经附件通道上传制品后扫描；
+   * 原授权角色不变。
    */
-  private static final Set<String> SCAN_CREATE_UPLOAD_AGENTS = Set.of("scan", "risk");
+  private static final Set<String> SCAN_CREATE_UPLOAD_AGENTS =
+      Set.of("scan", "risk", "stages");
 
   /** 取消扫描动作 id（批次②）。 */
   public static final String SCAN_CANCEL = "scan.cancel";
@@ -129,6 +144,34 @@ public final class CopilotActionRegistry {
 
   /** 允许提案资产创建的角色：资产组件助手（本就负责 assets.list / findings.byAsset）。 */
   private static final Set<String> ASSET_CREATE_AGENTS = Set.of("asset");
+
+  /** 阶段流转动作 id（阶段编排批次）：推进/标卡/解卡七阶段评估编排中的某个阶段。 */
+  public static final String STAGE_TRANSITION = "stage.transition";
+
+  /**
+   * 允许提案阶段流转的角色：阶段门禁助手（2026-12-19 新增）。
+   *
+   * <p>阶段编排是它的专属职责面；其余助手提案改阶段状态会把「查看进度」误变成「改进度」，
+   * 且 COMPLETED 会触发服务端门禁校验，越权提案等于绕过门禁的入口。
+   */
+  private static final Set<String> STAGE_TRANSITION_AGENTS = Set.of("stages");
+
+  /** 阶段证据登记动作 id（阶段编排批次）：链接登记或把本轮附件落位为阶段证据。 */
+  public static final String EVIDENCE_ADD = "evidence.add";
+
+  /** 允许提案阶段证据登记的角色：阶段门禁助手（证据归属阶段编排职责面，理由同上）。 */
+  private static final Set<String> EVIDENCE_ADD_AGENTS = Set.of("stages");
+
+  /** 例外审批提案动作 id（阶段编排批次）：起草门禁例外（豁免闭环阶段门禁，不改风险事实）。 */
+  public static final String EXCEPTION_CREATE = "exception.create";
+
+  /**
+   * 允许提案例外审批的角色：阶段门禁助手与例外与 VEX 助手（2026-12-19 新增）。
+   *
+   * <p>vex 的职责就是例外与 VEX 处置（查 VEX 情报、起草例外）；stages 在编排会话里起草
+   * 例外、引导用户找管理员。ADMIN 身份闸门在服务层确认时判定（本批次只登记动作与授权）。
+   */
+  private static final Set<String> EXCEPTION_CREATE_AGENTS = Set.of("stages", "vex");
 
   /** 合法复核状态：与 FindingService.submitReview 的四个 case 严格对应。 */
   private static final Set<String> VALID_REVIEW_STATUSES =
@@ -354,12 +397,96 @@ public final class CopilotActionRegistry {
           "version", stringProperty("版本（可选）")),
       "required", List.of("name"));
 
+  /** 阶段流转动作的参数说明（随动作清单进系统提示）。 */
+  private static final String STAGE_TRANSITION_ARGS_SCHEMA =
+      """
+      {"type":"object","properties":{
+        "projectId":{"type":"integer","description":"项目 id"},
+        "stageNo":{"type":"integer","description":"阶段号 1-7"},
+        "status":{"type":"string","enum":["PENDING","IN_PROGRESS","COMPLETED","BLOCKED"],"description":"目标状态：开始/完成/标卡(BLOCKED)/解卡(→IN_PROGRESS)"},
+        "owner":{"type":"string","description":"负责人（可选，≤120 字符）"},
+        "note":{"type":"string","description":"备注（可选，≤500 字符；BLOCKED 时写明卡住原因）"}
+      },"required":["projectId","stageNo","status"]}
+      """;
+
+  /** 阶段流转动作的结构化参数 schema（与 {@code argsSchema} 文本同义）。 */
+  private static final Map<String, Object> STAGE_TRANSITION_PARAMS = Map.of(
+      "type", "object",
+      "properties", orderedMap(
+          "projectId", integerProperty("项目 id"),
+          "stageNo", integerProperty("阶段号 1-7"),
+          "status", enumProperty(
+              List.of("PENDING", "IN_PROGRESS", "COMPLETED", "BLOCKED"),
+              "目标状态：开始/完成/标卡(BLOCKED)/解卡(→IN_PROGRESS)"),
+          "owner", stringProperty("负责人（可选，≤120 字符）"),
+          "note", stringProperty("备注（可选，≤500 字符；BLOCKED 时写明卡住原因）")),
+      "required", List.of("projectId", "stageNo", "status"));
+
+  /** 阶段证据登记动作的参数说明（随动作清单进系统提示）。 */
+  private static final String EVIDENCE_ADD_ARGS_SCHEMA =
+      """
+      {"type":"object","properties":{
+        "projectId":{"type":"integer","description":"项目 id"},
+        "stageNo":{"type":"integer","description":"阶段号 1-7"},
+        "kind":{"type":"string","enum":["link","file"],"description":"证据类型：link=登记链接；file=把本轮已上传附件落位为阶段证据"},
+        "linkUrl":{"type":"string","description":"证据链接 URL（kind=link 必填）"},
+        "objectKey":{"type":"string","description":"本轮对话附件的对象键（uploads/ 前缀，必须逐字引用附件声明，禁止拼造；kind=file 必填）"},
+        "description":{"type":"string","description":"证据说明（≤300 字符）"}
+      },"required":["projectId","stageNo","kind"]}
+      """;
+
+  /** 阶段证据登记动作的结构化参数 schema（与 {@code argsSchema} 文本同义）。 */
+  private static final Map<String, Object> EVIDENCE_ADD_PARAMS = Map.of(
+      "type", "object",
+      "properties", orderedMap(
+          "projectId", integerProperty("项目 id"),
+          "stageNo", integerProperty("阶段号 1-7"),
+          "kind", enumProperty(
+              List.of("link", "file"),
+              "证据类型：link=登记链接；file=把本轮已上传附件落位为阶段证据"),
+          "linkUrl", stringProperty("证据链接 URL（kind=link 必填）"),
+          "objectKey", stringProperty(
+              "本轮对话附件的对象键（uploads/ 前缀，必须逐字引用附件声明，禁止拼造；kind=file 必填）"),
+          "description", stringProperty("证据说明（≤300 字符）")),
+      "required", List.of("projectId", "stageNo", "kind"));
+
+  /** 例外审批提案动作的参数说明（随动作清单进系统提示）。 */
+  private static final String EXCEPTION_CREATE_ARGS_SCHEMA =
+      """
+      {"type":"object","properties":{
+        "projectId":{"type":"integer","description":"项目 id"},
+        "findingId":{"type":"integer","description":"关联的发现 id（可由 findings.top 取得）"},
+        "riskLevel":{"type":"string","enum":["critical","high","medium","low"],"description":"例外对应的风险等级"},
+        "reason":{"type":"string","description":"例外原因（≤500 字符）"},
+        "compensation":{"type":"string","description":"补偿措施（≤500 字符）"},
+        "approver":{"type":"string","description":"审批人（≤80 字符）"},
+        "validUntil":{"type":"string","description":"有效期截止日 YYYY-MM-DD（含当日，≥今天）"}
+      },"required":["projectId","riskLevel","reason","compensation","approver","validUntil"]}
+      """;
+
+  /** 例外审批提案动作的结构化参数 schema（与 {@code argsSchema} 文本同义）。 */
+  private static final Map<String, Object> EXCEPTION_CREATE_PARAMS = Map.of(
+      "type", "object",
+      "properties", orderedMap(
+          "projectId", integerProperty("项目 id"),
+          "findingId", integerProperty("关联的发现 id（可由 findings.top 取得）"),
+          "riskLevel", enumProperty(
+              List.of("critical", "high", "medium", "low"),
+              "例外对应的风险等级"),
+          "reason", stringProperty("例外原因（≤500 字符）"),
+          "compensation", stringProperty("补偿措施（≤500 字符）"),
+          "approver", stringProperty("审批人（≤80 字符）"),
+          "validUntil", stringProperty("有效期截止日 YYYY-MM-DD（含当日，≥今天）")),
+      "required", List.of("projectId", "riskLevel", "reason", "compensation",
+          "approver", "validUntil"));
+
   /**
    * 动作定义。
    *
    * @param id 稳定标识（模型输出与提案表 action_id 都用它）
    * @param name 展示名（确认卡片标题）
-   * @param riskLevel 风险等级：LOW / MEDIUM（进入提示词，帮助模型谨慎使用）
+   * @param riskLevel 风险等级：LOW / MEDIUM / HIGH（进入提示词，帮助模型谨慎使用——
+   *     HIGH 目前只有例外审批提案：例外会豁免阶段门禁，模型应最克制地使用）
    * @param maxBatch 单批最多影响的条数
    * @param permission 确认执行所需的动作权限码（permission 表的 code；提案与确认同码）
    * @param description 给模型看的语义说明
@@ -478,7 +605,38 @@ public final class CopilotActionRegistry {
               "在项目下手动登记一条资产（组件名 + 版本）；扫描同步也会合并同名同版本组件，"
                   + "不会覆盖人工维护的字段。组件清单本身用 assets.list 查询。",
               ASSET_CREATE_ARGS_SCHEMA,
-              ASSET_CREATE_PARAMS));
+              ASSET_CREATE_PARAMS),
+          new ActionDef(
+              STAGE_TRANSITION,
+              "阶段流转",
+              "MEDIUM",
+              1,
+              "project:edit",
+              "推进/标卡七阶段评估编排中的某个阶段（提案后需用户确认执行）；"
+                  + "阶段完成（COMPLETED）时服务端执行门禁校验，门禁不过则确认失败、阶段状态不变。"
+                  + "阶段号与当前状态可用 stages.list 工具查询。",
+              STAGE_TRANSITION_ARGS_SCHEMA,
+              STAGE_TRANSITION_PARAMS),
+          new ActionDef(
+              EVIDENCE_ADD,
+              "登记阶段证据",
+              "LOW",
+              1,
+              "project:edit",
+              "为某阶段登记评估证据：链接型直接登记；文件型把用户本轮上传的附件落位到阶段证据目录"
+                  + "（≤20MB）。objectKey 必须逐字来自本轮附件声明，绝不自行拼造或猜路径。",
+              EVIDENCE_ADD_ARGS_SCHEMA,
+              EVIDENCE_ADD_PARAMS),
+          new ActionDef(
+              EXCEPTION_CREATE,
+              "起草例外审批",
+              "HIGH",
+              1,
+              "project:edit",
+              "起草例外审批提案（仅管理员身份确认执行有效；非管理员引导找管理员）。"
+                  + "例外只豁免闭环阶段门禁，不改变风险事实；有效期过后门禁恢复拦截。",
+              EXCEPTION_CREATE_ARGS_SCHEMA,
+              EXCEPTION_CREATE_PARAMS));
 
   private CopilotActionRegistry() {}
 
@@ -631,6 +789,9 @@ public final class CopilotActionRegistry {
         : PROJECT_CREATE.equals(key) ? PROJECT_CREATE_AGENTS
         : REMEDIATION_GENERATE.equals(key) ? REMEDIATION_GENERATE_AGENTS
         : ASSET_CREATE.equals(key) ? ASSET_CREATE_AGENTS
+        : STAGE_TRANSITION.equals(key) ? STAGE_TRANSITION_AGENTS
+        : EVIDENCE_ADD.equals(key) ? EVIDENCE_ADD_AGENTS
+        : EXCEPTION_CREATE.equals(key) ? EXCEPTION_CREATE_AGENTS
         : null;
     return allowed != null && allowed.contains(agentId.trim().toLowerCase(Locale.ROOT));
   }

@@ -29,9 +29,11 @@ import org.junit.jupiter.api.Test;
 class CopilotActionRegistryTest {
 
   @Test
-  void 批次4新增上传扫描动作_共十个动作() {
+  void 批次5新增三动作_共十三个动作() {
+    // 2026-12-19 阶段编排助手：动作总数 10 → 13（stage.transition / evidence.add / exception.create
+    // 三个 ActionDef 追加在既有 List.of(...) 顺序之后），方法名与计数同步更新。
     assertThat(CopilotActionRegistry.all())
-        .as("附件对话通道新增 scan.create.upload（上传制品扫描，提案闸门后执行）")
+        .as("阶段编排三动作（提案后需用户在确认卡上确认执行）")
         .extracting(ActionDef::id)
         .containsExactly(
             "finding.review",
@@ -43,7 +45,10 @@ class CopilotActionRegistryTest {
             "customer.create",
             "project.create",
             "remediation.generate",
-            "asset.create");
+            "asset.create",
+            "stage.transition",
+            "evidence.add",
+            "exception.create");
     assertThat(CopilotActionRegistry.all().get(0).riskLevel())
         .as("finding.review 是低风险动作（只改复核状态，可再次复核覆盖）")
         .isEqualTo("LOW");
@@ -67,6 +72,15 @@ class CopilotActionRegistryTest {
           .as("建档/草稿四个动作都只新增记录、不改既有数据，标 LOW")
           .isEqualTo("LOW");
     }
+    assertThat(CopilotActionRegistry.all().get(10).riskLevel())
+        .as("stage.transition 改阶段状态并在 COMPLETED 触发服务端门禁校验，标 MEDIUM")
+        .isEqualTo("MEDIUM");
+    assertThat(CopilotActionRegistry.all().get(11).riskLevel())
+        .as("evidence.add 只登记阶段证据（链接或附件落位），标 LOW")
+        .isEqualTo("LOW");
+    assertThat(CopilotActionRegistry.all().get(12).riskLevel())
+        .as("exception.create 起草例外审批提案、豁免门禁，标 HIGH")
+        .isEqualTo("HIGH");
   }
 
   @Test
@@ -122,6 +136,47 @@ class CopilotActionRegistryTest {
   }
 
   @Test
+  void 批次5动作的权限码与上限_阶段编排三动作() {
+    // 权限码逐字与端点 @RequirePermission("project:edit") 一致（阶段/证据/例外端点同码）
+    assertThat(CopilotActionRegistry.find("stage.transition").permission())
+        .as("stage.transition 与阶段端点同一权限码 project:edit")
+        .isEqualTo("project:edit");
+    assertThat(CopilotActionRegistry.find("evidence.add").permission())
+        .as("evidence.add 与证据端点同一权限码 project:edit")
+        .isEqualTo("project:edit");
+    assertThat(CopilotActionRegistry.find("exception.create").permission())
+        .as("exception.create 与例外端点同一权限码 project:edit（ADMIN 闸门在服务层，Task 3/4 处理）")
+        .isEqualTo("project:edit");
+    // 单动作语义：一律单批 1，不做批量
+    assertThat(CopilotActionRegistry.find("stage.transition").maxBatch())
+        .as("stage.transition 单阶段流转，maxBatch=1")
+        .isEqualTo(1);
+    assertThat(CopilotActionRegistry.find("evidence.add").maxBatch())
+        .as("evidence.add 单条证据登记，maxBatch=1")
+        .isEqualTo(1);
+    assertThat(CopilotActionRegistry.find("exception.create").maxBatch())
+        .as("exception.create 单条例外提案，maxBatch=1")
+        .isEqualTo(1);
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void stage_transition参数status枚举白名单() {
+    ActionDef stage = CopilotActionRegistry.find("stage.transition");
+    assertThat(stage).as("stage.transition 必须已注册").isNotNull();
+    Map<String, Object> status =
+        (Map<String, Object>) ((Map<?, ?>) stage.params().get("properties")).get("status");
+    assertThat(status).as("status 是枚举参数").containsEntry("type", "string");
+    assertThat((List<String>) status.get("enum"))
+        .as("状态白名单：PENDING / IN_PROGRESS / COMPLETED / BLOCKED（没有 NOT_STARTED）")
+        .containsExactly("PENDING", "IN_PROGRESS", "COMPLETED", "BLOCKED");
+    // 必填集：projectId / stageNo / status
+    assertThat((List<String>) stage.params().get("required"))
+        .as("stage.transition 必填 projectId/stageNo/status")
+        .containsExactlyInAnyOrder("projectId", "stageNo", "status");
+  }
+
+  @Test
   void 批次2动作的角色收敛() {
     // risk（默认角色）自本次扩展起同样可以提案这三个扫描动作：用户在默认会话里说「帮我执行扫描」
     // 就能出提案卡，不必切助手；scan 保留（仍是扫描诊断的职责面），两者并列。
@@ -158,6 +213,88 @@ class CopilotActionRegistryTest {
   }
 
   @Test
+  void 批次5动作的角色收敛_stages三动作矩阵() {
+    // stages（阶段门禁助手）：三个阶段编排动作全部可提案
+    assertThat(CopilotActionRegistry.belongsToAgent("stages", "stage.transition")).isTrue();
+    assertThat(CopilotActionRegistry.belongsToAgent("stages", "evidence.add")).isTrue();
+    assertThat(CopilotActionRegistry.belongsToAgent("stages", "exception.create")).isTrue();
+    // vex（例外与 VEX 助手）：仅例外审批与其职责相配，阶段流转/补证据不归它
+    assertThat(CopilotActionRegistry.belongsToAgent("vex", "exception.create")).isTrue();
+    assertThat(CopilotActionRegistry.belongsToAgent("vex", "stage.transition")).isFalse();
+    assertThat(CopilotActionRegistry.belongsToAgent("vex", "evidence.add")).isFalse();
+
+    // 其余 14 角色 × 3 新动作全 false：跨域写操作（风险助手改阶段状态等）会把「解释」误变成「改数据」
+    List<String> otherAgents =
+        List.of("risk", "compliance", "remediation", "license", "scan", "supplier",
+            "asset", "dependency", "tracking", "report", "sbom", "provenance", "triage",
+            "upstream");
+    for (String agent : otherAgents) {
+      assertThat(CopilotActionRegistry.belongsToAgent(agent, "stage.transition"))
+          .as("非 stages 角色 %s 不得提案 stage.transition", agent)
+          .isFalse();
+      assertThat(CopilotActionRegistry.belongsToAgent(agent, "evidence.add"))
+          .as("非 stages 角色 %s 不得提案 evidence.add", agent)
+          .isFalse();
+      assertThat(CopilotActionRegistry.belongsToAgent(agent, "exception.create"))
+          .as("例外审批仅 stages/vex 可提案，角色 %s 不得提案 exception.create", agent)
+          .isFalse();
+    }
+  }
+
+  @Test
+  void 批次5既有四动作扩授权_stages加入且原授权角色不变() {
+    // 用户拍板（2026-12-19）：四个既有动作的授权 Set 各追加 "stages"，
+    // 让阶段门禁助手能沿评估主线提案扫描/复测/报告；原授权角色一律不动。
+    assertThat(CopilotActionRegistry.belongsToAgent("stages", "finding.retest")).isTrue();
+    assertThat(CopilotActionRegistry.belongsToAgent("stages", "report.generate")).isTrue();
+    assertThat(CopilotActionRegistry.belongsToAgent("stages", "scan.create.repo")).isTrue();
+    assertThat(CopilotActionRegistry.belongsToAgent("stages", "scan.create.upload")).isTrue();
+
+    // 原授权角色不变：逐动作重申既有授权（照 批次2/复核 测试的既有正例）
+    assertThat(CopilotActionRegistry.belongsToAgent("remediation", "finding.retest")).isTrue();
+    assertThat(CopilotActionRegistry.belongsToAgent("tracking", "finding.retest")).isTrue();
+    assertThat(CopilotActionRegistry.belongsToAgent("report", "report.generate")).isTrue();
+    assertThat(CopilotActionRegistry.belongsToAgent("scan", "scan.create.repo")).isTrue();
+    assertThat(CopilotActionRegistry.belongsToAgent("risk", "scan.create.repo")).isTrue();
+    assertThat(CopilotActionRegistry.belongsToAgent("scan", "scan.create.upload")).isTrue();
+    assertThat(CopilotActionRegistry.belongsToAgent("risk", "scan.create.upload")).isTrue();
+
+    // 扩授权只加 stages：vex 与其余角色对既有四动作仍然全 false
+    // （逐动作负例 = 16 角色去掉 {stages + 该动作原授权角色}）
+    List<String> notRetest =
+        List.of("vex", "risk", "compliance", "license", "scan", "supplier", "asset",
+            "dependency", "report", "sbom", "provenance", "triage", "upstream");
+    assertThat(notRetest)
+        .allSatisfy(
+            agent ->
+                assertThat(CopilotActionRegistry.belongsToAgent(agent, "finding.retest"))
+                    .as("角色 %s 不得提案 finding.retest（扩授权只加 stages）", agent)
+                    .isFalse());
+    List<String> notReport =
+        List.of("vex", "risk", "compliance", "remediation", "license", "scan", "supplier",
+            "asset", "dependency", "tracking", "sbom", "provenance", "triage", "upstream");
+    assertThat(notReport)
+        .allSatisfy(
+            agent ->
+                assertThat(CopilotActionRegistry.belongsToAgent(agent, "report.generate"))
+                    .as("角色 %s 不得提案 report.generate（扩授权只加 stages）", agent)
+                    .isFalse());
+    List<String> notScanCreate =
+        List.of("vex", "compliance", "remediation", "license", "supplier", "asset",
+            "dependency", "tracking", "report", "sbom", "provenance", "triage", "upstream");
+    assertThat(notScanCreate)
+        .allSatisfy(
+            agent -> {
+              assertThat(CopilotActionRegistry.belongsToAgent(agent, "scan.create.repo"))
+                  .as("角色 %s 不得提案 scan.create.repo（扩授权只加 stages）", agent)
+                  .isFalse();
+              assertThat(CopilotActionRegistry.belongsToAgent(agent, "scan.create.upload"))
+                  .as("角色 %s 不得提案 scan.create.upload（扩授权只加 stages）", agent)
+                  .isFalse();
+            });
+  }
+
+  @Test
   void 报告格式白名单与默认值() {
     // 缺省与报告中心默认一致：html + json
     assertThat(CopilotActionRegistry.normalizeFormats(null)).containsExactly("html", "json");
@@ -183,7 +320,8 @@ class CopilotActionRegistryTest {
     JsonSupport json = new JsonSupport(new ObjectMapper());
     for (String id :
         List.of("report.generate", "scan.create.repo", "scan.cancel",
-            "customer.create", "project.create", "remediation.generate", "asset.create")) {
+            "customer.create", "project.create", "remediation.generate", "asset.create",
+            "stage.transition", "evidence.add", "exception.create")) {
       ActionDef action = CopilotActionRegistry.find(id);
       Map<String, Object> schema = json.readMap(action.argsSchema());
       @SuppressWarnings("unchecked")
@@ -270,7 +408,7 @@ class CopilotActionRegistryTest {
   @Test
   void 动作openAiTools给出结构化参数schema() {
     List<Map<String, Object>> entries = CopilotActionRegistry.openAiTools();
-    assertThat(entries).as("十个动作都要作为函数提供给模型").hasSize(10);
+    assertThat(entries).as("十三个动作都要作为函数提供给模型（10 + 阶段编排 3）").hasSize(13);
     assertThat(entries)
         .extracting(entry -> String.valueOf(((Map<?, ?>) entry.get("function")).get("name")))
         .as("动作 id 的点号要换成下划线（OpenAI function name 规范）")
@@ -284,7 +422,10 @@ class CopilotActionRegistryTest {
             "customer_create",
             "project_create",
             "remediation_generate",
-            "asset_create");
+            "asset_create",
+            "stage_transition",
+            "evidence_add",
+            "exception_create");
 
     for (Map<String, Object> entry : entries) {
       assertThat(entry).containsEntry("type", "function");
