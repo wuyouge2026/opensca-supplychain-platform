@@ -757,7 +757,7 @@ class CopilotActionServiceConfirmTest {
     assertThatThrownBy(() -> service.confirm(PROPOSAL_ID))
         .isInstanceOf(StateConflictException.class)
         .hasMessageContaining("链接非法");
-    verify(evidenceService, never()).addManual(anyLong(), anyInt(), any(), anyString(), any());
+    verify(evidenceService, never()).addManual(anyLong(), anyInt(), any(), anyString(), any(), any());
     verify(jdbcTemplate, never()).update(anyString(), any(Object[].class));
     verifyNoInteractions(auditService);
   }
@@ -846,7 +846,7 @@ class CopilotActionServiceConfirmTest {
     Map<String, Object> result = service.confirm(PROPOSAL_ID);
 
     verify(evidenceService).addFromUpload(9L, 2, "uploads/42/report.pdf", "本轮上传的扫描报告");
-    verify(evidenceService, never()).addManual(anyLong(), anyInt(), any(), anyString(), anyString());
+    verify(evidenceService, never()).addManual(anyLong(), anyInt(), any(), anyString(), anyString(), any());
     @SuppressWarnings("unchecked")
     List<Map<String, Object>> results = (List<Map<String, Object>>) result.get("results");
     assertThat(results.get(0))
