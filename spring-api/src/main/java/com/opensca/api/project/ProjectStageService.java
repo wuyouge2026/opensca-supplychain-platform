@@ -566,6 +566,11 @@ public class ProjectStageService {
   /**
    * 阶段 6：默认放行（整改计划可选——无发现的项自然闭环）；
    * 存在 OPEN 的 critical/high 发现且无对应处置计划才拦。
+   *
+   * <p>P3（2026-12-19）例外联动：被 ACTIVE 且未过期（{@code valid_until >= CURRENT_DATE}）
+   * 例外覆盖的高危发现不计入「未闭环」——发现级（{@code finding_id = f.id}）豁免该发现；
+   * 项目级（{@code finding_id IS NULL} 且 {@code risk_level = severity}）豁免该项目该严重度的
+   * 发现。EXPIRED / REVOKED / 已过期 ACTIVE 不豁免；剩余未处置数为 0 → 门禁放行。
    */
   private void gateClosedLoop(long projectId, List<Map<String, Object>> failures) {
     Integer unhandled = jdbcTemplate.queryForObject(
@@ -576,6 +581,15 @@ public class ProjectStageService {
            AND LOWER(f.status) NOT IN
                ('fixed', 'false_positive', 'wont_fix', 'closed', 'accepted', 'resolved')
            AND NOT EXISTS (SELECT 1 FROM remediation_plan rp WHERE rp.finding_id = f.id)
+           AND NOT EXISTS (
+             SELECT 1 FROM project_exception_approval exc
+              WHERE exc.project_id = f.project_id
+                AND exc.status = 'ACTIVE'
+                AND exc.valid_until >= CURRENT_DATE
+                AND (exc.finding_id = f.id
+                     OR (exc.finding_id IS NULL
+                         AND LOWER(exc.risk_level) = LOWER(f.severity)))
+           )
         """,
         Integer.class, projectId);
     if (unhandled != null && unhandled > 0) {

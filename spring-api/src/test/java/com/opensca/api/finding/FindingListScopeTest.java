@@ -26,11 +26,14 @@ import org.springframework.jdbc.core.RowMapper;
 /**
  * 按任务查风险时的鉴权锚点。
  *
- * <p>回归背景：列表查询一律叠加
+ * <p>回归背景：列表查询原先一律叠加
  * {@code f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)}。
  * 临时扫描（没有项目）的发现 project_id 为 NULL，该子句恒假——入库日志明明写着
  * "新增 14 条"，接口却返回 0 条（任务 107 实测）。按任务查询应以任务归属鉴权，
  * 不能再用项目子句过滤，否则这类扫描的风险永远看不到。
+ *
+ * <p>P3（2026-12-19）：租户谓词统一切到落库列 {@code f.tenant_id = ?}（NULL fail-closed），
+ * 两条分支（按任务/按项目）都带该谓词。
  */
 class FindingListScopeTest {
 
@@ -60,6 +63,7 @@ class FindingListScopeTest {
     ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
     verify(jdbcTemplate).query(sql.capture(), any(RowMapper.class), any(Object[].class));
     assertThat(sql.getValue()).doesNotContain("IN (SELECT id FROM project");
+    assertThat(sql.getValue()).contains("f.tenant_id = ?");
     assertThat(sql.getValue()).contains("f.scan_task_id = ?");
   }
 
@@ -83,6 +87,6 @@ class FindingListScopeTest {
 
     ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
     verify(jdbcTemplate).query(sql.capture(), any(RowMapper.class), any(Object[].class));
-    assertThat(sql.getValue()).contains("IN (SELECT id FROM project WHERE tenant_id = ?)");
+    assertThat(sql.getValue()).contains("f.tenant_id = ?").doesNotContain("IN (SELECT id FROM project");
   }
 }

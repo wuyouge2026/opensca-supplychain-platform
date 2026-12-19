@@ -6,6 +6,7 @@ import com.opensca.api.common.NotFoundException;
 import com.opensca.api.config.AppProperties;
 import com.opensca.api.security.TenantScope;
 import io.minio.BucketExistsArgs;
+import io.minio.GetObjectArgs;
 import io.minio.MakeBucketArgs;
 import io.minio.PutObjectArgs;
 import java.io.InputStream;
@@ -15,12 +16,15 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.io.InputStreamResource;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -61,6 +65,8 @@ public class ProjectStageEvidenceService {
   public static final String ACTION_STAGE_EVIDENCE_ADDED = "STAGE_EVIDENCE_ADDED";
   /** 审计动作：证据删除。 */
   public static final String ACTION_STAGE_EVIDENCE_DELETED = "STAGE_EVIDENCE_DELETED";
+  /** 审计动作：证据对象下载回读（只记 metadata，不记内容）。 */
+  public static final String ACTION_STAGE_EVIDENCE_DOWNLOADED = "STAGE_EVIDENCE_DOWNLOADED";
 
   /** 证据类型：扫描原始结果（自动采集）。 */
   public static final String TYPE_SCAN_RESULT = "scan_result";
@@ -81,6 +87,10 @@ public class ProjectStageEvidenceService {
   /** 证据行投影（列表与删除共用同一 SELECT 形状）。 */
   public record EvidenceRow(long id, int stageNo, String evidenceType, String fileOrLink,
       String sha256, String description, String createdBy, Instant createdAt) {}
+
+  /** 下载回读结果：对象流 + 附件文件名（对象键尾段）+ 固定 octet-stream。 */
+  public record EvidenceDownload(EvidenceRow evidence, InputStreamResource resource,
+      String fileName, MediaType mediaType) {}
 
   private static final String EVIDENCE_COLUMNS =
       "id, stage_no, evidence_type, file_or_link, sha256, description, created_by, created_at";
@@ -305,6 +315,111 @@ public class ProjectStageEvidenceService {
     return Map.of("evidenceId", evidenceId, "deleted", true);
   }
 
+  // ── 下载回读（上传型证据从 MinIO 流式读取） ────────────────
+
+  /**
+   * 打开上传型证据的对象流（P3，2026-12-19）。
+   *
+   * <p>口径：{@code file_or_link} 以 {@code evidence/} 开头的是本平台上传的 MinIO 对象，
+   * 流式回读并设附件文件名（对象键尾段，原名不入库）；其余是链接型证据，平台不持有内容，
+   * 返回 400 可读文案让用户直接访问链接。证据必须属于 projectId+stageNo+当前租户，
+   * 跨租户/不存在/对象缺失均为 404（不暴露资源是否存在）。审计
+   * {@code STAGE_EVIDENCE_DOWNLOADED}（best-effort，只记 evidenceId/objectKey 不记内容）。
+   *
+   * @throws NotFoundException 项目/证据/对象不存在或跨租户（404）
+   * @throws IllegalArgumentException 链接型证据或无对象内容（400）
+   */
+  @Transactional
+  public EvidenceDownload openDownload(long projectId, int stageNo, long evidenceId) {
+    Long tenantId = tenantScope.requireTenantId();
+    requireStageNo(stageNo);
+    requireProjectName(tenantId, projectId);
+
+    List<EvidenceRow> found = jdbcTemplate.query(
+        "SELECT " + EVIDENCE_COLUMNS + " FROM project_stage_evidence "
+            + "WHERE id = ? AND project_id = ? AND stage_no = ? AND tenant_id = ?",
+        evidenceRowMapper(), evidenceId, projectId, stageNo, tenantId);
+    if (found.isEmpty()) {
+      throw new NotFoundException("证据不存在: " + evidenceId);
+    }
+    EvidenceRow row = found.get(0);
+    String objectKey = row.fileOrLink();
+    if (objectKey == null || !objectKey.startsWith(OBJECT_KEY_PREFIX)) {
+      throw new IllegalArgumentException("链接型证据无对象内容，请直接访问链接");
+    }
+
+    InputStream stream;
+    try {
+      stream = minioClient.getObject(GetObjectArgs.builder()
+          .bucket(properties.getMinio().getBucket())
+          .object(objectKey)
+          .build());
+    } catch (Exception ex) {
+      if (isObjectMissing(ex)) {
+        // 对象缺失与不存在的证据同一口径：404 可读文案，不泄露其它租户/路径信息
+        throw new NotFoundException("证据对象不存在或已被清理: " + objectKey);
+      }
+      log.warn("读取阶段证据对象失败: evidence={} objectKey={} 原因={}",
+          evidenceId, objectKey, ex.getMessage());
+      throw new IllegalArgumentException("读取证据文件失败: " + ex.getMessage(), ex);
+    }
+
+    recordDownloadedBestEffort(projectId, stageNo, row);
+    return new EvidenceDownload(row, new InputStreamResource(stream),
+        fileNameFromKey(objectKey), MediaType.APPLICATION_OCTET_STREAM);
+  }
+
+  /** 下载审计 best-effort：留痕失败不能把一次成功的下载变成 500。 */
+  private void recordDownloadedBestEffort(long projectId, int stageNo, EvidenceRow row) {
+    try {
+      Map<String, Object> detail = new LinkedHashMap<>();
+      detail.put("projectId", projectId);
+      detail.put("stageNo", stageNo);
+      detail.put("evidenceId", row.id());
+      detail.put("evidenceType", row.evidenceType());
+      detail.put("objectKey", row.fileOrLink());
+      auditService.record(tenantScope.currentUsername(), ACTION_STAGE_EVIDENCE_DOWNLOADED,
+          "project_stage_evidence", String.valueOf(row.id()), detail);
+    } catch (RuntimeException ex) {
+      log.warn("证据下载审计失败（best-effort，不影响下载）: evidence={}", row.id(), ex);
+    }
+  }
+
+  /** MinIO 对象缺失判定：ErrorResponse code 或异常消息（NoSuchKey/NoSuchObject）。 */
+  private static boolean isObjectMissing(Throwable ex) {
+    Throwable current = ex;
+    while (current != null) {
+      if (current instanceof io.minio.errors.ErrorResponseException errorResponse) {
+        try {
+          if (errorResponse.errorResponse() != null) {
+            String code = errorResponse.errorResponse().code();
+            if ("NoSuchKey".equals(code) || "NoSuchObject".equals(code)) {
+              return true;
+            }
+          }
+        } catch (RuntimeException ignored) {
+          // 取 code 失败时继续按消息兜底判定
+        }
+      }
+      String message = current.getMessage();
+      if (message != null) {
+        String lower = message.toLowerCase(Locale.ROOT);
+        if (lower.contains("nosuchkey") || lower.contains("nosuchobject")) {
+          return true;
+        }
+      }
+      current = current.getCause();
+    }
+    return false;
+  }
+
+  /** 附件文件名：对象键尾段（原名不入库），空时回落 evidence。 */
+  private static String fileNameFromKey(String objectKey) {
+    int slash = objectKey.lastIndexOf('/');
+    String tail = slash >= 0 ? objectKey.substring(slash + 1) : objectKey;
+    return tail.isBlank() ? "evidence" : tail;
+  }
+
   // ── 自动采集（COMPLETED 转换的 best-effort） ─────────────
 
   /**
@@ -330,35 +445,152 @@ public class ProjectStageEvidenceService {
     }
   }
 
+  /**
+   * 自动采证映射（P3，2026-12-19）：
+   * <pre>
+   * 阶段 2 auto_scan          → scan_result    → 最近已完成扫描的 result_object_key
+   * 阶段 3 dep_governance     → finding_review → finding_review/{id}（最近一条）
+   * 阶段 4 sbom_transparency  → sbom_file      → 最近 sbom_record.object_key
+   * 阶段 5 risk_grading       → report         → 最近 report.object_key（缺省 report/{id}）
+   * 阶段 6 closed_loop        → retest_record  → finding_retest/{id}（最近一条）
+   * 阶段 7 trusted_verify     → artifact_hash  → sha256:{artifact_sha256}（最近上传制品）
+   * </pre>
+   * 每阶段按项目当前数据取「最新一条」；无数据/无标识静默跳过。
+   */
   private void collectAutoEvidenceInner(long projectId, int stageNo) {
-    if (stageNo != 2) {
-      return; // 其它阶段暂无自动采集映射
-    }
-    String objectKey = latestCompletedScanResultKey(projectId);
-    if (objectKey == null || objectKey.isBlank()) {
-      log.info("阶段证据自动采集跳过：最近已完成扫描无结果对象 project={} stage={}",
-          projectId, stageNo);
+    AutoCandidate candidate = autoCandidate(projectId, stageNo);
+    if (candidate == null || candidate.fileOrLink() == null || candidate.fileOrLink().isBlank()) {
+      log.info("阶段证据自动采集跳过：无可用标识 project={} stage={}", projectId, stageNo);
       return;
     }
+    String fileOrLink = candidate.fileOrLink();
     List<Long> existing = jdbcTemplate.queryForList(
         "SELECT id FROM project_stage_evidence WHERE project_id = ? AND stage_no = ? "
             + "AND file_or_link = ?",
-        Long.class, projectId, stageNo, objectKey);
+        Long.class, projectId, stageNo, fileOrLink);
     if (!existing.isEmpty()) {
-      log.info("阶段证据已登记（幂等跳过）: project={} stage={} objectKey={}",
-          projectId, stageNo, objectKey);
+      log.info("阶段证据已登记（幂等跳过）: project={} stage={} fileOrLink={}",
+          projectId, stageNo, fileOrLink);
       return;
     }
-    insertAutoEvidence(tenantScope.requireTenantId(), projectId, stageNo, objectKey);
+    insertAutoEvidence(tenantScope.requireTenantId(), projectId, stageNo, candidate.evidenceType(),
+        fileOrLink, candidate.description());
     Map<String, Object> detail = new LinkedHashMap<>();
     detail.put("stageNo", stageNo);
-    detail.put("evidenceType", TYPE_SCAN_RESULT);
-    detail.put("fileOrLink", objectKey);
+    detail.put("evidenceType", candidate.evidenceType());
+    detail.put("fileOrLink", fileOrLink);
     detail.put("source", "auto");
     auditService.record("system", ACTION_STAGE_EVIDENCE_ADDED,
         "project_stage_evidence", String.valueOf(projectId), detail);
-    log.info("阶段证据自动采集完成：project={} stage={} objectKey={}",
-        projectId, stageNo, objectKey);
+    log.info("阶段证据自动采集完成：project={} stage={} evidenceType={} fileOrLink={}",
+        projectId, stageNo, candidate.evidenceType(), fileOrLink);
+  }
+
+  /** 自动采证候选：类型 + 可定位标识 + 描述（null 表示无数据跳过）。 */
+  private record AutoCandidate(String evidenceType, String fileOrLink, String description) {}
+
+  private AutoCandidate autoCandidate(long projectId, int stageNo) {
+    return switch (stageNo) {
+      case 2 -> {
+        String key = latestCompletedScanResultKey(projectId);
+        yield key == null || key.isBlank() ? null
+            : new AutoCandidate(TYPE_SCAN_RESULT, key, "自动采集：最近已完成扫描的结果对象");
+      }
+      case 3 -> latestFindingReviewCandidate(projectId);
+      case 4 -> latestSbomCandidate(projectId);
+      case 5 -> latestReportCandidate(projectId);
+      case 6 -> latestRetestCandidate(projectId);
+      case 7 -> latestArtifactHashCandidate(projectId);
+      default -> null;
+    };
+  }
+
+  /** 阶段 3：项目 finding 关联的最近一条 finding_review → {@code finding_review/{id}}。 */
+  private AutoCandidate latestFindingReviewCandidate(long projectId) {
+    Map<String, Object> row = latestRow(
+        "SELECT fr.id FROM finding_review fr JOIN finding f ON f.id = fr.finding_id "
+            + "WHERE f.project_id = ? ORDER BY fr.id DESC LIMIT 1",
+        projectId);
+    Object id = row == null ? null : row.get("id");
+    if (id == null) {
+      return null;
+    }
+    return new AutoCandidate(TYPE_FINDING_REVIEW, "finding_review/" + id,
+        "自动采集：最近一条发现复核记录");
+  }
+
+  /** 阶段 4：最近 sbom_record.object_key（无对象键跳过）。 */
+  private AutoCandidate latestSbomCandidate(long projectId) {
+    Map<String, Object> row = latestRow(
+        "SELECT id, object_key FROM sbom_record WHERE project_id = ? ORDER BY id DESC LIMIT 1",
+        projectId);
+    String key = row == null ? null : stringOf(row.get("object_key"));
+    if (key == null || key.isBlank()) {
+      return null;
+    }
+    return new AutoCandidate(TYPE_SBOM_FILE, key, "自动采集：最近一次 SBOM 文件对象");
+  }
+
+  /** 阶段 5：项目口径（经 scan_task）最近 report.object_key；缺省回落 report/{id}。 */
+  private AutoCandidate latestReportCandidate(long projectId) {
+    Map<String, Object> row = latestRow(
+        "SELECT r.id, r.object_key FROM report r "
+            + "WHERE r.scan_task_id IN (SELECT st.id FROM scan_task st WHERE st.project_id = ?) "
+            + "ORDER BY r.id DESC LIMIT 1",
+        projectId);
+    if (row == null) {
+      return null;
+    }
+    String key = stringOf(row.get("object_key"));
+    Object id = row.get("id");
+    String fileOrLink = key != null && !key.isBlank()
+        ? key
+        : (id == null ? null : "report/" + id);
+    if (fileOrLink == null || fileOrLink.isBlank()) {
+      return null;
+    }
+    return new AutoCandidate(TYPE_REPORT, fileOrLink, "自动采集：最近一份风险报告");
+  }
+
+  /** 阶段 6：项目 finding 关联的最近一条 finding_retest → {@code finding_retest/{id}}。 */
+  private AutoCandidate latestRetestCandidate(long projectId) {
+    Map<String, Object> row = latestRow(
+        "SELECT fr.id FROM finding_retest fr JOIN finding f ON f.id = fr.finding_id "
+            + "WHERE f.project_id = ? ORDER BY fr.id DESC LIMIT 1",
+        projectId);
+    Object id = row == null ? null : row.get("id");
+    if (id == null) {
+      return null;
+    }
+    return new AutoCandidate(TYPE_RETEST_RECORD, "finding_retest/" + id,
+        "自动采集：最近一条复测记录");
+  }
+
+  /** 阶段 7：最近上传制品任务的 artifact_sha256 → {@code sha256:{hash}}（无哈希跳过）。 */
+  private AutoCandidate latestArtifactHashCandidate(long projectId) {
+    Map<String, Object> row = latestRow(
+        "SELECT id, artifact_sha256 FROM scan_task "
+            + "WHERE project_id = ? AND input_object_key LIKE 'uploads/%' ORDER BY id DESC LIMIT 1",
+        projectId);
+    String sha = row == null ? null : stringOf(row.get("artifact_sha256"));
+    if (sha == null || sha.isBlank()) {
+      return null;
+    }
+    return new AutoCandidate(TYPE_ARTIFACT_HASH, "sha256:" + sha,
+        "自动采集：最近上传制品的 SHA-256");
+  }
+
+  /** 最近一行查询；无行返回 null（门禁/采证共用口径，空数据不抛异常）。 */
+  private Map<String, Object> latestRow(String sql, long projectId) {
+    try {
+      return jdbcTemplate.queryForMap(sql, projectId);
+    } catch (EmptyResultDataAccessException noRow) {
+      return null;
+    }
+  }
+
+  private static String stringOf(Object value) {
+    return value == null ? null : String.valueOf(value);
   }
 
   /** 最近已完成扫描的结果对象键；无扫描/无结果返回 null。 */
@@ -456,15 +688,16 @@ public class ProjectStageEvidenceService {
    * 自动采集的落库路径：不需要生成主键（审计 target_id 用项目 ID），走参数化
    * varargs INSERT——与手工路径同一列清单，少一层 KeyHolder 装配。
    */
-  private void insertAutoEvidence(long tenantId, long projectId, int stageNo, String objectKey) {
+  private void insertAutoEvidence(long tenantId, long projectId, int stageNo,
+      String evidenceType, String fileOrLink, String description) {
     jdbcTemplate.update(
         """
         INSERT INTO project_stage_evidence
           (tenant_id, project_id, stage_no, evidence_type, file_or_link, sha256, description, created_by)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        tenantId, projectId, stageNo, TYPE_SCAN_RESULT, objectKey, null,
-        "自动采集：最近已完成扫描的结果对象", "system");
+        tenantId, projectId, stageNo, evidenceType, fileOrLink, null,
+        description, "system");
   }
 
   private RowMapper<EvidenceRow> evidenceRowMapper() {

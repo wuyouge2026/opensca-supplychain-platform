@@ -81,20 +81,13 @@ public class ReportService {
       LEFT JOIN scan_task st ON st.id = r.scan_task_id
       LEFT JOIN project p ON p.id = st.project_id
       LEFT JOIN customer pc ON pc.id = p.customer_id
-      WHERE (
-        r.scan_task_id IN (
-          SELECT st2.id FROM scan_task st2
-          JOIN project p2 ON p2.id = st2.project_id
-          WHERE p2.tenant_id = ?
-        )
-           OR r.assessment_id IN (
-          SELECT ca2.id FROM checklist_assessment ca2 WHERE ca2.tenant_id = ?
-        )
-           OR r.customer_id IN (
-          SELECT c2.id FROM customer c2 WHERE c2.tenant_id = ?
-        )
-      )
+      WHERE r.tenant_id = ?
       """;
+
+  /**
+   * P3（2026-12-19）：租户过滤从三条归属链子查询切到落库列 {@code r.tenant_id = ?}
+   * （V41 已回填 + 新写入带值；NULL fail-closed，推不出租户的历史行对租户查询不可见）。
+   */
 
   public List<ReportDto> listReports(Long scanTaskId, Long customerId) {
     return listReports(scanTaskId, customerId, null);
@@ -113,8 +106,6 @@ public class ReportService {
     Long tenantId = tenantScope.requireTenantId();
     StringBuilder sql = new StringBuilder(REPORT_SELECT);
     List<Object> params = new ArrayList<>();
-    params.add(tenantId);
-    params.add(tenantId);
     params.add(tenantId);
     if (customerId != null) {
       sql.append(" AND (r.customer_id = ? OR ca.customer_id = ? OR ap.customer_id = ? OR p.customer_id = ?)");
@@ -145,8 +136,6 @@ public class ReportService {
           REPORT_SELECT + " AND r.id = ?",
           mapper(),
           tenantId,
-          tenantId,
-          tenantId,
           id);
     } catch (EmptyResultDataAccessException ex) {
       throw new NotFoundException("报告不存在: " + id);
@@ -174,8 +163,6 @@ public class ReportService {
               + " AND r.id = ?"
               + " AND (r.customer_id = ? OR ca.customer_id = ? OR ap.customer_id = ? OR p.customer_id = ?)",
           mapper(),
-          tenantId,
-          tenantId,
           tenantId,
           id,
           customerId,

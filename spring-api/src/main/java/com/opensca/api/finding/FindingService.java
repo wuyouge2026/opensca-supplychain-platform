@@ -104,17 +104,19 @@ public class FindingService {
     //   该子句对 NULL 恒为假，会把本次任务刚入库的发现全部过滤掉（实测任务 107：
     //   日志"新增 14 条"但接口返回 0 条）。
     //   其余情况 → 沿用项目归属过滤（多租户隔离不放松）。
+    // P3（2026-12-19）：租户谓词统一切到落库列 f.tenant_id = ?（NULL fail-closed；
+    // V41 已回填 + 新写入带值）。客户过滤仍走 project 归属链。
+    Long tenantId = tenantScope.requireTenantId();
     List<Object> params = new ArrayList<>();
-    String whereClause;
+    var sql = new StringBuilder("f.tenant_id = ?");
+    params.add(tenantId);
     if (scanTaskId != null) {
       assertTaskInTenant(scanTaskId);
-      whereClause = "1 = 1";
-    } else {
+    } else if (customerId != null) {
       var filter = customerScope.projectFilter(customerId, "f.project_id");
-      whereClause = filter.sql();
+      sql.append(" AND ").append(filter.sql());
       params.addAll(filter.params());
     }
-    var sql = new StringBuilder(whereClause);
     if (projectId != null) {
       sql.append(" AND f.project_id = ?");
       params.add(projectId);
@@ -304,7 +306,7 @@ public class FindingService {
                  f.vex_status, f.vex_justification, f.vex_source, f.vex_updated_by, f.vex_updated_at,
                  f.raw_json, f.created_at, f.updated_at
           FROM finding f
-          WHERE f.id = ? AND f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
+          WHERE f.id = ? AND f.tenant_id = ?
           """,
           findingMapper(),
           id,
@@ -1087,9 +1089,10 @@ public class FindingService {
    * 绝不猜、不归哨兵租户。每次入库点查一次——发现入库是低频批量（每任务一次回调），
    * 单次点查可忽略；不做调用方缓存，避免跨任务串号。
    *
-   * <p>查询失败只 WARN 并返回 null：tenant_id 是附加标识（P2-c 刻意不改查询，既有
-   * 链式隔离不依赖它），异常上抛会把这个 {@code @Transactional} 批次标记为
-   * rollback-only，整批发现一起回滚（与 {@link #resolveAssetId} 同一口径）。
+   * <p>查询失败只 WARN 并返回 null：P3 起租户查询已切到直查 {@code f.tenant_id = ?}
+   * （NULL fail-closed，该发现对租户查询不可见），而写入本身是 {@code @Transactional}
+   * 批次的一部分；异常上抛会把这个批次标记为 rollback-only，整批发现一起回滚
+   * （与 {@link #resolveAssetId} 同一口径）。
    */
   private Long scanTaskTenantId(long scanTaskId) {
     try {

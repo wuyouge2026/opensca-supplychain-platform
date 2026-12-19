@@ -88,7 +88,8 @@ class FindingSearchTest {
     String pageSql = sql.getAllValues().stream()
         .filter(s -> s.contains("LIMIT")).findFirst().orElseThrow();
     assertThat(pageSql).contains("ORDER BY f.id DESC").contains("LIMIT").contains("OFFSET");
-    assertThat(pageSql).contains("IN (SELECT id FROM project WHERE tenant_id = ?)");
+    // P3：租户谓词切到落库列 f.tenant_id = ?（NULL fail-closed）
+    assertThat(pageSql).contains("f.tenant_id = ?").doesNotContain("IN (SELECT id FROM project");
     // 默认列表口径：预览扫描的发现继续排除
     assertThat(pageSql).contains("JSON_EXTRACT").contains("$.preview");
   }
@@ -154,6 +155,7 @@ class FindingSearchTest {
     ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
     verify(jdbcTemplate).query(sql.capture(), any(RowMapper.class), any(Object[].class));
     assertThat(sql.getValue()).doesNotContain("IN (SELECT id FROM project");
+    assertThat(sql.getValue()).contains("f.tenant_id = ?");
     assertThat(sql.getValue()).contains("f.scan_task_id = ?");
   }
 
@@ -242,7 +244,8 @@ class FindingSearchTest {
 
     ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
     verify(jdbcTemplate).query(sql.capture(), any(RowMapper.class), any(Object[].class));
-    assertThat(sql.getValue()).contains("IN (SELECT id FROM project WHERE tenant_id = ?)");
+    assertThat(sql.getValue()).contains("f.tenant_id = ?");
+    assertThat(sql.getValue()).doesNotContain("IN (SELECT id FROM project");
     assertThat(sql.getValue()).contains("preview");
   }
 

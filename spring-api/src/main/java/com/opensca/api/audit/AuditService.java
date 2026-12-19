@@ -3,6 +3,7 @@ package com.opensca.api.audit;
 import com.opensca.api.config.JsonSupport;
 import com.opensca.api.auth.AuthService;
 import com.opensca.api.security.TenantContext;
+import com.opensca.api.security.TenantScope;
 import com.opensca.api.system.SystemSettingsService;
 import java.sql.ResultSet;
 import java.sql.Timestamp;
@@ -128,11 +129,20 @@ public class AuditService {
   private final JdbcTemplate jdbcTemplate;
   private final JsonSupport json;
   private final SystemSettingsService settingsService;
+  private final TenantScope tenantScope;
 
+  /** 兼容仅做写入（record）的旧调用方/单测；查询路径需带租户的构造器，缺失时 fail-closed。 */
   public AuditService(JdbcTemplate jdbcTemplate, JsonSupport json, SystemSettingsService settingsService) {
+    this(jdbcTemplate, json, settingsService, null);
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  public AuditService(JdbcTemplate jdbcTemplate, JsonSupport json,
+      SystemSettingsService settingsService, TenantScope tenantScope) {
     this.jdbcTemplate = jdbcTemplate;
     this.json = json;
     this.settingsService = settingsService;
+    this.tenantScope = tenantScope;
   }
 
   /** 单页上限：与既有 limit 口径一致（AuditCenter 导出按 500 取数）。 */
@@ -144,13 +154,22 @@ public class AuditService {
   /** 动作字典行：真实动作名 + 该动作的日志条数（下拉与错位告别的依据）。 */
   public record ActionCount(String action, long count) {}
 
+  /**
+   * 审计列表（P3，2026-12-19：按当前租户过滤）。
+   *
+   * <p>fail-closed：{@code tenant_id} 为 NULL 的审计行（如无登录态的 system 事件）对租户
+   * 查询不可见；如需系统级可见性由后续批次另行定义。审计查询缺少租户上下文时直接抛错，
+   * 不静默退化成全量查询。
+   */
   public List<AuditDto> listAudits(String action, String targetType, int limit) {
+    Long tenantId = requireAuditTenantId();
     var sql = new StringBuilder("""
         SELECT id, actor, action, target_type, target_id, detail_json, created_at
         FROM audit_log
-        WHERE 1=1
+        WHERE tenant_id = ?
         """);
     var params = new ArrayList<>();
+    params.add(tenantId);
     if (action != null && !action.isBlank()) {
       sql.append(" AND action = ?");
       params.add(action);
@@ -187,8 +206,11 @@ public class AuditService {
     int safePage = Math.max(page, 0);
     int safeSize = Math.min(Math.max(pageSize, 1), MAX_PAGE_SIZE);
 
-    var where = new StringBuilder(" WHERE 1=1");
+    // P3：租户过滤恒在（NULL fail-closed）；总数与明细共享同一段 WHERE
+    Long tenantId = requireAuditTenantId();
+    var where = new StringBuilder(" WHERE tenant_id = ?");
     var params = new ArrayList<>();
+    params.add(tenantId);
     if (action != null && !action.isBlank()) {
       where.append(" AND action = ?");
       params.add(action);
@@ -253,6 +275,14 @@ public class AuditService {
         """,
         resolvedActor, action, targetType, targetId, json.write(detail == null ? Map.of() : detail),
         actorTenantId(resolvedActor));
+  }
+
+  /** 审计查询租户：缺失租户上下文时 fail-closed（绝不退化为全量查询）。 */
+  private Long requireAuditTenantId() {
+    if (tenantScope == null) {
+      throw new IllegalStateException("审计查询缺少租户上下文（fail-closed）");
+    }
+    return tenantScope.requireTenantId();
   }
 
   /**

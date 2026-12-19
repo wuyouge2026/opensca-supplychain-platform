@@ -102,8 +102,8 @@ class FindingAssetLinkTest {
         .as("行映射读 asset_id：不 select 这一列，mapper 会直接抛 Unknown column")
         .contains("f.asset_id");
     assertThat(sql.getValue())
-        .as("既有项目归属过滤不能被新增的 assetId 逻辑挤掉（多租户隔离）")
-        .contains("IN (SELECT id FROM project WHERE tenant_id = ?)");
+        .as("既有租户过滤不能被新增的 assetId 逻辑挤掉（多租户隔离；P3 切到 f.tenant_id）")
+        .contains("f.tenant_id = ?");
   }
 
   @Test

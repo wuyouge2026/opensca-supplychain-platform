@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.opensca.api.config.JsonSupport;
+import com.opensca.api.security.TenantScope;
 import com.opensca.api.system.SystemSettingsService;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,7 +36,10 @@ class AuditSearchTest {
   void setUp() {
     jdbcTemplate = mock(JdbcTemplate.class);
     JsonSupport json = new JsonSupport(new ObjectMapper());
-    auditService = new AuditService(jdbcTemplate, json, mock(SystemSettingsService.class));
+    // P3（2026-12-19）：审计查询追加 tenant_id = ? 过滤（NULL fail-closed）
+    TenantScope tenantScope = mock(TenantScope.class);
+    when(tenantScope.requireTenantId()).thenReturn(7L);
+    auditService = new AuditService(jdbcTemplate, json, mock(SystemSettingsService.class), tenantScope);
   }
 
   private void stubListQuery() {
@@ -68,11 +72,14 @@ class AuditSearchTest {
       assertThat(sql.getValue()).contains("target_type = ?");
       assertThat(sql.getValue()).contains("CAST(detail_json AS CHAR) LIKE");
     }
-    // 计数参数：action、targetType、q（q 先 trim）
-    assertThat(countParams.getValue()).containsExactly("SCAN_CREATED", "scan_task", "通道密钥");
+    // 计数参数：tenant_id、action、targetType、q（q 先 trim）
+    assertThat(countParams.getValue()).containsExactly(7L, "SCAN_CREATED", "scan_task", "通道密钥");
     // 明细参数在计数参数之后追加 LIMIT 与 OFFSET：page=2、size=20 → LIMIT 20 OFFSET 40
-    assertThat(listParams.getValue()).hasSize(5);
+    assertThat(listParams.getValue()).hasSize(6);
     assertThat(listSql.getValue()).contains("LIMIT ? OFFSET ?");
+    // 租户过滤同时进入两条 SQL
+    assertThat(countSql.getValue()).contains("tenant_id = ?");
+    assertThat(listSql.getValue()).contains("tenant_id = ?");
     // 返回形状：total + 回显的分页参数
     assertThat(result.total()).isEqualTo(57L);
     assertThat(result.page()).isEqualTo(2);
@@ -90,6 +97,8 @@ class AuditSearchTest {
 
     ArgumentCaptor<String> countSql = ArgumentCaptor.forClass(String.class);
     verify(jdbcTemplate).queryForObject(countSql.capture(), eq(Long.class), any(Object[].class));
+    // 租户过滤恒在，空白业务过滤条件不进 WHERE
+    assertThat(countSql.getValue()).contains("tenant_id = ?");
     assertThat(countSql.getValue()).doesNotContain("action = ?");
     assertThat(countSql.getValue()).doesNotContain("LIKE");
   }
@@ -104,8 +113,8 @@ class AuditSearchTest {
 
     ArgumentCaptor<Object[]> listParams = ArgumentCaptor.forClass(Object[].class);
     verify(jdbcTemplate).query(anyString(), any(RowMapper.class), listParams.capture());
-    // LIMIT=500（上限钳制），OFFSET = 0 * 500 = 0（负页码归零）
-    assertThat(listParams.getValue()).containsExactly(500, 0L);
+    // LIMIT=500（上限钳制），OFFSET = 0 * 500 = 0（负页码归零）；首位为租户参数
+    assertThat(listParams.getValue()).containsExactly(7L, 500, 0L);
   }
 
   @Test

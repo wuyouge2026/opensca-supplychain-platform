@@ -137,6 +137,36 @@ public class EnterpriseController {
     double complianceRate = totalFindings > 0 ? Math.round((double) totalResolved / totalFindings * 100.0) : 100.0;
     double fixRate = totalFindings > 0 ? Math.round((double) totalFixed / totalFindings * 100.0) : 100.0;
 
+    // 例外审批汇总（P3，2026-12-19）：不依赖列表端的惰性到期写回，按日期口径自行判定——
+    // ACTIVE 且 valid_until >= CURRENT_DATE = active；其中 30 天内到期 = expiringSoon30d；
+    // EXPIRED 或 ACTIVE 但已过期的按 EXPIRED 规则统计；REVOKED 不计。
+    // 范围与其它 KPI 一致：租户基底 + 可选客户（project 归属过滤）。
+    List<Map<String, Object>> exceptionRows = jdbcTemplate.queryForList(
+        ("""
+        SELECT COALESCE(SUM(CASE WHEN status = 'ACTIVE' AND valid_until >= CURRENT_DATE
+                                 THEN 1 ELSE 0 END), 0) AS active,
+               COALESCE(SUM(CASE WHEN status = 'ACTIVE' AND valid_until >= CURRENT_DATE
+                                  AND valid_until <= DATE_ADD(CURRENT_DATE, INTERVAL 30 DAY)
+                                 THEN 1 ELSE 0 END), 0) AS expiring_soon_30d,
+               COALESCE(SUM(CASE WHEN status = 'EXPIRED'
+                                  OR (status = 'ACTIVE' AND valid_until < CURRENT_DATE)
+                                 THEN 1 ELSE 0 END), 0) AS expired
+        FROM project_exception_approval
+        WHERE %s
+        """).formatted(inProject),
+        fp);
+    Map<String, Object> exceptions = new LinkedHashMap<>();
+    if (!exceptionRows.isEmpty() && exceptionRows.get(0) != null) {
+      Map<String, Object> exceptionRow = exceptionRows.get(0);
+      exceptions.put("active", toInt(exceptionRow.get("active")));
+      exceptions.put("expiringSoon30d", toInt(exceptionRow.get("expiring_soon_30d")));
+      exceptions.put("expired", toInt(exceptionRow.get("expired")));
+    } else {
+      exceptions.put("active", 0);
+      exceptions.put("expiringSoon30d", 0);
+      exceptions.put("expired", 0);
+    }
+
     Map<String, Object> result = new LinkedHashMap<>();
     result.put("kpi", Map.of(
         "total_projects", totalProjects,
@@ -149,6 +179,7 @@ public class EnterpriseController {
     result.put("severity_distribution", severityRows);
     result.put("trend", trend);
     result.put("top_risk_projects", topRiskProjects);
+    result.put("exceptions", exceptions);
     return result;
   }
 
@@ -197,5 +228,9 @@ public class EnterpriseController {
   private int getCount(String sql, Object... params) {
     Integer count = jdbcTemplate.queryForObject(sql, Integer.class, params);
     return count != null ? count : 0;
+  }
+
+  private static int toInt(Object value) {
+    return value instanceof Number number ? number.intValue() : 0;
   }
 }

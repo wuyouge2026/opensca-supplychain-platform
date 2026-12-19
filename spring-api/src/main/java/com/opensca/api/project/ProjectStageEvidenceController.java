@@ -3,7 +3,12 @@ package com.opensca.api.project;
 import com.opensca.api.permission.RequirePermission;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import org.springframework.core.io.InputStreamResource;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -67,6 +72,29 @@ public class ProjectStageEvidenceController {
     return evidenceService.addManual(
         projectId, stageNo, file, request == null ? null : request.link(),
         request == null ? null : request.description());
+  }
+
+  /**
+   * 下载回读上传型证据（P3，2026-12-19）：从 MinIO 流式返回，附件文件名取对象键尾段，
+   * {@code Content-Type: application/octet-stream}；链接型证据 400，跨租户/不存在/对象缺失 404。
+   * 审计 {@code STAGE_EVIDENCE_DOWNLOADED}（best-effort，只记 metadata）。
+   *
+   * @return 上传型证据文件流（attachment）
+   */
+  @GetMapping("/{evidenceId}/download")
+  public ResponseEntity<InputStreamResource> download(
+      @PathVariable long projectId,
+      @PathVariable int stageNo,
+      @PathVariable long evidenceId) {
+    ProjectStageEvidenceService.EvidenceDownload download =
+        evidenceService.openDownload(projectId, stageNo, evidenceId);
+    return ResponseEntity.ok()
+        .contentType(download.mediaType())
+        .header(HttpHeaders.CONTENT_DISPOSITION,
+            ContentDisposition.attachment()
+                .filename(download.fileName(), StandardCharsets.UTF_8)
+                .build().toString())
+        .body(download.resource());
   }
 
   /**

@@ -24,6 +24,9 @@ import static org.mockito.Mockito.verify;
  * <p>断言重点不是 SQL 文本本身，而是**绑定参数顺序与个数**：三类报告归属链
  * （report.customer_id / checklist_assessment / scan_task→project）都参与客户过滤，
  * 参数错位会直接导致跨客户串数据，因此逐项比对。
+ *
+ * <p>P3（2026-12-19）：租户过滤从三条归属链子查询切到落库列 {@code r.tenant_id = ?}
+ * （NULL fail-closed），租户参数从 3 个变 1 个；SQL 文本与参数清单同步更新。
  */
 class ReportServiceTest {
   private static final Long TENANT_ID = 7L;
@@ -71,9 +74,10 @@ class ReportServiceTest {
     // 客户归属列必须出现在 SELECT 中，前端"客户"列才有数据
     assertThat(call.sql()).contains("customer_id").contains("customer_name");
     assertThat(call.sql()).doesNotContain("r.scan_task_id = ?");
-    // 归属链必须整体括号包裹：否则 `A OR B OR C AND ...` 只会约束最后一条链
-    assertThat(call.sql()).contains("WHERE (");
-    assertThat(call.args()).containsExactly(TENANT_ID, TENANT_ID, TENANT_ID);
+    // P3：租户过滤切到 r.tenant_id = ?（原三条归属链 OR 子查询退场）
+    assertThat(call.sql()).contains("WHERE r.tenant_id = ?");
+    assertThat(call.sql()).doesNotContain("r.scan_task_id IN (");
+    assertThat(call.args()).containsExactly(TENANT_ID);
   }
 
   @Test
@@ -82,11 +86,11 @@ class ReportServiceTest {
 
     QueryCall call = captureListQuery();
     assertThat(call.sql())
-        .contains(") AND (r.customer_id = ? OR ca.customer_id = ? OR ap.customer_id = ? OR p.customer_id = ?)")
+        .contains("WHERE r.tenant_id = ? AND (r.customer_id = ? OR ca.customer_id = ? OR ap.customer_id = ? OR p.customer_id = ?)")
         .contains("ORDER BY r.id DESC");
-    // 3 个租户参数 + 4 个客户参数（三条归属链）
+    // 1 个租户参数 + 4 个客户参数（三条归属链）
     assertThat(call.args())
-        .containsExactly(TENANT_ID, TENANT_ID, TENANT_ID,
+        .containsExactly(TENANT_ID,
             CUSTOMER_ID, CUSTOMER_ID, CUSTOMER_ID, CUSTOMER_ID);
   }
 
@@ -95,8 +99,8 @@ class ReportServiceTest {
     assertThat(service.listReports(SCAN_TASK_ID, null)).isEmpty();
 
     QueryCall call = captureListQuery();
-    assertThat(call.sql()).contains(") AND r.scan_task_id = ?");
-    assertThat(call.args()).containsExactly(TENANT_ID, TENANT_ID, TENANT_ID, SCAN_TASK_ID);
+    assertThat(call.sql()).contains("AND r.scan_task_id = ?");
+    assertThat(call.args()).containsExactly(TENANT_ID, SCAN_TASK_ID);
   }
 
   @Test
@@ -105,7 +109,7 @@ class ReportServiceTest {
 
     QueryCall call = captureListQuery();
     assertThat(call.args()).containsExactly(
-        TENANT_ID, TENANT_ID, TENANT_ID,
+        TENANT_ID,
         CUSTOMER_ID, CUSTOMER_ID, CUSTOMER_ID, CUSTOMER_ID,
         SCAN_TASK_ID);
   }
@@ -121,8 +125,9 @@ class ReportServiceTest {
     verify(jdbcTemplate).queryForObject(sql.capture(), any(RowMapper.class), args.capture());
     // getReport 复用列表 SELECT：mapper 读取 customer_id/customer_name，缺列会抛 SQLException
     assertThat(normalize(sql.getValue()))
-        .contains("customer_id").contains("customer_name").contains("AND r.id = ?");
-    assertThat(args.getValue()).containsExactly(TENANT_ID, TENANT_ID, TENANT_ID, 42L);
+        .contains("customer_id").contains("customer_name").contains("AND r.id = ?")
+        .contains("WHERE r.tenant_id = ?");
+    assertThat(args.getValue()).containsExactly(TENANT_ID, 42L);
   }
 
   /** 一次查询的 SQL 文本与绑定参数。 */
