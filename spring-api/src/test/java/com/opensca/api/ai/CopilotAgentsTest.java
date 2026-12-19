@@ -82,7 +82,7 @@ class CopilotAgentsTest {
     assertThat(CopilotAgents.find("upstream").tools())
         .containsExactly("supplier.risk", "assets.list", "graph.deps", "findings.stats",
             "projects.search");
-    // 2026-12-19 七阶段编排（P0–P3）：阶段门禁助手查进度/门禁/证据缺口；
+    // 2026-12-19 七阶段编排（P0–P3）：阶段编排助手查进度/门禁/证据缺口并可推进编排链路；
     // 例外与 VEX 助手查例外清单与 VEX 判定口径
     assertThat(CopilotAgents.find("stages").tools())
         .containsExactly("stages.list", "projects.search", "evidence.list");
@@ -207,5 +207,61 @@ class CopilotAgentsTest {
       assertThat(agent.name()).isNotBlank();
       assertThat(agent.description()).isNotBlank();
     }
+  }
+
+  /**
+   * stages 角色更名为「阶段编排助手」并钉住编排链路（Task 5，2026-12-19）。
+   *
+   * <p>阶段编排助手不再只「看」进度：注册表三动作（stage.transition / evidence.add /
+   * exception.create）已授权给 stages，focus 必须教完整编排链路——先看进度与门禁失败，
+   * 缺证据补证据、豁免场景提例外、调度扫描/复测/报告、最后推进阶段。同时钉住写动作的
+   * 安全边界：提案≠执行（需用户确认）与 BLOCKED 标卡（卡住原因写进 note）。
+   */
+  @Test
+  void stages角色提示包含阶段编排链路() {
+    assertThat(CopilotAgents.find("stages").focus())
+        .contains("阶段编排助手")
+        .contains("stages.list")
+        .contains("stage.transition")
+        .contains("evidence.add")
+        .contains("exception.create")
+        .contains("提案≠执行")
+        .contains("BLOCKED")
+        .contains("objectKey")
+        .contains("scan.create.repo")
+        .contains("scan.create.upload")
+        .contains("finding.retest")
+        .contains("report.generate");
+  }
+
+  /**
+   * stages 角色展示名与 description 同步更名（Task 5）。
+   *
+   * <p>description 必须含写动作语义（补证据/提例外/调度扫描复测报告），否则前端选择器
+   * 副标题仍停留在「只读门禁查看」的旧口径。
+   */
+  @Test
+  void stages角色展示名与描述已更名() {
+    CopilotAgents.Definition stages = CopilotAgents.find("stages");
+    assertThat(stages.name()).isEqualTo("阶段编排助手");
+    assertThat(stages.description())
+        .contains("推进")
+        .contains("证据")
+        .contains("例外");
+  }
+
+  /**
+   * vex 角色提示必须修正「助手不代做」矛盾句（Task 5，2026-12-19）。
+   *
+   * <p>exception.create 动作已上线：vex 与 stages 都可在对话内起草例外提案（管理员确认执行；
+   * 非管理员引导找管理员）。旧 focus 里「创建/撤销例外由管理员在界面推进，助手不代做」
+   * 与动作事实矛盾，会让模型拒绝起草。红线保留：VEX 权威判定口径不变。
+   */
+  @Test
+  void vex角色提示包含例外起草口径且无矛盾句() {
+    assertThat(CopilotAgents.find("vex").focus())
+        .contains("exception.create")
+        .contains("管理员")
+        .doesNotContain("助手不代做");
   }
 }

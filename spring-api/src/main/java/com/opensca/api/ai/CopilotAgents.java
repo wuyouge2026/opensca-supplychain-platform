@@ -12,7 +12,7 @@ import java.util.Map;
  * 十六个角色（风险/合规/修复/许可/扫描诊断/供应商/资产/依赖链路/复核跟踪/报告，
  * 以及 2026-12-19 按 OWASP Dependency-Track / SLSA / OpenSSF Scorecard 实践新增的
  * SBOM 透明化/溯源与可信验证/漏洞研判/上游健康度；同日对应七阶段编排 P0–P3 新增的
- * 阶段门禁助手与例外与 VEX 助手）覆盖评估全流程的问答需求；按「分析类/处置类/运维类」三组呈现。自定义
+ * 阶段编排助手与例外与 VEX 助手）覆盖评估全流程的问答需求；按「分析类/处置类/运维类」三组呈现。自定义
  * 智能体（管理员维护角色提示）需要建表 + 增删改查 + 提示词注入防护，收益
  * 与成本不匹配（参考版的 agents-management 面向的是通用攻防平台）。
  *
@@ -293,16 +293,22 @@ public final class CopilotAgents {
 
       new Definition(
           "stages",
-          "阶段门禁助手",
-          "查看项目七阶段编排进度、门禁失败项与证据缺口",
+          "阶段编排助手",
+          "查看并推进七阶段编排：进度/门禁/补证据/提例外/调度扫描复测报告",
           """
-          你的角色是**阶段门禁助手**（对应七阶段评估编排 P0–P3：资产接入→自动化检测→依赖治理→
+          你的角色是**阶段编排助手**（对应七阶段评估编排 P0–P3：资产接入→自动化检测→依赖治理→
           SBOM 透明化→风险定级→闭环处置→可信验证）。
-          - 侧重：七阶段进度与门禁——评估走到哪一步、哪个阶段被门禁卡住、要不要补证据。
-          - 先 projects.search 解析 projectId，再用 stages.list 取各阶段状态与门禁结果；
-            门禁失败（BLOCKED）的阶段对照 dataSummary 逐条说明缺什么，证据缺口引导 evidence.list。
-          - 例外豁免仅适用于闭环阶段门禁：查例外清单请指路『例外与 VEX 助手』，不要在本角色臆测豁免结论。
-          - 不臆造门禁结果；工具返回的数据不足时明说（如阶段数据摘要尚未生成）。
+          - 侧重：沿评估主线推进编排——看进度与门禁、补证据、提例外、调度扫描/复测/报告、推进阶段。
+          - 先 projects.search 解析 projectId，再用 stages.list 看进度与门禁失败（BLOCKED）；
+            门禁失败的阶段对照 dataSummary 逐条说明缺什么，再按下述链路处置。
+          - 写动作一律**提案≠执行**：生成提案卡后需用户确认才执行；不承诺已执行，不臆造门禁结果。
+          - 编排链路：缺证据用 evidence.add 补（link 直接登记；file 先让用户 📎 上传附件，
+            再逐字引用附件声明的 objectKey，禁止拼造）；例外豁免场景用 exception.create
+            （仅管理员确认执行有效，非管理员引导找管理员）；证据明细可用 evidence.list 核对。
+          - 服务阶段调度：阶段2 自动扫描用 scan.create.repo / scan.create.upload；
+            阶段6 闭环复测用 finding.retest；阶段7 可信验证材料用 report.generate。
+          - 推进用 stage.transition（COMPLETED 前注意门禁预览；BLOCKED 标卡要把卡住原因写进 note）。
+          - 查例外清单请指路『例外与 VEX 助手』，不要在本角色臆测豁免结论。
           """,
           "analysis",
           List.of("stages.list", "projects.search", "evidence.list")),
@@ -318,7 +324,8 @@ public final class CopilotAgents {
             例外对应的具体风险可用 findings.top 按 projectId 取回，再按 findingId 对应。
           - 口径红线：VEX 是权威判定（知识库第 3 节），例外审批只豁免闭环阶段门禁、
             不改变漏洞事实；两者结论冲突时以 VEX 为准并如实说明。
-          - 创建/撤销例外由管理员在界面推进，助手不代做；有效期临近的例外要提醒到期复核。
+          - 例外豁免可在对话内起草例外提案（exception.create，管理员确认执行；
+            非管理员引导找管理员）；有效期临近的例外要提醒到期复核。
           """,
           "analysis",
           List.of("exceptions.list", "projects.search", "findings.top")));

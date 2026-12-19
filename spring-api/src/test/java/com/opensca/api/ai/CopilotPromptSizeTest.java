@@ -82,8 +82,16 @@ class CopilotPromptSizeTest {
    * 12326 距 12500 余量不足必然超限；裁既有描述省不出这个量级（角色说明是模型正确指路的
    * 唯一来源，提额先例 9000→12000→12500）。取 13500 的依据：仍远低于 scanner 的 20000
    * 单条硬上限，给对话历史与本轮消息留足空间；各角色实测值见本测试打印。
+   *
+   * <p><b>为什么从 13500 提到 14500（批次⑧，2026-12-19）：</b>阶段编排助手（原「阶段门禁助手」）
+   * 扩入三个写动作（stage.transition / evidence.add / exception.create）并按编排链路重写 focus 后
+   * 实测：stages 14270（新最坏；重写前 13929 已越 13500；次最坏 risk 12571）。13500 下余量不足；
+   * 裁既有描述省不出这个量级（动作参数说明与编排链路指引是模型正确填参/推进的唯一来源，
+   * 删不得；禁止为压线删关键语义——提案≠执行/防拼造/ADMIN 边界）。取 14500 的依据：仍远低于
+   * scanner 的 20000 单条硬上限（stages 实测 14270，余量 5730 ≈ 硬上限的 28%），给对话历史与
+   * 本轮消息留足空间；提额先例 9000→12000→12500→13500→14500，各角色实测值见本测试打印。
    */
-  static final int PROMPT_CAP = 13_500;
+  static final int PROMPT_CAP = 14_500;
 
   private ScannerBusinessClient scanner;
   private AiConfigService aiConfigService;
