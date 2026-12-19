@@ -114,7 +114,10 @@ class CopilotActionServiceBatch2Test {
             assessmentService,
             customerService,
             assetService,
-            remediationDraftService);
+            remediationDraftService,
+            mock(com.opensca.api.project.ProjectStageService.class),
+            mock(com.opensca.api.project.ProjectStageEvidenceService.class),
+            mock(com.opensca.api.project.ProjectExceptionService.class));
   }
 
   @AfterEach

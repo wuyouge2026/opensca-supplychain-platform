@@ -11,6 +11,7 @@ import com.opensca.api.audit.AuditService;
 import com.opensca.api.auth.AuthService;
 import com.opensca.api.checklist.ChecklistAssessmentService;
 import com.opensca.api.common.ForbiddenException;
+import com.opensca.api.common.GateRejectedException;
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.common.StateConflictException;
 import com.opensca.api.config.JsonSupport;
@@ -21,7 +22,10 @@ import com.opensca.api.permission.PermissionGuard;
 import com.opensca.api.permission.PermissionService;
 import com.opensca.api.project.ProjectController;
 import com.opensca.api.project.ProjectDto;
+import com.opensca.api.project.ProjectExceptionService;
 import com.opensca.api.project.ProjectService;
+import com.opensca.api.project.ProjectStageController;
+import com.opensca.api.project.ProjectStageEvidenceService;
 import com.opensca.api.project.ProjectStageService;
 import com.opensca.api.report.ReportCompositeService;
 import com.opensca.api.report.ReportGenerationService;
@@ -109,8 +113,18 @@ public class CopilotActionService {
   private final CustomerService customerService;
   private final AssetService assetService;
   private final RemediationDraftService remediationDraftService;
-  /** 阶段编排服务（stage.transition / evidence.add 提案预检用）；Setter 注入，见字段注释。 */
-  private ProjectStageService projectStageService;
+  /**
+   * 阶段编排三服务（stage.transition / evidence.add / exception.create 提案预检与执行用）。
+   *
+   * <p>Task 3 时 {@code projectStageService} 走的是 Setter 注入——当时的改动范围只允许动
+   * 提案侧，避免一次性波及六个共用构造签名的测试类。Task 4 执行侧要同时引入
+   * {@code ProjectStageEvidenceService} 与 {@code ProjectExceptionService}，继续走 Setter
+   * 会让「可选依赖」从 1 个变成 3 个（装配缺失的失败点分散且都推迟到首次调用），因此一并
+   * 收编进构造参数：三个服务都是 Spring 单例 Bean，无循环依赖；六个测试类同批更新。
+   */
+  private final ProjectStageService projectStageService;
+  private final ProjectStageEvidenceService projectStageEvidenceService;
+  private final ProjectExceptionService projectExceptionService;
 
   /**
    * 执行后往会话历史补一条记录。
@@ -135,7 +149,10 @@ public class CopilotActionService {
       ChecklistAssessmentService assessmentService,
       CustomerService customerService,
       AssetService assetService,
-      RemediationDraftService remediationDraftService) {
+      RemediationDraftService remediationDraftService,
+      ProjectStageService projectStageService,
+      ProjectStageEvidenceService projectStageEvidenceService,
+      ProjectExceptionService projectExceptionService) {
     this.jdbcTemplate = jdbcTemplate;
     this.findingService = findingService;
     this.projectService = projectService;
@@ -150,19 +167,9 @@ public class CopilotActionService {
     this.customerService = customerService;
     this.assetService = assetService;
     this.remediationDraftService = remediationDraftService;
-  }
-
-  /**
-   * 注入阶段编排服务（可选依赖）。
-   *
-   * <p>为什么是 Setter 而不是构造参数：本服务的构造签名被六个测试类共用，Task 3 的改动范围
-   * 只允许动提案侧与 {@code CopilotActionServiceProposeTest}；把新依赖塞进构造器会一次性
-   * 波及全部调用点。Spring 对非 final 字段的单 Setter 注入与构造注入等价（单例服务无
-   * 循环依赖），测试侧经同一 Setter 传入 mock——生产与测试用的是同一条注入路径。
-   */
-  @org.springframework.beans.factory.annotation.Autowired
-  void setStageService(ProjectStageService projectStageService) {
     this.projectStageService = projectStageService;
+    this.projectStageEvidenceService = projectStageEvidenceService;
+    this.projectExceptionService = projectExceptionService;
   }
 
   /**
@@ -1072,6 +1079,10 @@ public class CopilotActionService {
     }
 
     long projectId = resolveProjectId(args);
+    // M1 归属预检：显式 projectId 跨租户时提案期可读拒绝，不发确认时必然 404 的死卡。
+    // 在阶段清单读取之前：跨租户项目连「阶段列表」都不该查（stageListItems 在生产路径会被
+    // 租户过滤折叠成空，产出误导性的「没有阶段 N」）。
+    requireProjectOwned(projectId);
     // 当前阶段状态：租户隔离的既有读路径。items 里的 status 直接用（服务层写入时已是大写四值）。
     List<Map<String, Object>> stageItems = stageListItems(projectId);
     String current = null;
@@ -1125,6 +1136,12 @@ public class CopilotActionService {
             gateText.append("；");
           }
           gateText.append("「").append(failures.get(i).get("message")).append("」");
+        }
+        // P1 截断：preview 的 gateMessage 是 UI 单行文本，失败清单极长时截到 500 字符，
+        // 语义已在（未过 + 有失败项），全量清单确认执行时 409 body 仍会完整给出。
+        if (gateText.length() > 500) {
+          gateText.setLength(499);
+          gateText.append("…");
         }
         previewRow.put("gate", "FAILED");
         previewRow.put("gateMessage", gateText.toString());
@@ -1199,7 +1216,9 @@ public class CopilotActionService {
     }
 
     String linkUrl = text(args.get("linkUrl"));
-    String objectKey = text(args.get("objectKey"));
+    // P3 strip：objectKey 与 linkUrl 对称——模型转述附件回执时可能带首尾空白，
+    // strip 后再过 uploads/ 前缀校验，冻结与落位用的键才是逐字一致的。
+    String objectKey = text(args.get("objectKey")) == null ? null : text(args.get("objectKey")).strip();
     String description = text(args.get("description"));
     if ("link".equals(normalizedKind)) {
       if (linkUrl == null || linkUrl.isBlank()) {
@@ -1227,6 +1246,10 @@ public class CopilotActionService {
     if (description != null && description.strip().length() > 300) {
       throw new IllegalArgumentException("证据说明过长（上限 300 字符），请缩短后重试");
     }
+
+    // M1 归属预检：放在参数校验之后、落库之前——与 findingId 归属预检同一层级
+    //（先挡模型自损的坏参数，再查归属），既有参数校验的拒绝语义不受影响。
+    requireProjectOwned(projectId);
 
     String projectName = resolveProjectName(projectId);
 
@@ -1521,6 +1544,33 @@ public class CopilotActionService {
     return matched.get(0).id();
   }
 
+  /**
+   * 显式 projectId 的廉价归属预检（M1 加固，2026-12-19 阶段编排批次）。
+   *
+   * <p>{@link #resolveProjectId} 对显式 projectId 直接采用，租户归属原本只能等下游服务
+   * 校验——那意味着用户会拿到一张确认时必然 404 的卡片（与 {@code findingId} 归属预检
+   * 保护的语义相同）。这里用 {@code projectService.getProject} 的租户过滤兜一次：
+   * 跨租户/不存在都在提案期给出可读拒绝，不发死卡。
+   *
+   * <p>只挡「确认时必然失败」的提案，不复制下游服务的业务校验（阶段存在性、状态机等
+   * 仍由各自服务在提案预检与执行时判定）。
+   *
+   * @throws IllegalArgumentException 项目不存在或不属于当前租户（跨租户 404 的可读转述）
+   */
+  private void requireProjectOwned(long projectId) {
+    try {
+      ProjectDto project = projectService.getProject(projectId);
+      if (project == null) {
+        throw new IllegalArgumentException(
+            "项目不存在或不属于当前租户: " + projectId + "，请用当前租户下的 projectId 重新发起");
+      }
+    } catch (NotFoundException ex) {
+      throw new IllegalArgumentException(
+          "项目不存在或不属于当前租户: " + projectId
+              + "，请确认 projectId 后重试（可用项目搜索工具查询当前租户的项目）");
+    }
+  }
+
   /** 取字符串参数：不做 trim，保留模型原始值（状态校验依赖这一点）。 */
   private static String text(Object value) {
     return value == null ? null : String.valueOf(value);
@@ -1765,6 +1815,9 @@ public class CopilotActionService {
       case CopilotActionRegistry.REMEDIATION_GENERATE ->
           results = executeRemediationGenerate(frozen, detail);
       case CopilotActionRegistry.ASSET_CREATE -> results = executeAssetCreate(frozen, detail);
+      case CopilotActionRegistry.STAGE_TRANSITION -> results = executeStageTransition(frozen, detail);
+      case CopilotActionRegistry.EVIDENCE_ADD -> results = executeEvidenceAdd(frozen, detail);
+      case CopilotActionRegistry.EXCEPTION_CREATE -> results = executeExceptionCreate(frozen, detail);
       default -> throw new StateConflictException(
           "该提案使用的动作（" + actionId + "）已不再支持，无法执行；请重新发起提案");
     }
@@ -2145,6 +2198,214 @@ public class CopilotActionService {
     row.put("projectId", projectId);
     row.put("name", name);
     row.put("version", version == null ? "" : version);
+    return List.of(row);
+  }
+
+  /**
+   * 执行阶段流转提案：调 {@link ProjectStageService#changeStatus}（P0 状态机 + P1 数据门禁
+   * 的唯一入口；提案侧的 {@code validateTransition} 预检只是提前给了可读拒绝，确认时这里
+   * 仍是同一道校验，AI 无法绕过）。
+   *
+   * <p><b>门禁失败语义（本批次最高优先约束）：</b>changeStatus 抛
+   * {@code GateRejectedException} 时，先照 {@code ProjectStageController} 确认端点的先例补调
+   * {@link ProjectStageService#recordGateRejection}（note 留痕 + {@code
+   * PROJECT_STAGE_GATE_REJECTED} 审计——主事务已回滚，留痕必须在回滚之外补），再包装
+   * {@link StateConflictException} 抛出：confirm 的既有异常路径整体回滚，提案保持
+   * PENDING 可撤回/重试。<b>绝不</b>把门禁失败折成行内 {@code ok=false}——那会让 confirm
+   * 把提案标成 EXECUTED，产出「已执行但什么都没改」的假卡（设计的反目标）。
+   *
+   * <p>owner/note 冻结值为空串时传 null：changeStatus 对 null/空白保留原值，空串语义等价。
+   *
+   * @return rows 带 fromStatus/toStatus（from 从执行前 listStages 读，to 从 changeStatus 返回值取）
+   * @throws StateConflictException 冻结参数不完整 / 门禁拒绝（含全量失败清单文案）
+   */
+  private List<Map<String, Object>> executeStageTransition(
+      Map<String, Object> frozen, Map<String, Object> detail) {
+    Long projectId = asLong(frozen.get("projectId"));
+    Long stageNoBoxed = asLong(frozen.get("stageNo"));
+    String status = text(frozen.get("status"));
+    if (projectId == null || stageNoBoxed == null || status == null || status.isBlank()) {
+      throw new StateConflictException(
+          "提案冻结的阶段流转参数不完整（projectId/stageNo/status），不会执行；请重新发起提案");
+    }
+    int stageNo = stageNoBoxed.intValue();
+    if (stageNo < 1 || stageNo > ProjectStageService.STAGE_KEYS.length) {
+      throw new StateConflictException(
+          "提案冻结的阶段号非法（" + stageNo + "），不会执行；请重新发起提案");
+    }
+    if (!STAGE_TARGET_STATUSES.contains(status)) {
+      // fail-closed：冻结快照被改坏时不能把未知状态交给下游——changeStatus 会 400，
+      // 但那已是「标记 EXECUTED 与否」边界上的歧义，直接拒绝语义最干净
+      throw new StateConflictException(
+          "提案冻结的目标状态非法（" + status + "），不会执行；请重新发起提案");
+    }
+    String owner = text(frozen.get("owner"));
+    String note = text(frozen.get("note"));
+
+    // fromStatus：执行前的当前状态（租户隔离既有读路径）。读取失败不阻断——from 只是明细展示，
+    // toStatus 才是 changeStatus 返回的权威结论。
+    String fromStatus = null;
+    for (Map<String, Object> item : stageListItems(projectId)) {
+      if (item != null && Integer.valueOf(stageNo).equals(
+              ((Number) item.get("stageNo")).intValue())) {
+        fromStatus = text(item.get("status"));
+        break;
+      }
+    }
+
+    Map<String, Object> after;
+    try {
+      after = projectStageService.changeStatus(
+          projectId,
+          stageNo,
+          new ProjectStageController.StatusChangeRequest(
+              status,
+              owner == null || owner.isBlank() ? null : owner,
+              note == null || note.isBlank() ? null : note));
+    } catch (GateRejectedException rejected) {
+      // 门禁拒绝：先补留痕（与 ProjectStageController 确认端点同款），再包装 409 抛出。
+      // recordGateRejection 自身吞异常（留痕失败只 warn），不会把可读的 409 变成 500。
+      projectStageService.recordGateRejection(projectId, stageNo, rejected.failures());
+      throw new StateConflictException(
+          "阶段 " + stageNo + " 准出门禁未通过，提案未执行（阶段状态未改变，可撤回后重新发起）："
+              + rejected.getMessage());
+    }
+    detail.put("projectId", projectId);
+    detail.put("stageNo", stageNo);
+    detail.put("fromStatus", fromStatus);
+    detail.put("toStatus", after == null ? status : text(after.get("status")));
+
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("ok", true);
+    row.put("projectId", projectId);
+    row.put("stageNo", stageNo);
+    row.put("fromStatus", fromStatus);
+    row.put("toStatus", after == null ? status : text(after.get("status")));
+    return List.of(row);
+  }
+
+  /**
+   * 执行证据登记提案：kind 分流——link 走 {@link ProjectStageEvidenceService#addManual}
+   * （file 传 null，链接二选一约束靠它成立），file 走 {@link ProjectStageEvidenceService#addFromUpload}
+   * （uploads/ 附件落位到 evidence/ 前缀）。
+   *
+   * <p>服务层异常<b>原样透出</b>：MinIO 404（附件已被清理）的可读文案、20MB 超限的 400、
+   * 跨租户 404 都是可读业务结果，包装成 500 反而丢失语义；抛错时提案保持 PENDING
+   * （{@code @Transactional} 回滚），可重新上传后重试或撤回。
+   */
+  private List<Map<String, Object>> executeEvidenceAdd(
+      Map<String, Object> frozen, Map<String, Object> detail) {
+    Long projectId = asLong(frozen.get("projectId"));
+    Long stageNoBoxed = asLong(frozen.get("stageNo"));
+    String kind = text(frozen.get("kind"));
+    if (projectId == null || stageNoBoxed == null
+        || (!"link".equals(kind) && !"file".equals(kind))) {
+      throw new StateConflictException(
+          "提案冻结的证据登记参数不完整（projectId/stageNo/kind），不会执行；请重新发起提案");
+    }
+    int stageNo = stageNoBoxed.intValue();
+    if (stageNo < 1 || stageNo > ProjectStageService.STAGE_KEYS.length) {
+      throw new StateConflictException(
+          "提案冻结的阶段号非法（" + stageNo + "），不会执行；请重新发起提案");
+    }
+    String linkUrl = text(frozen.get("linkUrl"));
+    String objectKey = text(frozen.get("objectKey"));
+    String description = text(frozen.get("description"));
+    String descriptionOrEmpty = description == null || description.isBlank() ? null : description;
+
+    Map<String, Object> evidence;
+    if ("link".equals(kind)) {
+      if (linkUrl == null || linkUrl.isBlank()) {
+        throw new StateConflictException(
+            "提案冻结的证据链接为空，不会执行；请重新发起提案");
+      }
+      evidence = projectStageEvidenceService.addManual(
+          projectId, stageNo, null, linkUrl, descriptionOrEmpty);
+    } else {
+      if (objectKey == null || objectKey.isBlank()
+          || !objectKey.startsWith("uploads/")) {
+        // fail-closed：objectKey 名义上来自本轮附件回执，快照里没有合法键就无法落位
+        throw new StateConflictException(
+            "提案冻结的附件对象键非法（" + orEmpty(objectKey) + "），不会执行；请重新发起提案");
+      }
+      evidence = projectStageEvidenceService.addFromUpload(
+          projectId, stageNo, objectKey, descriptionOrEmpty);
+    }
+    detail.put("projectId", projectId);
+    detail.put("stageNo", stageNo);
+    detail.put("kind", kind);
+    detail.put("evidenceId", evidence.get("id"));
+
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("ok", true);
+    row.put("projectId", projectId);
+    row.put("stageNo", stageNo);
+    row.put("kind", kind);
+    row.put("evidenceId", evidence.get("id"));
+    if ("link".equals(kind)) {
+      row.put("linkUrl", linkUrl);
+    } else {
+      row.put("objectKey", objectKey);
+    }
+    Object fileOrLink = evidence.get("fileOrLink");
+    if (fileOrLink != null) {
+      row.put("fileOrLink", fileOrLink);
+    }
+    return List.of(row);
+  }
+
+  /**
+   * 执行例外审批提案：调 {@link ProjectExceptionService#create}（六字段 CreateRequest）。
+   *
+   * <p>执行器<b>不重复</b> ADMIN 判定：服务内 {@code AdminGuard.requireAdmin()} 是真正的闸门
+   * （提案侧的前置判定只是「用户拍板」的可读拒绝，两侧口径一致但不混）。服务抛
+   * {@code ForbiddenException} 时原样透出——confirm 的异常路径回滚，提案保持 PENDING，
+   * 全局异常处理器给出 403 可读文案。
+   *
+   * <p>validUntil 冻结为 ISO 字符串（提案侧 {@code LocalDate.toString()}），执行时解析回
+   * {@code LocalDate}；findingId 冻结键存在但值可为 null（项目级例外）。
+   */
+  private List<Map<String, Object>> executeExceptionCreate(
+      Map<String, Object> frozen, Map<String, Object> detail) {
+    Long projectId = asLong(frozen.get("projectId"));
+    Long findingId = asLong(frozen.get("findingId"));
+    String riskLevel = text(frozen.get("riskLevel"));
+    String reason = text(frozen.get("reason"));
+    String compensation = text(frozen.get("compensation"));
+    String approver = text(frozen.get("approver"));
+    String validUntilRaw = text(frozen.get("validUntil"));
+    if (projectId == null || riskLevel == null || riskLevel.isBlank()
+        || reason == null || reason.isBlank()
+        || compensation == null || compensation.isBlank()
+        || approver == null || approver.isBlank()
+        || validUntilRaw == null || validUntilRaw.isBlank()) {
+      throw new StateConflictException(
+          "提案冻结的例外审批参数不完整（projectId/riskLevel/reason/compensation/approver/validUntil），"
+              + "不会执行；请重新发起提案");
+    }
+    LocalDate validUntil;
+    try {
+      validUntil = LocalDate.parse(validUntilRaw.strip());
+    } catch (DateTimeParseException ex) {
+      throw new StateConflictException(
+          "提案冻结的有效期非法（" + validUntilRaw + "），不会执行；请重新发起提案");
+    }
+
+    Map<String, Object> created = projectExceptionService.create(
+        projectId,
+        new ProjectExceptionService.CreateRequest(
+            findingId, riskLevel, reason, compensation, approver, validUntil));
+    detail.put("projectId", projectId);
+    detail.put("exceptionId", created.get("id"));
+    detail.put("findingId", findingId);
+    detail.put("validUntil", validUntil.toString());
+
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("ok", true);
+    row.put("exceptionId", created.get("id"));
+    row.put("projectId", projectId);
+    row.put("riskLevel", riskLevel);
+    row.put("validUntil", validUntil.toString());
     return List.of(row);
   }
 

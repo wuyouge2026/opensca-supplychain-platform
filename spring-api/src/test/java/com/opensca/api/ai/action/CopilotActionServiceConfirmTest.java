@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -20,6 +21,8 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.auth.AuthService;
+import com.opensca.api.common.ForbiddenException;
+import com.opensca.api.common.GateRejectedException;
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.common.StateConflictException;
 import com.opensca.api.config.JsonSupport;
@@ -27,10 +30,15 @@ import com.opensca.api.finding.FindingDto;
 import com.opensca.api.finding.FindingService;
 import com.opensca.api.permission.PermissionService;
 import com.opensca.api.project.ProjectDto;
+import com.opensca.api.project.ProjectExceptionService;
 import com.opensca.api.project.ProjectService;
+import com.opensca.api.project.ProjectStageController;
+import com.opensca.api.project.ProjectStageEvidenceService;
+import com.opensca.api.project.ProjectStageService;
 import com.opensca.api.security.TenantContext;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -76,6 +84,9 @@ class CopilotActionServiceConfirmTest {
   private AuditService auditService;
   private PermissionService permissionService;
   private CopilotConversationService conversationService;
+  private ProjectStageService stageService;
+  private ProjectStageEvidenceService evidenceService;
+  private ProjectExceptionService exceptionService;
   private JsonSupport json;
   private CopilotActionService service;
 
@@ -87,6 +98,9 @@ class CopilotActionServiceConfirmTest {
     auditService = mock(AuditService.class);
     permissionService = mock(PermissionService.class);
     conversationService = mock(CopilotConversationService.class);
+    stageService = mock(ProjectStageService.class);
+    evidenceService = mock(ProjectStageEvidenceService.class);
+    exceptionService = mock(ProjectExceptionService.class);
     // 提案路径（本类里的「提案把项目名一并冻结」用例）要求当前用户被授予 finding:review。
     // 授权按角色集合取并集（多角色），所以桩打在 Set 重载上。
     when(permissionService.grantedTo(anySet())).thenReturn(java.util.Set.of("finding:review"));
@@ -103,7 +117,10 @@ class CopilotActionServiceConfirmTest {
             mock(com.opensca.api.checklist.ChecklistAssessmentService.class),
             mock(com.opensca.api.customer.CustomerService.class),
             mock(com.opensca.api.asset.AssetService.class),
-            mock(com.opensca.api.ai.RemediationDraftService.class));
+            mock(com.opensca.api.ai.RemediationDraftService.class),
+            stageService,
+            evidenceService,
+            exceptionService);
   }
 
   @AfterEach
@@ -590,5 +607,298 @@ class CopilotActionServiceConfirmTest {
     // 关键：不抛出，且风险复核照常执行
     assertThatCode(() -> service.confirm(PROPOSAL_ID)).doesNotThrowAnyException();
     verify(findingService).submitReview(202L, "alice", "FIXED", "x");
+  }
+
+  // ── stage.transition 执行（Task 4）───────────────────────
+
+  /**
+   * stage.transition 冻结快照。键契约 = Task 3 提案冻结：
+   * projectId/projectName/stageNo/status/owner/note（+summary）。
+   */
+  private static Map<String, Object> stageFrozen(
+      long projectId, int stageNo, String status, String owner, String note) {
+    Map<String, Object> frozen = new LinkedHashMap<>();
+    frozen.put("projectId", projectId);
+    frozen.put("projectName", "支付平台");
+    frozen.put("stageNo", stageNo);
+    frozen.put("status", status);
+    frozen.put("owner", owner == null ? "" : owner);
+    frozen.put("note", note == null ? "" : note);
+    frozen.put("summary", "将把项目「支付平台」的阶段 " + stageNo + " 推进到 " + status + "。");
+    return frozen;
+  }
+
+  /** 把 proposalRow 的 actionId 换成 stage.transition（其余字段沿用通用 helper）。 */
+  private Map<String, Object> stageProposalRow(String status, String argsJson) {
+    Map<String, Object> row = proposalRow(status, Instant.now().plusSeconds(600), argsJson);
+    row.put("actionId", "stage.transition");
+    return row;
+  }
+
+  @Test
+  void 阶段流转成功时透传changeStatus参数并带from与to状态() {
+    // 阶段流转的确认权限码是 project:edit（注册表定义），默认桩只有 finding:review
+    when(permissionService.grantedTo(anySet()))
+        .thenReturn(java.util.Set.of("finding:review", "project:edit"));
+    givenProposal(stageProposalRow(
+        "PENDING",
+        json.write(stageFrozen(9L, 2, "COMPLETED", "张三", "检测已完成"))));
+    Map<String, Object> after = new LinkedHashMap<>();
+    after.put("stageNo", 2);
+    after.put("status", "COMPLETED");
+    when(stageService.changeStatus(eq(9L), eq(2), any(ProjectStageController.StatusChangeRequest.class)))
+        .thenReturn(after);
+    // fromStatus 取执行前的 listStages（租户隔离既有读路径），需要桩
+    Map<String, Object> stageItem = new LinkedHashMap<>();
+    stageItem.put("stageNo", 2);
+    stageItem.put("status", "IN_PROGRESS");
+    Map<String, Object> stagesPayload = new LinkedHashMap<>();
+    stagesPayload.put("items", List.of(stageItem));
+    when(stageService.listStages(9L)).thenReturn(stagesPayload);
+    when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
+
+    Map<String, Object> result = service.confirm(PROPOSAL_ID);
+
+    // 冻结参数透传：status/owner/note 原样进 StatusChangeRequest，不重新解析模型参数
+    ArgumentCaptor<ProjectStageController.StatusChangeRequest> request =
+        ArgumentCaptor.forClass(ProjectStageController.StatusChangeRequest.class);
+    verify(stageService).changeStatus(eq(9L), eq(2), request.capture());
+    assertThat(request.getValue().status()).isEqualTo("COMPLETED");
+    assertThat(request.getValue().owner()).isEqualTo("张三");
+    assertThat(request.getValue().note()).isEqualTo("检测已完成");
+    assertThat(result).containsEntry("executed", true).containsEntry("targetCount", 1);
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> results = (List<Map<String, Object>>) result.get("results");
+    assertThat(results.get(0))
+        .as("rows 与既有执行器同构：动作名 + ok/明细（fromStatus/toStatus）")
+        .containsEntry("ok", true)
+        .containsEntry("stageNo", 2)
+        .containsEntry("fromStatus", "IN_PROGRESS")
+        .containsEntry("toStatus", "COMPLETED");
+  }
+
+  @Test
+  void 阶段流转门禁拒绝时留痕并抛冲突异常而不是折成ok为false() {
+    when(permissionService.grantedTo(anySet()))
+        .thenReturn(java.util.Set.of("finding:review", "project:edit"));
+    List<Map<String, Object>> failures = List.of(
+        Map.of("rule", "auto_scan_no_completed_scan", "message", "自动化检测未完成：尚无已完成的扫描任务"));
+    givenProposal(stageProposalRow(
+        "PENDING", json.write(stageFrozen(9L, 2, "COMPLETED", "", ""))));
+    when(stageService.changeStatus(eq(9L), eq(2), any(ProjectStageController.StatusChangeRequest.class)))
+        .thenThrow(new GateRejectedException("阶段 2 准出条件未通过：「自动化检测未完成：尚无已完成的扫描任务」", failures));
+
+    assertThatThrownBy(() -> service.confirm(PROPOSAL_ID))
+        .as("门禁失败必须走异常回滚（提案保持 PENDING），绝不能折成 ok=false 的「已执行但没改」假卡")
+        .isInstanceOf(StateConflictException.class)
+        .hasMessageContaining("自动化检测未完成");
+
+    // 与 ProjectStageController 先例同款：catch 后先补 recordGateRejection 留痕
+    verify(stageService).recordGateRejection(eq(9L), eq(2), eq(failures));
+    // MARK_EXECUTED 与审计都不发生：confirm 的事务回滚后提案仍是 PENDING、可撤回
+    verify(jdbcTemplate, never()).update(anyString(), any(Object[].class));
+    verifyNoInteractions(auditService);
+  }
+
+  @Test
+  void 阶段流转冻结状态非法时拒绝执行() {
+    when(permissionService.grantedTo(anySet()))
+        .thenReturn(java.util.Set.of("finding:review", "project:edit"));
+    givenProposal(stageProposalRow("PENDING", json.write(stageFrozen(9L, 2, "NOT_STARTED", "", ""))));
+
+    assertThatThrownBy(() -> service.confirm(PROPOSAL_ID))
+        .isInstanceOf(StateConflictException.class);
+    verifyNoInteractions(auditService);
+  }
+
+  // ── evidence.add 执行（Task 4）───────────────────────────
+
+  private Map<String, Object> evidenceProposalRow(String status, String argsJson) {
+    Map<String, Object> row = proposalRow(status, Instant.now().plusSeconds(600), argsJson);
+    row.put("actionId", "evidence.add");
+    return row;
+  }
+
+  @Test
+  void 证据登记链接类型走addManual且文件参数为null() {
+    when(permissionService.grantedTo(anySet()))
+        .thenReturn(java.util.Set.of("finding:review", "project:edit"));
+    Map<String, Object> frozen = new LinkedHashMap<>();
+    frozen.put("projectId", 9L);
+    frozen.put("projectName", "支付平台");
+    frozen.put("stageNo", 2);
+    frozen.put("kind", "link");
+    frozen.put("linkUrl", "https://example.com/audit.pdf");
+    frozen.put("objectKey", "");
+    frozen.put("description", "外部审计报告");
+    givenProposal(evidenceProposalRow("PENDING", json.write(frozen)));
+    Map<String, Object> evidence = new LinkedHashMap<>();
+    evidence.put("id", 33L);
+    evidence.put("fileOrLink", "https://example.com/audit.pdf");
+    when(evidenceService.addManual(eq(9L), eq(2), any(), eq("https://example.com/audit.pdf"),
+            eq("外部审计报告"))).thenReturn(evidence);
+    when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
+
+    Map<String, Object> result = service.confirm(PROPOSAL_ID);
+
+    // file=null：链接型证据平台不持有内容，multipart 参数必须为 null（二选一约束靠它成立）
+    verify(evidenceService).addManual(eq(9L), eq(2), eq(null),
+        eq("https://example.com/audit.pdf"), eq("外部审计报告"));
+    assertThat(result).containsEntry("executed", true);
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> results = (List<Map<String, Object>>) result.get("results");
+    assertThat(results.get(0))
+        .containsEntry("ok", true)
+        .containsEntry("evidenceId", 33L)
+        .containsEntry("kind", "link");
+  }
+
+  @Test
+  void 证据登记文件类型走addFromUpload并带证据id与对象键() {
+    when(permissionService.grantedTo(anySet()))
+        .thenReturn(java.util.Set.of("finding:review", "project:edit"));
+    Map<String, Object> frozen = new LinkedHashMap<>();
+    frozen.put("projectId", 9L);
+    frozen.put("projectName", "支付平台");
+    frozen.put("stageNo", 2);
+    frozen.put("kind", "file");
+    frozen.put("linkUrl", "");
+    frozen.put("objectKey", "uploads/42/report.pdf");
+    frozen.put("description", "本轮上传的扫描报告");
+    givenProposal(evidenceProposalRow("PENDING", json.write(frozen)));
+    Map<String, Object> evidence = new LinkedHashMap<>();
+    evidence.put("id", 34L);
+    evidence.put("fileOrLink", "evidence/7/9/2/uuid.pdf");
+    when(evidenceService.addFromUpload(9L, 2, "uploads/42/report.pdf", "本轮上传的扫描报告"))
+        .thenReturn(evidence);
+    when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
+
+    Map<String, Object> result = service.confirm(PROPOSAL_ID);
+
+    verify(evidenceService).addFromUpload(9L, 2, "uploads/42/report.pdf", "本轮上传的扫描报告");
+    verify(evidenceService, never()).addManual(anyLong(), anyInt(), any(), anyString(), anyString());
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> results = (List<Map<String, Object>>) result.get("results");
+    assertThat(results.get(0))
+        .containsEntry("ok", true)
+        .containsEntry("evidenceId", 34L)
+        .containsEntry("objectKey", "uploads/42/report.pdf");
+  }
+
+  @Test
+  void 证据登记附件已被清理时抛出404异常并保持提案可撤回() {
+    when(permissionService.grantedTo(anySet()))
+        .thenReturn(java.util.Set.of("finding:review", "project:edit"));
+    Map<String, Object> frozen = new LinkedHashMap<>();
+    frozen.put("projectId", 9L);
+    frozen.put("projectName", "支付平台");
+    frozen.put("stageNo", 2);
+    frozen.put("kind", "file");
+    frozen.put("objectKey", "uploads/42/gone.pdf");
+    frozen.put("description", "");
+    givenProposal(evidenceProposalRow("PENDING", json.write(frozen)));
+    when(evidenceService.addFromUpload(eq(9L), eq(2), eq("uploads/42/gone.pdf"), any()))
+        .thenThrow(new NotFoundException(
+            "所选附件已不存在于对象存储（可能已被清理），请重新上传: uploads/42/gone.pdf"));
+
+    assertThatThrownBy(() -> service.confirm(PROPOSAL_ID))
+        .as("MinIO 404 原样透出（可读文案），异常路径回滚后提案保持 PENDING 可撤回")
+        .isInstanceOf(NotFoundException.class)
+        .hasMessageContaining("可能已被清理");
+    verify(jdbcTemplate, never()).update(anyString(), any(Object[].class));
+    verifyNoInteractions(auditService);
+  }
+
+  // ── exception.create 执行（Task 4）───────────────────────
+
+  private Map<String, Object> exceptionProposalRow(String status, String argsJson) {
+    Map<String, Object> row = proposalRow(status, Instant.now().plusSeconds(600), argsJson);
+    row.put("actionId", "exception.create");
+    return row;
+  }
+
+  private static Map<String, Object> exceptionFrozen(
+      Long findingId, String riskLevel, String validUntil) {
+    Map<String, Object> frozen = new LinkedHashMap<>();
+    frozen.put("projectId", 9L);
+    frozen.put("projectName", "支付平台");
+    frozen.put("findingId", findingId);
+    frozen.put("riskLevel", riskLevel);
+    frozen.put("reason", "闭源组件无法升级");
+    frozen.put("compensation", "启用 WAF 规则并人工周检");
+    frozen.put("approver", "王经理");
+    frozen.put("validUntil", validUntil);
+    return frozen;
+  }
+
+  @Test
+  void 例外创建时组装六字段请求且有效期转为LocalDate() {
+    // 例外审批的确认权限码同样是 project:edit
+    when(permissionService.grantedTo(anySet()))
+        .thenReturn(java.util.Set.of("finding:review", "project:edit"));
+    givenProposal(exceptionProposalRow(
+        "PENDING", json.write(exceptionFrozen(501L, "high", "2026-02-28"))));
+    Map<String, Object> created = new LinkedHashMap<>();
+    created.put("id", 88L);
+    created.put("validUntil", "2026-02-28");
+    when(exceptionService.create(eq(9L), any(ProjectExceptionService.CreateRequest.class)))
+        .thenReturn(created);
+    when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
+
+    Map<String, Object> result = service.confirm(PROPOSAL_ID);
+
+    ArgumentCaptor<ProjectExceptionService.CreateRequest> request =
+        ArgumentCaptor.forClass(ProjectExceptionService.CreateRequest.class);
+    verify(exceptionService).create(eq(9L), request.capture());
+    assertThat(request.getValue().findingId()).isEqualTo(501L);
+    assertThat(request.getValue().riskLevel()).isEqualTo("high");
+    assertThat(request.getValue().reason()).isEqualTo("闭源组件无法升级");
+    assertThat(request.getValue().compensation()).isEqualTo("启用 WAF 规则并人工周检");
+    assertThat(request.getValue().approver()).isEqualTo("王经理");
+    assertThat(request.getValue().validUntil()).isEqualTo(LocalDate.parse("2026-02-28"));
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> results = (List<Map<String, Object>>) result.get("results");
+    assertThat(results.get(0))
+        .containsEntry("ok", true)
+        .containsEntry("exceptionId", 88L)
+        .containsEntry("validUntil", "2026-02-28");
+  }
+
+  @Test
+  void 例外创建findingId冻结为空时走项目级例外() {
+    when(permissionService.grantedTo(anySet()))
+        .thenReturn(java.util.Set.of("finding:review", "project:edit"));
+    givenProposal(exceptionProposalRow(
+        "PENDING", json.write(exceptionFrozen(null, "high", "2026-02-28"))));
+    Map<String, Object> created = new LinkedHashMap<>();
+    created.put("id", 89L);
+    when(exceptionService.create(eq(9L), any(ProjectExceptionService.CreateRequest.class)))
+        .thenReturn(created);
+    when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
+
+    Map<String, Object> result = service.confirm(PROPOSAL_ID);
+
+    ArgumentCaptor<ProjectExceptionService.CreateRequest> request =
+        ArgumentCaptor.forClass(ProjectExceptionService.CreateRequest.class);
+    verify(exceptionService).create(eq(9L), request.capture());
+    assertThat(request.getValue().findingId()).as("项目级例外：findingId 传 null").isNull();
+    assertThat(result).containsEntry("executed", true);
+  }
+
+  @Test
+  void 例外创建非管理员时Forbidden异常透出且提案保持可撤回() {
+    when(permissionService.grantedTo(anySet()))
+        .thenReturn(java.util.Set.of("finding:review", "project:edit"));
+    givenProposal(exceptionProposalRow(
+        "PENDING", json.write(exceptionFrozen(null, "high", "2026-02-28"))));
+    // 真正的闸门在 ProjectExceptionService 的 AdminGuard：执行器不重复判角色，403 原样透出
+    when(exceptionService.create(eq(9L), any(ProjectExceptionService.CreateRequest.class)))
+        .thenThrow(new ForbiddenException("例外审批仅限管理员操作"));
+
+    assertThatThrownBy(() -> service.confirm(PROPOSAL_ID))
+        .isInstanceOf(ForbiddenException.class)
+        .hasMessageContaining("管理员");
+    verify(jdbcTemplate, never()).update(anyString(), any(Object[].class));
+    verifyNoInteractions(auditService);
   }
 }

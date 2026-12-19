@@ -111,8 +111,10 @@ class CopilotActionServiceProposeTest {
         mock(com.opensca.api.checklist.ChecklistAssessmentService.class),
         mock(com.opensca.api.customer.CustomerService.class),
         mock(com.opensca.api.asset.AssetService.class),
-        mock(com.opensca.api.ai.RemediationDraftService.class));
-    service.setStageService(stageService);
+        mock(com.opensca.api.ai.RemediationDraftService.class),
+        stageService,
+        mock(com.opensca.api.project.ProjectStageEvidenceService.class),
+        mock(com.opensca.api.project.ProjectExceptionService.class));
   }
 
   @AfterEach
@@ -541,6 +543,80 @@ class CopilotActionServiceProposeTest {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("500");
     verifyNoInteractions(jdbcTemplate);
+  }
+
+  @Test
+  void 阶段流转_门禁预览文案超长时截断() {
+    // P1 加固：失败清单极长时 gateMessage 截断到 500 字符（纯防御——preview 是 UI 单行文本）。
+    stubStages(9L, "COMPLETED", "IN_PROGRESS", "PENDING", "PENDING", "PENDING", "PENDING", "PENDING");
+    List<Map<String, Object>> failures = new ArrayList<>();
+    for (int i = 0; i < 50; i++) {
+      failures.add(Map.of(
+          "rule", "rule_" + i, "message", "失败规则消息 " + i + "，内容较长用于撑爆文案长度上限"));
+    }
+    when(stageService.evaluateCompletionGate(2, 9L))
+        .thenReturn(Map.of("passed", false, "failures", failures));
+
+    Map<String, Object> result = service.propose(
+        "stages", 55L, "stage.transition", stageArgs(9L, 2, "COMPLETED", null, null));
+
+    String previewJson = (String) capturedInsertArgs()[COL_PREVIEW_JSON];
+    assertThat(previewJson).contains("门禁预检未过");
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> preview = json.readList(previewJson);
+    String gateMessage = String.valueOf(preview.get(0).get("gateMessage"));
+    assertThat(gateMessage.length())
+        .as("gateMessage 必须截断到 500 字符（省略号占位），不随失败规则数量无限变长")
+        .isLessThanOrEqualTo(500);
+    assertThat(gateMessage).endsWith("…");
+  }
+
+  @Test
+  void 阶段流转_跨租户项目显式给出时拒绝() {
+    // M1 加固：显式 projectId 的归属预检——getProject 按租户过滤，跨租户项目 404 可读拒绝。
+    // 与 findingId 归属预检同层；没有它，用户会拿到一张确认时必然 404 的卡片。
+    when(projectService.getProject(9L)).thenThrow(
+        new com.opensca.api.common.NotFoundException("项目不存在或不属于当前租户: 9"));
+
+    assertThatThrownBy(
+            () -> service.propose(
+                "stages", 55L, "stage.transition", stageArgs(9L, 2, "IN_PROGRESS", null, null)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("不存在或不属于当前租户");
+    verifyNoInteractions(jdbcTemplate);
+    verify(stageService, never()).listStages(anyLong());
+  }
+
+  @Test
+  void 证据登记_跨租户项目显式给出时拒绝() {
+    // M1 加固（evidence.add）：同 stage.transition 的归属预检口径。
+    when(projectService.getProject(9L)).thenThrow(
+        new com.opensca.api.common.NotFoundException("项目不存在或不属于当前租户: 9"));
+
+    assertThatThrownBy(
+            () -> service.propose(
+                "stages", 55L, "evidence.add",
+                evidenceArgs("link", "https://example.com/audit.pdf", null, null)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("不存在或不属于当前租户");
+    verifyNoInteractions(jdbcTemplate);
+  }
+
+  @Test
+  void 证据登记_文件对象键带首尾空白时冻结前去除() {
+    // P3 加固：objectKey 冻结前 strip（与 linkUrl 对称）——附件回执前后不会带空白，
+    // 但模型转述时可能带上，strip 掉再过 uploads/ 前缀校验。
+    stubStages(9L);
+
+    Map<String, Object> result = service.propose(
+        "stages", 55L, "evidence.add",
+        evidenceArgs("file", null, "  uploads/42/report.pdf  ", null));
+
+    assertThat(result).containsEntry("targetCount", 1);
+    Map<String, Object> frozen = json.readMap((String) capturedInsertArgs()[COL_ARGS_JSON]);
+    assertThat(frozen)
+        .as("objectKey 冻结值必须 strip：落位时逐字使用的键不能带首尾空白")
+        .containsEntry("objectKey", "uploads/42/report.pdf");
   }
 
   // ── evidence.add（提案侧预检） ───────────────────────────

@@ -92,7 +92,10 @@ class CopilotActionServiceHitlTest {
         mock(ChecklistAssessmentService.class),
         mock(CustomerService.class),
         mock(AssetService.class),
-        mock(RemediationDraftService.class));
+        mock(RemediationDraftService.class),
+        mock(com.opensca.api.project.ProjectStageService.class),
+        mock(com.opensca.api.project.ProjectStageEvidenceService.class),
+        mock(com.opensca.api.project.ProjectExceptionService.class));
   }
 
   @AfterEach
@@ -255,7 +258,10 @@ class CopilotActionServiceHitlTest {
         mock(ChecklistAssessmentService.class),
         mock(CustomerService.class),
         mock(AssetService.class),
-        mock(RemediationDraftService.class));
+        mock(RemediationDraftService.class),
+        mock(com.opensca.api.project.ProjectStageService.class),
+        mock(com.opensca.api.project.ProjectStageEvidenceService.class),
+        mock(com.opensca.api.project.ProjectExceptionService.class));
     givenProposalReadableFromInsert();
 
     Map<String, Object> result = service.propose(
