@@ -21,6 +21,8 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 阶段列表读取与状态推进（2026-12-18 P0 编排骨架）。
@@ -457,5 +459,36 @@ class ProjectStageServiceTest {
     assertThat(items.get(3).get("dataSummary"))
         .as("其它阶段的取数不受单个阶段失败影响")
         .isNotNull();
+  }
+
+  /**
+   * {@code recordGateRejection} 必须是 {@code REQUIRES_NEW}（Task 4 评审 C1，2026-12-19）。
+   *
+   * <p>为什么不可替代：CopilotActionService.confirm 带 {@code @Transactional}，stage.transition
+   * 执行器的 {@code changeStatus} 以 REQUIRED 加入同一事务；门禁抛 {@code GateRejectedException}
+   * 会把该事务标记 rollback-only——执行器 catch 后补调的 {@code recordGateRejection} 若仍在
+   * 这条事务里执行，note 留痕 + {@code PROJECT_STAGE_GATE_REJECTED} 审计会随 confirm 的整体
+   * 回滚一起丢失。控制器先例成立的前提（端点无事务包裹）在 confirm 里不存在。
+   * 本方法自带 catch(RuntimeException)（吞留痕失败），REQUIRES_NEW 在边界抛出的
+   * UnexpectedRollbackException 不会把可读的 409 变成 500。
+   *
+   * <p>结构断言而非真库集成：本仓库无 @SpringBootTest 基建；「注解在不在」是编译产物的静态
+   * 事实。真库下的「独立提交/外层回滚不吞留痕」行为验证留收尾统一处理。
+   */
+  @Test
+  void 门禁拒绝留痕标注REQUIRES_NEW以脱离confirm回滚事务() {
+    try {
+      assertThat(
+              ProjectStageService.class
+                  .getMethod("recordGateRejection", long.class, int.class, List.class)
+                  .getAnnotation(Transactional.class))
+          .as("recordGateRejection 的 REQUIRES_NEW 是「留痕独立提交」的唯一执行者；"
+                  + "被调进 confirm 的回滚事务时（Copilot 执行器路径），没有它留痕必然丢失")
+          .isNotNull()
+          .extracting(Transactional::propagation)
+          .isEqualTo(Propagation.REQUIRES_NEW);
+    } catch (NoSuchMethodException e) {
+      throw new AssertionError("recordGateRejection(long,int,List) 方法签名不存在", e);
+    }
   }
 }

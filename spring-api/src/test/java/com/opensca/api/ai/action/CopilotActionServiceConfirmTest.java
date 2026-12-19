@@ -679,6 +679,9 @@ class CopilotActionServiceConfirmTest {
 
   @Test
   void 阶段流转门禁拒绝时留痕并抛冲突异常而不是折成ok为false() {
+    // 事务归属由 recordGateRejection 的 REQUIRES_NEW 保证（ProjectStageServiceTest 结构断言钉住）：
+    // 本用例在 mock 层只钉「调用序列」——catch 后先补留痕再包装 409；真库下「独立提交、
+    // confirm 整体回滚不吞留痕」的集成行为验证留收尾统一处理（本仓库无 @SpringBootTest 基建）。
     when(permissionService.grantedTo(anySet()))
         .thenReturn(java.util.Set.of("finding:review", "project:edit"));
     List<Map<String, Object>> failures = List.of(
@@ -708,6 +711,70 @@ class CopilotActionServiceConfirmTest {
 
     assertThatThrownBy(() -> service.confirm(PROPOSAL_ID))
         .isInstanceOf(StateConflictException.class);
+    verifyNoInteractions(auditService);
+  }
+
+  @Test
+  void 阶段流转阶段清单不可读时rows不携带fromStatus键() {
+    // I2：fromStatus 读取失败折叠 null 时不下键——null 值键会误导前端展示（多一种空形态）
+    when(permissionService.grantedTo(anySet()))
+        .thenReturn(java.util.Set.of("finding:review", "project:edit"));
+    givenProposal(stageProposalRow("PENDING", json.write(stageFrozen(9L, 2, "COMPLETED", "", ""))));
+    Map<String, Object> after = new LinkedHashMap<>();
+    after.put("stageNo", 2);
+    after.put("status", "COMPLETED");
+    when(stageService.changeStatus(eq(9L), eq(2), any(ProjectStageController.StatusChangeRequest.class)))
+        .thenReturn(after);
+    // 不桩 listStages：mock 默认返回 null，stageListItems 折叠为空清单
+    when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
+
+    Map<String, Object> result = service.confirm(PROPOSAL_ID);
+
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> results = (List<Map<String, Object>>) result.get("results");
+    assertThat(results.get(0))
+        .as("清单读不出来就没有 from：宁可缺键也不放 null 值键")
+        .doesNotContainKey("fromStatus")
+        .containsEntry("ok", true)
+        .containsEntry("toStatus", "COMPLETED");
+  }
+
+  @Test
+  void 证据登记链接非法scheme时拒绝执行() {
+    // M1 对称：执行侧与提案侧同一 scheme 口径（提案侧只放行 http(s)，执行侧不能放旧快照混过）
+    when(permissionService.grantedTo(anySet()))
+        .thenReturn(java.util.Set.of("finding:review", "project:edit"));
+    Map<String, Object> frozen = new LinkedHashMap<>();
+    frozen.put("projectId", 9L);
+    frozen.put("stageNo", 2);
+    frozen.put("kind", "link");
+    frozen.put("linkUrl", "javascript:alert(1)");
+    frozen.put("description", "");
+    givenProposal(evidenceProposalRow("PENDING", json.write(frozen)));
+
+    assertThatThrownBy(() -> service.confirm(PROPOSAL_ID))
+        .isInstanceOf(StateConflictException.class)
+        .hasMessageContaining("链接非法");
+    verify(evidenceService, never()).addManual(anyLong(), anyInt(), any(), anyString(), any());
+    verify(jdbcTemplate, never()).update(anyString(), any(Object[].class));
+    verifyNoInteractions(auditService);
+  }
+
+  @Test
+  void 例外创建findingId键缺失时拒绝执行() {
+    // M2 fail-closed：键缺失 = 快照被改坏/旧版本数据，不能静默当项目级例外执行；
+    // 键存在值 null 才是项目级例外（见 例外创建findingId冻结为空时走项目级例外）
+    when(permissionService.grantedTo(anySet()))
+        .thenReturn(java.util.Set.of("finding:review", "project:edit"));
+    Map<String, Object> frozen = exceptionFrozen(null, "high", "2026-02-28");
+    frozen.remove("findingId");
+    givenProposal(exceptionProposalRow("PENDING", json.write(frozen)));
+
+    assertThatThrownBy(() -> service.confirm(PROPOSAL_ID))
+        .isInstanceOf(StateConflictException.class)
+        .hasMessageContaining("findingId");
+    verify(exceptionService, never()).create(anyLong(), any());
+    verify(jdbcTemplate, never()).update(anyString(), any(Object[].class));
     verifyNoInteractions(auditService);
   }
 

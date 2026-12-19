@@ -1218,7 +1218,8 @@ public class CopilotActionService {
     String linkUrl = text(args.get("linkUrl"));
     // P3 strip：objectKey 与 linkUrl 对称——模型转述附件回执时可能带首尾空白，
     // strip 后再过 uploads/ 前缀校验，冻结与落位用的键才是逐字一致的。
-    String objectKey = text(args.get("objectKey")) == null ? null : text(args.get("objectKey")).strip();
+    String rawObjectKey = text(args.get("objectKey"));
+    String objectKey = rawObjectKey == null ? null : rawObjectKey.strip();
     String description = text(args.get("description"));
     if ("link".equals(normalizedKind)) {
       if (linkUrl == null || linkUrl.isBlank()) {
@@ -2263,24 +2264,30 @@ public class CopilotActionService {
               owner == null || owner.isBlank() ? null : owner,
               note == null || note.isBlank() ? null : note));
     } catch (GateRejectedException rejected) {
-      // 门禁拒绝：先补留痕（与 ProjectStageController 确认端点同款），再包装 409 抛出。
-      // recordGateRejection 自身吞异常（留痕失败只 warn），不会把可读的 409 变成 500。
+      // 门禁拒绝：先补留痕（与 ProjectStageController 确认端点同款，REQUIRES_NEW 独立提交——
+      // confirm 的回滚不会吞掉它），再包装 409 抛出。文案以 GateRejectedException 的可读
+      // 消息为主体（它已带「阶段 N 准出条件未通过」+ 全量失败清单，前缀再叠一遍只制造重复）。
       projectStageService.recordGateRejection(projectId, stageNo, rejected.failures());
       throw new StateConflictException(
-          "阶段 " + stageNo + " 准出门禁未通过，提案未执行（阶段状态未改变，可撤回后重新发起）："
-              + rejected.getMessage());
+          "阶段流转提案未执行（阶段状态未改变，可撤回后重新发起）：" + rejected.getMessage());
     }
     detail.put("projectId", projectId);
     detail.put("stageNo", stageNo);
-    detail.put("fromStatus", fromStatus);
-    detail.put("toStatus", after == null ? status : text(after.get("status")));
+    if (fromStatus != null) {
+      // 读取失败折叠 null 时不下键：rows/detail 出现 null 值键会误导展示（前端多一种空形态）
+      detail.put("fromStatus", fromStatus);
+    }
+    String toStatus = after == null ? status : text(after.get("status"));
+    detail.put("toStatus", toStatus);
 
     Map<String, Object> row = new LinkedHashMap<>();
     row.put("ok", true);
     row.put("projectId", projectId);
     row.put("stageNo", stageNo);
-    row.put("fromStatus", fromStatus);
-    row.put("toStatus", after == null ? status : text(after.get("status")));
+    if (fromStatus != null) {
+      row.put("fromStatus", fromStatus);
+    }
+    row.put("toStatus", toStatus);
     return List.of(row);
   }
 
@@ -2311,16 +2318,20 @@ public class CopilotActionService {
     String linkUrl = text(frozen.get("linkUrl"));
     String objectKey = text(frozen.get("objectKey"));
     String description = text(frozen.get("description"));
-    String descriptionOrEmpty = description == null || description.isBlank() ? null : description;
+    String descriptionOrNull = description == null || description.isBlank() ? null : description;
 
     Map<String, Object> evidence;
     if ("link".equals(kind)) {
-      if (linkUrl == null || linkUrl.isBlank()) {
+      if (linkUrl == null || linkUrl.isBlank()
+          // M1 对称：执行侧与提案侧同一 scheme 口径——旧快照/改坏数据里的非 http(s) 链接
+          // 不能落库（登记「javascript:」之类的值没有业务意义）
+          || (!linkUrl.strip().toLowerCase(Locale.ROOT).startsWith("http://")
+              && !linkUrl.strip().toLowerCase(Locale.ROOT).startsWith("https://"))) {
         throw new StateConflictException(
-            "提案冻结的证据链接为空，不会执行；请重新发起提案");
+            "提案冻结的证据链接非法（" + orEmpty(linkUrl) + "），不会执行；请重新发起提案");
       }
       evidence = projectStageEvidenceService.addManual(
-          projectId, stageNo, null, linkUrl, descriptionOrEmpty);
+          projectId, stageNo, null, linkUrl, descriptionOrNull);
     } else {
       if (objectKey == null || objectKey.isBlank()
           || !objectKey.startsWith("uploads/")) {
@@ -2329,7 +2340,7 @@ public class CopilotActionService {
             "提案冻结的附件对象键非法（" + orEmpty(objectKey) + "），不会执行；请重新发起提案");
       }
       evidence = projectStageEvidenceService.addFromUpload(
-          projectId, stageNo, objectKey, descriptionOrEmpty);
+          projectId, stageNo, objectKey, descriptionOrNull);
     }
     detail.put("projectId", projectId);
     detail.put("stageNo", stageNo);
@@ -2368,6 +2379,12 @@ public class CopilotActionService {
   private List<Map<String, Object>> executeExceptionCreate(
       Map<String, Object> frozen, Map<String, Object> detail) {
     Long projectId = asLong(frozen.get("projectId"));
+    // M2 fail-closed：findingId 是「键存在性」语义——提案必冻结该键，值 null = 项目级例外；
+    // 键整个缺失说明快照被改坏/来自旧版本数据，不能静默当项目级例外执行。
+    if (!frozen.containsKey("findingId")) {
+      throw new StateConflictException(
+          "提案冻结的例外审批参数不完整（缺 findingId），不会执行；请重新发起提案");
+    }
     Long findingId = asLong(frozen.get("findingId"));
     String riskLevel = text(frozen.get("riskLevel"));
     String reason = text(frozen.get("reason"));
