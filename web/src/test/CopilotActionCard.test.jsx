@@ -564,4 +564,134 @@ describe('Copilot 动作确认卡片', () => {
     expect(screen.getByText('人工确认后进入草稿箱')).toBeTruthy()
     expect(screen.getAllByTestId('copilot-action-preview-item')).toHaveLength(2)
   })
+
+  // ── 阶段编排三动作（stage.transition / evidence.add / exception.create）──────
+  // preview 与 /chat 契约同形：字段行（无 findingId），字段名靠 PREVIEW_FIELD_LABELS
+  // 出中文。断言「中文标签出现、裸英文键名不出现」——这是本批唯一的生产改动面。
+
+  /** 阶段编排三动作的字段行提案（previewRow 与 CopilotActionService 三个 propose 的冻结形状一致；
+   *  exception 行里的 reason/compensation 是简报标签表的回归钉子——后端当前只冻结不下发）。 */
+  function stageActionProposal(overrides = {}) {
+    return {
+      proposalId: 'p-stage',
+      actionId: 'stage.transition',
+      actionName: '阶段流转',
+      targetCount: 1,
+      summary: '将把项目「支付平台」的阶段 3 从 IN_PROGRESS 推进到 COMPLETED。',
+      preview: [{
+        projectId: 7,
+        stageNo: 3,
+        fromStatus: 'IN_PROGRESS',
+        status: 'COMPLETED',
+        owner: '李四',
+        note: '完成评估报告归档',
+      }],
+      expiresAt: futureIso(),
+      ...overrides,
+    }
+  }
+
+  it('阶段流转卡预览行显示阶段与目标状态中文标签，不说「上限 5」', () => {
+    render(<CopilotActionCard proposal={stageActionProposal()} />)
+
+    const rows = screen.getAllByTestId('copilot-action-preview-item')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].textContent).toContain('项目：#7')
+    expect(rows[0].textContent).toContain('阶段：3')
+    expect(rows[0].textContent).toContain('当前状态：IN_PROGRESS')
+    // status 保留既有「状态」标签（scan.cancel 契约不破）；目标语义由前一段「当前状态」对照得出
+    expect(rows[0].textContent).toContain('状态：COMPLETED')
+    expect(rows[0].textContent).toContain('负责人：李四')
+    expect(rows[0].textContent).toContain('备注：完成评估报告归档')
+    expect(rows[0].textContent).not.toContain('stageNo')
+    expect(rows[0].textContent).not.toContain('fromStatus')
+    // 阶段流转是单目标非 finding 动作：条数语义必须走「本次执行 N 项」
+    expect(screen.getByText('本次执行 1 项')).toBeTruthy()
+    expect(screen.queryByText(/上限 5/)).toBeNull()
+  })
+
+  it('登记阶段证据卡预览行区分链接与附件对象键的中文标签', () => {
+    const linkView = render(<CopilotActionCard proposal={stageActionProposal({
+      proposalId: 'p-evidence-link',
+      actionId: 'evidence.add',
+      actionName: '登记阶段证据',
+      summary: '将为项目「支付平台」的阶段 3 登记证据（链接：https://owasp.org/ASVS）。',
+      preview: [{ projectId: 7, stageNo: 3, kind: 'link', linkUrl: 'https://owasp.org/ASVS', description: 'ASVS 清单' }],
+    })} />)
+    let rows = screen.getAllByTestId('copilot-action-preview-item')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].textContent).toContain('阶段：3')
+    expect(rows[0].textContent).toContain('证据类型：link')
+    expect(rows[0].textContent).toContain('链接：https://owasp.org/ASVS')
+    expect(rows[0].textContent).toContain('描述：ASVS 清单')
+    expect(rows[0].textContent).not.toContain('linkUrl')
+    linkView.unmount()
+
+    const fileView = render(<CopilotActionCard proposal={stageActionProposal({
+      proposalId: 'p-evidence-file',
+      actionId: 'evidence.add',
+      actionName: '登记阶段证据',
+      summary: '将为项目「支付平台」的阶段 3 登记证据（文件：uploads/42/pentest-report.pdf）。',
+      preview: [{ projectId: 7, stageNo: 3, kind: 'file', objectKey: 'uploads/42/pentest-report.pdf' }],
+    })} />)
+    rows = screen.getAllByTestId('copilot-action-preview-item')
+    expect(rows[0].textContent).toContain('附件对象键：uploads/42/pentest-report.pdf')
+    expect(rows[0].textContent).not.toContain('objectKey')
+    expect(screen.queryByText(/上限 5/)).toBeNull()
+    fileView.unmount()
+  })
+
+  it('起草例外审批卡预览行显示风险级别/审批人/有效期中文标签', () => {
+    render(<CopilotActionCard proposal={stageActionProposal({
+      proposalId: 'p-exception',
+      actionId: 'exception.create',
+      actionName: '起草例外审批',
+      summary: '将为项目「支付平台」起草例外审批（high，有效期至 2026-12-31）：例外只豁免阶段门禁，不改变风险事实，须管理员确认生效。',
+      // reason/compensation 后端当前只冻结不下发（CopilotActionService.proposeExceptionCreate）：
+      // 这两项是简报标签表的回归钉子，后端补下发票出时不得回退成裸键名。
+      preview: [{
+        projectId: 7,
+        riskLevel: 'high',
+        reason: '修复影响发版窗口，接受该风险',
+        compensation: 'WAF 已加规则 + 每日人工巡检',
+        validUntil: '2026-12-31',
+        approver: '张三',
+      }],
+    })} />)
+
+    const rows = screen.getAllByTestId('copilot-action-preview-item')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].textContent).toContain('风险级别：high')
+    expect(rows[0].textContent).toContain('原因：修复影响发版窗口，接受该风险')
+    expect(rows[0].textContent).toContain('补偿措施：WAF 已加规则 + 每日人工巡检')
+    expect(rows[0].textContent).toContain('审批人：张三')
+    expect(rows[0].textContent).toContain('有效期至：2026-12-31')
+    expect(rows[0].textContent).not.toContain('riskLevel')
+    expect(rows[0].textContent).not.toContain('validUntil')
+    expect(screen.queryByText(/上限 5/)).toBeNull()
+  })
+
+  it('COMPLETED 门禁预检失败的预览行按中文标签透出门禁详情', () => {
+    render(<CopilotActionCard proposal={stageActionProposal({
+      proposalId: 'p-gate',
+      preview: [{ projectId: 7, stageNo: 3, fromStatus: 'IN_PROGRESS', status: 'COMPLETED', gate: 'FAILED', gateMessage: '门禁预检未过（确认执行会被拦截），未满足：「阶段证据数量不足」' }],
+    })} />)
+
+    const rows = screen.getAllByTestId('copilot-action-preview-item')
+    expect(rows[0].textContent).toContain('门禁详情：门禁预检未过（确认执行会被拦截），未满足：「阶段证据数量不足」')
+    expect(rows[0].textContent).not.toContain('gateMessage')
+  })
+
+  it('阶段流转确认遇门禁 409：错误文案透出且卡片锁定', async () => {
+    const error = new Error('阶段流转提案未执行（阶段状态未改变，可撤回后重新发起）：阶段 3 准出条件未通过：证据数量不足')
+    error.status = 409
+    confirmCopilotAction.mockRejectedValue(error)
+
+    render(<CopilotActionCard proposal={stageActionProposal()} />)
+    fireEvent.click(screen.getByLabelText('copilot-action-confirm'))
+
+    await waitFor(() => expect(screen.getByText(/阶段流转提案未执行（阶段状态未改变，可撤回后重新发起）/)).toBeTruthy())
+    expect(screen.getByLabelText('copilot-action-confirm')).toBeDisabled()
+    expect(screen.getByLabelText('copilot-action-cancel')).toBeDisabled()
+  })
 })

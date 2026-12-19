@@ -207,6 +207,23 @@ const PREVIEW_FIELD_LABELS = {
   severity: '严重级别',
   title: '标题',
   comment: '备注',
+  // 2026-12-19 阶段编排三动作（stage.transition / evidence.add / exception.create）的冻结字段。
+  // status 保持「状态」不复用「目标状态」：scan.cancel 的 preview 也下发 status（当前状态），
+  // 一个键只能有一个标签，目标语义由 fromStatus（当前状态）对照得出。
+  stageNo: '阶段',
+  fromStatus: '当前状态',
+  owner: '负责人',
+  note: '备注',
+  kind: '证据类型',
+  linkUrl: '链接',
+  objectKey: '附件对象键',
+  riskLevel: '风险级别',
+  reason: '原因',
+  compensation: '补偿措施',
+  approver: '审批人',
+  validUntil: '有效期至',
+  gate: '门禁',
+  gateMessage: '门禁详情',
 }
 
 /**
