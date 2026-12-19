@@ -90,7 +90,8 @@ class CopilotActionRegistryTest {
     // 跨域写操作要被角色收敛拦住：报告助手建客户、资产助手生成草稿都会把「解释」误变成「改数据」
     List<String> notRiskAgents =
         List.of("compliance", "remediation", "license", "scan", "supplier", "asset",
-            "dependency", "tracking", "report");
+            "dependency", "tracking", "report",
+            "sbom", "provenance", "triage", "upstream");
     assertThat(notRiskAgents)
         .allSatisfy(
             agent ->
@@ -213,7 +214,8 @@ class CopilotActionRegistryTest {
 
     // 其余八个角色只做只读问答：让它们提案复核会把「解释风险」误变成「改风险状态」。
     List<String> readOnlyAgents =
-        List.of("risk", "compliance", "license", "scan", "supplier", "asset", "dependency", "report");
+        List.of("risk", "compliance", "license", "scan", "supplier", "asset", "dependency", "report",
+            "sbom", "provenance", "triage", "upstream");
     assertThat(readOnlyAgents)
         .allSatisfy(
             agent ->

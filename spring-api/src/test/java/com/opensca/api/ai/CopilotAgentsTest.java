@@ -16,12 +16,13 @@ import org.junit.jupiter.api.Test;
 class CopilotAgentsTest {
 
   @Test
-  void 十个预置角色齐全() {
+  void 十四个预置角色齐全() {
     List<Map<String, Object>> all = CopilotAgents.all();
-    assertThat(all).hasSize(10);
+    assertThat(all).hasSize(14);
     assertThat(all).extracting(m -> m.get("id"))
         .containsExactly("risk", "compliance", "remediation", "license",
-            "scan", "supplier", "asset", "dependency", "tracking", "report");
+            "scan", "supplier", "asset", "dependency", "tracking", "report",
+            "sbom", "provenance", "triage", "upstream");
   }
 
   @Test
@@ -67,6 +68,20 @@ class CopilotAgentsTest {
     assertThat(CopilotAgents.find("compliance").tools())
         .containsExactly("checklist.summary", "projects.search",
             "compliance.baselines", "compliance.controls", "compliance.check");
+    // 2026-12-19 新增（按 Dependency-Track / SLSA / OpenSSF Scorecard 实践）：
+    // SBOM 透明化（sbom）、溯源与可信验证（provenance）、漏洞研判（triage）、上游健康度（upstream）
+    assertThat(CopilotAgents.find("sbom").tools())
+        .containsExactly("sbom.list", "assets.list", "findings.byAsset", "projects.search",
+            "evidence.list");
+    assertThat(CopilotAgents.find("provenance").tools())
+        .containsExactly("findings.stats", "findings.top", "scans.recent", "projects.search",
+            "evidence.list");
+    assertThat(CopilotAgents.find("triage").tools())
+        .containsExactly("findings.top", "findings.stats", "review.status", "risk.score",
+            "projects.search");
+    assertThat(CopilotAgents.find("upstream").tools())
+        .containsExactly("supplier.risk", "assets.list", "graph.deps", "findings.stats",
+            "projects.search");
   }
 
   @Test
@@ -118,7 +133,8 @@ class CopilotAgentsTest {
     assertThat(CopilotAgents.allows(CopilotAgents.find("scan"), "scans.recentUploads")).isTrue();
     assertThat(CopilotAgents.allows(CopilotAgents.find("risk"), "scans.recentUploads")).isTrue();
     for (String id : List.of("compliance", "remediation", "license",
-        "supplier", "asset", "dependency", "tracking", "report")) {
+        "supplier", "asset", "dependency", "tracking", "report",
+        "sbom", "provenance", "triage", "upstream")) {
       assertThat(CopilotAgents.allows(CopilotAgents.find(id), "scans.recentUploads"))
           .as("%s 角色不应持有 scans.recentUploads", id)
           .isFalse();
@@ -177,7 +193,9 @@ class CopilotAgentsTest {
         CopilotAgents.find("remediation"), CopilotAgents.find("license"),
         CopilotAgents.find("scan"), CopilotAgents.find("supplier"),
         CopilotAgents.find("asset"), CopilotAgents.find("dependency"),
-        CopilotAgents.find("tracking"), CopilotAgents.find("report"))) {
+        CopilotAgents.find("tracking"), CopilotAgents.find("report"),
+        CopilotAgents.find("sbom"), CopilotAgents.find("provenance"),
+        CopilotAgents.find("triage"), CopilotAgents.find("upstream"))) {
       assertThat(agent.focus()).isNotBlank();
       assertThat(agent.name()).isNotBlank();
       assertThat(agent.description()).isNotBlank();

@@ -131,7 +131,8 @@ class CopilotPromptSizeTest {
     // scan（工具 + 批次②两个扫描动作）、report（工具 + 批次②报告动作）、
     // risk（批次③建档两动作）、asset（批次③资产创建动作）。五个都要测：动作清单按角色过滤，
     // 最长的角色会随动作增删而漂移，只钉一个角色挡不住下一次增长。
-    for (String agent : List.of("remediation", "scan", "report", "risk", "asset")) {
+    for (String agent : List.of("remediation", "scan", "report", "risk", "asset",
+        "sbom", "provenance", "triage", "upstream")) {
       // 每个角色用一套新 mock：systemContent() 里 verify(scanner) 只允许一次调用
       scanner = mock(ScannerBusinessClient.class);
       when(scanner.postMap(anyString(), any())).thenReturn(Map.of("answer", "好的。"));
