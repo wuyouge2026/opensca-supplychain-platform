@@ -23,6 +23,7 @@ import {
   listStageEvidence,
   downloadStageEvidence,
   addStageEvidenceLink,
+  addStageEvidenceFile,
 } from '../api/stages'
 import { Permission } from '../access/permissions'
 import { usePermissions } from '../hooks/usePermissions'
@@ -273,6 +274,24 @@ function StageEvidence({ projectId, stageNo, canEdit, onNotify }) {
     }
   }
 
+  const handleUploadFile = async (event) => {
+    const file = event.target.files?.[0]
+    // 清空 input.value 以便同一路径可重复选择同一文件
+    event.target.value = ''
+    if (!file) return
+    setBusy(true)
+    try {
+      await addStageEvidenceFile(projectId, stageNo, file,
+        description.trim() || undefined)
+      setDescription('')
+      load()
+    } catch (err) {
+      onNotify?.(err.message || '证据上传失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <Box sx={{ mt: 1 }}>
       <Button size="small" variant="text" onClick={toggle}
@@ -342,6 +361,12 @@ function StageEvidence({ projectId, stageNo, canEdit, onNotify }) {
                 data-testid={`project-stage-evidence-add-${stageNo}`}
                 onClick={handleAddLink}>
                 登记链接
+              </Button>
+              <Button size="small" variant="outlined" component="label" disabled={busy}
+                data-testid={`project-stage-evidence-upload-${stageNo}`}>
+                上传文件
+                <input type="file" hidden data-testid={`project-stage-evidence-file-input-${stageNo}`}
+                  onChange={handleUploadFile} />
               </Button>
             </Box>
           )}

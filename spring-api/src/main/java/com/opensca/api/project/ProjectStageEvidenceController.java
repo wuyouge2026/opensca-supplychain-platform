@@ -8,6 +8,7 @@ import java.util.Map;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -51,27 +52,44 @@ public class ProjectStageEvidenceController {
   }
 
   /**
-   * 手工上传证据：multipart 文件或 JSON 链接二选一（都给或都缺 → 400）。
+   * 手工上传证据（multipart 文件；description 可选）。
    *
-   * <p>multipart 走 MinIO {@code evidence/{tenant}/{project}/{stage}/} 路径，上传时点
-   * 流式计算 SHA-256 落库；链接型证据平台不持有内容，SHA-256 如实留空。
+   * <p>2026-12-19 P3 修复：原实现把 multipart 与 JSON 链接放在同一个 @PostMapping 里，
+   * 方法上同时带 @RequestBody(required=false) 时 Spring 会把 multipart/form-data 判成
+   * 不支持的 Content-Type 返回 415（实测）。按 consumes 拆成两个映射后两条通道各自可用。
    *
    * @param projectId 项目 ID（必须属于当前租户）
    * @param stageNo   阶段号 1..7
-   * @param file      multipart 文件（与 link 二选一）
-   * @param request   JSON 链接体（与 file 二选一；description 可选说明）
+   * @param file      multipart 文件（必填）
+   * @param description 可选说明
    * @return 登记后的证据元数据
    */
-  @PostMapping
+  @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
   @RequirePermission("project:edit")
-  public Map<String, Object> addManual(
+  public Map<String, Object> addManualFile(
       @PathVariable long projectId,
       @PathVariable int stageNo,
       @RequestParam(value = "file", required = false) MultipartFile file,
-      @Valid @RequestBody(required = false) EvidenceLinkRequest request) {
+      @RequestParam(value = "description", required = false) String description) {
+    return evidenceService.addManual(projectId, stageNo, file, null, description);
+  }
+
+  /**
+   * 手工登记链接型证据（JSON 体：link 必填，description 可选）。
+   *
+   * @param projectId 项目 ID（必须属于当前租户）
+   * @param stageNo   阶段号 1..7
+   * @param request   JSON 链接体
+   * @return 登记后的证据元数据
+   */
+  @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
+  @RequirePermission("project:edit")
+  public Map<String, Object> addManualLink(
+      @PathVariable long projectId,
+      @PathVariable int stageNo,
+      @Valid @RequestBody EvidenceLinkRequest request) {
     return evidenceService.addManual(
-        projectId, stageNo, file, request == null ? null : request.link(),
-        request == null ? null : request.description());
+        projectId, stageNo, null, request.link(), request.description());
   }
 
   /**

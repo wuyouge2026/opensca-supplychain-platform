@@ -137,6 +137,30 @@ export async function addStageEvidenceLink(projectId, stageNo, body) {
 }
 
 /**
+ * POST /projects/:projectId/stages/:stageNo/evidence — 上传文件型证据（multipart，需 project:edit）。
+ *
+ * 后端按 consumes 分流（2026-12-19 P3 修复）：multipart 走 MinIO evidence/{tenant}/{project}/{stage}/，
+ * 上传时点流式计算 SHA-256 落库。
+ *
+ * @param {string|number} projectId 项目 ID
+ * @param {number} stageNo 阶段号
+ * @param {File} file 证据文件（必填，≤20MB）
+ * @param {string} [description] 可选说明
+ * @returns {Promise<object>} 登记后的证据元数据
+ */
+export async function addStageEvidenceFile(projectId, stageNo, file, description) {
+  const form = new FormData()
+  form.append('file', file)
+  if (description) form.append('description', description)
+  return stageRequest({
+    method: 'post',
+    url: `/projects/${encodeURIComponent(projectId)}/stages/${stageNo}/evidence`,
+    data: form,
+    headers: { 'Content-Type': 'multipart/form-data' },
+  })
+}
+
+/**
  * DELETE /projects/:projectId/stages/:stageNo/evidence/:evidenceId — 删除证据（创建者或 ADMIN）。
  *
  * @param {string|number} projectId 项目 ID
