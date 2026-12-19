@@ -653,8 +653,11 @@ public class ProjectStageService {
   /**
    * 跃迁合法性（P0）。顺序门禁只检查「前序是否全部 COMPLETED」——是否满足数据驱动的
    * 准出条件（扫描完成、可达性明确等）由 P1 的阶段门禁判定补上。
+   * Copilot 提案侧预检复用（2026-12-19 阶段编排助手）：stage.transition 提案产出前用
+   * 同一规则挡「跳步/回退/重复推进」，不复制规则；确认执行时 {@code changeStatus} 内
+   * 仍是这一道校验，AI 无法绕过。
    */
-  private void validateTransition(String current, String target, int stageNo, long projectId) {
+  public void validateTransition(String current, String target, int stageNo, long projectId) {
     if (current.equals(target)) {
       throw new StateConflictException(
           "阶段 " + stageNo + " 已是 " + current + "，无需重复推进");

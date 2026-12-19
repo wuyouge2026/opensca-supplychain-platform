@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -18,6 +19,9 @@ import com.opensca.api.common.NotFoundException;
 import com.opensca.api.config.AppProperties;
 import com.opensca.api.security.TenantScope;
 import io.minio.PutObjectArgs;
+import io.minio.StatObjectArgs;
+import io.minio.StatObjectResponse;
+import java.io.ByteArrayInputStream;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -413,6 +417,117 @@ class ProjectStageEvidenceServiceTest {
         PROJECT_ID, STAGE_NO, null, "https://repo.example/x", null, "scan_result"))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("manual_upload");
+  }
+
+  // ── 从对话附件落位（addFromUpload，2026-12-19 阶段编排助手 Task 1） ──
+
+  /** statObject 响应桩：Content-Length + Last-Modified 头（minio 8.5.13 构造器两处都读）。 */
+  private static StatObjectResponse statResponse(long size) {
+    return new StatObjectResponse(
+        new okhttp3.Headers.Builder()
+            .add("Content-Length", String.valueOf(size))
+            .add("Last-Modified", "Fri, 18 Dec 2026 01:00:00 GMT")
+            .build(),
+        null, "opensca-artifacts", "uploads/x/file.pdf");
+  }
+
+  @Test
+  void 从附件落位_happyPath_拉uploads对象落evidence新键_行字段与审计齐() throws Exception {
+    stubProjectExists("演示项目");
+    stubKeyHolderInserts(9L);
+    byte[] content = "attachment-evidence-bytes".getBytes();
+    when(minioClient.statObject(any(StatObjectArgs.class))).thenReturn(statResponse(content.length));
+    when(minioClient.getObject(any(io.minio.GetObjectArgs.class))).thenReturn(
+        new io.minio.GetObjectResponse(new okhttp3.Headers.Builder().build(),
+            "opensca-artifacts", null, "uploads/9/chat/file.pdf",
+            new ByteArrayInputStream(content)));
+    when(minioClient.bucketExists(any(io.minio.BucketExistsArgs.class))).thenReturn(true);
+    // mock putObject 真实消费流（PutObjectArgs.stream() 可读）：SHA-256 摘要器流过全部字节，
+    // 断言与源内容摘要一致——比 addManual 既有「mock 下空流摘要只锁 hasSize」更强
+    when(minioClient.putObject(any(PutObjectArgs.class))).thenAnswer(inv -> {
+      try (java.io.InputStream s = ((PutObjectArgs) inv.getArgument(0)).stream()) {
+        s.transferTo(java.io.OutputStream.nullOutputStream());
+      }
+      return null;
+    });
+
+    Map<String, Object> result = service.addFromUpload(
+        PROJECT_ID, STAGE_NO, "uploads/9/chat/file.pdf", "对话附件：复测记录");
+
+    // 落位新键：evidence/{tenant}/{project}/{stage}/ 分层，uploads/ 原键只进审计
+    Object fileOrLink = result.get("fileOrLink");
+    assertThat(String.valueOf(fileOrLink))
+        .as("证据落位 evidence/{tenant}/{project}/{stage}/ 分层")
+        .startsWith("evidence/1/42/2/").doesNotContain("uploads/9");
+    assertThat(result.get("stageNo")).isEqualTo(STAGE_NO);
+    assertThat(result.get("description")).isEqualTo("对话附件：复测记录");
+    assertThat(result.get("evidenceType")).isEqualTo("manual_upload");
+    assertThat(result.get("createdBy")).isEqualTo("alice");
+    assertThat(String.valueOf(result.get("sha256")))
+        .as("落位时点重算 SHA-256（mock 下流过全部字节）")
+        .hasSize(64).isEqualTo(sha256Hex(content));
+    // putObject 目标必须与落库键一致；uploads/ 源对象绝不直接登记
+    ArgumentCaptor<PutObjectArgs> putCaptor = ArgumentCaptor.forClass(PutObjectArgs.class);
+    verify(minioClient).putObject(putCaptor.capture());
+    assertThat(putCaptor.getValue().object()).isEqualTo(fileOrLink);
+    // 源对象校验确实 statObject 了声明的 uploads/ 键
+    ArgumentCaptor<StatObjectArgs> statCaptor = ArgumentCaptor.forClass(StatObjectArgs.class);
+    verify(minioClient).statObject(statCaptor.capture());
+    assertThat(statCaptor.getValue().object()).isEqualTo("uploads/9/chat/file.pdf");
+    // 审计一次：source=copilot，uploadedObjectKey 原键 + 落位键都记
+    ArgumentCaptor<Map<String, Object>> detail = ArgumentCaptor.forClass(Map.class);
+    verify(auditService, times(1)).record(eq("alice"),
+        eq(ProjectStageEvidenceService.ACTION_STAGE_EVIDENCE_ADDED),
+        eq("project_stage_evidence"), anyString(), detail.capture());
+    assertThat(detail.getValue())
+        .containsEntry("source", "copilot")
+        .containsEntry("uploadedObjectKey", "uploads/9/chat/file.pdf")
+        .containsEntry("fileOrLink", fileOrLink);
+  }
+
+  @Test
+  void 从附件落位_objectKey无uploads前缀_400防拼造() throws Exception {
+    stubProjectExists("演示项目");
+
+    assertThatThrownBy(() -> service.addFromUpload(
+        PROJECT_ID, STAGE_NO, "evidence/1/42/2/forge.pdf", "拼造键"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("objectKey 必须来自对话附件声明（uploads/ 前缀）");
+    assertThatThrownBy(() -> service.addFromUpload(
+        PROJECT_ID, STAGE_NO, "results/1/9/report.json", "异域前缀"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("uploads/");
+    verify(minioClient, never()).statObject(any(StatObjectArgs.class));
+    verify(jdbcTemplate, never()).update(anyString(), any(Object[].class));
+  }
+
+  @Test
+  void 从附件落位_源对象404_NotFoundException先例文案() throws Exception {
+    stubProjectExists("演示项目");
+    when(minioClient.statObject(any(StatObjectArgs.class)))
+        .thenThrow(new RuntimeException("NoSuchKey: The specified key does not exist."));
+
+    assertThatThrownBy(() -> service.addFromUpload(
+        PROJECT_ID, STAGE_NO, "uploads/9/chat/gone.pdf", null))
+        .isInstanceOf(NotFoundException.class)
+        .hasMessageContaining("可能已被清理")
+        .hasMessageContaining("请重新上传");
+    verify(jdbcTemplate, never()).update(anyString(), any(Object[].class));
+    verify(auditService, never()).record(anyString(), anyString(), anyString(), anyString(), any());
+  }
+
+  @Test
+  void 从附件落位_对象超20MB_与addManual同文案() throws Exception {
+    stubProjectExists("演示项目");
+    when(minioClient.statObject(any(StatObjectArgs.class)))
+        .thenReturn(statResponse(21L * 1024 * 1024));
+
+    assertThatThrownBy(() -> service.addFromUpload(
+        PROJECT_ID, STAGE_NO, "uploads/9/chat/big.pdf", null))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("证据文件过大：上限 20MB");
+    verify(minioClient, never()).getObject(any(io.minio.GetObjectArgs.class));
+    verify(jdbcTemplate, never()).update(anyString(), any(Object[].class));
   }
 
   // ── helpers ──────────────────────────────────────────────

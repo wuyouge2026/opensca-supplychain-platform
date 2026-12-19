@@ -84,6 +84,9 @@ public class ProjectStageEvidenceService {
   /** MinIO 对象键前缀：同桶（scan-artifacts 同一 MinIO 实例的桶）evidence/ 分层。 */
   static final String OBJECT_KEY_PREFIX = "evidence/";
 
+  /** 对话附件的源对象键前缀（本轮附件声明的 uploads/ 键，addFromUpload 唯一合法来源）。 */
+  private static final String UPLOAD_KEY_PREFIX = "uploads/";
+
   /** 证据行投影（列表与删除共用同一 SELECT 形状）。 */
   public record EvidenceRow(long id, int stageNo, String evidenceType, String fileOrLink,
       String sha256, String description, String createdBy, Instant createdAt) {}
@@ -240,6 +243,117 @@ public class ProjectStageEvidenceService {
         "project_stage_evidence", String.valueOf(evidenceId), detail);
     log.info("阶段证据已登记：project={} stage={} evidence={} fileOrLink={}",
         projectId, stageNo, evidenceId, fileOrLink);
+
+    Map<String, Object> body = new LinkedHashMap<>();
+    body.put("id", evidenceId);
+    body.put("stageNo", stageNo);
+    body.put("evidenceType", TYPE_MANUAL_UPLOAD);
+    body.put("fileOrLink", fileOrLink);
+    body.put("sha256", sha256);
+    body.put("description", normalizedDescription);
+    body.put("createdBy", actor);
+    return body;
+  }
+
+  // ── 从对话附件落位（Copilot evidence.add file 形态专用） ──
+
+  /**
+   * 从对话附件落位证据（2026-12-19 阶段编排助手，spec「evidence.add file 形态」）：
+   * 把 MinIO {@code uploads/} 前缀的对话附件复制落位到
+   * {@code evidence/{tenant}/{project}/{stage}/}，SHA-256 在落位时点重算（流式，
+   * 与 {@link #addManual} 的 DigestInputStream 同一模式），沿用 20MB 上限；审计
+   * {@code STAGE_EVIDENCE_ADDED}，detail 带 {@code source=copilot}，同时记原键
+   * {@code uploadedObjectKey} 与落位键 {@code fileOrLink}。
+   *
+   * <p>口径（spec 反目标）：禁止把 {@code uploads/} 键直接登记——回读只认
+   * {@code evidence/} 前缀，直接登记的证据将永远不可下载。objectKey 必须逐字来自
+   * 本轮附件声明，非 {@code uploads/} 前缀一律 400（防拼造）；执行时 statObject
+   * 兜底（提案冻结时不触 MinIO），源对象缺失 404 可读（文案沿用 ScanService
+   * 「可能已被清理」先例）。
+   *
+   * @param projectId 项目 ID（必须属于当前租户，否则 404）
+   * @param stageNo   阶段号 1..7
+   * @param objectKey 对话附件声明的 uploads/ 源对象键（逐字来自本轮附件声明）
+   * @param description 证据说明（可空，≤300 字符）
+   * @return 与 {@link #addManual} 同款证据行元数据
+   * @throws IllegalArgumentException objectKey 非 uploads/ 前缀、对象超 20MB 或对象读取失败（400）
+   * @throws NotFoundException 源对象不存在（404，可能已被清理）
+   */
+  @Transactional
+  public Map<String, Object> addFromUpload(long projectId, int stageNo,
+      String objectKey, String description) {
+    Long tenantId = tenantScope.requireTenantId();
+    requireStageNo(stageNo);
+    if (objectKey == null || !objectKey.startsWith(UPLOAD_KEY_PREFIX)) {
+      throw new IllegalArgumentException(
+          "objectKey 必须来自对话附件声明（uploads/ 前缀）: " + objectKey);
+    }
+    requireProjectName(tenantId, projectId);
+    String actor = tenantScope.currentUsername();
+    String normalizedDescription = normalizeDescription(description);
+
+    // 执行时兜底：提案冻结不 statObject，确认这一刻才确认对象还在（先例 ScanService.requireUploadObjectExists）
+    String bucket = properties.getMinio().getBucket();
+    long objectSize;
+    try {
+      io.minio.StatObjectResponse stat = minioClient.statObject(io.minio.StatObjectArgs.builder()
+          .bucket(bucket)
+          .object(objectKey)
+          .build());
+      objectSize = stat.size();
+    } catch (Exception ex) {
+      if (isObjectMissing(ex)) {
+        throw new NotFoundException("所选附件已不存在于对象存储（可能已被清理），请重新上传: "
+            + objectKey);
+      }
+      log.warn("对话附件 statObject 失败: objectKey={} 原因={}", objectKey, ex.getMessage());
+      throw new IllegalArgumentException("读取附件元数据失败: " + ex.getMessage(), ex);
+    }
+    // 20MB 上限与 addManual 同文案同口径（spec：沿用手工上传上限）；超限在拉流之前挡
+    if (objectSize > MAX_UPLOAD_BYTES) {
+      throw new IllegalArgumentException("证据文件过大：上限 20MB（" + MAX_UPLOAD_BYTES
+          + " 字节），当前 " + objectSize + " 字节");
+    }
+
+    // 源流拉到落位键：putObject 消费 DigestInputStream，SHA-256 与落库值同源（uploadToMinio 同一模式）
+    String fileOrLink = OBJECT_KEY_PREFIX + tenantId + "/" + projectId + "/" + stageNo + "/"
+        + UUID.randomUUID() + extensionSuffix(fileNameFromKey(objectKey));
+    String sha256;
+    try (InputStream source = minioClient.getObject(io.minio.GetObjectArgs.builder()
+        .bucket(bucket)
+        .object(objectKey)
+        .build())) {
+      MessageDigest digest = MessageDigest.getInstance("SHA-256");
+      try (DigestInputStream stream = new DigestInputStream(source, digest)) {
+        minioClient.putObject(PutObjectArgs.builder()
+            .bucket(bucket)
+            .object(fileOrLink)
+            .stream(stream, -1, 10485760)
+            .build());
+      }
+      sha256 = hexOf(digest.digest());
+    } catch (Exception ex) {
+      log.warn("对话附件落位 MinIO 失败: objectKey={} fileOrLink={} 原因: {}",
+          objectKey, fileOrLink, ex.getMessage());
+      throw new IllegalArgumentException("落位附件到证据存储失败: " + ex.getMessage(), ex);
+    }
+
+    long evidenceId = insertEvidence(tenantId, projectId, stageNo, TYPE_MANUAL_UPLOAD,
+        fileOrLink, sha256, normalizedDescription, actor);
+
+    Map<String, Object> detail = new LinkedHashMap<>();
+    detail.put("evidenceId", evidenceId);
+    detail.put("stageNo", stageNo);
+    detail.put("evidenceType", TYPE_MANUAL_UPLOAD);
+    detail.put("fileOrLink", fileOrLink);
+    detail.put("uploadedObjectKey", objectKey);
+    detail.put("sha256", sha256);
+    detail.put("description", normalizedDescription);
+    detail.put("source", "copilot");
+    auditService.record(actor, ACTION_STAGE_EVIDENCE_ADDED,
+        "project_stage_evidence", String.valueOf(evidenceId), detail);
+    log.info("对话附件已落位为阶段证据：project={} stage={} evidence={} uploadedObjectKey={}"
+            + " fileOrLink={}", projectId, stageNo, evidenceId, objectKey, fileOrLink);
 
     Map<String, Object> body = new LinkedHashMap<>();
     body.put("id", evidenceId);
