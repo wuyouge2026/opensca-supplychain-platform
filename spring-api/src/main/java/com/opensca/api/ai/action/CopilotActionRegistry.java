@@ -149,7 +149,7 @@ public final class CopilotActionRegistry {
   public static final String STAGE_TRANSITION = "stage.transition";
 
   /**
-   * 允许提案阶段流转的角色：阶段门禁助手（2026-12-19 新增）。
+   * 允许提案阶段流转的角色：阶段编排助手（2026-12-19 新增）。
    *
    * <p>阶段编排是它的专属职责面；其余助手提案改阶段状态会把「查看进度」误变成「改进度」，
    * 且 COMPLETED 会触发服务端门禁校验，越权提案等于绕过门禁的入口。
@@ -159,14 +159,14 @@ public final class CopilotActionRegistry {
   /** 阶段证据登记动作 id（阶段编排批次）：链接登记或把本轮附件落位为阶段证据。 */
   public static final String EVIDENCE_ADD = "evidence.add";
 
-  /** 允许提案阶段证据登记的角色：阶段门禁助手（证据归属阶段编排职责面，理由同上）。 */
+  /** 允许提案阶段证据登记的角色：阶段编排助手（证据归属阶段编排职责面，理由同上）。 */
   private static final Set<String> EVIDENCE_ADD_AGENTS = Set.of("stages");
 
   /** 例外审批提案动作 id（阶段编排批次）：起草门禁例外（豁免闭环阶段门禁，不改风险事实）。 */
   public static final String EXCEPTION_CREATE = "exception.create";
 
   /**
-   * 允许提案例外审批的角色：阶段门禁助手与例外与 VEX 助手（2026-12-19 新增）。
+   * 允许提案例外审批的角色：阶段编排助手与例外与 VEX 助手（2026-12-19 新增）。
    *
    * <p>vex 的职责就是例外与 VEX 处置（查 VEX 情报、起草例外）；stages 在编排会话里起草
    * 例外、引导用户找管理员。ADMIN 身份闸门在服务层确认时判定（本批次只登记动作与授权）。

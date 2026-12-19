@@ -274,7 +274,7 @@ public class CopilotTools {
           "args", "projectId（必填）、limit（可选，默认 10，上限 20）",
           "desc", "某项目的例外审批清单（对应发现/风险级别/原因/补偿措施/审批人/有效期/状态，ACTIVE 在前）："
               + "回答『有哪些例外豁免』『例外的有效期到什么时候』用本工具；"
-              + "例外由管理员在界面创建/撤销，本工具只读",
+              + "本工具只读，起草例外提案用 exception.create 动作（管理员确认执行有效，非管理员引导找管理员）",
           "params", schema(props(
               "projectId", integer("项目 id（可由 projects.search 解析）"),
               "limit", integer("返回条数（默认 10，上限 20）")),
@@ -1500,7 +1500,7 @@ public class CopilotTools {
     data.put("limit", limit);
     data.put("exceptions", rows);
     if (rows.isEmpty()) {
-      data.put("hint", "该项目没有登记例外审批；例外由管理员在项目详情页创建");
+      data.put("hint", "该项目没有登记例外审批；管理员可在对话内起草例外提案（exception.create），或在项目详情页创建");
     }
     return ok("exceptions.list", data);
   }

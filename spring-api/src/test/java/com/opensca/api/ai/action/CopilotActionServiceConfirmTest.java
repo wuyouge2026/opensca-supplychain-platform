@@ -681,7 +681,7 @@ class CopilotActionServiceConfirmTest {
   void 阶段流转门禁拒绝时留痕并抛冲突异常而不是折成ok为false() {
     // 事务归属由 recordGateRejection 的 REQUIRES_NEW 保证（ProjectStageServiceTest 结构断言钉住）：
     // 本用例在 mock 层只钉「调用序列」——catch 后先补留痕再包装 409；真库下「独立提交、
-    // confirm 整体回滚不吞留痕」的集成行为验证留收尾统一处理（本仓库无 @SpringBootTest 基建）。
+    // confirm 整体回滚不吞留痕」的集成行为验证留待集成测试（本仓库无 @SpringBootTest 基建）。
     when(permissionService.grantedTo(anySet()))
         .thenReturn(java.util.Set.of("finding:review", "project:edit"));
     List<Map<String, Object>> failures = List.of(

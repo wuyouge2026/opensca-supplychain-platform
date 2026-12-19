@@ -402,7 +402,8 @@ public class ProjectStageService {
    *
    * <p>为什么不在 changeStatus 里写：同一事务里先抛异常后写留痕不可能——回滚会连带把
    * 留痕也吞掉。控制器 catch {@code GateRejectedException} 后调本方法；本方法自身
-   * 吞掉一切异常（留痕失败只记 warn，绝不把可读的 409 变成 500）。
+   * 吞掉方法体内抛出的异常（留痕失败只记 warn，一般不把可读的 409 变成 500；
+   * commit 边界的窄例外见下方「异常口径如实化」）。
    *
    * <p><b>REQUIRES_NEW（Task 4 评审 C1，2026-12-19）：</b>留痕必须独立提交。调用方除了
    * 无事务的控制器端点，还有 CopilotActionService.confirm（{@code @Transactional}）——
@@ -410,8 +411,12 @@ public class ProjectStageService {
    * 门禁异常已把它标记 rollback-only；若留痕跟着这条事务走，confirm 整体回滚时
    * note 标记与 {@code PROJECT_STAGE_GATE_REJECTED} 审计会一起丢失。REQUIRES_NEW 挂起
    * 外层事务、把留痕放进自己的事务先提交；随后执行器再抛 StateConflictException 时
-   * confirm 的事务照常回滚，留痕已落库。留痕失败（内层回滚在边界抛出的
-   * UnexpectedRollbackException）被下面的 catch 吞掉，不会把可读的 409 变成 500。
+   * confirm 的事务照常回滚，留痕已落库。
+   *
+   * <p>异常口径如实化（Task 4 复审 R1，2026-12-19）：正常失败（留痕的 update 失败）被方法体
+   * catch 吞掉、409 保持可读；极窄边界（audit 写失败）会在 commit 边界抛
+   * {@code UnexpectedRollbackException} 冒泡——调用点若在 confirm 事务内，409 降级 500
+   * （无数据损坏）。真库验证留待集成测试。
    */
   @Transactional(propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
   public void recordGateRejection(long projectId, int stageNo,

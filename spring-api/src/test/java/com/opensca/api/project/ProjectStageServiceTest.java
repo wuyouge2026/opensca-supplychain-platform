@@ -469,11 +469,12 @@ class ProjectStageServiceTest {
    * 会把该事务标记 rollback-only——执行器 catch 后补调的 {@code recordGateRejection} 若仍在
    * 这条事务里执行，note 留痕 + {@code PROJECT_STAGE_GATE_REJECTED} 审计会随 confirm 的整体
    * 回滚一起丢失。控制器先例成立的前提（端点无事务包裹）在 confirm 里不存在。
-   * 本方法自带 catch(RuntimeException)（吞留痕失败），REQUIRES_NEW 在边界抛出的
-   * UnexpectedRollbackException 不会把可读的 409 变成 500。
+   * 本方法自带 catch(RuntimeException)：正常失败（留痕的 update 失败）被吞掉、409 保持可读；
+   * 极窄边界（audit 写失败）会在 commit 边界抛 UnexpectedRollbackException 冒泡——调用点若在
+   * confirm 事务内，409 降级 500（无数据损坏）。真库验证留待集成测试。
    *
    * <p>结构断言而非真库集成：本仓库无 @SpringBootTest 基建；「注解在不在」是编译产物的静态
-   * 事实。真库下的「独立提交/外层回滚不吞留痕」行为验证留收尾统一处理。
+   * 事实。真库下的「独立提交/外层回滚不吞留痕」行为验证留待集成测试。
    */
   @Test
   void 门禁拒绝留痕标注REQUIRES_NEW以脱离confirm回滚事务() {

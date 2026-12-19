@@ -214,7 +214,7 @@ class CopilotActionRegistryTest {
 
   @Test
   void 批次5动作的角色收敛_stages三动作矩阵() {
-    // stages（阶段门禁助手）：三个阶段编排动作全部可提案
+    // stages（阶段编排助手）：三个阶段编排动作全部可提案
     assertThat(CopilotActionRegistry.belongsToAgent("stages", "stage.transition")).isTrue();
     assertThat(CopilotActionRegistry.belongsToAgent("stages", "evidence.add")).isTrue();
     assertThat(CopilotActionRegistry.belongsToAgent("stages", "exception.create")).isTrue();
@@ -244,7 +244,7 @@ class CopilotActionRegistryTest {
   @Test
   void 批次5既有四动作扩授权_stages加入且原授权角色不变() {
     // 用户拍板（2026-12-19）：四个既有动作的授权 Set 各追加 "stages"，
-    // 让阶段门禁助手能沿评估主线提案扫描/复测/报告；原授权角色一律不动。
+    // 让阶段编排助手能沿评估主线提案扫描/复测/报告；原授权角色一律不动。
     assertThat(CopilotActionRegistry.belongsToAgent("stages", "finding.retest")).isTrue();
     assertThat(CopilotActionRegistry.belongsToAgent("stages", "report.generate")).isTrue();
     assertThat(CopilotActionRegistry.belongsToAgent("stages", "scan.create.repo")).isTrue();
