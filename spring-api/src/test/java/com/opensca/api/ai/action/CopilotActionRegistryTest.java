@@ -218,12 +218,12 @@ class CopilotActionRegistryTest {
     assertThat(CopilotActionRegistry.belongsToAgent("stages", "stage.transition")).isTrue();
     assertThat(CopilotActionRegistry.belongsToAgent("stages", "evidence.add")).isTrue();
     assertThat(CopilotActionRegistry.belongsToAgent("stages", "exception.create")).isTrue();
-    // vex（例外与 VEX 助手）：仅例外审批与其职责相配，阶段流转/补证据不归它
+    // vex 单列（例外 true、其余两动作 false）；其余 14 角色 × 3 动作全 false
     assertThat(CopilotActionRegistry.belongsToAgent("vex", "exception.create")).isTrue();
     assertThat(CopilotActionRegistry.belongsToAgent("vex", "stage.transition")).isFalse();
     assertThat(CopilotActionRegistry.belongsToAgent("vex", "evidence.add")).isFalse();
 
-    // 其余 14 角色 × 3 新动作全 false：跨域写操作（风险助手改阶段状态等）会把「解释」误变成「改数据」
+    // 跨域写操作（风险助手改阶段状态等）会把「解释」误变成「改数据」
     List<String> otherAgents =
         List.of("risk", "compliance", "remediation", "license", "scan", "supplier",
             "asset", "dependency", "tracking", "report", "sbom", "provenance", "triage",

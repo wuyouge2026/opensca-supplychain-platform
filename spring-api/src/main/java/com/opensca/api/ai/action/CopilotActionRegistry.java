@@ -624,7 +624,8 @@ public final class CopilotActionRegistry {
               1,
               "project:edit",
               "为某阶段登记评估证据：链接型直接登记；文件型把用户本轮上传的附件落位到阶段证据目录"
-                  + "（≤20MB）。objectKey 必须逐字来自本轮附件声明，绝不自行拼造或猜路径。",
+                  + "（≤20MB）。objectKey 必须逐字来自本轮附件声明，绝不自行拼造或猜路径"
+                  + "（提案后需用户确认执行）。",
               EVIDENCE_ADD_ARGS_SCHEMA,
               EVIDENCE_ADD_PARAMS),
           new ActionDef(

@@ -118,9 +118,9 @@ class CopilotActionServiceHitlTest {
         CopilotActionRegistry.ASSET_CREATE,
         CopilotActionRegistry.FINDING_RETEST,
         // 阶段编排三动作（2026-12-19）：提案≠执行，一律走确认闸门，不进自动确认清单
-        "stage.transition",
-        "evidence.add",
-        "exception.create")) {
+        CopilotActionRegistry.STAGE_TRANSITION,
+        CopilotActionRegistry.EVIDENCE_ADD,
+        CopilotActionRegistry.EXCEPTION_CREATE)) {
       assertThat(CopilotActionService.HITL_AUTO_CONFIRM_ACTIONS)
           .as("破坏性动作 %s 绝不能进自动确认清单", destructive)
           .doesNotContain(destructive);
