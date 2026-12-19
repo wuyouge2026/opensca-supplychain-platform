@@ -119,7 +119,9 @@ class AuditSearchTest {
 
   @Test
   void 动作字典返回真实动作名与条数() {
-    when(jdbcTemplate.<AuditService.ActionCount>query(anyString(), any(RowMapper.class)))
+    // P3 收尾：listActions 按当前租户过滤（与 listAudits/searchAudits 同口径），
+    // stub 需覆盖带 tenantId 参数的 query 形态
+    when(jdbcTemplate.<AuditService.ActionCount>query(anyString(), any(RowMapper.class), eq(7L)))
         .thenReturn(List.of(
             new AuditService.ActionCount("AUTH_LOGIN_SUCCESS", 69),
             new AuditService.ActionCount("SCAN_CREATED", 10)));
@@ -130,9 +132,14 @@ class AuditSearchTest {
     assertThat(actions.get(0).action()).isEqualTo("AUTH_LOGIN_SUCCESS");
     assertThat(actions.get(0).count()).isEqualTo(69L);
     assertThat(actions.get(1).count()).isEqualTo(10L);
-    // 排序口径在 SQL 里：条数降序、同数按动作名稳定排序
+    // 排序口径在 SQL 里：条数降序、同数按动作名稳定排序；租户过滤恒在（P3 收尾）
     ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
-    verify(jdbcTemplate).query(sql.capture(), any(RowMapper.class));
-    assertThat(sql.getValue()).contains("GROUP BY action").contains("ORDER BY cnt DESC, action ASC");
+    ArgumentCaptor<Object> tenantCaptor = ArgumentCaptor.forClass(Object.class);
+    verify(jdbcTemplate).query(sql.capture(), any(RowMapper.class), tenantCaptor.capture());
+    assertThat(sql.getValue())
+        .contains("GROUP BY action")
+        .contains("ORDER BY cnt DESC, action ASC")
+        .contains("WHERE tenant_id = ?");
+    assertThat(tenantCaptor.getValue()).isEqualTo(7L);
   }
 }

@@ -250,14 +250,18 @@ public class AuditService {
    * @return 按条数降序、同数按动作名字典序稳定排序的 {@link ActionCount} 列表
    */
   public List<ActionCount> listActions() {
+    // P3 收尾（2026-12-19）：动作字典与 listAudits/searchAudits 同口径按当前租户过滤；
+    // NULL 租户行（无登录态 system 事件）fail-closed 不可见。
+    Long tenantId = requireAuditTenantId();
     return jdbcTemplate.query(
         """
         SELECT action, COUNT(*) AS cnt
         FROM audit_log
+        WHERE tenant_id = ?
         GROUP BY action
         ORDER BY cnt DESC, action ASC
         """,
-        (rs, rowNum) -> new ActionCount(rs.getString("action"), rs.getLong("cnt")));
+        (rs, rowNum) -> new ActionCount(rs.getString("action"), rs.getLong("cnt")), tenantId);
   }
 
   @Transactional
