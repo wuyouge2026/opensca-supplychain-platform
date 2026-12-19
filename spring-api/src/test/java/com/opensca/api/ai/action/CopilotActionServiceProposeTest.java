@@ -5,9 +5,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -16,15 +21,19 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.auth.AuthService;
+import com.opensca.api.common.StateConflictException;
 import com.opensca.api.config.JsonSupport;
 import com.opensca.api.finding.FindingDto;
 import com.opensca.api.finding.FindingService;
 import com.opensca.api.project.ProjectDto;
 import com.opensca.api.project.ProjectService;
+import com.opensca.api.project.ProjectStageService;
 import com.opensca.api.permission.PermissionService;
 import com.opensca.api.security.TenantContext;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -69,6 +78,7 @@ class CopilotActionServiceProposeTest {
   private ProjectService projectService;
   private PermissionService permissionService;
   private CopilotConversationService conversationService;
+  private ProjectStageService stageService;
   private JsonSupport json;
   private CopilotActionService service;
 
@@ -78,12 +88,15 @@ class CopilotActionServiceProposeTest {
     findingService = mock(FindingService.class);
     projectService = mock(ProjectService.class);
     permissionService = mock(PermissionService.class);
-    // 默认：当前用户（USER）被授予 finding:review。没有授权的用例自己覆盖这个桩。
-    when(permissionService.grantedTo(anySet())).thenReturn(Set.of("finding:review"));
+    // 默认：当前用户（USER）被授予 finding:review 与 project:edit（阶段编排三动作都用这个码）。
+    // 没有授权的用例自己覆盖这个桩。
+    when(permissionService.grantedTo(anySet()))
+        .thenReturn(Set.of("finding:review", "project:edit"));
     // 真实 JsonSupport（真实序列化），只 mock 数据访问：断言要落在最终写进 args_json 的文本上。
     json = new JsonSupport(new ObjectMapper());
     TenantContext.set(new AuthService.SessionUser(1L, "alice", "Alice", "USER", 0L, 7L));
     conversationService = mock(CopilotConversationService.class);
+    stageService = mock(ProjectStageService.class);
     service = new CopilotActionService(
         jdbcTemplate,
         findingService,
@@ -99,6 +112,7 @@ class CopilotActionServiceProposeTest {
         mock(com.opensca.api.customer.CustomerService.class),
         mock(com.opensca.api.asset.AssetService.class),
         mock(com.opensca.api.ai.RemediationDraftService.class));
+    service.setStageService(stageService);
   }
 
   @AfterEach
@@ -377,6 +391,395 @@ class CopilotActionServiceProposeTest {
 
     verifyNoInteractions(jdbcTemplate);
     verifyNoInteractions(findingService);
+  }
+
+  // ── stage.transition（提案侧预检） ─────────────────────────
+
+  /** 阶段列表桩：7 行，阶段 i 状态为 statuses[i-1]。 */
+  private void stubStages(long projectId, String... statuses) {
+    List<Map<String, Object>> items = new ArrayList<>();
+    for (int i = 1; i <= 7; i++) {
+      Map<String, Object> item = new HashMap<>();
+      item.put("stageNo", i);
+      item.put("status", i - 1 < statuses.length ? statuses[i - 1] : "PENDING");
+      items.add(item);
+    }
+    Map<String, Object> payload = new HashMap<>();
+    payload.put("projectId", projectId);
+    payload.put("projectName", "支付平台");
+    payload.put("items", items);
+    when(stageService.listStages(projectId)).thenReturn(payload);
+    when(projectService.getProject(projectId)).thenReturn(project(projectId, "支付平台", "PAY-1"));
+  }
+
+  private static Map<String, Object> stageArgs(
+      long projectId, int stageNo, String status, String owner, String note) {
+    Map<String, Object> args = new HashMap<>();
+    args.put("projectId", projectId);
+    args.put("stageNo", stageNo);
+    args.put("status", status);
+    if (owner != null) {
+      args.put("owner", owner);
+    }
+    if (note != null) {
+      args.put("note", note);
+    }
+    return args;
+  }
+
+  @Test
+  void 阶段流转_阶段号越界时拒绝() {
+    Map<String, Object> args = stageArgs(9L, 0, "IN_PROGRESS", null, null);
+
+    IllegalArgumentException ex = assertThrows(
+        IllegalArgumentException.class,
+        () -> service.propose("stages", 55L, "stage.transition", args),
+        "stageNo=0 越界必须可读拒绝");
+
+    assertThat(ex.getMessage()).contains("阶段号").contains("1-7");
+    verifyNoInteractions(jdbcTemplate, stageService);
+  }
+
+  @Test
+  void 阶段流转_阶段号超出七时拒绝() {
+    Map<String, Object> args = stageArgs(9L, 8, "IN_PROGRESS", null, null);
+
+    assertThatThrownBy(() -> service.propose("stages", 55L, "stage.transition", args))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("1-7");
+    verifyNoInteractions(jdbcTemplate, stageService);
+  }
+
+  @Test
+  void 阶段流转_目标状态非法时拒绝() {
+    Map<String, Object> args = stageArgs(9L, 2, "NOT_STARTED", null, null);
+
+    assertThatThrownBy(() -> service.propose("stages", 55L, "stage.transition", args))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("PENDING/IN_PROGRESS/COMPLETED/BLOCKED");
+    verifyNoInteractions(jdbcTemplate, stageService);
+  }
+
+  @Test
+  void 阶段流转_跳步到完成时透出门禁文案拒绝() {
+    stubStages(9L, "PENDING", "PENDING", "PENDING", "PENDING", "PENDING", "PENDING", "PENDING");
+    // validateTransition 是 void 方法：stub 只能用 doThrow，不能用 when(...)。
+    doThrow(new StateConflictException(
+            "阶段状态不允许从 PENDING 直接 COMPLETED（主路径 PENDING→IN_PROGRESS→COMPLETED）"))
+        .when(stageService).validateTransition("PENDING", "COMPLETED", 2, 9L);
+    Map<String, Object> args = stageArgs(9L, 2, "COMPLETED", null, null);
+
+    assertThatThrownBy(() -> service.propose("stages", 55L, "stage.transition", args))
+        .isInstanceOf(StateConflictException.class)
+        .as("跳步拒绝文案必须透出 validateTransition 的可读消息，不能包成技术性 500 文案")
+        .hasMessageContaining("直接 COMPLETED");
+    verifyNoInteractions(jdbcTemplate);
+  }
+
+  @Test
+  void 阶段流转_完成目标门禁预检失败时提案放行且预览含失败清单() {
+    stubStages(9L, "COMPLETED", "IN_PROGRESS", "PENDING", "PENDING", "PENDING", "PENDING", "PENDING");
+    when(stageService.evaluateCompletionGate(2, 9L))
+        .thenReturn(Map.of(
+            "passed", false,
+            "failures", List.of(
+                Map.of("rule", "auto_scan_no_completed_scan",
+                    "message", "自动化检测未完成：尚无已完成的扫描任务"))));
+
+    Map<String, Object> result = service.propose(
+        "stages", 55L, "stage.transition", stageArgs(9L, 2, "COMPLETED", null, null));
+
+    assertThat(result)
+        .as("设计决定：门禁预检失败只进 preview 提醒，不拦提案——confirm 时服务端再拦")
+        .containsEntry("targetCount", 1);
+    String previewJson = (String) capturedInsertArgs()[COL_PREVIEW_JSON];
+    assertThat(previewJson).contains("门禁预检未过").contains("自动化检测未完成");
+    String argsJson = (String) capturedInsertArgs()[COL_ARGS_JSON];
+    assertThat(argsJson).contains("stageNo").contains("COMPLETED");
+  }
+
+  @Test
+  void 阶段流转_进行中目标正常产出() {
+    stubStages(9L, "COMPLETED", "PENDING", "PENDING", "PENDING", "PENDING", "PENDING", "PENDING");
+
+    Map<String, Object> result = service.propose(
+        "stages", 55L, "stage.transition",
+        stageArgs(9L, 2, "IN_PROGRESS", "张三", "开始自动化检测"));
+
+    assertThat(result).containsEntry("actionId", "stage.transition").containsEntry("targetCount", 1);
+    verify(stageService, never()).evaluateCompletionGate(anyInt(), anyLong());
+    Map<String, Object> frozen = json.readMap((String) capturedInsertArgs()[COL_ARGS_JSON]);
+    assertThat(frozen)
+        .containsEntry("projectId", 9)
+        .containsEntry("stageNo", 2)
+        .containsEntry("status", "IN_PROGRESS")
+        .containsEntry("owner", "张三")
+        .containsEntry("note", "开始自动化检测");
+  }
+
+  @Test
+  void 阶段流转_负责人超长时拒绝() {
+    stubStages(9L, "COMPLETED", "PENDING", "PENDING", "PENDING", "PENDING", "PENDING", "PENDING");
+
+    assertThatThrownBy(
+            () -> service.propose(
+                "stages", 55L, "stage.transition",
+                stageArgs(9L, 2, "IN_PROGRESS", "张".repeat(121), null)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("120");
+    verifyNoInteractions(jdbcTemplate);
+  }
+
+  @Test
+  void 阶段流转_备注超长时拒绝() {
+    stubStages(9L, "COMPLETED", "PENDING", "PENDING", "PENDING", "PENDING", "PENDING", "PENDING");
+
+    assertThatThrownBy(
+            () -> service.propose(
+                "stages", 55L, "stage.transition",
+                stageArgs(9L, 2, "BLOCKED", null, "卡".repeat(501))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("500");
+    verifyNoInteractions(jdbcTemplate);
+  }
+
+  // ── evidence.add（提案侧预检） ───────────────────────────
+
+  private static Map<String, Object> evidenceArgs(String kind, String linkUrl, String objectKey,
+      String description) {
+    Map<String, Object> args = new HashMap<>();
+    args.put("projectId", 9L);
+    args.put("stageNo", 2);
+    args.put("kind", kind);
+    if (linkUrl != null) {
+      args.put("linkUrl", linkUrl);
+    }
+    if (objectKey != null) {
+      args.put("objectKey", objectKey);
+    }
+    if (description != null) {
+      args.put("description", description);
+    }
+    return args;
+  }
+
+  @Test
+  void 证据登记_文件键非uploads前缀时拒绝() {
+    assertThatThrownBy(
+            () -> service.propose(
+                "stages", 55L, "evidence.add",
+                evidenceArgs("file", null, "2024/report.json", null)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("uploads/");
+    verifyNoInteractions(jdbcTemplate);
+  }
+
+  @Test
+  void 证据登记_文件类型缺对象键时拒绝() {
+    assertThatThrownBy(
+            () -> service.propose(
+                "stages", 55L, "evidence.add", evidenceArgs("file", null, null, null)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("objectKey");
+    verifyNoInteractions(jdbcTemplate);
+  }
+
+  @Test
+  void 证据登记_链接类型缺链接时拒绝() {
+    assertThatThrownBy(
+            () -> service.propose(
+                "stages", 55L, "evidence.add", evidenceArgs("link", null, null, null)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("linkUrl");
+    verifyNoInteractions(jdbcTemplate);
+  }
+
+  @Test
+  void 证据登记_说明超长时拒绝() {
+    assertThatThrownBy(
+            () -> service.propose(
+                "stages", 55L, "evidence.add",
+                evidenceArgs("link", "https://a.example.com/v", null, "说".repeat(301))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("300");
+    verifyNoInteractions(jdbcTemplate);
+  }
+
+  @Test
+  void 证据登记_合法链接产出提案并冻结参数() {
+    stubStages(9L);
+
+    Map<String, Object> result = service.propose(
+        "stages", 55L, "evidence.add",
+        evidenceArgs("link", "https://example.com/audit.pdf", null, "外部审计报告"));
+
+    assertThat(result).containsEntry("actionId", "evidence.add").containsEntry("targetCount", 1);
+    Map<String, Object> frozen = json.readMap((String) capturedInsertArgs()[COL_ARGS_JSON]);
+    assertThat(frozen)
+        .containsEntry("projectId", 9)
+        .containsEntry("stageNo", 2)
+        .containsEntry("kind", "link")
+        .containsEntry("linkUrl", "https://example.com/audit.pdf")
+        .containsEntry("description", "外部审计报告");
+  }
+
+  @Test
+  void 证据登记_合法文件产出提案并冻结对象键() {
+    stubStages(9L);
+
+    Map<String, Object> result = service.propose(
+        "stages", 55L, "evidence.add",
+        evidenceArgs("file", null, "uploads/42/report.pdf", "本轮上传的扫描报告"));
+
+    assertThat(result).containsEntry("targetCount", 1);
+    Map<String, Object> frozen = json.readMap((String) capturedInsertArgs()[COL_ARGS_JSON]);
+    assertThat(frozen)
+        .containsEntry("kind", "file")
+        .containsEntry("objectKey", "uploads/42/report.pdf");
+  }
+
+  // ── exception.create（提案侧预检） ────────────────────────
+
+  private static Map<String, Object> exceptionArgs(Map<String, Object> overrides) {
+    Map<String, Object> args = new HashMap<>();
+    args.put("projectId", 9L);
+    args.put("riskLevel", "high");
+    args.put("reason", "闭源组件无法升级");
+    args.put("compensation", "启用 WAF 规则并人工周检");
+    args.put("approver", "王经理");
+    args.put("validUntil", LocalDate.now().plusDays(30).toString());
+    if (overrides != null) {
+      args.putAll(overrides);
+    }
+    return args;
+  }
+
+  private void stubFinding(long findingId, long projectId) {
+    Instant at = Instant.parse("2026-01-01T00:00:00Z");
+    when(findingService.getFinding(findingId))
+        .thenReturn(new FindingDto(
+            findingId, 100L, projectId, null, "log4j 反序列化", "critical", "log4j-core",
+            "1.0.0", "OPEN", null, null, null, null, null, Map.of(), List.of(), List.of(),
+            at, at));
+  }
+
+  @Test
+  void 例外审批_非管理员会话可读拒绝且不落库() {
+    // 当前会话是 USER（setUp 默认）：exception.create 的 ADMIN 前置判定必须拦提案。
+    assertThatThrownBy(
+            () -> service.propose("stages", 55L, "exception.create", exceptionArgs(null)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("管理员");
+    verifyNoInteractions(jdbcTemplate);
+  }
+
+  @Test
+  void 例外审批_管理员正常产出() {
+    TenantContext.set(new AuthService.SessionUser(2L, "root", "Root", "ADMIN", 0L, 7L));
+    when(permissionService.grantedTo(anySet())).thenReturn(Set.of());
+    stubStages(9L);
+
+    Map<String, Object> result = service.propose(
+        "stages", 55L, "exception.create", exceptionArgs(null));
+
+    assertThat(result).containsEntry("actionId", "exception.create").containsEntry("targetCount", 1);
+    Map<String, Object> frozen = json.readMap((String) capturedInsertArgs()[COL_ARGS_JSON]);
+    assertThat(frozen)
+        .containsEntry("projectId", 9)
+        .containsEntry("riskLevel", "high")
+        .containsEntry("reason", "闭源组件无法升级")
+        .containsEntry("compensation", "启用 WAF 规则并人工周检")
+        .containsEntry("approver", "王经理")
+        .containsEntry("validUntil", LocalDate.now().plusDays(30).toString());
+  }
+
+  @Test
+  void 例外审批_有效期早于今天时拒绝() {
+    TenantContext.set(new AuthService.SessionUser(2L, "root", "Root", "ADMIN", 0L, 7L));
+    when(permissionService.grantedTo(anySet())).thenReturn(Set.of());
+
+    assertThatThrownBy(
+            () -> service.propose(
+                "stages", 55L, "exception.create",
+                exceptionArgs(Map.of("validUntil", LocalDate.now().minusDays(1).toString()))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("有效期必须 ≥ 今天");
+    verifyNoInteractions(jdbcTemplate);
+  }
+
+  @Test
+  void 例外审批_有效期格式错误时拒绝() {
+    TenantContext.set(new AuthService.SessionUser(2L, "root", "Root", "ADMIN", 0L, 7L));
+    when(permissionService.grantedTo(anySet())).thenReturn(Set.of());
+
+    assertThatThrownBy(
+            () -> service.propose(
+                "stages", 55L, "exception.create",
+                exceptionArgs(Map.of("validUntil", "2026/01/01"))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("YYYY-MM-DD");
+    verifyNoInteractions(jdbcTemplate);
+  }
+
+  @Test
+  void 例外审批_风险等级中文时拒绝() {
+    TenantContext.set(new AuthService.SessionUser(2L, "root", "Root", "ADMIN", 0L, 7L));
+    when(permissionService.grantedTo(anySet())).thenReturn(Set.of());
+
+    assertThatThrownBy(
+            () -> service.propose(
+                "stages", 55L, "exception.create", exceptionArgs(Map.of("riskLevel", "高"))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("critical/high/medium/low");
+    verifyNoInteractions(jdbcTemplate);
+  }
+
+  @Test
+  void 例外审批_发现跨项目时拒绝() {
+    TenantContext.set(new AuthService.SessionUser(2L, "root", "Root", "ADMIN", 0L, 7L));
+    when(permissionService.grantedTo(anySet())).thenReturn(Set.of());
+    stubFinding(501L, 42L);
+
+    assertThatThrownBy(
+            () -> service.propose(
+                "stages", 55L, "exception.create", exceptionArgs(Map.of("findingId", 501L))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("不属于该项目");
+    verifyNoInteractions(jdbcTemplate);
+  }
+
+  @Test
+  void 例外审批_发现为空时跳过归属预检() {
+    TenantContext.set(new AuthService.SessionUser(2L, "root", "Root", "ADMIN", 0L, 7L));
+    when(permissionService.grantedTo(anySet())).thenReturn(Set.of());
+    stubStages(9L);
+
+    // Map.of 不接受 null 值：用 HashMap 构造「显式给了 findingId=null」的参数形态
+    //（模型经 JSON 传 null 时服务收到的是显式 null 键）。
+    Map<String, Object> args = exceptionArgs(null);
+    args.put("findingId", null);
+
+    Map<String, Object> result =
+        service.propose("stages", 55L, "exception.create", args);
+
+    assertThat(result).containsEntry("targetCount", 1);
+    verifyNoInteractions(findingService);
+    Map<String, Object> frozen = json.readMap((String) capturedInsertArgs()[COL_ARGS_JSON]);
+    assertThat(frozen).containsEntry("findingId", null);
+  }
+
+  @Test
+  void 例外审批_原因超长时拒绝() {
+    TenantContext.set(new AuthService.SessionUser(2L, "root", "Root", "ADMIN", 0L, 7L));
+    when(permissionService.grantedTo(anySet())).thenReturn(Set.of());
+
+    assertThatThrownBy(
+            () -> service.propose(
+                "stages", 55L, "exception.create",
+                exceptionArgs(Map.of("reason", "由".repeat(501)))))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("500");
+    verifyNoInteractions(jdbcTemplate);
   }
 
   // ── helpers ──────────────────────────────────────────────

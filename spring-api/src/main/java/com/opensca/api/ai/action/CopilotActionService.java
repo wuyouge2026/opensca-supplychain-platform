@@ -22,6 +22,7 @@ import com.opensca.api.permission.PermissionService;
 import com.opensca.api.project.ProjectController;
 import com.opensca.api.project.ProjectDto;
 import com.opensca.api.project.ProjectService;
+import com.opensca.api.project.ProjectStageService;
 import com.opensca.api.report.ReportCompositeService;
 import com.opensca.api.report.ReportGenerationService;
 import com.opensca.api.scan.ScanController;
@@ -33,6 +34,8 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -106,6 +109,8 @@ public class CopilotActionService {
   private final CustomerService customerService;
   private final AssetService assetService;
   private final RemediationDraftService remediationDraftService;
+  /** 阶段编排服务（stage.transition / evidence.add 提案预检用）；Setter 注入，见字段注释。 */
+  private ProjectStageService projectStageService;
 
   /**
    * 执行后往会话历史补一条记录。
@@ -145,6 +150,19 @@ public class CopilotActionService {
     this.customerService = customerService;
     this.assetService = assetService;
     this.remediationDraftService = remediationDraftService;
+  }
+
+  /**
+   * 注入阶段编排服务（可选依赖）。
+   *
+   * <p>为什么是 Setter 而不是构造参数：本服务的构造签名被六个测试类共用，Task 3 的改动范围
+   * 只允许动提案侧与 {@code CopilotActionServiceProposeTest}；把新依赖塞进构造器会一次性
+   * 波及全部调用点。Spring 对非 final 字段的单 Setter 注入与构造注入等价（单例服务无
+   * 循环依赖），测试侧经同一 Setter 传入 mock——生产与测试用的是同一条注入路径。
+   */
+  @org.springframework.beans.factory.annotation.Autowired
+  void setStageService(ProjectStageService projectStageService) {
+    this.projectStageService = projectStageService;
   }
 
   /**
@@ -277,6 +295,12 @@ public class CopilotActionService {
           proposeRemediationGenerate(action, conversationId, tenantId, actor, args);
       case CopilotActionRegistry.ASSET_CREATE ->
           proposeAssetCreate(action, conversationId, tenantId, actor, args);
+      case CopilotActionRegistry.STAGE_TRANSITION ->
+          proposeStageTransition(action, conversationId, tenantId, actor, args);
+      case CopilotActionRegistry.EVIDENCE_ADD ->
+          proposeEvidenceAdd(action, conversationId, tenantId, actor, args);
+      case CopilotActionRegistry.EXCEPTION_CREATE ->
+          proposeExceptionCreate(action, conversationId, tenantId, actor, args);
       default -> throw new IllegalArgumentException(
           "不支持的动作：" + actionId + "；请刷新页面后重试");
     };
@@ -1009,6 +1033,389 @@ public class CopilotActionService {
   }
 
   /**
+   * 阶段流转提案：转移合法性预检复用 {@link ProjectStageService#validateTransition}，绝不复制规则。
+   *
+   * <p>两道校验的语义不同，必须分开：
+   * <ul>
+   *   <li><b>跳步 / 回退 / 非法状态 → 可读拒绝（不产出提案）</b>：{@code validateTransition}
+   *       抛出的 {@code StateConflictException} 原样透出——那是同一份状态机给人看的文案，
+   *       这里包一层只会丢信息（与简报的「透出文案」约束逐字一致）；</li>
+   *   <li><b>COMPLETED 数据门禁 → 提案放行，失败清单进 preview</b>（设计决定）：用户应当先看到
+   *       「缺什么证据」再决定是补证据、提例外还是强行确认——confirm 时 {@code changeStatus}
+   *       还会再拦一次，这里放行不会变成「门禁被绕过」。</li>
+   * </ul>
+   *
+   * <p>为什么当前状态读 {@code listStages}：它是既有的租户隔离读路径（跨租户 404），
+   * 每阶段带 status；为预检再写一条只查单阶段的 SQL 就是第二份口径。越界 stageNo
+   * 在任何数据库交互之前拒绝（与 {@link #propose} 的「先校验后查库」同序）。
+   */
+  private Map<String, Object> proposeStageTransition(
+      CopilotActionRegistry.ActionDef action,
+      Long conversationId,
+      Long tenantId,
+      AuthService.SessionUser actor,
+      Map<String, Object> args) {
+    Long stageNoBoxed = asLong(args.get("stageNo"));
+    int stageNo = stageNoBoxed == null ? 0 : stageNoBoxed.intValue();
+    if (stageNo < 1 || stageNo > ProjectStageService.STAGE_KEYS.length) {
+      throw new IllegalArgumentException(
+          "阶段号必须是 1-7 的整数（收到 " + (stageNoBoxed == null ? "缺省" : stageNo)
+              + "）；可用 stages.list 工具查询当前阶段");
+    }
+    String target = text(args.get("status"));
+    // 注册表四值白名单：NOT_STARTED 等在查库前就拒绝。原始值进文案，不替模型纠正拼写。
+    if (target == null || target.isBlank()
+        || !STAGE_TARGET_STATUSES.contains(target)) {
+      throw new IllegalArgumentException(
+          "目标状态仅支持 PENDING/IN_PROGRESS/COMPLETED/BLOCKED（收到 \""
+              + orEmpty(target) + "\"）");
+    }
+
+    long projectId = resolveProjectId(args);
+    // 当前阶段状态：租户隔离的既有读路径。items 里的 status 直接用（服务层写入时已是大写四值）。
+    List<Map<String, Object>> stageItems = stageListItems(projectId);
+    String current = null;
+    for (Map<String, Object> item : stageItems) {
+      if (item != null && Integer.valueOf(stageNo).equals(
+              ((Number) item.get("stageNo")).intValue())) {
+        current = text(item.get("status"));
+        break;
+      }
+    }
+    if (current == null) {
+      throw new IllegalArgumentException("项目 " + projectId + " 没有阶段 " + stageNo
+          + "，无法流转；可用 stages.list 工具确认阶段清单");
+    }
+
+    // P0 转移合法性：拒绝语义（跳步/回退/终态）原样透出，不包一层。
+    projectStageService.validateTransition(current, target, stageNo, projectId);
+
+    String owner = text(args.get("owner"));
+    if (owner != null && owner.strip().length() > 120) {
+      throw new IllegalArgumentException("负责人过长（上限 120 字符），请缩短后重试");
+    }
+    String note = text(args.get("note"));
+    if (note != null && note.strip().length() > 500) {
+      throw new IllegalArgumentException("备注过长（上限 500 字符），请缩短后重试");
+    }
+
+    String projectName = resolveProjectName(projectId);
+    List<Map<String, Object>> previewRows = new ArrayList<>(1);
+    Map<String, Object> previewRow = new LinkedHashMap<>();
+    previewRow.put("projectId", projectId);
+    previewRow.put("stageNo", stageNo);
+    previewRow.put("fromStatus", current);
+    previewRow.put("status", target);
+    if (owner != null && !owner.isBlank()) {
+      previewRow.put("owner", owner);
+    }
+    if (note != null && !note.isBlank()) {
+      previewRow.put("note", note);
+    }
+
+    // COMPLETED 数据门禁：只做「让用户先看到」的预检，不拦提案（设计决定）。
+    // 门禁失败清单逐条拼进同一行 preview 文本；confirm 时 changeStatus 会再判一次。
+    if (ProjectStageService.STATUS_COMPLETED.equals(target)) {
+      Map<String, Object> gate = projectStageService.evaluateCompletionGate(stageNo, projectId);
+      List<Map<String, Object>> failures = gateFailures(gate);
+      if (!failures.isEmpty()) {
+        StringBuilder gateText = new StringBuilder("门禁预检未过（确认执行会被拦截），未满足：");
+        for (int i = 0; i < failures.size(); i++) {
+          if (i > 0) {
+            gateText.append("；");
+          }
+          gateText.append("「").append(failures.get(i).get("message")).append("」");
+        }
+        previewRow.put("gate", "FAILED");
+        previewRow.put("gateMessage", gateText.toString());
+      }
+    }
+
+    String summary =
+        "将把项目「"
+            + orEmpty(projectName)
+            + "」的阶段 "
+            + stageNo
+            + " 从 "
+            + current
+            + " 推进到 "
+            + target
+            + (previewRow.get("gate") != null ? "（门禁预检未过，确认执行会被拦截）" : "")
+            + "。";
+
+    Map<String, Object> frozen = new LinkedHashMap<>();
+    frozen.put("projectId", projectId);
+    frozen.put("projectName", projectName);
+    frozen.put("stageNo", stageNo);
+    frozen.put("status", target);
+    frozen.put("owner", orEmpty(owner));
+    frozen.put("note", orEmpty(note));
+    frozen.put("summary", summary);
+
+    previewRows.add(previewRow);
+
+    String proposalId =
+        insertProposal(conversationId, tenantId, actor, action.id(), frozen, previewRows, 1);
+
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("proposalId", proposalId);
+    result.put("actionId", action.id());
+    result.put("actionName", action.name());
+    result.put("targetCount", 1);
+    result.put("projectName", projectName);
+    result.put("summary", summary);
+    result.put("preview", previewRows);
+    result.put("expiresAt", expiresAt().toString());
+    return result;
+  }
+
+  /**
+   * 阶段证据登记提案：kind 分流校验，file 的 objectKey 必须 uploads/ 前缀（防拼造）。
+   *
+   * <p>为什么 objectKey 要前缀校验：它名义上来自「本轮对话附件的存储回执」，模型给不出真实键
+   * 就该拒绝而不是猜——与 {@link #proposeUploadScan} 的「冻结不 statObject、仅非空校验」先例
+   * 一致，执行期才校验对象存在性；但 {@code uploads/} 前缀是注册表描述里写明的硬约定
+   * （对象存储里证据/附件只落这个前缀下），提案期就能拦住拼造的任意路径。
+   */
+  private Map<String, Object> proposeEvidenceAdd(
+      CopilotActionRegistry.ActionDef action,
+      Long conversationId,
+      Long tenantId,
+      AuthService.SessionUser actor,
+      Map<String, Object> args) {
+    String kind = text(args.get("kind"));
+    // 与 riskLevel 同一口径：模型给的值先 strip 再小写比对（"FILE"/"Link" 都认），非白名单拒绝。
+    String normalizedKind = kind == null ? "" : kind.strip().toLowerCase(Locale.ROOT);
+    if (!"link".equals(normalizedKind) && !"file".equals(normalizedKind)) {
+      throw new IllegalArgumentException(
+          "证据类型仅支持 link（登记链接）/ file（落位附件），收到 \"" + orEmpty(kind) + "\"");
+    }
+
+    long projectId = resolveProjectId(args);
+    Long stageNoBoxed = asLong(args.get("stageNo"));
+    int stageNo = stageNoBoxed == null ? 0 : stageNoBoxed.intValue();
+    if (stageNo < 1 || stageNo > ProjectStageService.STAGE_KEYS.length) {
+      throw new IllegalArgumentException("阶段号必须是 1-7 的整数；可用 stages.list 工具查询");
+    }
+
+    String linkUrl = text(args.get("linkUrl"));
+    String objectKey = text(args.get("objectKey"));
+    String description = text(args.get("description"));
+    if ("link".equals(normalizedKind)) {
+      if (linkUrl == null || linkUrl.isBlank()) {
+        throw new IllegalArgumentException(
+            "kind=link 时必须提供 linkUrl（证据链接地址）；文件请改用 kind=file 并给 objectKey");
+      }
+      String trimmed = linkUrl.strip();
+      if (!trimmed.toLowerCase(Locale.ROOT).startsWith("http://")
+          && !trimmed.toLowerCase(Locale.ROOT).startsWith("https://")) {
+        throw new IllegalArgumentException(
+            "linkUrl 必须以 http(s):// 开头，收到 \"" + linkUrl + "\"");
+      }
+    } else {
+      if (objectKey == null || objectKey.isBlank()) {
+        throw new IllegalArgumentException(
+            "kind=file 时必须提供 objectKey（本轮对话附件的对象键，形如 uploads/<id>/<文件名>）；"
+                + "链接请改用 kind=link 并给 linkUrl");
+      }
+      if (!objectKey.startsWith("uploads/")) {
+        throw new IllegalArgumentException(
+            "objectKey 必须以 uploads/ 开头（本轮对话附件的对象键），禁止自行拼造路径；"
+                + "收到 \"" + objectKey + "\"");
+      }
+    }
+    if (description != null && description.strip().length() > 300) {
+      throw new IllegalArgumentException("证据说明过长（上限 300 字符），请缩短后重试");
+    }
+
+    String projectName = resolveProjectName(projectId);
+
+    String summary =
+        "将为项目「"
+            + orEmpty(projectName)
+            + "」的阶段 "
+            + stageNo
+            + " 登记证据（"
+            + ("link".equals(normalizedKind)
+                ? "链接：" + linkUrl.strip()
+                : "文件：" + objectKey)
+            + "）。";
+
+    Map<String, Object> frozen = new LinkedHashMap<>();
+    frozen.put("projectId", projectId);
+    frozen.put("projectName", projectName);
+    frozen.put("stageNo", stageNo);
+    frozen.put("kind", normalizedKind);
+    frozen.put("linkUrl", orEmpty("link".equals(normalizedKind) ? linkUrl.strip() : null));
+    frozen.put("objectKey", orEmpty(objectKey));
+    frozen.put("description", orEmpty(description));
+    frozen.put("summary", summary);
+
+    Map<String, Object> previewRow = new LinkedHashMap<>();
+    previewRow.put("projectId", projectId);
+    previewRow.put("stageNo", stageNo);
+    previewRow.put("kind", normalizedKind);
+    if ("link".equals(normalizedKind)) {
+      previewRow.put("linkUrl", linkUrl.strip());
+    } else {
+      previewRow.put("objectKey", objectKey);
+    }
+    if (description != null && !description.isBlank()) {
+      previewRow.put("description", description);
+    }
+    List<Map<String, Object>> previewRows = List.of(previewRow);
+
+    String proposalId =
+        insertProposal(conversationId, tenantId, actor, action.id(), frozen, previewRows, 1);
+
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("proposalId", proposalId);
+    result.put("actionId", action.id());
+    result.put("actionName", action.name());
+    result.put("targetCount", 1);
+    result.put("projectName", projectName);
+    result.put("summary", summary);
+    result.put("preview", previewRows);
+    result.put("expiresAt", expiresAt().toString());
+    return result;
+  }
+
+  /**
+   * 例外审批提案（ADMIN 前置判定 + 全字段提案期校验）。
+   *
+   * <p>为什么非 ADMIN 在提案阶段就拒绝（用户拍板）：例外是豁免阶段门禁的管理员动作，
+   * 让普通用户拿到一张「点下去必然 403」的卡片没有意义——文案直接引导找管理员
+   * （与 {@link AdminGuard#requireAdmin} 的角色集合口径一致：任一 ADMIN 即通过）。
+   * 这是第一个按角色拦提案的动作；确认侧 Task 4 仍会再判一次，两侧不混。
+   *
+   * <p>其余校验全部在提案期完成：riskLevel 白名单、validUntil 解析与 ≥ 今天、
+   * reason/compensation/approver 限长、findingId 归属预检（可选字段，有值才查）——
+   * 口径与 {@code ProjectExceptionService.create} 对齐（提案期可读拒绝 vs 确认侧保持
+   * PENDING + 可读错误，两条路径语义不得混）。
+   */
+  private Map<String, Object> proposeExceptionCreate(
+      CopilotActionRegistry.ActionDef action,
+      Long conversationId,
+      Long tenantId,
+      AuthService.SessionUser actor,
+      Map<String, Object> args) {
+    // ADMIN 前置判定：读当前会话用户的角色集合（同一 actor 取法：TenantContext），
+    // 任一角色为 ADMIN（大小写不敏感，AdminGuard 同口径）即放行。
+    if (actor.roles() == null
+        || actor.roles().stream().noneMatch(role -> "ADMIN".equalsIgnoreCase(role))) {
+      throw new IllegalArgumentException(
+          "例外审批是管理员专属动作：当前账号不是管理员，无法起草例外提案；请联系管理员，"
+              + "或由管理员在例外与 VEX 页面直接登记");
+    }
+
+    long projectId = resolveProjectId(args);
+    Long findingId = asLong(args.get("findingId"));
+    String riskLevel = text(args.get("riskLevel"));
+    String normalizedRiskLevel = riskLevel == null ? "" : riskLevel.strip().toLowerCase(Locale.ROOT);
+    if (!RISK_LEVELS.contains(normalizedRiskLevel)) {
+      throw new IllegalArgumentException(
+          "风险等级仅支持 critical/high/medium/low（收到 \"" + orEmpty(riskLevel) + "\"）");
+    }
+    String reason = text(args.get("reason"));
+    if (reason == null || reason.isBlank()) {
+      throw new IllegalArgumentException("缺少例外原因：请说明为什么不能修复该风险或为什么接受它");
+    }
+    if (reason.strip().length() > 500) {
+      throw new IllegalArgumentException("例外原因过长（上限 500 字符），请缩短后重试");
+    }
+    String compensation = text(args.get("compensation"));
+    if (compensation == null || compensation.isBlank()) {
+      throw new IllegalArgumentException("缺少补偿措施：请说明接受风险后的缓解手段（如 WAF 规则、人工巡检）");
+    }
+    if (compensation.strip().length() > 500) {
+      throw new IllegalArgumentException("补偿措施过长（上限 500 字符），请缩短后重试");
+    }
+    String approver = text(args.get("approver"));
+    if (approver == null || approver.isBlank()) {
+      throw new IllegalArgumentException("缺少审批人：请提供审批人姓名/账号（业务留痕）");
+    }
+    if (approver.strip().length() > 80) {
+      throw new IllegalArgumentException("审批人过长（上限 80 字符），请缩短后重试");
+    }
+    String validUntilRaw = text(args.get("validUntil"));
+    if (validUntilRaw == null || validUntilRaw.isBlank()) {
+      throw new IllegalArgumentException(
+          "缺少有效期：请提供 validUntil（YYYY-MM-DD 格式，必须 ≥ 今天）");
+    }
+    LocalDate validUntil;
+    try {
+      validUntil = LocalDate.parse(validUntilRaw.strip());
+    } catch (DateTimeParseException ex) {
+      throw new IllegalArgumentException(
+          "有效期格式必须是 YYYY-MM-DD（收到 \"" + validUntilRaw + "\"）");
+    }
+    if (validUntil.isBefore(LocalDate.now())) {
+      throw new IllegalArgumentException(
+          "有效期必须 ≥ 今天（收到 " + validUntil + "）；过期例外的门禁豁免无意义");
+    }
+
+    // findingId 归属预检（可选字段）：有值才查，getFinding 按租户过滤；
+    // 存在但属于其它项目 → 可读拒绝，不给一张确认时必然 404 的卡片。
+    String findingTitle = "";
+    if (findingId != null) {
+      FindingDto finding = findingService.getFinding(findingId);
+      if (finding == null || finding.projectId() == null
+          || finding.projectId().longValue() != projectId) {
+        throw new IllegalArgumentException(
+            "风险 " + findingId + " 不属于该项目（projectId=" + projectId + "），"
+                + "请用该项目下的 findingId（可用 findings.top / findings.stats 查询）");
+      }
+      findingTitle = finding.title() == null ? "" : finding.title();
+    }
+
+    String projectName = resolveProjectName(projectId);
+    String summary =
+        "将为项目「"
+            + orEmpty(projectName)
+            + "」起草例外审批（"
+            + normalizedRiskLevel
+            + (findingId == null ? "" : "，关联风险「" + findingTitle + "」#" + findingId)
+            + "，有效期至 "
+            + validUntil
+            + "）：例外只豁免阶段门禁，不改变风险事实，须管理员确认生效。";
+
+    Map<String, Object> frozen = new LinkedHashMap<>();
+    frozen.put("projectId", projectId);
+    frozen.put("projectName", projectName);
+    frozen.put("findingId", findingId);
+    frozen.put("riskLevel", normalizedRiskLevel);
+    frozen.put("reason", reason.strip());
+    frozen.put("compensation", compensation.strip());
+    frozen.put("approver", approver.strip());
+    frozen.put("validUntil", validUntil.toString());
+    frozen.put("summary", summary);
+
+    Map<String, Object> previewRow = new LinkedHashMap<>();
+    previewRow.put("projectId", projectId);
+    if (findingId != null) {
+      previewRow.put("findingId", findingId);
+    }
+    previewRow.put("riskLevel", normalizedRiskLevel);
+    previewRow.put("validUntil", validUntil.toString());
+    previewRow.put("approver", approver.strip());
+    List<Map<String, Object>> previewRows = List.of(previewRow);
+
+    String proposalId =
+        insertProposal(conversationId, tenantId, actor, action.id(), frozen, previewRows, 1);
+
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("proposalId", proposalId);
+    result.put("actionId", action.id());
+    result.put("actionName", action.name());
+    result.put("targetCount", 1);
+    result.put("projectName", projectName);
+    result.put("summary", summary);
+    result.put("preview", previewRows);
+    result.put("expiresAt", expiresAt().toString());
+    return result;
+  }
+
+  /**
    * 提案行落库（各动作共用）：expires_at = now + 10min。
    *
    * @return 提案 id
@@ -1117,6 +1524,50 @@ public class CopilotActionService {
   /** 取字符串参数：不做 trim，保留模型原始值（状态校验依赖这一点）。 */
   private static String text(Object value) {
     return value == null ? null : String.valueOf(value);
+  }
+
+  /**
+   * 例外审批的合法风险等级（critical/high/medium/low）：与 {@code ProjectExceptionService}
+   * 的白名单同源口径（提案侧归一小写比对，冻结值统一小写）。
+   */
+  private static final Set<String> RISK_LEVELS = Set.of("critical", "high", "medium", "low");
+
+  /**
+   * stage.transition 的合法目标状态四值：与 {@code ProjectStageService} 的 P0 状态机同源
+   * （四个 STATUS_* 公开常量拼出同一份集合，不复制字面量）。NOT_STARTED 等一律拒绝。
+   */
+  private static final Set<String> STAGE_TARGET_STATUSES =
+      Set.of(
+          ProjectStageService.STATUS_PENDING,
+          ProjectStageService.STATUS_IN_PROGRESS,
+          ProjectStageService.STATUS_COMPLETED,
+          ProjectStageService.STATUS_BLOCKED);
+
+  /**
+   * 阶段列表里的 items（阶段流转提案预检用）。
+   *
+   * <p>复用 {@link ProjectStageService#listStages}（租户隔离读路径），只取 items；
+   * 服务层不可用时（异常注入/装配缺失）折叠成空列表，走到「没有阶段」的可读拒绝——
+   * 预检失败不该变成 500。
+   */
+  private List<Map<String, Object>> stageListItems(long projectId) {
+    try {
+      Object items = projectStageService.listStages(projectId).get("items");
+      return items instanceof List<?> list ? (List<Map<String, Object>>) list : List.of();
+    } catch (RuntimeException ex) {
+      log.warn("阶段清单读取失败（提案预检按无阶段拒绝）: projectId={}", projectId, ex);
+      return List.of();
+    }
+  }
+
+  /** 门禁结论里的失败规则列表（{@code evaluateCompletionGate} 的 failures 字段）。 */
+  @SuppressWarnings("unchecked")
+  private static List<Map<String, Object>> gateFailures(Map<String, Object> gate) {
+    if (gate == null) {
+      return List.of();
+    }
+    Object value = gate.get("failures");
+    return value instanceof List ? (List<Map<String, Object>>) value : List.of();
   }
 
   /** 面向展示的文本：缺字段时给空串（前端按空串省略整行，避免多一种 null 形态）。 */
@@ -1881,11 +2332,12 @@ public class CopilotActionService {
   }
 
   /**
-   * 批次②起的七个动作：冻结参数自带摘要，执行记录直接复用。
+   * 批次②起的十个动作：冻结参数自带摘要，执行记录直接复用。
    *
    * <p>批次②：report.generate / scan.create.repo / scan.cancel；批次③追加 customer.create /
    * project.create / remediation.generate / asset.create——它们的提案同样在 propose 时生成
-   * 人话摘要，确认前后同一句话。
+   * 人话摘要，确认前后同一句话。2026-12-19 阶段编排批次追加 stage.transition / evidence.add /
+   * exception.create（提案侧同构）。
    */
   private static boolean hasFrozenSummary(String actionId) {
     return CopilotActionRegistry.REPORT_GENERATE.equals(actionId)
@@ -1895,7 +2347,10 @@ public class CopilotActionService {
         || CopilotActionRegistry.CUSTOMER_CREATE.equals(actionId)
         || CopilotActionRegistry.PROJECT_CREATE.equals(actionId)
         || CopilotActionRegistry.REMEDIATION_GENERATE.equals(actionId)
-        || CopilotActionRegistry.ASSET_CREATE.equals(actionId);
+        || CopilotActionRegistry.ASSET_CREATE.equals(actionId)
+        || CopilotActionRegistry.STAGE_TRANSITION.equals(actionId)
+        || CopilotActionRegistry.EVIDENCE_ADD.equals(actionId)
+        || CopilotActionRegistry.EXCEPTION_CREATE.equals(actionId);
   }
 
   /** 复核状态码 → 中文（历史文案用；未知码原样返回，不吞信息）。 */
