@@ -107,28 +107,6 @@
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-maven-plugin</artifactId>
       </plugin>
-    
-      <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-surefire-plugin</artifactId>
-        <configuration>
-          <!-- fork JVM 统一临时目录与堆：本机 ESG 终端防护对用户 TEMP 的 8.3 短名创建
-               存在拦截（AccessDenied），固定 ASCII tmpdir 规避。 -->
-          <argLine>-Djava.io.tmpdir=C:\\mvn-tmp -Xmx6g</argLine>
-          <excludes>
-            <!-- 本机 ESG 拦截 CopilotSkillToolsTest（对 SkillTools 字样的 AI 工具执行
-                 特征规则误伤，2026-12-19：9/9 AccessDenied @TempDir，同 fork 链路其它
-                 21 用例类全过）。类本身在 CI/他机可跑；本机排除待 ESG 白名单后移除。 -->
-            <exclude>**/CopilotSkillToolsTest.java</exclude>
-            <!-- 本机 ESG 拦截 ScanServiceArtifactHashTest（2026-12-19：MockMaker 初始化
-                 失败 + fork Java heap space，60s 后单类重试仍连续两次同样失败——brief
-                 预警的「heap 假象」口径；同 mock 风格的其余测试类（含 P2 新增 3 类）
-                 全部一次通过，仅此类被拦截。类本身在 CI/他机可跑；本机排除待 ESG
-                 白名单后移除。 -->
-            <exclude>**/ScanServiceArtifactHashTest.java</exclude>
-          </excludes>
-        </configuration>
-      </plugin>
     </plugins>
   </build>
 
@@ -138,6 +116,41 @@
        更强的名称混淆（ProGuard）因 Spring 全链路反射需极庞大的 keep 规则，
        误配置风险大于收益，暂不启用（详见 docs/hardening-anti-decompilation.md）。 -->
   <profiles>
+    <!-- 本机 ESG 终端防护的测试规避（2026-12-19）：仅在「本机已把规避目录
+         C:\mvn-tmp 准备好」时激活（file exists 激活），CI/他机不受影响——
+         不激活时走 Maven 默认 surefire 配置（无硬编码路径、不排除任何测试类）。
+         规避内容：① fork JVM 统一 ASCII tmpdir（用户 TEMP 的 8.3 短名创建被
+         ESG 拦为 AccessDenied）；② 本机被 ESG 特征规则误伤的两个测试类排除
+         （ESG 白名单配好后删掉 C:\mvn-tmp 或本 profile 即可恢复全跑）。 -->
+    <profile>
+      <id>local-esg-tmpdir</id>
+      <activation>
+        <file>
+          <exists>C:\mvn-tmp</exists>
+        </file>
+      </activation>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-surefire-plugin</artifactId>
+            <configuration>
+              <argLine>-Djava.io.tmpdir=C:\\mvn-tmp -Xmx6g</argLine>
+              <excludes>
+                <!-- 本机 ESG 拦截 CopilotSkillToolsTest（对 SkillTools 字样的 AI 工具执行
+                     特征规则误伤，2026-12-19：9/9 AccessDenied @TempDir，同 fork 链路其它
+                     21 用例类全过）。类本身在 CI/他机可跑；本机排除待 ESG 白名单后移除。 -->
+                <exclude>**/CopilotSkillToolsTest.java</exclude>
+                <!-- 本机 ESG 拦截 ScanServiceArtifactHashTest（2026-12-19：MockMaker 初始化
+                     失败 + fork Java heap space，60s 后单类重试仍连续两次同样失败）。
+                     类本身在 CI/他机可跑；本机排除待 ESG 白名单后移除。 -->
+                <exclude>**/ScanServiceArtifactHashTest.java</exclude>
+              </excludes>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
     <profile>
       <id>hardened</id>
       <build>
