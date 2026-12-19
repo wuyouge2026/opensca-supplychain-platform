@@ -269,6 +269,9 @@ services:
       - ${OPENSCA_FINE_TUNED_DIR:-D:/Thinkpad/Desktop/新的/供应链/models/fine-tuned}:/models/fine-tuned:ro
       # 自定义规则目录根（/api/system/custom-rule-dirs 列举与扫描器 custom_rules_path 消费）
       - ./data/custom-rules:/app/data/custom-rules
+      # Copilot 技能包目录（目录即真相源：/api/ai/copilot/skills 的 CRUD 落这里；2026-12-19
+      # 挂宿主目录——此前在容器可写层，docker compose build/up --force-recreate 会丢自定义技能）
+      - ./data/copilot-skills:/app/copilot-skills
     environment:
       # Copilot 写动作开关（默认 false）。权限模型与提案/确认链路已就绪；
       # 打开后模型才可能产出「动作提案」，且必须经用户在卡片上确认才会改数据。

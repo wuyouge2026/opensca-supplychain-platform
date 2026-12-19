@@ -29,6 +29,23 @@ vi.mock('../api/client', () => ({
   restoreCopilotKnowledge: vi.fn(),
   getRulehubStatus: vi.fn().mockResolvedValue({ channels: [] }),
   getAiConfig: vi.fn().mockResolvedValue({}),
+  fetchCurrentUser: vi.fn().mockResolvedValue({ roles: ['ADMIN'], permissions: [] }),
+}))
+
+// 技能包管理 API（2026-12-19）：SkillsPage 新接的 CRUD 模块
+vi.mock('../api/skills', () => ({
+  fetchCopilotSkills: vi.fn().mockResolvedValue({
+    items: [
+      { name: 'platform-operations', description: '平台操作地图', valid: true, fileCount: 0, scriptCount: 0, updatedAt: '2026-12-19T00:00:00Z' },
+      { name: 'dengbao-baseline-guide', description: '等保基线口径', valid: true, fileCount: 1, scriptCount: 0, updatedAt: '2026-12-19T00:00:00Z' },
+    ],
+  }),
+  fetchCopilotSkill: vi.fn().mockResolvedValue({ name: 'platform-operations', skillMd: '---\nname: platform-operations\ndescription: x\n---\n# 标题', files: [] }),
+  createCopilotSkill: vi.fn().mockResolvedValue({ name: 'new-skill' }),
+  updateCopilotSkill: vi.fn().mockResolvedValue({ name: 'platform-operations' }),
+  deleteCopilotSkill: vi.fn().mockResolvedValue({ deleted: true }),
+  uploadCopilotSkill: vi.fn().mockResolvedValue({ name: 'uploaded-skill' }),
+  SKILL_MD_TEMPLATE: '---\nname: my-skill\ndescription: x\n---\n',
 }))
 
 function renderAt(path, comp) {
