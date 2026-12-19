@@ -10,6 +10,10 @@ import { fetchProjectStages, advanceProjectStage } from '../api/stages'
 vi.mock('../api/stages', () => ({
   fetchProjectStages: vi.fn(),
   advanceProjectStage: vi.fn(),
+  listStageEvidence: vi.fn(),
+  downloadStageEvidence: vi.fn(),
+  addStageEvidenceLink: vi.fn(),
+  deleteStageEvidence: vi.fn(),
 }))
 
 // 权限：默认授予 project:edit（推进控件的显隐用例单独 mock）

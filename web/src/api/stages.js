@@ -63,3 +63,90 @@ export async function advanceProjectStage(projectId, stageNo, body) {
     data: body,
   })
 }
+
+/**
+ * GET /projects/:projectId/stages/:stageNo/evidence — 阶段证据列表（登录用户可读）。
+ *
+ * @param {string|number} projectId 项目 ID
+ * @param {number} stageNo 阶段号 1..7
+ * @returns {Promise<object>} { projectId, stageNo, projectName, items: [{ id, stageNo,
+ *   evidenceType, fileOrLink, sha256, description, createdBy, createdAt }] }
+ */
+export async function listStageEvidence(projectId, stageNo) {
+  return stageRequest({
+    method: 'get',
+    url: `/projects/${encodeURIComponent(projectId)}/stages/${stageNo}/evidence`,
+  })
+}
+
+/**
+ * GET /projects/:projectId/stages/:stageNo/evidence/:evidenceId/download — 下载上传型证据。
+ *
+ * 服务端流式回读 MinIO（Content-Disposition: attachment）；令牌走 Authorization 头，
+ * 因此用 sdk request 拉 blob 后落盘，不把 token 拼进 URL。链接型证据服务端 400。
+ *
+ * @param {string|number} projectId 项目 ID
+ * @param {number} stageNo 阶段号
+ * @param {string|number} evidenceId 证据 ID
+ * @param {string} [filename] 落盘文件名（默认取对象键尾段）
+ */
+export async function downloadStageEvidence(projectId, stageNo, evidenceId, filename) {
+  let res
+  try {
+    res = await request({
+      method: 'get',
+      url: `/projects/${encodeURIComponent(projectId)}/stages/${stageNo}/evidence/${encodeURIComponent(evidenceId)}/download`,
+      responseType: 'blob',
+    })
+  } catch (err) {
+    const message =
+      err.response?.data?.message ||
+      err.response?.data?.error ||
+      err.message ||
+      '证据下载失败'
+    const error = new Error(message)
+    error.status = err.response?.status
+    error.response = err.response
+    throw error
+  }
+  const blob = res.data
+  const objectUrl = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = objectUrl
+  if (filename) link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(objectUrl)
+}
+
+/**
+ * POST /projects/:projectId/stages/:stageNo/evidence — 手工登记链接型证据（需 project:edit）。
+ *
+ * @param {string|number} projectId 项目 ID
+ * @param {number} stageNo 阶段号
+ * @param {{link: string, description?: string}} body 链接必填，说明可选
+ * @returns {Promise<object>} 登记后的证据元数据
+ */
+export async function addStageEvidenceLink(projectId, stageNo, body) {
+  return stageRequest({
+    method: 'post',
+    url: `/projects/${encodeURIComponent(projectId)}/stages/${stageNo}/evidence`,
+    data: body,
+  })
+}
+
+/**
+ * DELETE /projects/:projectId/stages/:stageNo/evidence/:evidenceId — 删除证据（创建者或 ADMIN）。
+ *
+ * @param {string|number} projectId 项目 ID
+ * @param {number} stageNo 阶段号
+ * @param {string|number} evidenceId 证据 ID
+ * @returns {Promise<object>} { evidenceId, deleted: true }
+ */
+export async function deleteStageEvidence(projectId, stageNo, evidenceId) {
+  return stageRequest({
+    method: 'delete',
+    url: `/projects/${encodeURIComponent(projectId)}/stages/${stageNo}/evidence/${encodeURIComponent(evidenceId)}`,
+  })
+}

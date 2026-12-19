@@ -17,7 +17,13 @@ import TimelineConnector from '@mui/lab/TimelineConnector'
 import TimelineContent from '@mui/lab/TimelineContent'
 import TimelineDot from '@mui/lab/TimelineDot'
 import { formatDateTime } from '../utils'
-import { fetchProjectStages, advanceProjectStage } from '../api/stages'
+import {
+  fetchProjectStages,
+  advanceProjectStage,
+  listStageEvidence,
+  downloadStageEvidence,
+  addStageEvidenceLink,
+} from '../api/stages'
 import { Permission } from '../access/permissions'
 import { usePermissions } from '../hooks/usePermissions'
 
@@ -191,6 +197,160 @@ function StageActions({ projectId, stage, onAdvanced, onNotify }) {
   )
 }
 
+/** 上传型证据的对象键前缀（MinIO evidence/ 分层）；其余按链接型处理。 */
+const UPLOAD_EVIDENCE_PREFIX = 'evidence/'
+
+function isUploadEvidence(fileOrLink) {
+  return typeof fileOrLink === 'string' && fileOrLink.startsWith(UPLOAD_EVIDENCE_PREFIX)
+}
+
+function evidenceFileName(fileOrLink, id) {
+  if (typeof fileOrLink !== 'string') return `evidence-${id}`
+  const tail = fileOrLink.split('/').filter(Boolean).pop()
+  return tail || `evidence-${id}`
+}
+
+function isHttpLink(value) {
+  return typeof value === 'string' && /^https?:\/\//i.test(value)
+}
+
+/**
+ * 阶段证据区（P3，2026-12-19）：每个阶段行可展开列出证据。
+ * 上传型（fileOrLink 以 evidence/ 开头）给「下载」按钮（blob 下载带 Authorization）；
+ * 链接型给「打开链接」；有 project:edit 时可手工登记链接。
+ */
+function StageEvidence({ projectId, stageNo, canEdit, onNotify }) {
+  const [open, setOpen] = useState(false)
+  const [items, setItems] = useState([])
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [link, setLink] = useState('')
+  const [description, setDescription] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const load = () => {
+    setLoading(true)
+    setError('')
+    listStageEvidence(projectId, stageNo)
+      .then((result) => setItems(Array.isArray(result?.items) ? result.items : []))
+      .catch((err) => setError(err.message || '证据加载失败'))
+      .finally(() => setLoading(false))
+  }
+
+  const toggle = () => {
+    const next = !open
+    setOpen(next)
+    if (next) load()
+  }
+
+  const handleDownload = async (item) => {
+    try {
+      await downloadStageEvidence(
+        projectId, stageNo, item.id, evidenceFileName(item.fileOrLink, item.id))
+    } catch (err) {
+      onNotify?.(err.message || '证据下载失败')
+    }
+  }
+
+  const handleAddLink = async () => {
+    if (!link.trim()) {
+      onNotify?.('链接不能为空')
+      return
+    }
+    setBusy(true)
+    try {
+      await addStageEvidenceLink(projectId, stageNo, {
+        link: link.trim(),
+        description: description.trim() || undefined,
+      })
+      setLink('')
+      setDescription('')
+      load()
+    } catch (err) {
+      onNotify?.(err.message || '证据登记失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Box sx={{ mt: 1 }}>
+      <Button size="small" variant="text" onClick={toggle}
+        data-testid={`project-stage-evidence-toggle-${stageNo}`}>
+        {open ? '收起证据' : '证据'}
+      </Button>
+      {open && (
+        <Box data-testid={`project-stage-evidence-panel-${stageNo}`} sx={{ mt: 1, pl: 1 }}>
+          {loading && <CircularProgress size={16} />}
+          {error && (
+            <Alert severity="error" data-testid={`project-stage-evidence-error-${stageNo}`}>
+              {error}
+            </Alert>
+          )}
+          {!loading && !error && items.length === 0 && (
+            <Typography variant="caption" sx={{ color: 'text.secondary' }}
+              data-testid={`project-stage-evidence-empty-${stageNo}`}>
+              暂无证据
+            </Typography>
+          )}
+          {items.map((item) => {
+            const upload = isUploadEvidence(item.fileOrLink)
+            return (
+              <Box key={item.id} sx={{ py: 0.5 }}
+                data-testid={`project-stage-evidence-item-${stageNo}-${item.id}`}>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                  <Chip size="small" label={item.evidenceType}
+                    data-testid={`project-stage-evidence-type-${stageNo}-${item.id}`} />
+                  <Typography variant="caption" sx={{ wordBreak: 'break-all' }}
+                    data-testid={`project-stage-evidence-file-${stageNo}-${item.id}`}>
+                    {item.fileOrLink}
+                  </Typography>
+                  {upload ? (
+                    <Button size="small" variant="outlined"
+                      data-testid={`project-stage-evidence-download-${stageNo}-${item.id}`}
+                      onClick={() => handleDownload(item)}>
+                      下载
+                    </Button>
+                  ) : isHttpLink(item.fileOrLink) ? (
+                    <Button size="small" variant="outlined" component="a"
+                      href={item.fileOrLink} target="_blank" rel="noopener noreferrer"
+                      data-testid={`project-stage-evidence-open-${stageNo}-${item.id}`}>
+                      打开链接
+                    </Button>
+                  ) : null}
+                </Box>
+                {item.description && (
+                  <Typography variant="caption" sx={{ display: 'block', color: 'text.secondary' }}>
+                    {item.description}
+                  </Typography>
+                )}
+                <Typography variant="caption" sx={{ display: 'block', color: 'text.disabled' }}>
+                  {`${item.createdBy || '—'}${item.createdAt ? ` · ${formatDateTime(item.createdAt)}` : ''}`}
+                </Typography>
+              </Box>
+            )
+          })}
+          {canEdit && (
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 1, flexWrap: 'wrap' }}>
+              <TextField size="small" label="证据链接" value={link}
+                onChange={(e) => setLink(e.target.value)}
+                inputProps={{ 'data-testid': `project-stage-evidence-link-input-${stageNo}` }} />
+              <TextField size="small" label="说明（可选）" value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                inputProps={{ 'data-testid': `project-stage-evidence-desc-input-${stageNo}` }} />
+              <Button size="small" variant="contained" disabled={busy}
+                data-testid={`project-stage-evidence-add-${stageNo}`}
+                onClick={handleAddLink}>
+                登记链接
+              </Button>
+            </Box>
+          )}
+        </Box>
+      )}
+    </Box>
+  )
+}
+
 export default function ProjectStageTimeline({ projectId }) {
   const { has, loading: permissionsLoading } = usePermissions()
   const canEdit = !permissionsLoading && has(Permission.PROJECT_EDIT)
@@ -303,6 +463,12 @@ export default function ProjectStageTimeline({ projectId }) {
                     onNotify={setNotice}
                   />
                 )}
+                <StageEvidence
+                  projectId={projectId}
+                  stageNo={stage.stageNo}
+                  canEdit={canEdit}
+                  onNotify={setNotice}
+                />
               </TimelineContent>
             </TimelineItem>
           )
