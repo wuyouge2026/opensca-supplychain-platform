@@ -215,8 +215,8 @@ public class ProjectStageEvidenceService {
       sha256 = null; // 链接型证据平台不持有内容，如实留 NULL，绝不伪造哈希
     }
 
-    long evidenceId = insertEvidence(projectId, stageNo, TYPE_MANUAL_UPLOAD, fileOrLink,
-        sha256, normalizedDescription, actor);
+    long evidenceId = insertEvidence(tenantId, projectId, stageNo, TYPE_MANUAL_UPLOAD,
+        fileOrLink, sha256, normalizedDescription, actor);
 
     Map<String, Object> detail = new LinkedHashMap<>();
     detail.put("evidenceId", evidenceId);
@@ -349,7 +349,7 @@ public class ProjectStageEvidenceService {
           projectId, stageNo, objectKey);
       return;
     }
-    insertAutoEvidence(projectId, stageNo, objectKey);
+    insertAutoEvidence(tenantScope.requireTenantId(), projectId, stageNo, objectKey);
     Map<String, Object> detail = new LinkedHashMap<>();
     detail.put("stageNo", stageNo);
     detail.put("evidenceType", TYPE_SCAN_RESULT);
@@ -417,31 +417,32 @@ public class ProjectStageEvidenceService {
     return null; // 由 lastUploadSha256 提供，不再单独读取
   }
 
-  private long insertEvidence(long projectId, int stageNo, String evidenceType,
+  private long insertEvidence(long tenantId, long projectId, int stageNo, String evidenceType,
       String fileOrLink, String sha256, String description, String createdBy) {
     KeyHolder keyHolder = new GeneratedKeyHolder();
     jdbcTemplate.update(con -> {
       var ps = con.prepareStatement(
           """
           INSERT INTO project_stage_evidence
-            (project_id, stage_no, evidence_type, file_or_link, sha256, description, created_by)
-          VALUES (?, ?, ?, ?, ?, ?, ?)
+            (tenant_id, project_id, stage_no, evidence_type, file_or_link, sha256, description, created_by)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
           """, new String[] {"id"});
-      ps.setLong(1, projectId);
-      ps.setInt(2, stageNo);
-      ps.setString(3, evidenceType);
-      ps.setString(4, fileOrLink);
+      ps.setLong(1, tenantId);
+      ps.setLong(2, projectId);
+      ps.setInt(3, stageNo);
+      ps.setString(4, evidenceType);
+      ps.setString(5, fileOrLink);
       if (sha256 == null) {
-        ps.setNull(5, java.sql.Types.VARCHAR);
-      } else {
-        ps.setString(5, sha256);
-      }
-      if (description == null) {
         ps.setNull(6, java.sql.Types.VARCHAR);
       } else {
-        ps.setString(6, description);
+        ps.setString(6, sha256);
       }
-      ps.setString(7, createdBy);
+      if (description == null) {
+        ps.setNull(7, java.sql.Types.VARCHAR);
+      } else {
+        ps.setString(7, description);
+      }
+      ps.setString(8, createdBy);
       return ps;
     }, keyHolder);
     Number key = keyHolder.getKey();
@@ -455,14 +456,14 @@ public class ProjectStageEvidenceService {
    * 自动采集的落库路径：不需要生成主键（审计 target_id 用项目 ID），走参数化
    * varargs INSERT——与手工路径同一列清单，少一层 KeyHolder 装配。
    */
-  private void insertAutoEvidence(long projectId, int stageNo, String objectKey) {
+  private void insertAutoEvidence(long tenantId, long projectId, int stageNo, String objectKey) {
     jdbcTemplate.update(
         """
         INSERT INTO project_stage_evidence
-          (project_id, stage_no, evidence_type, file_or_link, sha256, description, created_by)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+          (tenant_id, project_id, stage_no, evidence_type, file_or_link, sha256, description, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """,
-        projectId, stageNo, TYPE_SCAN_RESULT, objectKey, null,
+        tenantId, projectId, stageNo, TYPE_SCAN_RESULT, objectKey, null,
         "自动采集：最近已完成扫描的结果对象", "system");
   }
 

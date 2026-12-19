@@ -327,15 +327,16 @@ class ProjectStageEvidenceServiceTest {
     ArgumentCaptor<Object[]> argsCaptor = ArgumentCaptor.forClass(Object[].class);
     verify(jdbcTemplate).update(sqlCaptor.capture(), argsCaptor.capture());
     assertThat(sqlCaptor.getValue()).contains("INSERT INTO project_stage_evidence");
-    // varargs 顺序：project_id, stage_no, evidence_type, file_or_link, sha256, description, created_by
-    assertThat(argsCaptor.getValue()[0]).isEqualTo(PROJECT_ID);
-    assertThat(argsCaptor.getValue()[1]).isEqualTo(STAGE_NO);
-    assertThat(argsCaptor.getValue()[2]).isEqualTo("scan_result");
-    assertThat(argsCaptor.getValue()[3]).isEqualTo("results/1/9/report.json");
+    // varargs 顺序：tenant_id, project_id, stage_no, evidence_type, file_or_link, sha256, description, created_by
+    assertThat(argsCaptor.getValue()[0]).isEqualTo(TENANT_ID);
+    assertThat(argsCaptor.getValue()[1]).isEqualTo(PROJECT_ID);
+    assertThat(argsCaptor.getValue()[2]).isEqualTo(STAGE_NO);
+    assertThat(argsCaptor.getValue()[3]).isEqualTo("scan_result");
+    assertThat(argsCaptor.getValue()[4]).isEqualTo("results/1/9/report.json");
     // 自动采集不持有文件内容，SHA-256 如实留空；登记人为 system
-    assertThat(argsCaptor.getValue()[4]).isNull();
-    assertThat(argsCaptor.getValue()[5]).isEqualTo("自动采集：最近已完成扫描的结果对象");
-    assertThat(argsCaptor.getValue()[6]).isEqualTo("system");
+    assertThat(argsCaptor.getValue()[5]).isNull();
+    assertThat(argsCaptor.getValue()[6]).isEqualTo("自动采集：最近已完成扫描的结果对象");
+    assertThat(argsCaptor.getValue()[7]).isEqualTo("system");
     verify(auditService).record(eq("system"),
         eq(ProjectStageEvidenceService.ACTION_STAGE_EVIDENCE_ADDED),
         eq("project_stage_evidence"), anyString(), any());
