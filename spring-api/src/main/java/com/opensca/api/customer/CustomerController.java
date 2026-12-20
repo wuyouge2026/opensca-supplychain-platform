@@ -1,6 +1,7 @@
 package com.opensca.api.customer;
 
 import com.opensca.api.customer.CustomerReportService;
+import com.opensca.api.permission.NoPermissionRequired;
 import com.opensca.api.permission.RequirePermission;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -88,8 +89,14 @@ public class CustomerController {
    * 删除客户（两模式）：默认严格模式（有软件/管理评估时拒绝，可读 400）；
    * {@code ?cascade=true} 级联删除客户及全部挂接数据（软件/扫描/评估/发现/资产/拓扑/证据对象），
    * 报告与审计日志保留，用户仅解绑。级联为破坏性操作，前端需二次确认后调用。
+   *
+   * <p>{@code @NoPermissionRequired}：动作权限码对 delete 不适用——保护口径是 ADMIN（服务层
+   * {@code AdminGuard.requireAdmin()} 一刀切，严格/级联两模式同样生效）；显式豁免登记进
+   * {@code PermissionAnnotationCoverageTest}，防"漏标"与"误挂动作权限码"两种漂移
+   * （同 ScanController#reingest 形态）。
    */
   @DeleteMapping("/{id}")
+  @NoPermissionRequired
   public Map<String, Object> delete(@PathVariable long id,
                                     @RequestParam(name = "cascade", defaultValue = "false") boolean cascade) {
     return customerService.delete(id, cascade);

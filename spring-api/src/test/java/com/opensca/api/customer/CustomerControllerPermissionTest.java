@@ -14,6 +14,7 @@ import com.opensca.api.audit.AuditService;
 import com.opensca.api.common.ForbiddenException;
 import com.opensca.api.config.AppProperties;
 import com.opensca.api.config.JsonSupport;
+import com.opensca.api.permission.NoPermissionRequired;
 import com.opensca.api.permission.RequirePermission;
 import com.opensca.api.security.TenantContext;
 import io.minio.MinioClient;
@@ -62,7 +63,7 @@ class CustomerControllerPermissionTest {
   })
   void 写端点标注了种子权限码(String testLabel, String methodName, String expectedCode)
       throws Exception {
-    // create 有两个同名重载（旧签名 String 版与 CreatePayload 版），按参数类型钉住控制器入口
+    // create 是控制器唯一入口（重载在 CustomerService 层），按参数类型解析方法即可
     Method method = switch (methodName) {
       case "create" -> CustomerController.class.getMethod("create",
           CustomerController.CreateCustomerRequest.class);
@@ -86,15 +87,18 @@ class CustomerControllerPermissionTest {
   }
 
   @Test
-  void delete端点没有动作权限注解_ADMIN判定在服务层() throws Exception {
+  void delete端点显式豁免动作权限_ADMIN判定在服务层() throws Exception {
     Method method = CustomerController.class.getMethod("delete", long.class, boolean.class);
 
-    // 为什么断言"没有注解"：delete 的权限口径是 ADMIN（服务层 AdminGuard），不是动作权限码。
-    // 若有人误给 delete 挂 @RequirePermission，会出现「USER 拿到对应码就能删客户」的错误降级
-    // ——双口径叠加只会更松。这里把"delete 的 ADMIN 判定只由服务层承担"钉死。
+    // delete 的权限口径是 ADMIN（服务层 AdminGuard），不是动作权限码。I1（评审修复环）：
+    // 显式挂 @NoPermissionRequired 登记"动作权限不适用"——防"漏标"（静默放行形态），
+    // 也防有人误挂 @RequirePermission 把"USER 拿到对应码就能删客户"合法化。
     assertThat(method.getAnnotation(RequirePermission.class))
         .as("delete 不得挂动作权限注解（ADMIN 判定由服务层 AdminGuard 承担，见对应用例）")
         .isNull();
+    assertThat(method.getAnnotation(NoPermissionRequired.class))
+        .as("delete 必须显式豁免动作权限（保护在服务层 AdminGuard，豁免登记让覆盖测试认识它）")
+        .isNotNull();
   }
 
   @Test

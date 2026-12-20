@@ -7,6 +7,7 @@ import com.opensca.api.ai.CopilotController;
 import com.opensca.api.ai.RemediationDraftController;
 import com.opensca.api.asset.AssetController;
 import com.opensca.api.checklist.ChecklistAssessmentController;
+import com.opensca.api.customer.CustomerController;
 import com.opensca.api.finding.FindingController;
 import com.opensca.api.project.ProjectController;
 import com.opensca.api.remediation.RemediationPlanController;
@@ -64,10 +65,12 @@ class PermissionAnnotationCoverageTest {
           RemediationPlanController.class,
           ChecklistAssessmentController.class,
           AiController.class,
-          CopilotController.class);
+          CopilotController.class,
+          CustomerController.class);
 
   /**
-   * 已知动作权限码：V23 种子的 7 个 + V32 新增的 {@code remediation:manage}。
+   * 已知动作权限码：V23 种子的 7 个 + V32 新增的 {@code remediation:manage} + V30 新增的
+   * {@code report:export}（CustomerController#generateReport 纳入清单后按种子同步补录）。
    *
    * <p>刻意写成字面量而不是引用常量：注解的 {@code value()} 是字符串，引用常量会让"改常量就
    * 悄悄改了端点要求"变得可能；这里列死，改权限模型必须同时改这张表，改动可见。
@@ -82,10 +85,11 @@ class PermissionAnnotationCoverageTest {
           "scan:create",
           "scan:cancel",
           "project:edit",
-          "asset:edit");
+          "asset:edit",
+          "report:export");
 
   /** 写端点总数：11 个控制器 × 各自的 POST/PUT/DELETE/PATCH。见下方基线用例。 */
-  private static final int WRITE_ENDPOINT_COUNT = 48;
+  private static final int WRITE_ENDPOINT_COUNT = 53;
 
   /** "本端点显式不需要动作权限"在期望表里的取值（Map 不允许 null 值）。 */
   private static final String NO_PERMISSION = "NO_PERMISSION_REQUIRED";
@@ -113,6 +117,14 @@ class PermissionAnnotationCoverageTest {
           Map.entry("ScanController#presignUploadUrl", NO_PERMISSION),
           Map.entry("ProjectController#create", "project:edit"),
           Map.entry("ProjectController#changeStatus", "project:edit"),
+          // Customer 写端点（2026-12 审计 P1-1）：动作权限按 V23/V30 种子码；delete 显式豁免
+          // 动作权限——其保护是服务层 AdminGuard.requireAdmin()（ADMIN 一刀切，对严格/级联
+          // 两模式同样生效），动作权限码表达不了这个口径，登记为显式免注解（同 reingest 形态）
+          Map.entry("CustomerController#create", "project:edit"),
+          Map.entry("CustomerController#linkSoftware", "project:edit"),
+          Map.entry("CustomerController#update", "project:edit"),
+          Map.entry("CustomerController#generateReport", "report:export"),
+          Map.entry("CustomerController#delete", NO_PERMISSION),
           Map.entry("AssetController#create", "asset:edit"),
           Map.entry("AssetController#update", "asset:edit"),
           Map.entry("AssetController#delete", "asset:edit"),

@@ -36,7 +36,10 @@ import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
@@ -78,7 +81,10 @@ public class ScanService {
   private final TenantScope tenantScope;
   private final AiConfigService aiConfigService;
   private final AssetService assetService;
+  /** 回调明细入库段 REQUIRES_NEW 隔离用（评审 C1）；直调入口经显式构造时由重载缺省补齐。 */
+  private final PlatformTransactionManager transactionManager;
 
+  /** 兼容既有调用方/单测：缺省事务管理器——无事务基建环境下入库段退化为无事务直跑。 */
   public ScanService(
       JdbcTemplate jdbcTemplate,
       JsonSupport json,
@@ -90,6 +96,22 @@ public class ScanService {
       TenantScope tenantScope,
       AiConfigService aiConfigService,
       AssetService assetService) {
+    this(jdbcTemplate, json, scannerClient, minioClient, properties, findingService,
+        auditService, tenantScope, aiConfigService, assetService, null);
+  }
+
+  public ScanService(
+      JdbcTemplate jdbcTemplate,
+      JsonSupport json,
+      ScannerClient scannerClient,
+      MinioClient minioClient,
+      AppProperties properties,
+      FindingService findingService,
+      AuditService auditService,
+      TenantScope tenantScope,
+      AiConfigService aiConfigService,
+      AssetService assetService,
+      PlatformTransactionManager transactionManager) {
     this.jdbcTemplate = jdbcTemplate;
     this.json = json;
     this.scannerClient = scannerClient;
@@ -100,6 +122,7 @@ public class ScanService {
     this.tenantScope = tenantScope;
     this.aiConfigService = aiConfigService;
     this.assetService = assetService;
+    this.transactionManager = transactionManager;
   }
 
   public List<ScanTaskDto> listTasks() {
@@ -440,77 +463,30 @@ public class ScanService {
       try {
         Map<String, Object> resultJson =
             loadDetailJson(callbackReportObjectKeys, request.resultObjectKey());
-        if (resultJson != null) {
-          findingService.ingestFindings(task.id(), task.projectId(), resultJson);
-          // 组件 → 资产清单：资产中心/许可证分析的数据来源（按项目+名称+版本去重）
-          int synced = assetService.syncComponentsFromScan(task.projectId(), componentList(resultJson));
-          if (synced > 0) {
-            log.info("扫描组件已同步到资产清单: {} 条 (projectId={})", synced, task.projectId());
-          }
-          // Record SBOM if present
-          @SuppressWarnings("unchecked")
-          List<Map<String, Object>> sbomRecords = (List<Map<String, Object>>) resultJson.get("sbom_records");
-          if (sbomRecords != null) {
-            for (Map<String, Object> sbom : sbomRecords) {
-              String sbomFormat = stringOr(sbom.get("format"), sbom.get("type"), "cyclonedx");
-              String sbomKey = stringOr(sbom.get("object_key"), sbom.get("objectKey"), "");
-              if (!sbomKey.isBlank()) {
-                jdbcTemplate.update(
-                    """
-                    INSERT INTO sbom_record (scan_task_id, project_id, format, object_key)
-                    VALUES (?, ?, ?, ?)
-                    """,
-                    task.id(), task.projectId(), sbomFormat, sbomKey);
-                // 依赖拓扑落库（供应链拓扑页与报告的数据来源）。
-                // 单独 try/catch：拓扑是派生视图，「边没存上」不该让一次成功扫描的入库整体失败。
-                try {
-                  int nodes = ingestGraphFromSbom(task, sbomKey);
-                  if (nodes > 0) {
-                    log.info(
-                        "依赖拓扑已入库: 节点 {} 条 (projectId={}, scanTaskId={})",
-                        nodes, task.projectId(), task.id());
-                  }
-                } catch (Exception graphEx) {
-                  log.warn("依赖拓扑入库失败（不影响扫描结果入库）: {}", graphEx.getMessage());
-                }
-              }
-            }
-          }
-          // Also check report object keys for SBOM files
-          for (String objectKey : callbackReportObjectKeys) {
-            if (objectKey.contains("sbom") || objectKey.contains("cyclonedx") || objectKey.contains("spdx")) {
-              String sbomFormat = objectKey.contains("spdx") ? "spdx" : objectKey.contains("cdx") || objectKey.contains("cyclonedx") ? "cyclonedx" : "json";
-              jdbcTemplate.update(
-                  """
-                  INSERT IGNORE INTO sbom_record (scan_task_id, project_id, format, object_key)
-                  VALUES (?, ?, ?, ?)
-                  """,
-                  task.id(), task.projectId(), sbomFormat, objectKey);
-              // 依赖拓扑落库：SBOM 也可能只出现在报告对象键里（回调的 sbom_records 可能为空），
-              // 两个入口都要接上——否则“节点表一直是空的”会没有任何报错可查。
-              try {
-                int nodes = ingestGraphFromSbom(task, objectKey);
-                if (nodes > 0) {
-                  log.info(
-                      "依赖拓扑已入库: 节点 {} 条 (projectId={}, scanTaskId={})",
-                      nodes, task.projectId(), task.id());
-                }
-              } catch (Exception graphEx) {
-                log.warn("依赖拓扑入库失败（不影响扫描结果入库）: {}", graphEx.getMessage());
-              }
-            }
-          }
+        if (resultJson == null) {
+          // M1：对象存储丢 report.json/result.json 时之前"无声失败"——抛信号异常走统一 catch，
+          // error_message 同样回写（两条失败路径共用同一文案与 WHERE，见下方 writeback）。
+          throw new IngestFailureSignal(
+              "No available detail JSON (report.json / result.json 均读取失败)");
         }
+        ingestResultInNewTransaction(task, resultJson, callbackReportObjectKeys);
       } catch (Exception ex) {
         log.error("finding/SBOM 解析入库失败: {}", ex.getMessage(), ex);
-        // 把失败线索回写到任务行（2026-12 审计 P1-2）：否则任务仍显示 COMPLETED、
-        // error_message 为空，界面没有任何线索可查。不改状态——结果 JSON 本身已落
-        // 对象存储，POST /api/scans/{id}/reingest 可重放入库；不重抛——回调来自
-        // scanner，保持既有降级语义。
+        // 把失败线索回写到任务行（2026-12 审计 P1-2 + 评审 M1/M2）：
+        // - 为什么能成功落库：入库段经 ingestResultInNewTransaction 在 REQUIRES_NEW 独立事务里
+        //   执行（评审 C1——ingestFindings/syncComponentsFromScan 自带 @Transactional(REQUIRED)，
+        //   若加入本回调事务，入库失败会把共享事务标 rollback-only，这里的回写与上面的状态
+        //   UPDATE 会随外层提交抛 UnexpectedRollbackException 整体回滚）；独立事务失败自己回滚，
+        //   本事务保持健康，回写正常提交。
+        // - 不改状态（仍 COMPLETED——结果 JSON 本身已落对象存储，POST /api/scans/{id}/reingest
+        //   可重放发现入库）；不重抛（回调来自 scanner，保持既有降级语义）。
+        // - 文案与 reingestFindings 实际能力对齐（评审 M2）：只重放 findings+assets，
+        //   SBOM/拓扑需重跑扫描，不误导运维。
+        String message = ex.getMessage() == null ? "" : ex.getMessage();
         String hint = "结果解析入库失败："
-            + (ex.getMessage() == null ? "" : ex.getMessage().substring(0,
-                Math.min(ex.getMessage().length(), 300)))
-            + "；可用 POST /api/scans/" + task.id() + "/reingest 重放入库";
+            + message.substring(0, Math.min(message.length(), 300))
+            + "；部分结果（发现清单）可用 POST /api/scans/" + task.id()
+            + "/reingest 重放（管理员操作），SBOM/拓扑需重跑扫描";
         jdbcTemplate.update(
             """
             UPDATE scan_task
@@ -562,6 +538,119 @@ public class ScanService {
 
     auditService.record("system", "SCAN_CALLBACK", "scan_task", String.valueOf(task.id()),
         Map.of("status", status, "businessTaskId", request.businessTaskId()));
+  }
+
+  /**
+   * COMPLETED 回调的明细入库段（finding → 资产 → SBOM → 拓扑），在 REQUIRES_NEW 独立事务执行
+   * （评审 C1，2026-12-20）。
+   *
+   * <p>为什么必须独立事务：{@code FindingService.ingestFindings} / {@code AssetService.syncComponentsFromScan}
+   * 自带 {@code @Transactional}(REQUIRED)，若让它们加入回调事务，入库段抛异常会把共享事务标成
+   * rollback-only——applyCallback 的 catch 里回写 error_message、以及更早的状态 UPDATE 全部会随
+   * 外层提交抛 {@code UnexpectedRollbackException} 整体回滚（scanner 收 500 且它不重试，
+   * 任务停回 RUNNING，比不修还糟；既有事故见 {@code FindingService#TITLE_MAX} 注释）。
+   * 隔离后：入库段失败自己回滚（不留半截行），外层事务保持健康，error_message 正常提交。
+   *
+   * <p>为什么用 {@link TransactionTemplate} 而不是 {@code @Transactional(propagation = REQUIRES_NEW)}
+   * 自调用：注解走 AOP 代理，this. 直调会绕过代理使注解失效；TransactionTemplate.execute 不经
+   * 代理、自带事务语义（无事务时新开，有事务时按传播行为挂起外层），正是想要的形态。
+   *
+   * <p>内部每步保留原有的降级口径：拓扑入库失败只 WARN（派生视图，不拖垮整段）；
+   * SBOM 入口与成功日志原样搬移。
+   *
+   * @param callbackReportObjectKeys 回调入参里的报告对象键（与 applyCallback 顶部同源——
+   *        不用 task.reportObjectKeys()，那是回调前的库值，可能过期）
+   */
+  private void ingestResultInNewTransaction(
+      ScanTaskDto task, Map<String, Object> resultJson, List<String> callbackReportObjectKeys) {
+    // 无事务基建（纯单测直调，transactionManager 为 null）时退化为无事务直跑：
+    // mock 单测验证的是编排/回写行为，事务隔离语义由 ScanCallbackIngestIntegrationTest 在真库验证。
+    if (transactionManager == null) {
+      runIngestSegment(task, resultJson, callbackReportObjectKeys);
+      return;
+    }
+    TransactionTemplate template = new TransactionTemplate(transactionManager);
+    template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    template.executeWithoutResult(txStatus ->
+        runIngestSegment(task, resultJson, callbackReportObjectKeys));
+  }
+
+  /** 入库段本体（独立事务内执行；语义与搬移前逐行一致）。 */
+  private void runIngestSegment(
+      ScanTaskDto task, Map<String, Object> resultJson, List<String> callbackReportObjectKeys) {
+    findingService.ingestFindings(task.id(), task.projectId(), resultJson);
+    // 组件 → 资产清单：资产中心/许可证分析的数据来源（按项目+名称+版本去重）
+    int synced = assetService.syncComponentsFromScan(task.projectId(), componentList(resultJson));
+    if (synced > 0) {
+      log.info("扫描组件已同步到资产清单: {} 条 (projectId={})", synced, task.projectId());
+    }
+    // Record SBOM if present
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> sbomRecords =
+        (List<Map<String, Object>>) resultJson.get("sbom_records");
+    if (sbomRecords != null) {
+      for (Map<String, Object> sbom : sbomRecords) {
+        String sbomFormat = stringOr(sbom.get("format"), sbom.get("type"), "cyclonedx");
+        String sbomKey = stringOr(sbom.get("object_key"), sbom.get("objectKey"), "");
+        if (!sbomKey.isBlank()) {
+          jdbcTemplate.update(
+              """
+              INSERT INTO sbom_record (scan_task_id, project_id, format, object_key)
+              VALUES (?, ?, ?, ?)
+              """,
+              task.id(), task.projectId(), sbomFormat, sbomKey);
+          // 依赖拓扑落库（供应链拓扑页与报告的数据来源）。
+          // 单独 try/catch：拓扑是派生视图，「边没存上」不该让一次成功扫描的入库整体失败。
+          try {
+            int nodes = ingestGraphFromSbom(task, sbomKey);
+            if (nodes > 0) {
+              log.info(
+                  "依赖拓扑已入库: 节点 {} 条 (projectId={}, scanTaskId={})",
+                  nodes, task.projectId(), task.id());
+            }
+          } catch (Exception graphEx) {
+            log.warn("依赖拓扑入库失败（不影响扫描结果入库）: {}", graphEx.getMessage());
+          }
+        }
+      }
+    }
+    // Also check report object keys for SBOM files
+    for (String objectKey : callbackReportObjectKeys) {
+      if (objectKey.contains("sbom") || objectKey.contains("cyclonedx") || objectKey.contains("spdx")) {
+        String sbomFormat = objectKey.contains("spdx") ? "spdx"
+            : objectKey.contains("cdx") || objectKey.contains("cyclonedx") ? "cyclonedx" : "json";
+        jdbcTemplate.update(
+            """
+            INSERT IGNORE INTO sbom_record (scan_task_id, project_id, format, object_key)
+            VALUES (?, ?, ?, ?)
+            """,
+            task.id(), task.projectId(), sbomFormat, objectKey);
+        // 依赖拓扑落库：SBOM 也可能只出现在报告对象键里（回调的 sbom_records 可能为空），
+        // 两个入口都要接上——否则“节点表一直是空的”会没有任何报错可查。
+        try {
+          int nodes = ingestGraphFromSbom(task, objectKey);
+          if (nodes > 0) {
+            log.info(
+                "依赖拓扑已入库: 节点 {} 条 (projectId={}, scanTaskId={})",
+                nodes, task.projectId(), task.id());
+          }
+        } catch (Exception graphEx) {
+          log.warn("依赖拓扑入库失败（不影响扫描结果入库）: {}", graphEx.getMessage());
+        }
+      }
+    }
+  }
+
+  /**
+   * 明细 JSON 缺失（loadDetailJson/fetchResultJson 吞读失败返 null）时的内部信号异常：
+   * 携带可读原因上抛，走 applyCallback 的统一 catch 回写 error_message（评审 M1）。
+   * 刻意不继承 Exception 链上的业务异常——它只在本服务内部作为控制流信号，不应被
+   * 全局异常处理器单独映射。
+   */
+  private static class IngestFailureSignal extends RuntimeException {
+    IngestFailureSignal(String message) {
+      super(message);
+    }
   }
 
   /**

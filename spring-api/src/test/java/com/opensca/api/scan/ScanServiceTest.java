@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -31,17 +32,23 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 
 /**
- * 扫描回调的 finding 入库失败处理（2026-12 审计 P1-2）。
+ * 扫描回调的 finding 入库失败处理（2026-12 审计 P1-2 + 评审 C1/M1/M2）。
  *
- * <p>背景：{@code applyCallback} 先把任务写成 COMPLETED，再解析结果 JSON 入库 finding/资产/SBOM，
- * 整段包在吞异常的 try/catch 里——入库失败时任务仍显示完成、error_message 为空，界面无任何线索。
- * 修复口径：catch 里把可读提示回写到 scan_task.error_message（按 business_task_id 定位，
- * 与状态行 UPDATE 同款 WHERE），提示带 reingest 重放入口；不改状态（结果 JSON 本身已落对象存储，
- * 重放可救）、不重抛（回调来自 scanner，保持既有降级语义）。
+ * <p>背景：{@code applyCallback} 先把任务写成 COMPLETED，再解析结果 JSON 入库 finding/资产/SBOM。
+ * 入库段经 {@link org.springframework.transaction.support.TransactionTemplate}
+ * （PROPAGATION_REQUIRES_NEW）在独立事务里执行——否则 {@code FindingService.ingestFindings}
+ * / {@code AssetService.syncComponentsFromScan} 自带的 {@code @Transactional}(REQUIRED) 会加入
+ * 回调事务，入库失败把共享事务标 rollback-only，catch 里的 error_message 回写随整事务回滚，
+ * scanner 还会收到 500。隔离失败后：入库段自己回滚，外层事务保持健康，error_message 正常提交。
+ *
+ * <p>失败线索口径（M1/M2）：两条路径都回写同一文案——明细 JSON 读取失败（对象存储丢文件，
+ * {@code loadDetailJson} 返 null，信号异常 {@link IngestFailureSignal} 走同一 catch）与入库段
+ * 抛异常。文案与 {@code reingestFindings} 实际能力对齐：只重放 findings+assets，SBOM/拓扑需重跑。
  *
  * <p>mock 形态沿用 {@code ScanServiceRetestCallbackTest}：jdbcTemplate 全 mock、
  * queryForObject 桩任务行；MinIO 结果流用 {@code ScanServiceArtifactHashTest} 同款
- * GetObjectResponse mock（GetObjectResponse 无 builder）。
+ * GetObjectResponse mock（GetObjectResponse 无 builder）。REQUIRES_NEW 的事务隔离语义由
+ * 真库集成测试 {@code ScanCallbackIngestIntegrationTest} 复刻缺陷场景验证。
  */
 class ScanServiceTest {
 
@@ -107,6 +114,12 @@ class ScanServiceTest {
     when(minioClient.getObject(any(io.minio.GetObjectArgs.class))).thenReturn(response);
   }
 
+  /** MinIO 读对象直接失败（fetchResultJson 吞异常返 null 的另一形态）。 */
+  private void stubDetailJsonUnreadable() throws Exception {
+    when(minioClient.getObject(any(io.minio.GetObjectArgs.class)))
+        .thenThrow(new RuntimeException("object gone"));
+  }
+
   /** 捕获全部 jdbcTemplate.update 调用（SQL 文本 + 绑定参数）。 */
   private record CapturedUpdates(List<String> sqls, List<Object[]> allArgs) {
 
@@ -131,6 +144,30 @@ class ScanServiceTest {
     return new CapturedUpdates(sql.getAllValues(), args.getAllValues());
   }
 
+  /** 文案口径（M2）：与 reingestFindings 实际能力（只重放 findings+assets）对齐。 */
+  private static String expectedHintSuffix() {
+    return "；部分结果（发现清单）可用 POST /api/scans/" + TASK_ID
+        + "/reingest 重放（管理员操作），SBOM/拓扑需重跑扫描";
+  }
+
+  private static void assertWritebackShape(CapturedUpdates updates, String expectedBodyPart) {
+    int writebackIndex = updates.indexOfWriteback();
+    assertThat(writebackIndex)
+        .as("入库失败时必须有一条 jdbcTemplate.update 把「结果解析入库失败：…」写进 error_message")
+        .isGreaterThanOrEqualTo(0);
+    assertThat(updates.sqls().get(writebackIndex))
+        .contains("UPDATE scan_task")
+        .contains("error_message")
+        .contains("WHERE business_task_id = ?");
+    Object[] writebackArgs = updates.allArgs().get(writebackIndex);
+    assertThat((String) writebackArgs[0])
+        .startsWith("结果解析入库失败：")
+        .contains(expectedBodyPart)
+        .endsWith(expectedHintSuffix());
+    // 按 business_task_id 定位（与状态行 UPDATE 同款 WHERE）：末参是回调的业务任务号
+    assertThat(writebackArgs[writebackArgs.length - 1]).isEqualTo(BUSINESS_TASK_ID);
+  }
+
   @Test
   void completed回调_入库失败_回写error_message并引导reingest不改状态() throws Exception {
     stubDetailJson("{\"findings\": [], \"components\": []}".getBytes(StandardCharsets.UTF_8));
@@ -144,24 +181,10 @@ class ScanServiceTest {
     assertThat(updates.sqls().get(0)).contains("UPDATE scan_task").contains("status = ?");
     assertThat(updates.allArgs().get(0)).contains("COMPLETED");
 
-    // 回写语句存在：参数首项是可读提示（含原始异常信息 + reingest 重放入口）
-    int writebackIndex = updates.indexOfWriteback();
-    assertThat(writebackIndex)
-        .as("入库失败时必须有一条 jdbcTemplate.update 把「结果解析入库失败：…」写进 error_message")
-        .isGreaterThanOrEqualTo(0);
-    assertThat(updates.sqls().get(writebackIndex))
-        .contains("UPDATE scan_task")
-        .contains("error_message")
-        .contains("WHERE business_task_id = ?");
-    Object[] writebackArgs = updates.allArgs().get(writebackIndex);
-    assertThat((String) writebackArgs[0])
-        .startsWith("结果解析入库失败：")
-        .contains("数据库连接中断")
-        .endsWith("；可用 POST /api/scans/" + TASK_ID + "/reingest 重放入库");
-    // 按 business_task_id 定位（与状态行 UPDATE 同款 WHERE）：末参是回调的业务任务号
-    assertThat(writebackArgs[writebackArgs.length - 1]).isEqualTo(BUSINESS_TASK_ID);
+    // 回写语句存在且文案与 reingest 实际能力对齐
+    assertWritebackShape(updates, "数据库连接中断");
 
-    // 不重抛：回调正常返回（走到这里即通过），scanner 侧不受影响
+    // 入库段在独立事务里跑（评审 C1）：REQUIRES_NEW 的事务语义由 TransactionTemplate.execute 提供
     verify(findingService).ingestFindings(eq(TASK_ID), eq(PROJECT_ID), anyMap());
   }
 
@@ -180,11 +203,23 @@ class ScanServiceTest {
     assertThat(writebackIndex).as("截断用例同样要求回写存在").isGreaterThanOrEqualTo(0);
     String message = (String) updates.allArgs().get(writebackIndex)[0];
     String prefix = "结果解析入库失败：";
-    String suffix = "；可用 POST /api/scans/" + TASK_ID + "/reingest 重放入库";
+    String suffix = expectedHintSuffix();
     assertThat(message).startsWith(prefix).endsWith(suffix);
     String body = message.substring(prefix.length(), message.length() - suffix.length());
     assertThat(body).as("原始异常 message 必须截断到 300 字符").hasSize(300);
     assertThat(message).as("截断点之后的内容不得残留").doesNotContain("TAIL_BEYOND_300");
+  }
+
+  @Test
+  void completed回调_明细JSON缺失_同样回写入库失败提示() throws Exception {
+    // M1：对象存储丢文件——loadDetailJson/fetchResultJson 吞异常返回 null，此时之前没有任何线索
+    stubDetailJsonUnreadable();
+
+    scanService.applyCallback(completedCallback());
+
+    assertWritebackShape(capturedUpdates(), "No available detail JSON");
+    // null 路径没有可入库的明细：findingService 不得被调
+    verify(findingService, never()).ingestFindings(any(long.class), any(), anyMap());
   }
 
   @Test
