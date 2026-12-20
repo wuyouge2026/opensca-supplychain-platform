@@ -477,7 +477,7 @@ class ProjectStageServiceTest {
    *
    * <p>结构断言而非真库集成：本仓库无 @SpringBootTest 基建；「注解在不在」是编译产物的静态
    * 事实。真库下的「独立提交/外层回滚不吞留痕」行为已于 2026-12-19 e2e 实证；
-   * 自动化集成用例仍缺，后续建基建时补。
+   * 自动化集成用例见 StageGateRejectionIntegrationTest（真 MySQL + 真事务）。
    */
   @Test
   void 门禁拒绝留痕标注REQUIRES_NEW以脱离confirm回滚事务() {

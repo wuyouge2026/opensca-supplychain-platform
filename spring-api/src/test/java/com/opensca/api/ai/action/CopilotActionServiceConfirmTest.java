@@ -682,8 +682,7 @@ class CopilotActionServiceConfirmTest {
     // 事务归属由 recordGateRejection 的 REQUIRES_NEW 保证（ProjectStageServiceTest 结构断言钉住）：
     // 本用例在 mock 层只钉「调用序列」——catch 后先补留痕再包装 409；真库行为已于 2026-12-19
     // e2e 实证：阶段 4 SBOM 门禁拒绝后 PROJECT_STAGE_GATE_REJECTED 审计与 note 留痕落库、
-    // 阶段状态未变、提案保持 PENDING。本仓库无 @SpringBootTest 基建，自动化集成用例仍缺，
-    // 后续建基建时补。
+    // 阶段状态未变、提案保持 PENDING。自动化集成用例见 StageGateRejectionIntegrationTest（真 MySQL + 真事务）。
     when(permissionService.grantedTo(anySet()))
         .thenReturn(java.util.Set.of("finding:review", "project:edit"));
     List<Map<String, Object>> failures = List.of(
