@@ -225,6 +225,8 @@ const PREVIEW_FIELD_LABELS = {
   validUntil: '有效期至',
   gate: '门禁',
   gateMessage: '门禁详情',
+  // 2026-12-20 收尾批：exception.revoke（撤销例外审批）预览行的例外 id。
+  exceptionId: '例外',
 }
 
 /**

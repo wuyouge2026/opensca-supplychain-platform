@@ -26,6 +26,7 @@ import com.opensca.api.config.JsonSupport;
 import com.opensca.api.finding.FindingDto;
 import com.opensca.api.finding.FindingService;
 import com.opensca.api.project.ProjectDto;
+import com.opensca.api.project.ProjectExceptionService;
 import com.opensca.api.project.ProjectService;
 import com.opensca.api.project.ProjectStageService;
 import com.opensca.api.permission.PermissionService;
@@ -79,6 +80,7 @@ class CopilotActionServiceProposeTest {
   private PermissionService permissionService;
   private CopilotConversationService conversationService;
   private ProjectStageService stageService;
+  private ProjectExceptionService exceptionService;
   private JsonSupport json;
   private CopilotActionService service;
 
@@ -97,6 +99,7 @@ class CopilotActionServiceProposeTest {
     TenantContext.set(new AuthService.SessionUser(1L, "alice", "Alice", "USER", 0L, 7L));
     conversationService = mock(CopilotConversationService.class);
     stageService = mock(ProjectStageService.class);
+    exceptionService = mock(ProjectExceptionService.class);
     service = new CopilotActionService(
         jdbcTemplate,
         findingService,
@@ -114,7 +117,7 @@ class CopilotActionServiceProposeTest {
         mock(com.opensca.api.ai.RemediationDraftService.class),
         stageService,
         mock(com.opensca.api.project.ProjectStageEvidenceService.class),
-        mock(com.opensca.api.project.ProjectExceptionService.class));
+        exceptionService);
   }
 
   @AfterEach
@@ -856,6 +859,116 @@ class CopilotActionServiceProposeTest {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("500");
     verifyNoInteractions(jdbcTemplate);
+  }
+
+  // ── exception.revoke（提案侧预检） ────────────────────────
+
+  /** 撤销动作的最小参数：projectId + exceptionId。 */
+  private static Map<String, Object> revokeArgs(Map<String, Object> overrides) {
+    Map<String, Object> args = new HashMap<>();
+    args.put("projectId", 9L);
+    args.put("exceptionId", 88L);
+    if (overrides != null) {
+      args.putAll(overrides);
+    }
+    return args;
+  }
+
+  /** 例外清单桩：items 里每行 {id, status, riskLevel, validUntil}（list() 返回形状的子集）。 */
+  private void stubExceptions(long projectId, Map<String, Object>... items) {
+    when(exceptionService.list(projectId)).thenReturn(Map.of("projectId", projectId, "items", List.of(items)));
+    when(projectService.getProject(projectId)).thenReturn(project(projectId, "支付平台", "PAY-1"));
+  }
+
+  private static Map<String, Object> exceptionItem(long id, String status) {
+    Map<String, Object> item = new HashMap<>();
+    item.put("id", id);
+    item.put("projectId", 9L);
+    item.put("riskLevel", "high");
+    item.put("status", status);
+    item.put("validUntil", LocalDate.now().plusDays(30).toString());
+    return item;
+  }
+
+  private void becomeAdminWithNoGrants() {
+    TenantContext.set(new AuthService.SessionUser(2L, "root", "Root", "ADMIN", 0L, 7L));
+    when(permissionService.grantedTo(anySet())).thenReturn(Set.of());
+  }
+
+  @Test
+  void 例外撤销_非管理员会话可读拒绝且不落库() {
+    // ADMIN 前置判定与 exception.create 同款：非管理员在碰任何数据之前被可读拒绝。
+    assertThatThrownBy(
+            () -> service.propose("vex", 55L, "exception.revoke", revokeArgs(null)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("管理员");
+    verifyNoInteractions(jdbcTemplate, exceptionService);
+  }
+
+  @Test
+  void 例外撤销_管理员正常产出并冻结exceptionId() throws Exception {
+    becomeAdminWithNoGrants();
+    stubExceptions(9L, exceptionItem(88L, "ACTIVE"));
+
+    Map<String, Object> result =
+        service.propose("vex", 55L, "exception.revoke", revokeArgs(null));
+
+    assertThat(result)
+        .containsEntry("actionId", "exception.revoke")
+        .containsEntry("targetCount", 1)
+        .containsEntry("projectName", "支付平台");
+    assertThat((CharSequence) result.get("summary")).toString().contains("撤销");
+    Map<String, Object> frozen = json.readMap((String) capturedInsertArgs()[COL_ARGS_JSON]);
+    assertThat(frozen)
+        .containsEntry("projectId", 9)
+        .containsEntry("projectName", "支付平台")
+        .containsEntry("exceptionId", 88);
+    assertThat((CharSequence) frozen.get("summary")).toString().contains("撤销");
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> preview =
+        MAPPER.readValue((String) capturedInsertArgs()[COL_PREVIEW_JSON],
+            new TypeReference<List<Map<String, Object>>>() {});
+    assertThat(preview.get(0)).containsEntry("exceptionId", 88);
+  }
+
+  @Test
+  void 例外撤销_已撤销或已过期的例外拒绝() {
+    becomeAdminWithNoGrants();
+    stubExceptions(9L, exceptionItem(88L, "REVOKED"));
+
+    assertThatThrownBy(
+            () -> service.propose("vex", 55L, "exception.revoke", revokeArgs(null)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("已撤销或已过期");
+    verifyNoInteractions(jdbcTemplate);
+  }
+
+  @Test
+  void 例外撤销_例外不存在时拒绝() {
+    becomeAdminWithNoGrants();
+    // 项目下没有任何例外（list 返回空 items）：预检阶段就拒绝，不给确认时必然 404 的卡。
+    when(exceptionService.list(9L)).thenReturn(Map.of("projectId", 9L, "items", List.of()));
+
+    assertThatThrownBy(
+            () -> service.propose("vex", 55L, "exception.revoke", revokeArgs(null)))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("88");
+    verifyNoInteractions(jdbcTemplate);
+  }
+
+  @Test
+  void 例外撤销_缺exceptionId时拒绝() {
+    becomeAdminWithNoGrants();
+
+    // 显式 null 键（模型经 JSON 传 null 的形态）与键缺失都必须拒绝
+    Map<String, Object> args = revokeArgs(null);
+    args.put("exceptionId", null);
+
+    assertThatThrownBy(
+            () -> service.propose("vex", 55L, "exception.revoke", args))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("exceptionId");
+    verifyNoInteractions(jdbcTemplate, exceptionService);
   }
 
   // ── helpers ──────────────────────────────────────────────

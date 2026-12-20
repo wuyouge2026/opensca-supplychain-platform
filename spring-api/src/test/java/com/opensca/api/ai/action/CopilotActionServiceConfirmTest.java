@@ -975,4 +975,62 @@ class CopilotActionServiceConfirmTest {
     verify(jdbcTemplate, never()).update(anyString(), any(Object[].class));
     verifyNoInteractions(auditService);
   }
+
+  // ── exception.revoke 执行（收尾批） ──────────────────────
+
+  private Map<String, Object> revokeProposalRow(String status, String argsJson) {
+    Map<String, Object> row = proposalRow(status, Instant.now().plusSeconds(600), argsJson);
+    row.put("actionId", "exception.revoke");
+    return row;
+  }
+
+  private static Map<String, Object> revokeFrozen(Long exceptionId) {
+    Map<String, Object> frozen = new LinkedHashMap<>();
+    frozen.put("projectId", 9L);
+    frozen.put("projectName", "支付平台");
+    frozen.put("exceptionId", exceptionId);
+    frozen.put("summary", "将为项目「支付平台」撤销例外审批 #88（high，有效期至 2026-02-28）："
+        + "撤销后闭环阶段门禁立即恢复拦截。须管理员确认生效。");
+    return frozen;
+  }
+
+  @Test
+  void 例外撤销时调服务层revoke并带exceptionId结果行() {
+    when(permissionService.grantedTo(anySet()))
+        .thenReturn(java.util.Set.of("finding:review", "project:edit"));
+    givenProposal(revokeProposalRow("PENDING", json.write(revokeFrozen(88L))));
+    Map<String, Object> revoked = new LinkedHashMap<>();
+    revoked.put("id", 88L);
+    revoked.put("status", "REVOKED");
+    when(exceptionService.revoke(9L, 88L)).thenReturn(revoked);
+    when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
+
+    Map<String, Object> result = service.confirm(PROPOSAL_ID);
+
+    verify(exceptionService).revoke(9L, 88L);
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> results = (List<Map<String, Object>>) result.get("results");
+    assertThat(results.get(0))
+        .containsEntry("ok", true)
+        .containsEntry("exceptionId", 88L)
+        .containsEntry("status", "REVOKED");
+    assertThat(result).containsEntry("executed", true);
+  }
+
+  @Test
+  void 例外撤销非管理员时Forbidden透出且提案保持可撤回() {
+    when(permissionService.grantedTo(anySet()))
+        .thenReturn(java.util.Set.of("finding:review", "project:edit"));
+    givenProposal(revokeProposalRow("PENDING", json.write(revokeFrozen(88L))));
+    // 执行器不做角色前置，ProjectExceptionService.revoke 的 AdminGuard 是真闸门：
+    // ForbiddenException 原样透出 → 全局异常处理器给 403，提案保持 PENDING。
+    when(exceptionService.revoke(9L, 88L))
+        .thenThrow(new ForbiddenException("撤销例外审批仅限管理员操作"));
+
+    assertThatThrownBy(() -> service.confirm(PROPOSAL_ID))
+        .isInstanceOf(ForbiddenException.class)
+        .hasMessageContaining("管理员");
+    verify(jdbcTemplate, never()).update(anyString(), any(Object[].class));
+    verifyNoInteractions(auditService);
+  }
 }

@@ -363,6 +363,8 @@ public class CopilotActionService {
           proposeEvidenceAdd(action, conversationId, tenantId, actor, args);
       case CopilotActionRegistry.EXCEPTION_CREATE ->
           proposeExceptionCreate(action, conversationId, tenantId, actor, args);
+      case CopilotActionRegistry.EXCEPTION_REVOKE ->
+          proposeExceptionRevoke(action, conversationId, tenantId, actor, args);
       default -> throw new IllegalArgumentException(
           "不支持的动作：" + actionId + "；请刷新页面后重试");
     };
@@ -1495,6 +1497,110 @@ public class CopilotActionService {
   }
 
   /**
+   * 例外撤销提案：ADMIN 前置 + 例外存在性/ACTIVE 预检（经 {@code projectExceptionService.list}）。
+   *
+   * <p>与 {@link #proposeExceptionCreate} 同款：ADMIN 前置判定（非管理员可读拒绝、不产提案——
+   * 撤销是管理员动作，提案期不拦用户会拿到一张确认时必然 403 的卡）；执行参数只冻结
+   * {@code projectId/projectName/exceptionId/summary}，不复制模型给的其它字段。
+   *
+   * <p>存在性与状态预检经 {@code projectExceptionService.list(projectId)}（读路径，租户过滤
+   * 由服务内部保证）：id 不在清单里 → 「例外不存在或不属于该项目」；已 REVOKED/EXPIRED →
+   * 可读拒绝「已撤销或已过期，无需再撤销」。只拦 ACTIVE 之外的终态：预检与确认执行之间
+   * 的状态漂移（预检后恰好被别人撤销）由确认侧服务层的 409 可读透出兜底。
+   */
+  private Map<String, Object> proposeExceptionRevoke(
+      CopilotActionRegistry.ActionDef action,
+      Long conversationId,
+      Long tenantId,
+      AuthService.SessionUser actor,
+      Map<String, Object> args) {
+    // ADMIN 前置判定（与 proposeExceptionCreate 同款：读当前会话用户的角色集合，任一角色
+    // 为 ADMIN（大小写不敏感，AdminGuard 同口径）即放行）。
+    if (actor.roles() == null
+        || actor.roles().stream().noneMatch(role -> "ADMIN".equalsIgnoreCase(role))) {
+      throw new IllegalArgumentException(
+          "例外撤销是管理员专属动作：当前账号不是管理员，无法发起撤销提案；请联系管理员，"
+              + "或由管理员在例外与 VEX 页面直接撤销");
+    }
+
+    long projectId = resolveProjectId(args);
+    Long exceptionId = asLong(args.get("exceptionId"));
+    if (exceptionId == null) {
+      throw new IllegalArgumentException(
+          "缺少 exceptionId：请用 exceptions.list 工具查询要撤销的例外审批 id 后重试");
+    }
+
+    // 存在性与归属预检：经 list（内部 requireProjectName 已做租户过滤，跨租户 404 可读透出）。
+    Map<String, Object> listed = projectExceptionService.list(projectId);
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> items =
+        listed == null || listed.get("items") == null
+            ? List.of()
+            : (List<Map<String, Object>>) listed.get("items");
+    Map<String, Object> target = null;
+    for (Map<String, Object> item : items) {
+      Object id = item.get("id");
+      if (id instanceof Number number && number.longValue() == exceptionId) {
+        target = item;
+        break;
+      }
+    }
+    if (target == null) {
+      throw new IllegalArgumentException(
+          "例外 " + exceptionId + " 不存在或不属于项目 " + projectId
+              + "；请用 exceptions.list 工具确认要撤销的例外 id");
+    }
+    String status = text(target.get("status"));
+    if (!"ACTIVE".equalsIgnoreCase(status == null ? "" : status.strip())) {
+      throw new IllegalArgumentException(
+          "该例外已撤销或已过期，无需再撤销（当前状态 " + status + "）");
+    }
+    String riskLevel = text(target.get("riskLevel"));
+    Object validUntil = target.get("validUntil");
+
+    String projectName = resolveProjectName(projectId);
+    String summary =
+        "将为项目「"
+            + orEmpty(projectName)
+            + "」撤销例外审批 #"
+            + exceptionId
+            + (riskLevel == null || riskLevel.isBlank() ? "" : "（" + riskLevel + "）")
+            + (validUntil == null ? "" : "，有效期至 " + validUntil)
+            + "：撤销后闭环阶段门禁立即恢复拦截。须管理员确认生效。";
+
+    Map<String, Object> frozen = new LinkedHashMap<>();
+    frozen.put("projectId", projectId);
+    frozen.put("projectName", projectName);
+    frozen.put("exceptionId", exceptionId);
+    frozen.put("summary", summary);
+
+    Map<String, Object> previewRow = new LinkedHashMap<>();
+    previewRow.put("projectId", projectId);
+    previewRow.put("exceptionId", exceptionId);
+    if (riskLevel != null && !riskLevel.isBlank()) {
+      previewRow.put("riskLevel", riskLevel);
+    }
+    if (validUntil != null) {
+      previewRow.put("validUntil", String.valueOf(validUntil));
+    }
+    List<Map<String, Object>> previewRows = List.of(previewRow);
+
+    String proposalId =
+        insertProposal(conversationId, tenantId, actor, action.id(), frozen, previewRows, 1);
+
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("proposalId", proposalId);
+    result.put("actionId", action.id());
+    result.put("actionName", action.name());
+    result.put("targetCount", 1);
+    result.put("projectName", projectName);
+    result.put("summary", summary);
+    result.put("preview", previewRows);
+    result.put("expiresAt", expiresAt().toString());
+    return result;
+  }
+
+  /**
    * 提案行落库（各动作共用）：expires_at = now + 10min。
    *
    * @return 提案 id
@@ -1899,6 +2005,8 @@ public class CopilotActionService {
       case CopilotActionRegistry.STAGE_TRANSITION -> results = executeStageTransition(frozen, detail);
       case CopilotActionRegistry.EVIDENCE_ADD -> results = executeEvidenceAdd(frozen, detail);
       case CopilotActionRegistry.EXCEPTION_CREATE -> results = executeExceptionCreate(frozen, detail);
+      case CopilotActionRegistry.EXCEPTION_REVOKE ->
+          results = executeExceptionRevoke(frozen, detail);
       default -> throw new StateConflictException(
           "该提案使用的动作（" + actionId + "）已不再支持，无法执行；请重新发起提案");
     }
@@ -2542,6 +2650,36 @@ public class CopilotActionService {
   }
 
   /**
+   * 执行例外撤销提案：调 {@link ProjectExceptionService#revoke}（ADMIN 闸门在服务层）。
+   *
+   * <p>执行器<b>不重复</b> ADMIN 判定：{@code revoke} 首行 {@code AdminGuard.requireAdmin()}
+   * 是真正的闸门（提案侧的前置判定只是「用户拍板」的可读拒绝，两侧口径一致但不混）。
+   * 服务抛 {@code ForbiddenException} 时原样透出——confirm 的异常路径回滚，提案保持
+   * PENDING，全局异常处理器给出 403 可读文案；提案期与确认期之间例外恰好被撤销/到期的
+   * 漂移，由服务的 409「已撤销」可读透出，同样保持 PENDING。
+   */
+  private List<Map<String, Object>> executeExceptionRevoke(
+      Map<String, Object> frozen, Map<String, Object> detail) {
+    Long projectId = asLong(frozen.get("projectId"));
+    Long exceptionId = asLong(frozen.get("exceptionId"));
+    if (projectId == null || exceptionId == null) {
+      throw new StateConflictException(
+          "提案冻结的例外撤销参数不完整（projectId/exceptionId），不会执行；请重新发起提案");
+    }
+
+    Map<String, Object> revoked = projectExceptionService.revoke(projectId, exceptionId);
+    detail.put("projectId", projectId);
+    detail.put("exceptionId", exceptionId);
+
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("ok", true);
+    row.put("exceptionId", exceptionId);
+    Object status = revoked == null ? null : revoked.get("status");
+    row.put("status", status == null ? "REVOKED" : status);
+    return List.of(row);
+  }
+
+  /**
    * Copilot 仓库扫描的规则/引擎开关：与上传扫描的缺省一致（全开）。
    *
    * <p>ScanService 的 DEFAULT_FLAGS 是私有的；聊天入口没有 UI 开关，沿用同一缺省口径，
@@ -2741,7 +2879,7 @@ public class CopilotActionService {
    * <p>批次②：report.generate / scan.create.repo / scan.cancel；批次③追加 customer.create /
    * project.create / remediation.generate / asset.create——它们的提案同样在 propose 时生成
    * 人话摘要，确认前后同一句话。2026-12-19 阶段编排批次追加 stage.transition / evidence.add /
-   * exception.create（提案侧同构）。
+   * exception.create（提案侧同构）。2026-12-20 收尾批追加 exception.revoke（同样冻结 summary）。
    */
   private static boolean hasFrozenSummary(String actionId) {
     return CopilotActionRegistry.REPORT_GENERATE.equals(actionId)
@@ -2754,7 +2892,8 @@ public class CopilotActionService {
         || CopilotActionRegistry.ASSET_CREATE.equals(actionId)
         || CopilotActionRegistry.STAGE_TRANSITION.equals(actionId)
         || CopilotActionRegistry.EVIDENCE_ADD.equals(actionId)
-        || CopilotActionRegistry.EXCEPTION_CREATE.equals(actionId);
+        || CopilotActionRegistry.EXCEPTION_CREATE.equals(actionId)
+        || CopilotActionRegistry.EXCEPTION_REVOKE.equals(actionId);
   }
 
   /** 复核状态码 → 中文（历史文案用；未知码原样返回，不吞信息）。 */

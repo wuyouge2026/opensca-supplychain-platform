@@ -29,11 +29,13 @@ import org.junit.jupiter.api.Test;
 class CopilotActionRegistryTest {
 
   @Test
-  void 批次5新增三动作_共十三个动作() {
+  void 批次5新增三动作与批次6撤销动作_共十四个动作() {
     // 2026-12-19 阶段编排助手：动作总数 10 → 13（stage.transition / evidence.add / exception.create
     // 三个 ActionDef 追加在既有 List.of(...) 顺序之后），方法名与计数同步更新。
+    // 2026-12-20 收尾批（批次⑥）：追加第 14 个动作 exception.revoke（对话内撤销例外审批），
+    // 仍按追加顺序排在 List.of(...) 末尾。
     assertThat(CopilotActionRegistry.all())
-        .as("阶段编排三动作（提案后需用户在确认卡上确认执行）")
+        .as("阶段编排三动作（提案后需用户在确认卡上确认执行）+ exception.revoke")
         .extracting(ActionDef::id)
         .containsExactly(
             "finding.review",
@@ -48,7 +50,8 @@ class CopilotActionRegistryTest {
             "asset.create",
             "stage.transition",
             "evidence.add",
-            "exception.create");
+            "exception.create",
+            "exception.revoke");
     assertThat(CopilotActionRegistry.all().get(0).riskLevel())
         .as("finding.review 是低风险动作（只改复核状态，可再次复核覆盖）")
         .isEqualTo("LOW");
@@ -81,6 +84,19 @@ class CopilotActionRegistryTest {
     assertThat(CopilotActionRegistry.all().get(12).riskLevel())
         .as("exception.create 起草例外审批提案、豁免门禁，标 HIGH")
         .isEqualTo("HIGH");
+    assertThat(CopilotActionRegistry.all().get(13).riskLevel())
+        .as("exception.revoke 撤销 ACTIVE 例外（恢复门禁拦截、改既有数据），标 MEDIUM")
+        .isEqualTo("MEDIUM");
+    assertThat(CopilotActionRegistry.find("exception.revoke").maxBatch())
+        .as("exception.revoke 单条例例撤销，maxBatch=1")
+        .isEqualTo(1);
+    assertThat(CopilotActionRegistry.find("exception.revoke").permission())
+        .as("exception.revoke 与 exception.create 同码 project:edit（真正闸门在服务层 AdminGuard）")
+        .isEqualTo("project:edit");
+    assertThat(CopilotActionRegistry.find("exception.revoke").description())
+        .as("描述必须告诉模型 id 从哪来、确认语义是什么")
+        .contains("exceptions.list")
+        .contains("确认");
   }
 
   @Test
@@ -242,6 +258,25 @@ class CopilotActionRegistryTest {
   }
 
   @Test
+  void 批次6撤销动作的角色收敛_vex单授权() {
+    // exception.revoke（2026-12-20 收尾批）：起草与撤销同属例外处置职责面，只授 vex——
+    // stages 在编排会话里起草例外并引导用户找管理员，撤销是管理员在例外页面的收口动作，
+    // 对话内入口收敛到例外与 VEX 助手，动作面不继续膨胀。
+    assertThat(CopilotActionRegistry.belongsToAgent("vex", "exception.revoke")).isTrue();
+
+    List<String> otherAgents =
+        List.of("stages", "risk", "compliance", "remediation", "license", "scan", "supplier",
+            "asset", "dependency", "tracking", "report", "sbom", "provenance", "triage",
+            "upstream");
+    assertThat(otherAgents)
+        .allSatisfy(
+            agent ->
+                assertThat(CopilotActionRegistry.belongsToAgent(agent, "exception.revoke"))
+                    .as("撤销例外仅 vex 可提案，角色 %s 不得提案 exception.revoke", agent)
+                    .isFalse());
+  }
+
+  @Test
   void 批次5既有四动作扩授权_stages加入且原授权角色不变() {
     // 用户拍板（2026-12-19）：四个既有动作的授权 Set 各追加 "stages"，
     // 让阶段编排助手能沿评估主线提案扫描/复测/报告；原授权角色一律不动。
@@ -321,7 +356,7 @@ class CopilotActionRegistryTest {
     for (String id :
         List.of("report.generate", "scan.create.repo", "scan.cancel",
             "customer.create", "project.create", "remediation.generate", "asset.create",
-            "stage.transition", "evidence.add", "exception.create")) {
+            "stage.transition", "evidence.add", "exception.create", "exception.revoke")) {
       ActionDef action = CopilotActionRegistry.find(id);
       Map<String, Object> schema = json.readMap(action.argsSchema());
       @SuppressWarnings("unchecked")
@@ -408,7 +443,7 @@ class CopilotActionRegistryTest {
   @Test
   void 动作openAiTools给出结构化参数schema() {
     List<Map<String, Object>> entries = CopilotActionRegistry.openAiTools();
-    assertThat(entries).as("十三个动作都要作为函数提供给模型（10 + 阶段编排 3）").hasSize(13);
+    assertThat(entries).as("十四个动作都要作为函数提供给模型（10 + 阶段编排 3 + 撤销 1）").hasSize(14);
     assertThat(entries)
         .extracting(entry -> String.valueOf(((Map<?, ?>) entry.get("function")).get("name")))
         .as("动作 id 的点号要换成下划线（OpenAI function name 规范）")
@@ -425,7 +460,8 @@ class CopilotActionRegistryTest {
             "asset_create",
             "stage_transition",
             "evidence_add",
-            "exception_create");
+            "exception_create",
+            "exception_revoke");
 
     for (Map<String, Object> entry : entries) {
       assertThat(entry).containsEntry("type", "function");

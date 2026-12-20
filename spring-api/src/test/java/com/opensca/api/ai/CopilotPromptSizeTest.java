@@ -91,6 +91,11 @@ class CopilotPromptSizeTest {
    * scanner 的 20000 单条硬上限（stages 实测 14270，余量 5730 ≈ 硬上限的 28%），给对话历史与
    * 本轮消息留足空间；提额先例 9000→12000→12500→13500→14500，各角色实测值见本测试打印。
    * 注意：stages 距 cap 仅余 230，动 stages focus/动作协议前先跑本测试。
+   *
+   * <p><b>批次⑨（2026-12-20 收尾批）新增 exception.revoke（撤销例外审批，仅授 vex）后实测：
+   * stages 14270 不变</b>（revoke 未授权 stages，动作清单段按 belongsToAgent 过滤、逐字不动）；
+   * vex 10808（动作清单 +1 行，距 14500 余量 3692）；risk 12571 不变。无需提额；
+   * 给 stages 加动作或扩 focus 前仍先跑本测试。
    */
   static final int PROMPT_CAP = 14_500;
 

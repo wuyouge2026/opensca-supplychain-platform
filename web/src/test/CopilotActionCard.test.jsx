@@ -718,6 +718,33 @@ describe('Copilot 动作确认卡片', () => {
     expect(rows[0].textContent).not.toContain('validUntil')
   })
 
+  it('撤销例外审批卡预览行显示例外/项目中文标签，不落裸键名', () => {
+    // exception.revoke（2026-12-20 收尾批）：preview 行 {projectId, exceptionId, riskLevel,
+    // validUntil}——exceptionId 走 PREVIEW_FIELD_LABELS 的「例外」标签，id 形态渲染成 #88。
+    render(<CopilotActionCard proposal={stageActionProposal({
+      proposalId: 'p-exception-revoke',
+      actionId: 'exception.revoke',
+      actionName: '撤销例外审批',
+      summary: '将为项目「支付平台」撤销例外审批 #88（high，有效期至 2026-02-28）：撤销后闭环阶段门禁立即恢复拦截。须管理员确认生效。',
+      preview: [{
+        projectId: 7,
+        exceptionId: 88,
+        riskLevel: 'high',
+        validUntil: '2026-02-28',
+      }],
+    })} />)
+
+    const rows = screen.getAllByTestId('copilot-action-preview-item')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].textContent).toContain('项目：#7')
+    expect(rows[0].textContent).toContain('例外：#88')
+    expect(rows[0].textContent).toContain('风险级别：high')
+    expect(rows[0].textContent).toContain('有效期至：2026-02-28')
+    expect(rows[0].textContent).not.toContain('exceptionId')
+    expect(rows[0].textContent).not.toContain('projectId')
+    expect(rows[0].textContent).not.toContain('validUntil')
+  })
+
   it('阶段流转卡不说「动作：标记为」（status 是目标状态且已在预览行显示）', () => {
     // stage.transition 的 frozen status 是目标状态（如 COMPLETED），reviewStatusLabel 会原样
     // 透出成「标记为「COMPLETED」」——语义错；该行只在 finding 动作时渲染。

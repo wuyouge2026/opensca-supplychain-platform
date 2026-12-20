@@ -173,6 +173,19 @@ public final class CopilotActionRegistry {
    */
   private static final Set<String> EXCEPTION_CREATE_AGENTS = Set.of("stages", "vex");
 
+  /** 例外撤销动作 id（2026-12-20 收尾批）：撤销一个 ACTIVE 的例外审批（对话内闭环）。 */
+  public static final String EXCEPTION_REVOKE = "exception.revoke";
+
+  /**
+   * 允许提案例外撤销的角色：例外与 VEX 助手（2026-12-20 收尾批）。
+   *
+   * <p>起草与撤销同属例外处置职责面（vex 本就持 exceptions.list 工具，能查到例外 id）；
+   * stages 在编排会话里起草例外并引导用户找管理员，撤销是管理员在例外页面的收口动作，
+   * 不再向 stages 扩权——动作面继续膨胀会挤压提示词余量（stages 距 cap 仅 230）。
+   * ADMIN 身份闸门在服务层 {@code ProjectExceptionService.revoke} 的 AdminGuard 判定。
+   */
+  private static final Set<String> EXCEPTION_REVOKE_AGENTS = Set.of("vex");
+
   /** 合法复核状态：与 FindingService.submitReview 的四个 case 严格对应。 */
   private static final Set<String> VALID_REVIEW_STATUSES =
       Set.of("CONFIRMED", "FALSE_POSITIVE", "FIXED", "WONT_FIX");
@@ -480,6 +493,24 @@ public final class CopilotActionRegistry {
       "required", List.of("projectId", "riskLevel", "reason", "compensation",
           "approver", "validUntil"));
 
+  /** 例外撤销动作的参数说明（随动作清单进系统提示）。 */
+  private static final String EXCEPTION_REVOKE_ARGS_SCHEMA =
+      """
+      {"type":"object","properties":{
+        "projectId":{"type":"integer","description":"项目 id"},
+        "exceptionId":{"type":"integer","description":"要撤销的例外审批 id（可用 exceptions.list 工具查询）"}
+      },"required":["projectId","exceptionId"]}
+      """;
+
+  /** 例外撤销动作的结构化参数 schema（与 {@code argsSchema} 文本同义）。 */
+  private static final Map<String, Object> EXCEPTION_REVOKE_PARAMS = Map.of(
+      "type", "object",
+      "properties", orderedMap(
+          "projectId", integerProperty("项目 id"),
+          "exceptionId", integerProperty(
+              "要撤销的例外审批 id（可用 exceptions.list 工具查询）")),
+      "required", List.of("projectId", "exceptionId"));
+
   /**
    * 动作定义。
    *
@@ -637,7 +668,17 @@ public final class CopilotActionRegistry {
               "起草例外审批提案（仅管理员身份确认执行有效；非管理员引导找管理员）。"
                   + "例外只豁免闭环阶段门禁，不改变风险事实；有效期过后门禁恢复拦截。",
               EXCEPTION_CREATE_ARGS_SCHEMA,
-              EXCEPTION_CREATE_PARAMS));
+              EXCEPTION_CREATE_PARAMS),
+          new ActionDef(
+              EXCEPTION_REVOKE,
+              "撤销例外审批",
+              "MEDIUM",
+              1,
+              "project:edit",
+              "撤销一个 ACTIVE 的例外审批（提案后需用户确认执行，且仅管理员身份确认有效）。"
+                  + "撤销后闭环阶段门禁立即恢复拦截；用 exceptions.list 工具先查例外 id。",
+              EXCEPTION_REVOKE_ARGS_SCHEMA,
+              EXCEPTION_REVOKE_PARAMS));
 
   private CopilotActionRegistry() {}
 
@@ -793,6 +834,7 @@ public final class CopilotActionRegistry {
         : STAGE_TRANSITION.equals(key) ? STAGE_TRANSITION_AGENTS
         : EVIDENCE_ADD.equals(key) ? EVIDENCE_ADD_AGENTS
         : EXCEPTION_CREATE.equals(key) ? EXCEPTION_CREATE_AGENTS
+        : EXCEPTION_REVOKE.equals(key) ? EXCEPTION_REVOKE_AGENTS
         : null;
     return allowed != null && allowed.contains(agentId.trim().toLowerCase(Locale.ROOT));
   }
