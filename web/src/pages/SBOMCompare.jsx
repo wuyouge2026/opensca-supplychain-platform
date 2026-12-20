@@ -1,78 +1,91 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useEffect } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
 import Card from '@mui/material/Card'
 import CardContent from '@mui/material/CardContent'
-import Button from '@mui/material/Button'
 import Chip from '@mui/material/Chip'
 import Grid from '@mui/material/Grid'
 import Select from '@mui/material/Select'
 import MenuItem from '@mui/material/MenuItem'
 import FormControl from '@mui/material/FormControl'
 import InputLabel from '@mui/material/InputLabel'
-import Table from '@mui/material/Table'
-import TableBody from '@mui/material/TableBody'
-import TableCell from '@mui/material/TableCell'
-import TableContainer from '@mui/material/TableContainer'
-import TableHead from '@mui/material/TableHead'
-import TableRow from '@mui/material/TableRow'
+import Alert from '@mui/material/Alert'
 import IconButton from '@mui/material/IconButton'
-import Tooltip from '@mui/material/Tooltip'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import AddCircleIcon from '@mui/icons-material/AddCircle'
 import RemoveCircleIcon from '@mui/icons-material/RemoveCircle'
 import SwapHorizIcon from '@mui/icons-material/SwapHoriz'
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward'
 import GppGoodIcon from '@mui/icons-material/GppGood'
-import WarningAmberIcon from '@mui/icons-material/WarningAmber'
+import { fetchSbomProjects, compareSbom } from '../api/client'
 
-// Mock SBOM diff data
-const mockDiff = {
-  summary: { added: 3, removed: 2, versionChanged: 4, licenseChanged: 1, totalBefore: 156, totalAfter: 157 },
-  added: [
-    { name: 'dayjs', version: '1.11.9', purl: 'pkg:npm/dayjs@1.11.9', license: 'MIT' },
-    { name: 'zod', version: '3.22.4', purl: 'pkg:npm/zod@3.22.4', license: 'MIT' },
-    { name: 'tailwind-merge', version: '2.2.0', purl: 'pkg:npm/tailwind-merge@2.2.0', license: 'MIT' },
-  ],
-  removed: [
-    { name: 'moment', version: '2.29.4', purl: 'pkg:npm/moment@2.29.4', license: 'MIT', reason: '已被 dayjs 替代' },
-    { name: 'request', version: '2.88.2', purl: 'pkg:npm/request@2.88.2', license: 'Apache-2.0', reason: '已弃用，不再维护' },
-  ],
-  versionChanged: [
-    { name: 'lodash', from: '4.17.20', to: '4.17.21', severity: 'patch' },
-    { name: 'axios', from: '0.21.1', to: '1.6.2', severity: 'major' },
-    { name: 'express', from: '4.17.1', to: '4.18.2', severity: 'minor' },
-    { name: 'typescript', from: '4.9.5', to: '5.3.3', severity: 'major' },
-  ],
-  licenseChanged: [
-    { name: 'some-package', from: 'GPL-3.0', to: 'MIT', severity: 'improved' },
-  ],
+// 对比数据全部来自 GET /api/sbom/compare（审计 P1-4）：
+// added/removed 是组件 map（name/version/purl/licenses 数组）；
+// changed/license_changed 是 {base, target} 嵌套对，没有 severity；
+// summary 只有 added/removed/changed/licenseChanged——组件总数后端没有，不渲染。
+function joinLicenses(item) {
+  const list = Array.isArray(item?.licenses) ? item.licenses : []
+  return list.length ? list.join(', ') : 'UNKNOWN'
 }
-
-const mockSbomVersions = [
-  { id: 'sbom-v1', project: 'spring-boot-app', version: 'v1.2.0', generated: '2026-06-13 14:30', components: 156 },
-  { id: 'sbom-v2', project: 'spring-boot-app', version: 'v1.2.1', generated: '2026-06-14 09:00', components: 157 },
-  { id: 'sbom-v3', project: 'spring-boot-app', version: 'v2.0.0', generated: '2026-07-01 10:00', components: 168 },
-]
 
 export default function SBOMCompare() {
   const navigate = useNavigate()
-  const [baseVersion, setBaseVersion] = useState('sbom-v1')
-  const [targetVersion, setTargetVersion] = useState('sbom-v2')
+  const { a, b } = useParams()
+  const [sboms, setSboms] = useState([])
+  const [baseVersion, setBaseVersion] = useState('')
+  const [targetVersion, setTargetVersion] = useState('')
   const [activeTab, setActiveTab] = useState('all')
+  const [diff, setDiff] = useState(null)
+  const [listError, setListError] = useState(null)
+  const [compareError, setCompareError] = useState(null)
+  const [loadingList, setLoadingList] = useState(true)
 
-  const { summary, added, removed, versionChanged, licenseChanged } = mockDiff
+  useEffect(() => {
+    let cancelled = false
+    setLoadingList(true)
+    fetchSbomProjects()
+      .then((data) => {
+        if (cancelled) return
+        const list = Array.isArray(data) ? data : []
+        setSboms(list)
+        // 路由参数可选预选：/sbom/compare/:a/:b（值用 String(v.id) 与选择器一致）
+        if (a) setBaseVersion(String(a))
+        if (b) setTargetVersion(String(b))
+      })
+      .catch((err) => { if (!cancelled) setListError(err) })
+      .finally(() => { if (!cancelled) setLoadingList(false) })
+    return () => { cancelled = true }
+    // 只在挂载时取一次列表；:a/:b 变化通过重新挂载（路由切换）生效
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
+    if (!baseVersion || !targetVersion) return
+    let cancelled = false
+    setCompareError(null)
+    setDiff(null)
+    compareSbom(baseVersion, targetVersion)
+      .then((data) => { if (!cancelled) setDiff(data) })
+      .catch((err) => { if (!cancelled) setCompareError(err) })
+    return () => { cancelled = true }
+  }, [baseVersion, targetVersion])
+
+  const summary = diff?.summary || {}
+  const added = diff?.added || []
+  const removed = diff?.removed || []
+  const changed = diff?.changed || []
+  const licenseChanged = diff?.license_changed || []
 
   const tabs = [
-    { key: 'all', label: `全部 (${added.length + removed.length + versionChanged.length + licenseChanged.length})` },
+    { key: 'all', label: `全部 (${added.length + removed.length + changed.length + licenseChanged.length})` },
     { key: 'added', label: `新增 (${added.length})`, color: '#52C41A' },
     { key: 'removed', label: `删除 (${removed.length})`, color: '#F5222D' },
-    { key: 'changed', label: `版本变化 (${versionChanged.length})`, color: '#FA8C16' },
+    { key: 'changed', label: `版本变化 (${changed.length})`, color: '#FA8C16' },
     { key: 'license', label: `License变化 (${licenseChanged.length})`, color: 'var(--os-accent)' },
   ]
 
-  const severityInfo = { patch: { label: '补丁', color: '#52C41A', bg: '#F6FFED' }, minor: { label: '次要', color: 'var(--os-accent)', bg: '#E6F7FF' }, major: { label: '主要', color: '#FA8C16', bg: '#FFF7E6' } }
+  const sbomOptionLabel = (v) => `${v.project} @ ${v.version}（${v.components} 组件）`
 
   return (
     <Box>
@@ -82,16 +95,20 @@ export default function SBOMCompare() {
         <Typography variant="h4" sx={{ fontWeight: 600 }}>SBOM 对比</Typography>
       </Box>
 
+      {loadingList && <Typography sx={{ color: 'text.secondary', mb: 2 }}>加载中…</Typography>}
+      {listError && <Alert severity="error" sx={{ mb: 2 }}>{listError.message || 'SBOM 列表加载失败'}</Alert>}
+      {compareError && <Alert severity="error" sx={{ mb: 2 }}>对比失败：{compareError.message || '请求失败'}</Alert>}
+
       {/* Version Selector - GitHub Compare style */}
       <Card sx={{ borderRadius: 2, mb: 2.5 }}>
         <CardContent>
           <Grid container spacing={2} alignItems="center">
             <Grid item xs={12} sm={5}>
               <FormControl fullWidth size="small">
-                <InputLabel>基准版本 (Base)</InputLabel>
-                <Select value={baseVersion} label="基准版本 (Base)" onChange={(e) => setBaseVersion(e.target.value)}>
-                  {mockSbomVersions.map((v) => (
-                    <MenuItem key={v.id} value={v.id}>{v.project} @ {v.version} ({v.components} 组件)</MenuItem>
+                <InputLabel id="sbom-compare-base-label">基准版本 (Base)</InputLabel>
+                <Select labelId="sbom-compare-base-label" id="sbom-compare-base" value={baseVersion} label="基准版本 (Base)" onChange={(e) => setBaseVersion(e.target.value)}>
+                  {sboms.map((v) => (
+                    <MenuItem key={v.id} value={String(v.id)}>{sbomOptionLabel(v)}</MenuItem>
                   ))}
                 </Select>
               </FormControl>
@@ -105,10 +122,10 @@ export default function SBOMCompare() {
             </Grid>
             <Grid item xs={12} sm={5}>
               <FormControl fullWidth size="small">
-                <InputLabel>对比版本 (Target)</InputLabel>
-                <Select value={targetVersion} label="对比版本 (Target)" onChange={(e) => setTargetVersion(e.target.value)}>
-                  {mockSbomVersions.map((v) => (
-                    <MenuItem key={v.id} value={v.id}>{v.project} @ {v.version} ({v.components} 组件)</MenuItem>
+                <InputLabel id="sbom-compare-target-label">对比版本 (Target)</InputLabel>
+                <Select labelId="sbom-compare-target-label" id="sbom-compare-target" value={targetVersion} label="对比版本 (Target)" onChange={(e) => setTargetVersion(e.target.value)}>
+                  {sboms.map((v) => (
+                    <MenuItem key={v.id} value={String(v.id)}>{sbomOptionLabel(v)}</MenuItem>
                   ))}
                 </Select>
               </FormControl>
@@ -117,139 +134,139 @@ export default function SBOMCompare() {
         </CardContent>
       </Card>
 
-      {/* Summary Cards */}
-      <Grid container spacing={2} sx={{ mb: 2.5 }}>
-        <Grid item xs={6} sm={3}>
-          <Card sx={{ borderRadius: 2, borderLeft: '4px solid #52C41A' }}>
-            <CardContent sx={{ py: 2, '&:last-child': { pb: 2 } }}>
-              <Typography variant="caption" sx={{ color: 'text.secondary' }}>新增组件</Typography>
-              <Typography variant="h4" sx={{ fontWeight: 700, color: '#52C41A', mt: 0.3 }}>+{summary.added}</Typography>
-            </CardContent>
-          </Card>
-        </Grid>
-        <Grid item xs={6} sm={3}>
-          <Card sx={{ borderRadius: 2, borderLeft: '4px solid #F5222D' }}>
-            <CardContent sx={{ py: 2, '&:last-child': { pb: 2 } }}>
-              <Typography variant="caption" sx={{ color: 'text.secondary' }}>删除组件</Typography>
-              <Typography variant="h4" sx={{ fontWeight: 700, color: '#F5222D', mt: 0.3 }}>-{summary.removed}</Typography>
-            </CardContent>
-          </Card>
-        </Grid>
-        <Grid item xs={6} sm={3}>
-          <Card sx={{ borderRadius: 2, borderLeft: '4px solid #FA8C16' }}>
-            <CardContent sx={{ py: 2, '&:last-child': { pb: 2 } }}>
-              <Typography variant="caption" sx={{ color: 'text.secondary' }}>版本变化</Typography>
-              <Typography variant="h4" sx={{ fontWeight: 700, color: '#FA8C16', mt: 0.3 }}>{summary.versionChanged}</Typography>
-            </CardContent>
-          </Card>
-        </Grid>
-        <Grid item xs={6} sm={3}>
-          <Card sx={{ borderRadius: 2, borderLeft: '4px solid var(--os-accent)' }}>
-            <CardContent sx={{ py: 2, '&:last-child': { pb: 2 } }}>
-              <Typography variant="caption" sx={{ color: 'text.secondary' }}>许可变化</Typography>
-              <Typography variant="h4" sx={{ fontWeight: 700, color: 'var(--os-accent)', mt: 0.3 }}>{summary.licenseChanged}</Typography>
-            </CardContent>
-          </Card>
-        </Grid>
-      </Grid>
+      {!baseVersion || !targetVersion ? (
+        <Typography variant="body2" sx={{ color: 'text.secondary' }}>请选择基准与目标后对比</Typography>
+      ) : !diff && !compareError ? (
+        <Typography sx={{ color: 'text.secondary' }}>加载中…</Typography>
+      ) : diff && (
+        <>
+          {/* Summary Cards */}
+          <Grid container spacing={2} sx={{ mb: 2.5 }}>
+            <Grid item xs={6} sm={3}>
+              <Card sx={{ borderRadius: 2, borderLeft: '4px solid #52C41A' }}>
+                <CardContent sx={{ py: 2, '&:last-child': { pb: 2 } }}>
+                  <Typography variant="caption" sx={{ color: 'text.secondary' }}>新增组件</Typography>
+                  <Typography variant="h4" sx={{ fontWeight: 700, color: '#52C41A', mt: 0.3 }}>+{summary.added ?? 0}</Typography>
+                </CardContent>
+              </Card>
+            </Grid>
+            <Grid item xs={6} sm={3}>
+              <Card sx={{ borderRadius: 2, borderLeft: '4px solid #F5222D' }}>
+                <CardContent sx={{ py: 2, '&:last-child': { pb: 2 } }}>
+                  <Typography variant="caption" sx={{ color: 'text.secondary' }}>删除组件</Typography>
+                  <Typography variant="h4" sx={{ fontWeight: 700, color: '#F5222D', mt: 0.3 }}>-{summary.removed ?? 0}</Typography>
+                </CardContent>
+              </Card>
+            </Grid>
+            <Grid item xs={6} sm={3}>
+              <Card sx={{ borderRadius: 2, borderLeft: '4px solid #FA8C16' }}>
+                <CardContent sx={{ py: 2, '&:last-child': { pb: 2 } }}>
+                  <Typography variant="caption" sx={{ color: 'text.secondary' }}>版本变化</Typography>
+                  <Typography variant="h4" sx={{ fontWeight: 700, color: '#FA8C16', mt: 0.3 }}>{summary.changed ?? 0}</Typography>
+                </CardContent>
+              </Card>
+            </Grid>
+            <Grid item xs={6} sm={3}>
+              <Card sx={{ borderRadius: 2, borderLeft: '4px solid var(--os-accent)' }}>
+                <CardContent sx={{ py: 2, '&:last-child': { pb: 2 } }}>
+                  <Typography variant="caption" sx={{ color: 'text.secondary' }}>许可变化</Typography>
+                  <Typography variant="h4" sx={{ fontWeight: 700, color: 'var(--os-accent)', mt: 0.3 }}>{summary.licenseChanged ?? 0}</Typography>
+                </CardContent>
+              </Card>
+            </Grid>
+          </Grid>
 
-      {/* Diff Overview bar */}
-      <Box sx={{ display: 'flex', gap: 0.5, mb: 2.5, alignItems: 'center' }}>
-        <Typography variant="body2" sx={{ color: 'text.secondary', mr: 1 }}>组件总数:</Typography>
-        <Chip label={`${summary.totalBefore} → ${summary.totalAfter}`} size="small" sx={{ bgcolor: '#F5F5F5', fontSize: 12 }} />
-        <Box sx={{ flexGrow: 1 }} />
-        {tabs.map((tab) => (
-          <Chip
-            key={tab.key}
-            label={tab.label}
-            size="small"
-            onClick={() => setActiveTab(tab.key)}
-            sx={{
-              cursor: 'pointer', fontSize: 12,
-              bgcolor: activeTab === tab.key ? (tab.color || 'var(--os-accent)') : '#F5F5F5',
-              color: activeTab === tab.key ? '#FFF' : '#595959',
-              '&:hover': { opacity: 0.85 },
-            }}
-          />
-        ))}
-      </Box>
+          {/* Diff Content - GitHub style */}
+          <Card sx={{ borderRadius: 2, overflow: 'hidden' }}>
+            {/* Tabs */}
+            <Box sx={{ display: 'flex', gap: 0.5, p: 1, borderBottom: '1px solid', borderColor: 'divider', alignItems: 'center' }}>
+              {tabs.map((tab) => (
+                <Chip
+                  key={tab.key}
+                  label={tab.label}
+                  size="small"
+                  onClick={() => setActiveTab(tab.key)}
+                  sx={{
+                    cursor: 'pointer', fontSize: 12,
+                    bgcolor: activeTab === tab.key ? (tab.color || 'var(--os-accent)') : '#F5F5F5',
+                    color: activeTab === tab.key ? '#FFF' : '#595959',
+                    '&:hover': { opacity: 0.85 },
+                  }}
+                />
+              ))}
+            </Box>
 
-      {/* Diff Content - GitHub style */}
-      <Card sx={{ borderRadius: 2, overflow: 'hidden' }}>
-        {/* Added Components */}
-        {(activeTab === 'all' || activeTab === 'added') && added.map((item, i) => (
-          <Box key={`add-${i}`} sx={{ display: 'flex', borderBottom: '1px solid', borderColor: 'divider', '&:last-child': { borderBottom: 'none' } }}>
-            <Box sx={{ width: 48, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: '#F6FFED', flexShrink: 0 }}>
-              <AddCircleIcon sx={{ fontSize: 18, color: '#52C41A' }} />
-            </Box>
-            <Box sx={{ px: 2, py: 1.5, flex: 1 }}>
-              <Typography variant="body2" sx={{ fontWeight: 500 }}>{item.name}@{item.version}</Typography>
-              <Typography variant="caption" sx={{ color: 'text.secondary' }}>PURL: {item.purl} | License: {item.license}</Typography>
-            </Box>
-          </Box>
-        ))}
-
-        {/* Removed Components */}
-        {(activeTab === 'all' || activeTab === 'removed') && removed.map((item, i) => (
-          <Box key={`rm-${i}`} sx={{ display: 'flex', borderBottom: '1px solid', borderColor: 'divider' }}>
-            <Box sx={{ width: 48, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: '#FFF2F0', flexShrink: 0 }}>
-              <RemoveCircleIcon sx={{ fontSize: 18, color: '#F5222D' }} />
-            </Box>
-            <Box sx={{ px: 2, py: 1.5, flex: 1 }}>
-              <Typography variant="body2" sx={{ fontWeight: 500, color: '#8C8C8C', textDecoration: 'line-through' }}>
-                {item.name}@{item.version}
-              </Typography>
-              <Typography variant="caption" sx={{ color: '#8C8C8C' }}>{item.reason}</Typography>
-            </Box>
-          </Box>
-        ))}
-
-        {/* Version Changed Components */}
-        {(activeTab === 'all' || activeTab === 'changed') && versionChanged.map((item, i) => {
-          const info = severityInfo[item.severity] || {}
-          return (
-            <Box key={`chg-${i}`} sx={{ display: 'flex', borderBottom: '1px solid', borderColor: 'divider' }}>
-              <Box sx={{ width: 48, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: '#FFF7E6', flexShrink: 0 }}>
-                <SwapHorizIcon sx={{ fontSize: 18, color: '#FA8C16' }} />
+            {/* Added Components */}
+            {(activeTab === 'all' || activeTab === 'added') && added.map((item, i) => (
+              <Box key={`add-${i}`} sx={{ display: 'flex', borderBottom: '1px solid', borderColor: 'divider', '&:last-child': { borderBottom: 'none' } }}>
+                <Box sx={{ width: 48, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: '#F6FFED', flexShrink: 0 }}>
+                  <AddCircleIcon sx={{ fontSize: 18, color: '#52C41A' }} />
+                </Box>
+                <Box sx={{ px: 2, py: 1.5, flex: 1 }}>
+                  <Typography variant="body2" sx={{ fontWeight: 500 }}>{item.name}@{item.version}</Typography>
+                  <Typography variant="caption" sx={{ color: 'text.secondary' }}>PURL: {item.purl} | License: {joinLicenses(item)}</Typography>
+                </Box>
               </Box>
-              <Box sx={{ px: 2, py: 1.5, flex: 1, display: 'flex', alignItems: 'center', gap: 2 }}>
-                <Typography variant="body2" sx={{ fontWeight: 500, minWidth: 120 }}>{item.name}</Typography>
-                <Typography variant="body2" sx={{ color: '#F5222D', textDecoration: 'line-through', fontSize: 13 }}>{item.from}</Typography>
-                <ArrowForwardIcon sx={{ fontSize: 16, color: '#8C8C8C' }} />
-                <Typography variant="body2" sx={{ color: '#52C41A', fontWeight: 600, fontSize: 13 }}>{item.to}</Typography>
-                <Chip label={info.label} size="small" sx={{ bgcolor: info.bg, color: info.color, fontSize: 10, height: 20 }} />
+            ))}
+
+            {/* Removed Components */}
+            {(activeTab === 'all' || activeTab === 'removed') && removed.map((item, i) => (
+              <Box key={`rm-${i}`} sx={{ display: 'flex', borderBottom: '1px solid', borderColor: 'divider' }}>
+                <Box sx={{ width: 48, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: '#FFF2F0', flexShrink: 0 }}>
+                  <RemoveCircleIcon sx={{ fontSize: 18, color: '#F5222D' }} />
+                </Box>
+                <Box sx={{ px: 2, py: 1.5, flex: 1 }}>
+                  <Typography variant="body2" sx={{ fontWeight: 500, color: '#8C8C8C', textDecoration: 'line-through' }}>
+                    {item.name}@{item.version}
+                  </Typography>
+                  <Typography variant="caption" sx={{ color: '#8C8C8C' }}>PURL: {item.purl} | License: {joinLicenses(item)}</Typography>
+                </Box>
               </Box>
-            </Box>
-          )
-        })}
+            ))}
 
-        {/* License Changed */}
-        {(activeTab === 'all' || activeTab === 'license') && licenseChanged.map((item, i) => (
-          <Box key={`lic-${i}`} sx={{ display: 'flex', borderBottom: '1px solid', borderColor: 'divider' }}>
-            <Box sx={{ width: 48, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: 'var(--os-accent-light)', flexShrink: 0 }}>
-              <GppGoodIcon sx={{ fontSize: 18, color: 'var(--os-accent)' }} />
-            </Box>
-            <Box sx={{ px: 2, py: 1.5, flex: 1, display: 'flex', alignItems: 'center', gap: 2 }}>
-              <Typography variant="body2" sx={{ fontWeight: 500, minWidth: 120 }}>{item.name}</Typography>
-              <Chip label={item.from} size="small" sx={{ bgcolor: '#FFF2F0', color: '#F5222D', fontSize: 11, textDecoration: 'line-through' }} />
-              <ArrowForwardIcon sx={{ fontSize: 16, color: '#8C8C8C' }} />
-              <Chip label={item.to} size="small" sx={{ bgcolor: '#F6FFED', color: '#52C41A', fontSize: 11, fontWeight: 600 }} />
-              <Chip label="许可证改善" size="small" sx={{ bgcolor: 'var(--os-accent-light)', color: 'var(--os-accent)', fontSize: 10, height: 20 }} />
-            </Box>
-          </Box>
-        ))}
+            {/* Version Changed Components：{base, target} 嵌套对，无 severity */}
+            {(activeTab === 'all' || activeTab === 'changed') && changed.map((item, i) => (
+              <Box key={`chg-${i}`} sx={{ display: 'flex', borderBottom: '1px solid', borderColor: 'divider' }}>
+                <Box sx={{ width: 48, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: '#FFF7E6', flexShrink: 0 }}>
+                  <SwapHorizIcon sx={{ fontSize: 18, color: '#FA8C16' }} />
+                </Box>
+                <Box sx={{ px: 2, py: 1.5, flex: 1, display: 'flex', alignItems: 'center', gap: 2 }}>
+                  <Typography variant="body2" sx={{ fontWeight: 500, minWidth: 120 }}>{item.base?.name}</Typography>
+                  <Typography variant="body2" sx={{ color: '#F5222D', textDecoration: 'line-through', fontSize: 13 }}>{item.base?.version}</Typography>
+                  <ArrowForwardIcon sx={{ fontSize: 16, color: '#8C8C8C' }} />
+                  <Typography variant="body2" sx={{ color: '#52C41A', fontWeight: 600, fontSize: 13 }}>{item.target?.version}</Typography>
+                </Box>
+              </Box>
+            ))}
 
-        {activeTab !== 'all' && (
-          (activeTab === 'added' && added.length === 0) ||
-          (activeTab === 'removed' && removed.length === 0) ||
-          (activeTab === 'changed' && versionChanged.length === 0) ||
-          (activeTab === 'license' && licenseChanged.length === 0)
-        ) && (
-          <Box sx={{ textAlign: 'center', py: 4 }}>
-            <Typography variant="body2" sx={{ color: 'text.secondary' }}>没有变更项</Typography>
-          </Box>
-        )}
-      </Card>
+            {/* License Changed：同款嵌套对 */}
+            {(activeTab === 'all' || activeTab === 'license') && licenseChanged.map((item, i) => (
+              <Box key={`lic-${i}`} sx={{ display: 'flex', borderBottom: '1px solid', borderColor: 'divider' }}>
+                <Box sx={{ width: 48, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: 'var(--os-accent-light)', flexShrink: 0 }}>
+                  <GppGoodIcon sx={{ fontSize: 18, color: 'var(--os-accent)' }} />
+                </Box>
+                <Box sx={{ px: 2, py: 1.5, flex: 1, display: 'flex', alignItems: 'center', gap: 2 }}>
+                  <Typography variant="body2" sx={{ fontWeight: 500, minWidth: 120 }}>{item.base?.name}</Typography>
+                  <Chip label={joinLicenses(item.base)} size="small" sx={{ bgcolor: '#FFF2F0', color: '#F5222D', fontSize: 11, textDecoration: 'line-through' }} />
+                  <ArrowForwardIcon sx={{ fontSize: 16, color: '#8C8C8C' }} />
+                  <Chip label={joinLicenses(item.target)} size="small" sx={{ bgcolor: '#F6FFED', color: '#52C41A', fontSize: 11, fontWeight: 600 }} />
+                </Box>
+              </Box>
+            ))}
+
+            {activeTab !== 'all' && (
+              (activeTab === 'added' && added.length === 0) ||
+              (activeTab === 'removed' && removed.length === 0) ||
+              (activeTab === 'changed' && changed.length === 0) ||
+              (activeTab === 'license' && licenseChanged.length === 0)
+            ) && (
+              <Box sx={{ textAlign: 'center', py: 4 }}>
+                <Typography variant="body2" sx={{ color: 'text.secondary' }}>没有变更项</Typography>
+              </Box>
+            )}
+          </Card>
+        </>
+      )}
     </Box>
   )
 }
