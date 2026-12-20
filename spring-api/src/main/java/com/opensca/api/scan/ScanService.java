@@ -503,6 +503,22 @@ public class ScanService {
         }
       } catch (Exception ex) {
         log.error("finding/SBOM 解析入库失败: {}", ex.getMessage(), ex);
+        // 把失败线索回写到任务行（2026-12 审计 P1-2）：否则任务仍显示 COMPLETED、
+        // error_message 为空，界面没有任何线索可查。不改状态——结果 JSON 本身已落
+        // 对象存储，POST /api/scans/{id}/reingest 可重放入库；不重抛——回调来自
+        // scanner，保持既有降级语义。
+        String hint = "结果解析入库失败："
+            + (ex.getMessage() == null ? "" : ex.getMessage().substring(0,
+                Math.min(ex.getMessage().length(), 300)))
+            + "；可用 POST /api/scans/" + task.id() + "/reingest 重放入库";
+        jdbcTemplate.update(
+            """
+            UPDATE scan_task
+            SET error_message = ?
+            WHERE business_task_id = ?
+            """,
+            hint,
+            request.businessTaskId());
       }
 
       // 复测收口：本任务若由「发起复测」派发，扫描完成后自动与基线比对并更新状态。
