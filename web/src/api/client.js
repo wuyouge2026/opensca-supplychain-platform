@@ -200,11 +200,6 @@ export async function fetchRecentUploads({ projectId, q } = {}) {
   return (body && body.items) || []
 }
 
-/** GET /scan/:scanId — 查询单个扫描结果 */
-export async function getScanResult(scanId) {
-  return request(`/scans/${scanId}`)
-}
-
 /** GET /scans/:scanId — 查询 Spring 业务扫描任务 */
 export async function fetchScanTask(scanId) {
   return request(`/scans/${encodeURIComponent(scanId)}`)
@@ -222,11 +217,6 @@ export async function fetchScanTasks({ limit, offset } = {}) {
   if (offset) params.set('offset', String(offset))
   const qs = params.toString()
   return request(`/scans${qs ? '?' + qs : ''}`)
-}
-
-/** GET /scan — 列出所有扫描任务 */
-export async function listScans() {
-  return request('/scans')
 }
 
 /** POST /scans/:id/cancel — 取消扫描任务 */
@@ -366,11 +356,6 @@ export async function upsertProject(project) {
   })
 }
 
-/** DELETE /projects/:id — 删除项目档案 */
-export async function deleteProject(id) {
-  return request(`/projects/${encodeURIComponent(id)}`, { method: 'DELETE' })
-}
-
 /**
  * GET /projects/:id/supply-chain-graph — 项目级供应链拓扑（依赖图 + 风险评分 + 关键路径）。
  *
@@ -394,19 +379,6 @@ export function getTopologyAppendixUrl(projectId, scanTaskId) {
   if (scanTaskId) params.set('scanTaskId', scanTaskId)
   const qs = params.toString()
   return `${API_BASE}/projects/${encodeURIComponent(projectId)}/supply-chain-graph/appendix${qs ? '?' + qs : ''}`
-}
-
-/** GET /projects/:id/members — 获取项目成员 */
-export async function fetchProjectMembers(id) {
-  return request(`/projects/${encodeURIComponent(id)}/members`)
-}
-
-/** POST /projects/:id/members — 更新项目成员授权 */
-export async function upsertProjectMember(id, member) {
-  return request(`/projects/${encodeURIComponent(id)}/members`, {
-    method: 'POST',
-    body: member,
-  })
 }
 
 /**
@@ -688,35 +660,6 @@ function readTotalCount(headers) {
   return Number.isFinite(value) ? value : null
 }
 
-/**
- * GET /findings — 服务端分页版本（修复 D8：此前列表全量返回，500+ 条时首屏响应体巨大）。
- *
- * @param {object} params page 从 0 开始；size 每页条数（服务端上限 500）
- * @returns {Promise<{items: Array, total: number|null}>} total 来自 X-Total-Count，读不到时为 null
- */
-export async function fetchFindingsPage(params = {}) {
-  const query = new URLSearchParams()
-  if (params.page !== undefined) query.set('page', String(params.page))
-  if (params.size !== undefined) query.set('size', String(params.size))
-  if (params.severity) query.set('severity', params.severity)
-  if (params.status) query.set('status', params.status)
-  if (params.scanTaskId) query.set('scanTaskId', params.scanTaskId)
-  // Q-02：过滤 info 级清单条目（服务端过滤，分页与 total 同口径）
-  if (params.excludeInfo) query.set('excludeInfo', 'true')
-  // A-11：服务端筛选补齐（search 模糊 / source 引擎生成列 / vexStatus 真实列）
-  if (params.search) query.set('search', params.search)
-  // 多客户隔离（可选）
-  if (params.customerId) query.set('customerId', params.customerId)
-  if (params.source) query.set('source', params.source)
-  if (params.vexStatus) query.set('vexStatus', params.vexStatus)
-  const qs = query.toString()
-  const result = await request(`/findings${qs ? '?' + qs : ''}`, { withMeta: true })
-  if (result && Array.isArray(result.data)) {
-    return { items: result.data, total: result.total }
-  }
-  return { items: shouldUseMockData() ? MOCK_DATA.findings : [], total: null }
-}
-
 export async function fetchFindingDetail(id) {
   return request(`/findings/${id}`)
 }
@@ -735,22 +678,6 @@ export async function bulkUpdateFindingStatus(findingIds, status, comment = '') 
   for (const id of findingIds) {
     await updateFindingStatus(id, status, comment);
   }
-}
-
-/** POST /findings/:id/review — 添加人工复核记录 */
-export async function addFindingReview(id, review) {
-  return request(`/findings/${encodeURIComponent(id)}/review`, {
-    method: 'POST',
-    body: review,
-  })
-}
-
-/** POST /findings/:id/retest — 添加复测记录 */
-export async function addFindingRetest(id, retest) {
-  return request(`/findings/${encodeURIComponent(id)}/retest`, {
-    method: 'POST',
-    body: retest,
-  })
 }
 
 // ============================================================
@@ -1010,11 +937,6 @@ export async function submitTrainingJob(payload) {
   return request('/system/models/training-jobs', { method: 'POST', body: payload })
 }
 
-/** GET /system/models/training-jobs/:jobId — 作业详情（状态/进度/消息） */
-export async function getTrainingJob(jobId) {
-  return request(`/system/models/training-jobs/${encodeURIComponent(jobId)}`)
-}
-
 /** GET /system/models/artifacts — 已登记的模型产物（含指纹与评估指标） */
 export async function listModelArtifacts() {
   return request('/system/models/artifacts')
@@ -1033,17 +955,6 @@ export async function activateModelArtifact(version) {
 export async function exportModelOnnx(version, quantize = '') {
   const suffix = quantize ? `?quantize=${encodeURIComponent(quantize)}` : ''
   return request(`/system/models/artifacts/${encodeURIComponent(version)}/export-onnx${suffix}`, { method: 'POST' })
-}
-
-/**
- * GET /system/models/artifacts/:version/onnx/download — 把已导出的 ONNX 包作为**附件**下载。
- *
- * 为什么导出要顺带下载：产物目录在服务端（容器内路径），界面不给路径也没法让用户自己取；
- * 所以导出功能的交付形态统一为“附件下载到本地”（浏览器拿 Content-Disposition 落盘）。
- */
-export function getOnnxDownloadUrl(version, quantize = '') {
-  const suffix = quantize ? `?quantize=${encodeURIComponent(quantize)}` : ''
-  return `${API_BASE}/system/models/artifacts/${encodeURIComponent(version)}/onnx/download${suffix}`
 }
 
 // ============================================================

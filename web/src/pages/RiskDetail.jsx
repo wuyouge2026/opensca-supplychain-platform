@@ -63,33 +63,6 @@ const VEX_JUSTIFICATION_OPTIONS = [
   { value: 'INLINE_MITIGATIONS_ALREADY_EXIST', label: '已有内联缓解措施' },
 ]
 
-const mockFinding = {
-  id: 'CVE-2024-1234', title: 'Apache Log4j 远程代码执行漏洞', severity: 'critical', cvss: 9.8,
-  component: 'log4j-core', version: '2.14.1', project: 'spring-boot-app', status: 'remediating',
-  description: 'Apache Log4j 存在远程代码执行漏洞，攻击者可利用 JNDI 注入执行任意代码。',
-  recommendation: '升级到 Log4j 2.17.0 或更高版本',
-  affectedVersion: '<=2.14.1', fixedVersion: '2.17.0',
-  timeline: [
-    { action: '发现', user: 'OpenSCA扫描', timestamp: '2026-06-10T10:00:00' },
-    { action: '确认', user: '张三', timestamp: '2026-06-10T14:30:00' },
-    { action: '整改中', user: '李四', timestamp: '2026-06-11T09:00:00' },
-    { action: '复测', user: '', timestamp: '' },
-  ],
-}
-
-const mockImpactRecords = [
-  { project: 'spring-boot-app', component: 'log4j-core', version: '2.14.1', severity: 'critical', path: 'spring-boot-app > log4j-core@2.14.1', fixVersion: '2.17.0' },
-  { project: 'react-frontend', component: 'log4j-api', version: '2.14.1', severity: 'high', path: 'react-frontend > log4j-api@2.14.1', fixVersion: '2.17.0' },
-  { project: 'node-api-service', component: 'log4j-core', version: '2.14.0', severity: 'critical', path: 'node-api-service > log4j-core@2.14.0', fixVersion: '2.17.0' },
-  { project: 'python-ml-pipeline', component: 'log4j-slf4j', version: '2.14.1', severity: 'medium', path: 'python-ml-pipeline > log4j-slf4j@2.14.1', fixVersion: '2.17.0' },
-]
-
-const mockSummary = {
-  affectedProjects: 4,
-  affectedComponents: 3,
-  maxSeverity: 'critical',
-}
-
 // 复测结论的中文标签：P0-3 之后后端会给出 INCONCLUSIVE（引擎未覆盖，无法判定），
 // 直接渲染原始枚举值会让用户看到一串英文。未收录的值原样回落，不吞掉信息。
 const RETEST_RESULT_LABELS = {

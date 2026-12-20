@@ -4,24 +4,24 @@
 来源：第二阶段最终全分支评审 + 两个阶段的 ledger deferred minors。
 已由最终评审 triage 为「可安全遗留」，本文档把它们排成可执行的批次。
 
-## 批次 A：安全小补丁（低风险、小改动，建议先做）
+## 批次 A：安全小补丁（已完成，2026-12-20 销账）
 
-| # | 事项 | 文件 | 改法 | 风险 |
+| # | 事项 | 文件 | 改法 | 状态 |
 |---|---|---|---|---|
-| A1 | `/api/audit` 缺服务层 AdminGuard（第一阶段 C1 同根因，审计是同类绕过里最值得兜底的目标） | AuditController | `AdminGuard.requireAdmin()` | 无 |
-| A2 | `confirm` 不对 `action_id` 做注册表校验——v2 加第二个动作时会被同一路径执行 | CopilotActionService.confirm | `find(actionId) != null` 否则 409 | 无 |
-| A3 | 审计动作常量写在控制器/服务里而非集中在 `AuditService` | 多处 | 抽常量到 `AuditService` | 无 |
-| A4 | `AuditController` 的 GET 没有 `@RequirePermission` 覆盖测试兜底（反射扫描只认写方法） | PermissionAnnotationCoverageTest | 把 `AuditController` 加进被监视清单（GET 也要求显式豁免或注解） | 无 |
+| ~~A1~~ | `/api/audit` 缺服务层 AdminGuard | AuditController | `AdminGuard.requireAdmin()` | **已完成**：三个端点（:40/:58/:70）均已加 AdminGuard |
+| ~~A2~~ | `confirm` 不对 `action_id` 做注册表校验 | CopilotActionService.confirm | `find(actionId) != null` 否则 409 | **已完成**：未知动作 StateConflictException（409），已不再支持的动作同口径拒绝 |
+| ~~A3~~ | 审计动作常量分散 | 多处 | 抽常量到 `AuditService` | **已完成**：常量集中在 `AuditService`（如 `ACTION_COPILOT_ACTION_EXECUTE`） |
+| ~~A4~~ | `AuditController` 的 GET 没有 `@RequirePermission` 覆盖测试兜底 | PermissionAnnotationCoverageTest | 把 `AuditController` 加进被监视清单 | **已完成**：AuditController 已纳入反射扫描清单 |
 
-## 批次 B：可观测性与一致性（中）
+## 批次 B：可观测性与一致性（2026-12-20 销账；B1 待做）
 
-| # | 事项 | 改法 |
-|---|---|---|
-| B1 | `finding_review` 的 AI 来源只在 audit_log（审计可被关掉） | `comment` 加固定前缀 `[AI提案]` 或加 `source` 列 |
-| B2 | 被拒动作载荷的 WARN/审计只区分两种原因，不落 args | 已落 agent+actionId；可补 preview 长度 |
-| B3 | `IllegalStateException` 捕获过宽 | 引入专用异常（NoTenantException） |
-| B4 | `pending()` 截断 20 且无 hasMore | 返回 `hasMore` 标志 |
-| B5 | `proposalAnswer` 用模型关键词指代项目，且 javadoc 过期 | 用冻结的 projectName，javadoc 同步 |
+| # | 事项 | 改法 | 状态 |
+|---|---|---|---|
+| B1 | `finding_review` 的 AI 来源只在 audit_log（审计可被关掉） | `comment` 加固定前缀 `[AI提案]` 或加 `source` 列 | 待做 |
+| ~~B2~~ | 被拒动作载荷的 WARN/审计只区分两种原因，不落 args | 已落 agent+actionId；可补 preview 长度 | **已完成**：agent+actionId 已落；preview 长度不再补（收益低） |
+| ~~B3~~ | `IllegalStateException` 捕获过宽 | 引入专用异常（NoTenantException） | **已完成**：NoTenantException 已存在并使用 |
+| ~~B4~~ | `pending()` 截断 20 且无 hasMore | 返回 `hasMore` 标志 | **已完成**：hasMore 已有 |
+| ~~B5~~ | `proposalAnswer` 用模型关键词指代项目，且 javadoc 过期 | 用冻结的 projectName，javadoc 同步 | **已完成**：proposalAnswer 已不存在（代码已演进） |
 
 ## 批次 C：体验补全（大，按需排期）
 
@@ -38,4 +38,3 @@
 - E2：LLM 网关对 `/v1/chat/completions` 返回 404（`Qwen3.8-27B` 模型名或路径不匹配）——
   上线前必须配对，否则 Copilot 对话整体 502
 - `getServletPath()` 依赖缺省 servlet 映射（改 DispatcherServlet 映射会让前缀规则静默失配）
-- `CustomerController` 5 个写端点未纳入权限模型（v1 范围决定）

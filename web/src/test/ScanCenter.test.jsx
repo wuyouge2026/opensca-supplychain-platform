@@ -19,7 +19,6 @@ vi.mock('../api/client', async (importOriginal) => {
   const stub = () => vi.fn().mockResolvedValue({ items: [], total: 0 })
   return {
     ...actual,
-    listScans: stub(),
     listScanTasks: stub(),
     listProjects: stub(),
     getScanCapabilities: vi.fn().mockResolvedValue({ engines: [] }),

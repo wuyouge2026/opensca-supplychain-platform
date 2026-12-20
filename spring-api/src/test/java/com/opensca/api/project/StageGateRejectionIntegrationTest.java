@@ -169,7 +169,7 @@ class StageGateRejectionIntegrationTest {
    * 「阶段 4 门禁必失败」的最小数据集（按 {@code evaluateCompletionGate(4, 101)} 的真实 SQL）：
    * sbom_record 空 → 数据门禁失败「尚未生成 SBOM」；阶段 1..3 COMPLETED → 顺序门禁放行
    * （否则用例 1 在 StateConflictException 处就短路，到不了数据门禁）；一条 COMPLETED 扫描
-   * 备给阶段 2/3 型门禁。每条用例前由 {@link #resetToBaseline()} 恢复该基准。
+   * 备给阶段 2/3 型门禁。每条用例前由 {@link #resetToBaselineAndLogin()} 恢复该基准。
    */
   private static void seedGateFailData() {
     jdbc.update("INSERT INTO tenant (id, name, code) VALUES (?, '租户A', 'tenant-a')", TENANT_ID);

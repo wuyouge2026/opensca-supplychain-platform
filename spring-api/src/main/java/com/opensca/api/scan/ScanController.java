@@ -45,8 +45,8 @@ public class ScanController {
    * <p>用于把修复前入库不完整的任务按 report.json 重新入一次（同一段入库代码），
    * 返回本次写入/改挂的风险条数。
    *
-   * <p>{@code @NoPermissionRequired}：本轮范围外——重放属运维入口，待 Copilot actions 项目
-   * Task 2 一并评估权限。
+   * <p>重放为运维入口，动作权限不适用（{@code @NoPermissionRequired} 显式豁免并登记于
+   * {@code PermissionAnnotationCoverageTest}），服务层 {@code AdminGuard} 兜底（仅 ADMIN）。
    */
   @PostMapping("/{id}/reingest")
   @NoPermissionRequired
@@ -86,8 +86,8 @@ public class ScanController {
    * <p>用于修复历史数据（扫描创建不带 projectId 的缺陷遗留）；已关联项目的任务
    * 会收到 409。返回补挂的 finding 条数与同步的资产条数。
    *
-   * <p>{@code @NoPermissionRequired}：本轮范围外——事后归档是数据修复辅助入口，待
-   * Copilot actions 项目 Task 2 一并评估权限。
+   * <p>事后归档为运维入口，动作权限不适用（{@code @NoPermissionRequired} 显式豁免并登记于
+   * {@code PermissionAnnotationCoverageTest}），服务层 {@code AdminGuard} 兜底（仅 ADMIN）。
    */
   @PostMapping("/{id}/attach-project")
   @NoPermissionRequired
@@ -227,8 +227,9 @@ public class ScanController {
    * 浏览器拿到 URL 后 PUT 直传对象存储（不经过 nginx/Spring），
    * 完成后调 {@code POST /api/scans}（JSON 体，inputObjectKey）登记任务。
    *
-   * <p>{@code @NoPermissionRequired}：本轮范围外——预签名签发是上传通道的辅助步骤，待
-   * Copilot actions 项目 Task 2 一并评估权限。
+   * <p>预签名签发是上传通道的辅助步骤，动作权限不适用（{@code @NoPermissionRequired} 显式豁免
+   * 并登记于 {@code PermissionAnnotationCoverageTest}）；本端点只签发 URL 不改数据，真正的
+   * 授权闸门在任务登记端点 POST /api/scans（{@code scan:create}）。
    */
   @PostMapping("/upload-url")
   @NoPermissionRequired
