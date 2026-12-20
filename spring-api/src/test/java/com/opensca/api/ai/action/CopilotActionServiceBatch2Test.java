@@ -39,6 +39,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -546,6 +547,78 @@ class CopilotActionServiceBatch2Test {
         .containsEntry("status", "FIXED");
   }
 
+  // ── 过期提案灰态（P2 过期 UX）────────────────────────────────
+
+  @Test
+  void 待确认列表过期条目带expired标记且SQL放宽到30分钟灰态窗口() {
+    Map<String, Object> fresh = proposalRow("scan.cancel", json.write(Map.of("summary", "新提案")),
+        json.write(List.of()));
+    Map<String, Object> stale = proposalRow("scan.cancel", json.write(Map.of("summary", "旧提案")),
+        json.write(List.of()), Instant.now().minusSeconds(60));
+
+    ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+    when(jdbcTemplate.query(sql.capture(), any(RowMapper.class), any(Object[].class)))
+        .thenReturn(List.of(fresh, stale));
+
+    List<Map<String, Object>> items = service.pending();
+
+    assertThat(sql.getValue().replaceAll("\\s+", " "))
+        .as("WHERE 必须是 expires_at > cutoff（cutoff=now-30min）而不是 expires_at > now："
+            + "已过期条目要回到列表里以灰态展示，被 confirm 走 EXPIRED 终态清理")
+        .contains("status = 'PENDING' AND expires_at > ?")
+        .contains("tenant_id = ? AND user_id = ?");
+    assertThat(items).hasSize(2);
+    assertThat(items.get(0)).containsEntry("expired", false);
+    assertThat(items.get(1))
+        .as("expires_at 已过的条目必须显式下发 expired=true，前端按它渲染灰态")
+        .containsEntry("expired", true);
+  }
+
+  @Test
+  void 确认过期提案先置EXPIRED终态再409_事务内独立提交() {
+    org.springframework.transaction.PlatformTransactionManager tm =
+        mock(org.springframework.transaction.PlatformTransactionManager.class);
+    when(tm.getTransaction(any(org.springframework.transaction.TransactionDefinition.class)))
+        .thenReturn(mock(org.springframework.transaction.TransactionStatus.class));
+    service = new CopilotActionService(
+        jdbcTemplate, findingService, projectService, json, auditService, permissionService,
+        conversationService, scanService, reportGenerationService, reportCompositeService,
+        assessmentService, customerService, assetService, remediationDraftService,
+        mock(com.opensca.api.project.ProjectStageService.class),
+        mock(com.opensca.api.project.ProjectStageEvidenceService.class),
+        mock(com.opensca.api.project.ProjectExceptionService.class),
+        tm);
+    givenProposal(
+        "scan.cancel",
+        Map.of("scanTaskId", 101, "scanStatus", "RUNNING", "summary", "将取消扫描任务 #101。"));
+    // 把提案行改成已过期：confirm 必须走「置 EXPIRED + 409」路径
+    when(jdbcTemplate.queryForObject(anyString(), any(RowMapper.class), any(Object[].class)))
+        .thenReturn(
+            proposalRow(
+                "scan.cancel",
+                json.write(Map.of("scanTaskId", 101, "summary", "将取消扫描任务 #101。")),
+                json.write(List.of()),
+                Instant.now().minusSeconds(60)));
+
+    assertThatThrownBy(() -> service.confirm(PROPOSAL_ID))
+        .as("过期提案不可执行是硬约束：409 语义保持不变，只是库态先对齐 UI")
+        .isInstanceOf(StateConflictException.class)
+        .hasMessageContaining("过期");
+
+    ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+    ArgumentCaptor<Object[]> params = ArgumentCaptor.forClass(Object[].class);
+    verify(jdbcTemplate, times(1)).update(sql.capture(), params.capture());
+    assertThat(sql.getValue().replaceAll("\\s+", " "))
+        .as("过期行要在 409 之前被置为 EXPIRED 终态（幂等 WHERE status='PENDING'），"
+            + "且必须经 REQUIRES_NEW 独立事务提交——外层事务会随 409 回滚")
+        .contains("SET status = 'EXPIRED'")
+        .contains("status = 'PENDING'");
+    assertThat(params.getValue())
+        .as("owner 三参数 + proposal id，按 MARK_EXPIRED 的占位符顺序")
+        .containsExactly(PROPOSAL_ID, 7L, 1L);
+    verifyNoInteractions(auditService);
+  }
+
   // ── helpers ────────────────────────────────────────────────
 
   private void givenProposal(String actionId, Map<String, Object> frozen) {
@@ -556,6 +629,11 @@ class CopilotActionServiceBatch2Test {
   }
 
   private Map<String, Object> proposalRow(String actionId, String argsJson, String previewJson) {
+    return proposalRow(actionId, argsJson, previewJson, Instant.now().plusSeconds(600));
+  }
+
+  private Map<String, Object> proposalRow(
+      String actionId, String argsJson, String previewJson, Instant expiresAt) {
     Map<String, Object> row = new LinkedHashMap<>();
     row.put("id", PROPOSAL_ID);
     row.put("conversationId", null);
@@ -564,7 +642,7 @@ class CopilotActionServiceBatch2Test {
     row.put("previewJson", previewJson);
     row.put("targetCount", 1);
     row.put("status", "PENDING");
-    row.put("expiresAt", Instant.now().plusSeconds(600));
+    row.put("expiresAt", expiresAt);
     row.put("createdAt", CREATED_AT);
     return row;
   }

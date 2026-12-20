@@ -174,20 +174,7 @@ class CopilotActionServiceConfirmTest {
   }
 
   @Test
-  void 重复确认返回409() {
-    givenProposal(proposalRow("EXECUTED", Instant.now().plusSeconds(600), json.write(defaultFrozen())));
-
-    assertThatThrownBy(() -> service.confirm(PROPOSAL_ID))
-        .isInstanceOf(StateConflictException.class)
-        .hasMessageContaining("EXECUTED");
-
-    verify(findingService, never()).submitReview(anyLong(), anyString(), anyString(), anyString());
-    verify(jdbcTemplate, never()).update(anyString(), any(Object[].class));
-    verifyNoInteractions(auditService);
-  }
-
-  @Test
-  void 过期提案拒绝() {
+  void 过期提案拒绝并先置EXPIRED终态() {
     givenProposal(
         proposalRow("PENDING", Instant.now().minusSeconds(60), json.write(defaultFrozen())));
 
@@ -196,6 +183,19 @@ class CopilotActionServiceConfirmTest {
         .hasMessageContaining("过期");
 
     verify(findingService, never()).submitReview(anyLong(), anyString(), anyString(), anyString());
+    verifyNoInteractions(auditService);
+  }
+
+  @Test
+  void 重复确认不写任何库态() {
+    givenProposal(proposalRow("EXECUTED", Instant.now().plusSeconds(600), json.write(defaultFrozen())));
+
+    assertThatThrownBy(() -> service.confirm(PROPOSAL_ID))
+        .isInstanceOf(StateConflictException.class)
+        .hasMessageContaining("EXECUTED");
+
+    verify(findingService, never()).submitReview(anyLong(), anyString(), anyString(), anyString());
+    // 终态行不该被任何回写触碰（EXPIRED 回写只针对 PENDING 过期行）
     verify(jdbcTemplate, never()).update(anyString(), any(Object[].class));
     verifyNoInteractions(auditService);
   }
@@ -368,9 +368,8 @@ class CopilotActionServiceConfirmTest {
   // ── 待确认列表 ───────────────────────────────────────
 
   @Test
-  void 待确认列表只返回本人未过期提案并带预览() {
-    when(jdbcTemplate.query(anyString(), any(RowMapper.class), any(Object[].class)))
-        .thenReturn(List.of(proposalRow("PENDING", Instant.now().plusSeconds(600), json.write(defaultFrozen()))));
+  void 待确认列表只返回本人30分钟灰态窗口内提案并带预览() {
+    givenPending(proposalRow("PENDING", Instant.now().plusSeconds(600), json.write(defaultFrozen())));
 
     List<Map<String, Object>> pending = service.pending();
 
@@ -378,12 +377,17 @@ class CopilotActionServiceConfirmTest {
     ArgumentCaptor<Object[]> args = ArgumentCaptor.forClass(Object[].class);
     verify(jdbcTemplate).query(sql.capture(), any(RowMapper.class), args.capture());
     assertThat(sql.getValue())
-        .as("过期/已消费的提案不能回到列表里，否则用户会对着点不动的卡片点确认")
+        .as("终态/30 分钟前的提案不能回到列表里；灰态窗口内的过期条目带 expired=true 返回")
         .contains("status = 'PENDING'")
         .contains("expires_at > ?")
         .contains("tenant_id = ?")
         .contains("user_id = ?");
-    assertThat(args.getValue()).contains(7L, 1L);
+    assertThat(args.getValue()).hasSize(3);
+    assertThat(args.getValue()[0]).isEqualTo(7L);
+    assertThat(args.getValue()[1]).isEqualTo(1L);
+    assertThat(args.getValue()[2])
+        .as("第三个参数是 cutoff = now - 30 分钟（覆盖 10 分钟有效期 + 最长 20 分钟灰态）")
+        .isInstanceOf(java.sql.Timestamp.class);
 
     assertThat(pending).hasSize(1);
     Map<String, Object> item = pending.get(0);
@@ -392,7 +396,8 @@ class CopilotActionServiceConfirmTest {
         .containsEntry("proposalId", PROPOSAL_ID)
         .containsEntry("actionId", "finding.review")
         .containsEntry("actionName", "风险复核")
-        .containsEntry("targetCount", 2);
+        .containsEntry("targetCount", 2)
+        .containsEntry("expired", false);
     @SuppressWarnings("unchecked")
     List<Map<String, Object>> preview = (List<Map<String, Object>>) item.get("preview");
     assertThat(preview).hasSize(2);

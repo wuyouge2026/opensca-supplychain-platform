@@ -52,7 +52,10 @@ import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Copilot 写动作的提案服务：把模型输出的「意图」解析成具体目标并冻结成一行提案。
@@ -134,6 +137,13 @@ public class CopilotActionService {
    * 两处判断会漂移。
    */
   private final CopilotConversationService conversationService;
+  /**
+   * 过期终态回写用（2026-12-20 过期灰态）：confirm 在 409 之前要把过期行置为 EXPIRED，
+   * 但该写必须独立提交——外层 {@code @Transactional} 会随 StateConflictException 回滚。
+   * {@link TransactionTemplate}（REQUIRES_NEW）不经 AOP 代理，规避 this 自调用失效；
+   * 缺省 null（纯单测直调无事务基建时退化直跑，语义由集成测试验证）。
+   */
+  private final PlatformTransactionManager transactionManager;
 
   public CopilotActionService(
       JdbcTemplate jdbcTemplate,
@@ -170,6 +180,51 @@ public class CopilotActionService {
     this.projectStageService = projectStageService;
     this.projectStageEvidenceService = projectStageEvidenceService;
     this.projectExceptionService = projectExceptionService;
+    this.transactionManager = null;
+  }
+
+  /**
+   * 测试专用重载：显式提供事务管理器（过期终态回写的 REQUIRES_NEW 需要）。
+   * 17 参 {@code @Autowired} 主构造器仍是 Spring 的唯一注入入口（ScanService 双构造器
+   * 回归的先例：多公共构造器必须显式标注，故保持 {@code @Autowired} 在主构造器上）。
+   */
+  public CopilotActionService(
+      JdbcTemplate jdbcTemplate,
+      FindingService findingService,
+      ProjectService projectService,
+      JsonSupport json,
+      AuditService auditService,
+      PermissionService permissionService,
+      CopilotConversationService conversationService,
+      ScanService scanService,
+      ReportGenerationService reportGenerationService,
+      ReportCompositeService reportCompositeService,
+      ChecklistAssessmentService assessmentService,
+      CustomerService customerService,
+      AssetService assetService,
+      RemediationDraftService remediationDraftService,
+      ProjectStageService projectStageService,
+      ProjectStageEvidenceService projectStageEvidenceService,
+      ProjectExceptionService projectExceptionService,
+      PlatformTransactionManager transactionManager) {
+    this.jdbcTemplate = jdbcTemplate;
+    this.findingService = findingService;
+    this.projectService = projectService;
+    this.json = json;
+    this.auditService = auditService;
+    this.permissionService = permissionService;
+    this.conversationService = conversationService;
+    this.scanService = scanService;
+    this.reportGenerationService = reportGenerationService;
+    this.reportCompositeService = reportCompositeService;
+    this.assessmentService = assessmentService;
+    this.customerService = customerService;
+    this.assetService = assetService;
+    this.remediationDraftService = remediationDraftService;
+    this.projectStageService = projectStageService;
+    this.projectStageEvidenceService = projectStageEvidenceService;
+    this.projectExceptionService = projectExceptionService;
+    this.transactionManager = transactionManager;
   }
 
   /**
@@ -1659,6 +1714,7 @@ public class CopilotActionService {
   // ── 确认执行 / 取消 / 待确认列表（Task 4）──────────────────────
 
   private static final String STATUS_PENDING = "PENDING";
+  private static final String STATUS_EXPIRED = "EXPIRED";
   private static final String PROPOSAL_TARGET_TYPE = "copilot_action_proposal";
 
   /**
@@ -1697,9 +1753,14 @@ public class CopilotActionService {
       """;
 
   /**
-   * 待确认列表：只取本人、PENDING、未过期的。
+   * 待确认列表：本人 + PENDING + 「expires_at &gt; cutoff」，cutoff = now − 30 分钟。
    *
-   * <p>过期行留在库里等后台清理，但不回到 UI：用户对着已经点不动的卡片点确认只会得到 409。
+   * <p><b>放宽窗口（2026-12-20 过期灰态）：</b>此前条件是 {@code expires_at > now}，过期行从列表
+   * 里直接蒸发——但用户刷新前的旧卡片还在页面上，点确认只会撞 409；刷新后卡片消失无痕迹，
+   * 用户不知道提案已经死了。现在 cutoff = now − 30 分钟：10 分钟有效期的已过期条目（最长过期
+   * 20 分钟）仍返回（带 {@code expired=true}），前端渲染灰态禁用卡；confirm 对过期行会把库态
+   * 置为 {@link #STATUS_EXPIRED} 终态，列表随后自然收敛。仍过旧（&gt;30 分钟）的不返回，
+   * 交给后台清理——窗口只放宽不无限放大。
    */
   private static final String SELECT_PENDING =
       """
@@ -1709,6 +1770,18 @@ public class CopilotActionService {
       WHERE tenant_id = ? AND user_id = ? AND status = 'PENDING' AND expires_at > ?
       ORDER BY created_at DESC
       LIMIT 21
+      """;
+
+  /**
+   * 过期提案的终态回写：confirm 撞到已过期提案时，先把库态改成 {@code EXPIRED} 再抛 409——
+   * 让库与 UI 一致（灰态卡不该永远留在列表里）。条件里带 {@code status = 'PENDING'}：
+   * 幂等，且天然不会碰 EXECUTED / CANCELLED 行。
+   */
+  private static final String MARK_EXPIRED =
+      """
+      UPDATE copilot_action_proposal
+         SET status = 'EXPIRED'
+       WHERE id = ? AND tenant_id = ? AND user_id = ? AND status = 'PENDING'
       """;
 
   /** 执行完成的状态回写：条件里带 {@code status = 'PENDING'}，并发下的第二次确认改不动（幂等兜底）。 */
@@ -1791,6 +1864,12 @@ public class CopilotActionService {
 
     Instant expiresAt = instantOf(proposal.get("expiresAt"));
     if (expiresAt != null && expiresAt.isBefore(Instant.now())) {
+      // 过期灰态（2026-12-20）：库态先对齐 UI——把 PENDING 行置为 EXPIRED 终态再抛 409，
+      // 灰态卡随后从 pending 列表消失，不留「点不动的僵尸卡」。409 语义不变：过期提案
+      // 不可执行是硬约束。写必须独立提交：本方法 @Transactional 会随下面的异常回滚，
+      // 不隔离的话置 EXPIRED 白写（ScanService#ingestResultInNewTransaction 同款裁定，
+      // TransactionTemplate 不经 AOP 代理，规避 this 自调用失效）。
+      markExpiredInNewTransaction(proposalId, actor);
       throw new StateConflictException("提案已过期（有效期 10 分钟），不会执行；请重新发起提案");
     }
 
@@ -1852,6 +1931,40 @@ public class CopilotActionService {
     result.put("targetCount", targetCount);
     result.put("results", results);
     return result;
+  }
+
+  /**
+   * 把过期提案行置为 {@link #STATUS_EXPIRED} 终态（confirm 的 409 之前调用）。
+   *
+   * <p>写必须独立提交：{@link #confirm} 自带 {@code @Transactional}，随后抛的
+   * StateConflictException 会把外层事务整体回滚——不隔离的话这里白写。用
+   * {@link TransactionTemplate}（REQUIRES_NEW）而不是注解：this 直调不经 AOP 代理
+   * （{@code @Transactional(propagation = REQUIRES_NEW)} 会失效），ScanService#ingestResultInNewTransaction
+   * 的同款裁定。回写失败只 WARN：终态对齐是体验优化，不能反过来把 409 变 500。
+   * 无事务基建（纯单测直调）时退化为无事务直跑。
+   */
+  private void markExpiredInNewTransaction(String proposalId, AuthService.SessionUser actor) {
+    try {
+      Object[] args = {proposalId, actor.tenantId(), actor.id()};
+      if (transactionManager == null) {
+        jdbcTemplate.update(MARK_EXPIRED, args);
+        return;
+      }
+      TransactionTemplate template = new TransactionTemplate(transactionManager);
+      template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+      template.executeWithoutResult(txStatus -> jdbcTemplate.update(MARK_EXPIRED, args));
+    } catch (RuntimeException ex) {
+      log.warn(
+          "过期提案置 EXPIRED 失败（不影响 409 响应）：proposalId={}, cause={}",
+          proposalId,
+          ex.getMessage());
+    }
+  }
+
+  /** expires_at 是否已过（相对给定 now）；null 视为未过期（与 confirm 的守卫口径一致）。 */
+  private static boolean isExpired(Object expiresAt, Instant now) {
+    Instant at = instantOf(expiresAt);
+    return at != null && at.isBefore(now);
   }
 
   /**
@@ -2480,15 +2593,19 @@ public class CopilotActionService {
    * comment}，{@code preview_json} 里的逐条预览），不重新查项目、也不重新推导状态：刷新后的卡片
    * 必须与用户当时看到的一致，而项目名可能已改名、状态也可能已不是当下的默认值。
    *
-   * @return 待确认提案列表；没有时为空列表
+   * @return 待确认提案列表；没有时为空列表。条目多带 {@code expired} 布尔：
+   *     {@code expires_at < now} 的灰态条目为 true（前端据此禁用确认按钮）。
    */
   public List<Map<String, Object>> pending() {
     AuthService.SessionUser actor = requireActor();
+    Instant now = Instant.now();
     List<Map<String, Object>> rows =
         jdbcTemplate.query(
             SELECT_PENDING,
             proposalMapper(),
-            new Object[] {actor.tenantId(), actor.id(), Timestamp.from(Instant.now())});
+            actor.tenantId(),
+            actor.id(),
+            Timestamp.from(now.minus(Duration.ofMinutes(30))));
 
     List<Map<String, Object>> items = new ArrayList<>(rows.size());
     for (Map<String, Object> row : rows) {
@@ -2512,6 +2629,9 @@ public class CopilotActionService {
       item.put("preview", json.readList(text(row.get("previewJson"))));
       item.put("expiresAt", String.valueOf(row.get("expiresAt")));
       item.put("createdAt", String.valueOf(row.get("createdAt")));
+      // 过期灰态旗标（2026-12-20）：后端库值优先于前端本地 isProposalExpired 判定，
+      // 两个时钟（服务端/浏览器）漂移时以库为准。
+      item.put("expired", isExpired(row.get("expiresAt"), now));
       items.add(item);
     }
     return items;

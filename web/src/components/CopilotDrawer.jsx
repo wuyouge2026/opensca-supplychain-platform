@@ -292,14 +292,17 @@ export function CopilotActionCard({ proposal, onOutcome }) {
 
   // 没有 id 的提案无法确认/取消，宁可不渲染也不能给出一张点了必然 404 的卡片。
   if (!proposal || !proposal.proposalId) return null
-  const { proposalId, actionId, actionName, targetCount, summary, preview, expiresAt } = proposal
+  const { proposalId, actionId, actionName, targetCount, summary, preview, expiresAt, expired: backendExpired } = proposal
 
   const outcome = proposal.outcome || localOutcome
   const phase = busyPhase || outcome?.phase || 'idle'
   const busy = phase === 'confirming' || phase === 'cancelling'
-  const message = busy ? '' : (outcome?.message || localError)
+  // 过期灰态（2026-12-20）：后端 pending 列表对灰态窗口内的过期条目显式下发 expired=true，
+  // 后端字段优先于本地 isProposalExpired 判定——两端时钟漂移时以库为准。
+  const expired = backendExpired === true || isProposalExpired(expiresAt)
   const executedCount = outcome?.executedCount ?? null
-  const expired = isProposalExpired(expiresAt)
+  const message = busy ? '' : (outcome?.message || localError ||
+    (backendExpired === true ? '已过期（有效期 10 分钟），请重新发起提案' : ''))
   const locked = busy || expired || CARD_LOCKED_PHASES.has(phase)
   // 409 后提案已失效：剩余有效期不再有意义，直接标明「已失效」。
   const expiryHint = expired ? '已过期' : phase === 'conflict' ? '已失效' : formatExpiresIn(expiresAt)
@@ -410,7 +413,16 @@ export function CopilotActionCard({ proposal, onOutcome }) {
       elevation={0}
       variant="outlined"
       data-testid="copilot-action-card"
-      sx={{ px: 2, py: 1.5, borderRadius: 2, width: '100%', borderColor: 'warning.main', bgcolor: 'background.paper' }}
+      sx={{
+        px: 2,
+        py: 1.5,
+        borderRadius: 2,
+        width: '100%',
+        borderColor: 'warning.main',
+        bgcolor: 'background.paper',
+        // 过期灰态：整卡降不透明度 + 底色转灰，让「点不动」一眼可见
+        ...(backendExpired === true ? { opacity: 0.78, bgcolor: 'action.disabledBackground' } : {}),
+      }}
     >
       <Typography sx={{ fontSize: 14, fontWeight: 600, lineHeight: 1.5 }}>
         ⚠ 将要执行：{actionName}
@@ -464,7 +476,11 @@ export function CopilotActionCard({ proposal, onOutcome }) {
 
       {message ? (
         <Alert
-          severity={phase === 'conflict' || phase === 'forbidden' ? 'warning' : 'error'}
+          severity={
+            phase === 'conflict' || phase === 'forbidden' || backendExpired === true
+              ? 'warning'
+              : 'error'
+          }
           sx={{
             mt: 1,
             py: 0.25,

@@ -150,6 +150,27 @@ describe('Copilot 动作确认卡片', () => {
     expect(confirmCopilotAction).not.toHaveBeenCalled()
   })
 
+  it('后端 expired=true 时渲染灰态：按钮禁用并提示重新发起', () => {
+    // 后端 pending 列表对灰态窗口内的过期条目显式下发 expired=true；后端字段优先于本地时钟判定
+    // （两端时钟漂移时以库为准），前端据此渲染灰态而不是把卡当成可确认的正常卡。
+    render(<CopilotActionCard proposal={proposal({ expired: true })} />)
+
+    const confirm = screen.getByLabelText('copilot-action-confirm')
+    expect(confirm).toBeDisabled()
+    expect(screen.getByLabelText('copilot-action-cancel')).toBeDisabled()
+    expect(screen.getByText('已过期（有效期 10 分钟），请重新发起提案')).toBeTruthy()
+
+    fireEvent.click(confirm)
+    expect(confirmCopilotAction).not.toHaveBeenCalled()
+  })
+
+  it('后端 expired=false 不触发灰态文案', () => {
+    render(<CopilotActionCard proposal={proposal({ expired: false })} />)
+
+    expect(screen.getByLabelText('copilot-action-confirm')).not.toBeDisabled()
+    expect(screen.queryByText('已过期（有效期 10 分钟），请重新发起提案')).toBeNull()
+  })
+
   it('取消调用取消接口', async () => {
     cancelCopilotAction.mockResolvedValue(undefined)
 
