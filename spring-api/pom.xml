@@ -121,7 +121,10 @@
          不激活时走 Maven 默认 surefire 配置（无硬编码路径、不排除任何测试类）。
          规避内容：① fork JVM 统一 ASCII tmpdir（用户 TEMP 的 8.3 短名创建被
          ESG 拦为 AccessDenied）；② 本机被 ESG 特征规则误伤的两个测试类排除
-         （ESG 白名单配好后删掉 C:\mvn-tmp 或本 profile 即可恢复全跑）。 -->
+         （ESG 白名单配好后删掉 C:\mvn-tmp 或本 profile 即可恢复全跑）。
+         2026-12-20：本机 C:\mvn-tmp createTempFile 已被 ESG 拦截，本 profile 本机失效
+         （fork JVM 启动即 AccessDenied）；本机跑法（-P=!local-esg-tmpdir 反激活 + TMP 重定向）
+         见 docs/decisions/2026-12-20-local-esg-test-runbook.md。 -->
     <profile>
       <id>local-esg-tmpdir</id>
       <activation>
