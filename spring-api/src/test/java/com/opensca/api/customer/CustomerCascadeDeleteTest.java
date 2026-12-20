@@ -14,10 +14,12 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.opensca.api.auth.AuthService;
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.config.AppProperties;
 import com.opensca.api.config.JsonSupport;
+import com.opensca.api.security.TenantContext;
 import com.opensca.api.security.TenantScope;
 import io.minio.MinioClient;
 import io.minio.RemoveObjectArgs;
@@ -26,6 +28,7 @@ import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -78,10 +81,19 @@ class CustomerCascadeDeleteTest {
     auditService = mock(AuditService.class);
     minioClient = mock(MinioClient.class);
     when(tenantScope.requireTenantId()).thenReturn(TENANT_ID);
+    // delete 现要求管理员（P1-1 服务层 AdminGuard）：本类守的是级联删除契约本身，
+    // ADMIN 会话只是让守卫放行的测试前置（缺会话/USER 被拒由 CustomerControllerPermissionTest 守）。
+    TenantContext.set(new AuthService.SessionUser(
+        1L, "admin", "管理员", "ADMIN", Long.MAX_VALUE, TENANT_ID));
     // 缺省 0：零引用级联的"删了 0 行"语义直接来自缺省；full-house 用例按语句覆写返回值
     when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(0);
     service = new CustomerService(jdbcTemplate, tenantScope, auditService,
         new JsonSupport(new ObjectMapper()), minioClient, new AppProperties());
+  }
+
+  @AfterEach
+  void tearDown() {
+    TenantContext.clear();
   }
 
   // ── 严格模式（默认，回归保护） ─────────────────────────────────

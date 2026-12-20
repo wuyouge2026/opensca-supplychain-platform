@@ -1,6 +1,7 @@
 package com.opensca.api.customer;
 
 import com.opensca.api.customer.CustomerReportService;
+import com.opensca.api.permission.RequirePermission;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -16,7 +17,16 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 客户（被评估单位）端点：客户中心页面的后端契约。 */
+/**
+ * 客户（被评估单位）端点：客户中心页面的后端契约。
+ *
+ * <p>权限口径（2026-12 审计 P1-1）：写端点挂动作权限——create/linkSoftware/update 要求
+ * {@code project:edit}（V23 种子码；客户与项目同属建档语义域，权限表没有 customer:edit，
+ * 与 CopilotActionRegistry 的 customer.create 口径一致）；generateReport 要求
+ * {@code report:export}（V30 种子码，与报告端点同口径）。delete 不挂动作权限注解：
+ * ADMIN 判定在服务层 {@code AdminGuard.requireAdmin()}（严格/级联两模式一刀切，
+ * 由 {@code CustomerControllerPermissionTest} 锁定）。读端点保持登录即可访问。
+ */
 @RestController
 @RequestMapping("/api/customers")
 public class CustomerController {
@@ -41,6 +51,7 @@ public class CustomerController {
   }
 
   @PostMapping
+  @RequirePermission("project:edit")
   public Map<String, Object> create(@Valid @RequestBody CreateCustomerRequest request) {
     return customerService.create(new com.opensca.api.customer.CustomerService.CreatePayload(
         request.name(), request.code(), request.contact(), request.industry(), request.description(),
@@ -50,6 +61,7 @@ public class CustomerController {
 
   /** 生成客户整体报告（N 软件技术评估 + 1 管理评估；assessmentId 可空 → 取最新客户级评估）。 */
   @PostMapping("/{id}/report")
+  @RequirePermission("report:export")
   public Map<String, Object> generateReport(@PathVariable long id,
                                             @RequestBody(required = false) GenerateReportRequest request) {
     Long assessmentId = request == null ? null : request.assessmentId();
@@ -59,12 +71,14 @@ public class CustomerController {
 
   /** 把已有软件（project）挂到客户下（登记客户资产）。 */
   @PostMapping("/{id}/softwares")
+  @RequirePermission("project:edit")
   public Map<String, Object> linkSoftware(@PathVariable long id,
                                           @Valid @RequestBody LinkSoftwareRequest request) {
     return customerService.linkSoftware(id, request.projectId());
   }
 
   @PatchMapping("/{id}")
+  @RequirePermission("project:edit")
   public Map<String, Object> update(@PathVariable long id,
                                     @RequestBody Map<String, Object> patch) {
     return customerService.update(id, patch);

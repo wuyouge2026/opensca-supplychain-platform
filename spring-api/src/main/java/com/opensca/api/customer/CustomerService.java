@@ -4,6 +4,7 @@ import com.opensca.api.audit.AuditService;
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.config.AppProperties;
 import com.opensca.api.config.JsonSupport;
+import com.opensca.api.security.AdminGuard;
 import com.opensca.api.security.TenantScope;
 import io.minio.MinioClient;
 import io.minio.RemoveObjectArgs;
@@ -222,6 +223,7 @@ public class CustomerService {
    * 单事务清除全部挂接数据，顺序与谓词见 {@link #delete(long, boolean)}；报告与审计日志保留。
    *
    * @param id 客户 ID（必须属于当前租户，跨租户/不存在同报 404）
+   * @throws ForbiddenException 未登录或非管理员（AdminGuard 服务层判定，先于一切取数）
    */
   @Transactional
   public Map<String, Object> delete(long id) {
@@ -278,6 +280,11 @@ public class CustomerService {
    */
   @Transactional
   public Map<String, Object> delete(long id, boolean cascade) {
+    // 管理员准入放最前（与 AuditController 的服务层第二道门同款）：拒绝发生在任何取数之前。
+    // 为什么放服务层而不是控制器注解：@RequirePermission 表达不了「严格/级联两模式」的差异，
+    // 挂动作权限码还会把"USER 拿到对应码就能删客户"合法化——ADMIN 判定对两模式一刀切生效，
+    // 对直接调用服务的代码（Copilot 动作、未来内部入口）同样兜底。
+    AdminGuard.requireAdmin();
     Long tenantId = tenantScope.requireTenantId();
     requireCustomer(tenantId, id);
     if (!cascade) {
