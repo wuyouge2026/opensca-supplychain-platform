@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
@@ -19,6 +19,7 @@ import SwapHorizIcon from '@mui/icons-material/SwapHoriz'
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward'
 import GppGoodIcon from '@mui/icons-material/GppGood'
 import { fetchSbomProjects, compareSbom } from '../api/client'
+import { useActiveCustomer } from '../hooks/useActiveCustomer'
 
 // 对比数据全部来自 GET /api/sbom/compare（审计 P1-4）：
 // added/removed 是组件 map（name/version/purl/licenses 数组）；
@@ -32,6 +33,9 @@ function joinLicenses(item) {
 export default function SBOMCompare() {
   const navigate = useNavigate()
   const { a, b } = useParams()
+  // 租户隔离：与 SBOM 中心同口径，列表按激活客户过滤，切换客户即重拉
+  const customerId = useActiveCustomer()
+  const preselectRef = useRef(true)
   const [sboms, setSboms] = useState([])
   const [baseVersion, setBaseVersion] = useState('')
   const [targetVersion, setTargetVersion] = useState('')
@@ -44,21 +48,25 @@ export default function SBOMCompare() {
   useEffect(() => {
     let cancelled = false
     setLoadingList(true)
-    fetchSbomProjects()
+    setListError(null)
+    fetchSbomProjects({ customerId })
       .then((data) => {
         if (cancelled) return
         const list = Array.isArray(data) ? data : []
         setSboms(list)
-        // 路由参数可选预选：/sbom/compare/:a/:b（值用 String(v.id) 与选择器一致）
-        if (a) setBaseVersion(String(a))
-        if (b) setTargetVersion(String(b))
+        // 路由参数可选预选：仅首次加载生效，客户切换重拉列表不打断已选
+        if (preselectRef.current) {
+          preselectRef.current = false
+          if (a) setBaseVersion(String(a))
+          if (b) setTargetVersion(String(b))
+        }
       })
       .catch((err) => { if (!cancelled) setListError(err) })
       .finally(() => { if (!cancelled) setLoadingList(false) })
     return () => { cancelled = true }
-    // 只在挂载时取一次列表；:a/:b 变化通过重新挂载（路由切换）生效
+    // :a/:b 只在挂载时预选一次，参数变化走重新挂载（路由切换），故不列入依赖
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [customerId])
 
   useEffect(() => {
     if (!baseVersion || !targetVersion) return

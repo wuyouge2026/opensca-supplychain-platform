@@ -453,6 +453,11 @@ export async function deleteSupplier(id) {
   return request(`/suppliers/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
 
+/** GET /suppliers/:id — 供应商详情（SupplierDto） */
+export async function fetchSupplierDetail(id) {
+  return request('/suppliers/' + encodeURIComponent(id))
+}
+
 // ============================================================
 // SBOM 中心 (Task 1)
 // ============================================================

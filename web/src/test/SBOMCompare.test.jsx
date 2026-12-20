@@ -4,17 +4,26 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import SBOMCompare from '../pages/SBOMCompare'
 import { fetchSbomProjects, compareSbom } from '../api/client'
+import { useActiveCustomer } from '../hooks/useActiveCustomer'
 
-vi.mock('../api/client', () => ({
+vi.mock('../api/client', async (importOriginal) => ({
+  ...(await importOriginal()),
   fetchSbomProjects: vi.fn(),
   compareSbom: vi.fn(),
 }))
 
-// SBOMCompare 曾渲染 mockDiff/mockSbomVersions 硬编码假数据（dayjs / sbom-v1 /
-// severity / versionChanged / totalBefore / totalAfter 全是编造）。这里锁定接真后的契约：
+// 租户隔离：与 SBOM 中心同口径，列表必须带激活客户过滤
+vi.mock('../hooks/useActiveCustomer', () => ({
+  useActiveCustomer: vi.fn(() => ''),
+}))
+const hook = useActiveCustomer
+
+// SBOMCompare 曾渲染 mockDiff/mockSbomVersions 硬编码假数据（虚构包名 / 虚构记录 id /
+// 严重度 / 版本变化口径 / 组件总数全是编造）。这里锁定接真后的契约：
 // 对齐 GET /api/sbom 与 GET /api/sbom/compare?base=&target= 的真实形状——
-// changed/license_changed 是 {base,target} 嵌套对、无 severity；
+// changed/license_changed 是 {base,target} 嵌套对（后端无严重度字段）；
 // summary 只有 added/removed/changed/licenseChanged，无组件总数。
+// 列表与 SBOM 中心同口径：useActiveCustomer 传 customerId（租户隔离）。
 const SBOMS = [
   { id: 1, project: 'spring-boot-app', version: 'v1.2.0', format: 'CycloneDX', components: 156, level: 'medium' },
   { id: 2, project: 'spring-boot-app', version: 'v1.2.1', format: 'CycloneDX', components: 157, level: 'low' },
@@ -45,6 +54,7 @@ function renderPage(a, b) {
 describe('SBOM 对比 · 接真数据', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    hook.mockReturnValue('')
     fetchSbomProjects.mockResolvedValue(SBOMS)
     compareSbom.mockResolvedValue(COMPARE)
   })
@@ -68,7 +78,7 @@ describe('SBOM 对比 · 接真数据', () => {
     expect(screen.getByText('PURL: pkg:npm/request@2.88.2 | License: Apache-2.0')).toBeVisible()
   })
 
-  it('changed 行渲染 base.version → target.version，无 severity 徽标', async () => {
+  it('changed 行渲染 base.version → target.version（后端无严重度字段，不渲染徽标）', async () => {
     renderPage('1', '2')
 
     expect(await screen.findByText('lodash')).toBeVisible()
@@ -105,6 +115,13 @@ describe('SBOM 对比 · 接真数据', () => {
     fireEvent.click(await screen.findByText('spring-boot-app @ v1.2.1（157 组件）'))
 
     await waitFor(() => expect(compareSbom).toHaveBeenCalledWith('1', '2'))
+  })
+
+  it('SBOM 列表按激活客户过滤（租户隔离，与 SBOM 中心同口径）', async () => {
+    hook.mockReturnValue('42')
+    renderPage('1', '2')
+
+    await waitFor(() => expect(fetchSbomProjects).toHaveBeenCalledWith({ customerId: '42' }))
   })
 
   it('SBOM 列表加载失败时展示可读错误', async () => {

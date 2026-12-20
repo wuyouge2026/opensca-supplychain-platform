@@ -12,14 +12,12 @@ import Alert from '@mui/material/Alert'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import BlockIcon from '@mui/icons-material/Block'
 import { fetchSupplierDetail } from '../api/client'
-import { RISK_COLORS } from '../utils'
+import { RISK_COLORS, severityLabel } from '../utils'
 
 // 评级徽标口径：后端 SupplierDto 只有 level（risk level），没有 mock 时代的 rating。
-// 与供应商中心列表一致：rating→level，DTO 没有的字段（website/scoreHistory）不渲染——
+// 词表对齐全站 severityLabel（utils.js）；DTO 没有的字段（website/scoreHistory）不渲染——
 // 宁可少渲染也不编造（审计 P1-3）。
-const LEVEL_LABELS = {
-  critical: '极危', high: '高', medium: '中', low: '低', info: '提示', none: '无',
-}
+// status 口径与供应商中心列表一致：仅 blacklisted 显示黑名单（大小写不敏感）。
 
 export default function SupplierDetail() {
   const { supplierId } = useParams()
@@ -55,8 +53,8 @@ export default function SupplierDetail() {
 
   const s = supplier
   const rc = RISK_COLORS[s?.level] || {}
-  const levelLabel = LEVEL_LABELS[s?.level] || s?.level || '未知'
-  const isActive = (s?.status || '').toUpperCase() === 'ACTIVE'
+  const levelLabel = severityLabel[s?.level] || s?.level || '未知'
+  const isBlacklisted = String(s?.status || '').toLowerCase() === 'blacklisted'
 
   return (
     <Box>
@@ -71,9 +69,9 @@ export default function SupplierDetail() {
                   <Typography variant="h5" sx={{ fontWeight: 600 }}>{s?.name}</Typography>
                   <Box sx={{ display: 'flex', gap: 1, mt: 0.5 }}>
                     <Chip label={`评级 ${levelLabel}`} size="small" sx={{ bgcolor: '#f6ffed', color: '#52C41A', fontSize: 11 }} />
-                    <Chip label={isActive ? '正常' : '黑名单'} size="small"
-                      icon={!isActive ? <BlockIcon sx={{ fontSize: 12 }} /> : undefined}
-                      sx={{ bgcolor: isActive ? '#f6ffed' : '#fff1f0', color: isActive ? '#52C41A' : '#F5222D', fontSize: 11 }} />
+                    <Chip label={isBlacklisted ? '黑名单' : '正常'} size="small"
+                      icon={isBlacklisted ? <BlockIcon sx={{ fontSize: 12 }} /> : undefined}
+                      sx={{ bgcolor: isBlacklisted ? '#fff1f0' : '#f6ffed', color: isBlacklisted ? '#F5222D' : '#52C41A', fontSize: 11 }} />
                   </Box>
                 </Box>
                 <Box sx={{ textAlign: 'right' }}>

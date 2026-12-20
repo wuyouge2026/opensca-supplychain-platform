@@ -114,6 +114,7 @@ export const PAGE_ROUTES = [
   { path: '/suppliers/:supplierId', Component: SupplierDetail, gate: CUSTOMER },
   { path: '/sbom', Component: SBOMCenter, gate: CUSTOMER },
   { path: '/sbom/:projectName', Component: SBOMDetail, gate: CUSTOMER },
+  { path: '/sbom/compare', Component: SBOMCompare, gate: CUSTOMER, nav: false },
   { path: '/sbom/compare/:a/:b', Component: SBOMCompare, gate: CUSTOMER },
   { path: '/risks', Component: RiskCenter, gate: CUSTOMER },
   { path: '/risks/:riskId', Component: RiskDetail, gate: CUSTOMER },
