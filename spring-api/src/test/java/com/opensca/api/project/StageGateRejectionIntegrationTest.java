@@ -54,8 +54,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
  * <p><b>为什么不起完整 @SpringBootTest</b>：应用上下文含 Redis（LoginThrottle）、MinIO
  * （AppConfig bean）、DataInitializer（CommandLineRunner 启动即写库）、RestClient 等外部
  * 依赖——为验证一条事务语义拉起全部基础设施不值且更脆。改用 {@code @SpringJUnitConfig} 式
- * 精简上下文（其内核 {@code AnnotationConfigApplicationContext} 手工 refresh，见下；
- * 不连任何外部服务）：{@code @EnableTransactionManagement} +
+ * 精简上下文（其内核 {@code AnnotationConfigApplicationContext(Class...)} 的构造器自带
+ * refresh，见下；不连任何外部服务）：{@code @EnableTransactionManagement} +
  * 容器 DataSource + DataSourceTransactionManager/JdbcTemplate + 真
  * {@link ProjectStageService}（P0 三参构造：哈希补算与证据采集传 null，本场景不触达）+
  * 真 {@link AuditService}（JsonSupport 真件；SystemSettingsService mock 审计开关置开；
@@ -145,11 +145,11 @@ class StageGateRejectionIntegrationTest {
     Flyway.configure().dataSource(ds).locations("classpath:db/migration").load().migrate();
 
     // 精简上下文：只有事务基建 + 被测 service，无 Redis/MinIO/DataInitializer。
-    //（@SpringJUnitConfig 是组合注解、final 不可实例化；这里用它的内部件 AnnotationConfig-
-    //  ApplicationContext 手工 refresh，效果等价：@Configuration + @EnableTransactionManagement
-    //  + getBean 拿到的就是经 AOP 代理的 bean。）
+    //（@SpringJUnitConfig 是组合注解、final 不可实例化；这里用它的内核 AnnotationConfig-
+    //  ApplicationContext(Class...)：构造器 register 后自带 refresh，**不可再调 refresh**
+    //  ——二次 refresh 抛 GenericApplicationContext does not support multiple refresh
+    //  attempts。getBean 拿到的就是经 AOP 代理的 bean。）
     var ctx = new AnnotationConfigApplicationContext(TxConfig.class);
-    ctx.refresh();
     springContext = ctx;
     jdbc = springContext.getBean(JdbcTemplate.class);
     proxy = springContext.getBean(ProjectStageService.class);
@@ -202,7 +202,11 @@ class StageGateRejectionIntegrationTest {
     // WHERE project_id = ?）数到 0 → 必失败，这正是 C1 场景。
   }
 
-  /** 用例间顺序无关：把被测数据恢复回基准态，清掉上一条用例提交的留痕/SBOM。 */
+  /**
+   * 用例间顺序无关：把被测数据恢复回基准「状态机形态」（status/owner/note/时间戳的非空形态
+   * 与 seed 相同；completed_at 具体时间值与 seed 必然不同，无断言依赖它），并清掉上一条
+   * 用例提交的留痕/SBOM。
+   */
   @BeforeEach
   void resetToBaselineAndLogin() {
     jdbc.update(
@@ -215,7 +219,8 @@ class StageGateRejectionIntegrationTest {
     jdbc.update(
         "UPDATE project_stage SET status = 'PENDING', note = NULL, completed_at = NULL "
             + "WHERE project_id = ? AND stage_no IN (5, 6, 7)", PROJECT_ID);
-    jdbc.update("DELETE FROM audit_log WHERE target_id = ?", String.valueOf(PROJECT_ID));
+    jdbc.update("DELETE FROM audit_log WHERE target_id = ? AND action LIKE 'PROJECT_STAGE_%'",
+        String.valueOf(PROJECT_ID));
     jdbc.update("DELETE FROM sbom_record WHERE project_id = ?", PROJECT_ID);
 
     TenantContext.set(new AuthService.SessionUser(
