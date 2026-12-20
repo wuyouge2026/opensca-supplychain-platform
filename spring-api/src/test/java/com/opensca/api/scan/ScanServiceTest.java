@@ -236,4 +236,31 @@ class ScanServiceTest {
         .isNegative();
     verify(findingService).ingestFindings(eq(TASK_ID), eq(PROJECT_ID), anyMap());
   }
+
+  /**
+   * Spring 构造器解析的结构性护栏（复审新 Critical 闭环）：候选公共构造器多于一个且都无
+   * {@code @Autowired} 时，组件扫描回退 getDefaultConstructor 失败——应用上下文启动即
+   * {@code BeanCreationException}。编译期与 mock 单测都不暴露（直调不走容器），只能在
+   * 静态结构上钉死：ScanService 必须恰好有一个 {@code @Autowired} 构造器，且它带
+   * {@code PlatformTransactionManager}（事务隔离能力的载体，防止注解挂错到兼容构造器上）。
+   * 仓库先例：FindingService/AuditService 的「全参 @Autowired + 兼容短构造器委托」同款。
+   */
+  @Test
+  void scanService构造器可被Spring解析_唯一autowired候选() {
+    java.lang.reflect.Constructor<?>[] constructors = ScanService.class.getConstructors();
+    java.util.List<java.lang.reflect.Constructor<?>> annotated =
+        java.util.Arrays.stream(constructors)
+            .filter(c -> c.isAnnotationPresent(
+                org.springframework.beans.factory.annotation.Autowired.class))
+            .toList();
+
+    assertThat(annotated)
+        .as("ScanService 必须恰好有一个 @Autowired 构造器——多公共构造器且无注解时 "
+                + "Spring 上下文启动抛 BeanCreationException（No default constructor found），"
+                + "实际公共构造器 %d 个", constructors.length)
+        .hasSize(1);
+    assertThat(annotated.get(0).getParameterTypes())
+        .as("@Autowired 必须落在全参构造器上（含 PlatformTransactionManager）")
+        .contains(org.springframework.transaction.PlatformTransactionManager.class);
+  }
 }

@@ -100,6 +100,13 @@ public class ScanService {
         auditService, tenantScope, aiConfigService, assetService, null);
   }
 
+  /**
+   * Spring 生产上下文的唯一注入入口（评审回归修复）：多公共构造器时组件扫描要求显式
+   * {@code @Autowired} 才能解析（否则回退 getDefaultConstructor 失败，应用启动即
+   * BeanCreationException）。10 参兼容构造器供纯单测直调（无事务基建退化直跑），
+   * 委托本构造器传 null——与 FindingService/AuditService 的兼容形态同款。
+   */
+  @org.springframework.beans.factory.annotation.Autowired
   public ScanService(
       JdbcTemplate jdbcTemplate,
       JsonSupport json,
