@@ -157,6 +157,7 @@ class HubClient:
         tmp = dest.with_suffix(dest.suffix + ".part")
         sha = hashlib.sha256()
         total = 0
+        expected = ""
         try:
             url = f"{self.hub_url}/api/v1{self._download_query(channel, version, kind, since)}"
             req = urllib.request.Request(
@@ -165,6 +166,9 @@ class HubClient:
             last: Exception | None = None
             for attempt in range(3):
                 try:
+                    # 每轮重试重置哈希/计数：上一轮中断前已读入的字节不得混入校验值
+                    sha = hashlib.sha256()
+                    total = 0
                     with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                         expected = resp.headers.get("X-Package-Sha256", "")
                         with open(tmp, "wb") as f:

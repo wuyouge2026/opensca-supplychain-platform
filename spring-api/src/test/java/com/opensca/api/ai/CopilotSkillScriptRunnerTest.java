@@ -258,13 +258,26 @@ class CopilotSkillScriptRunnerTest {
     CountDownLatch started = new CountDownLatch(2);
     AtomicReference<Map<String, Object>> first = new AtomicReference<>();
     AtomicReference<Map<String, Object>> second = new AtomicReference<>();
+    // skill.script 仅 ADMIN 可执行：异步线程必须显式传播身份（ThreadLocal 不跨线程）
     Thread t1 = new Thread(() -> {
-      started.countDown();
-      first.set(runner.execute("demo-skill", "scripts/" + scriptFile, List.of()));
+      TenantContext.set(new com.opensca.api.auth.AuthService.SessionUser(
+          1L, "admin", "Administrator", "ADMIN", Long.MAX_VALUE, 1L));
+      try {
+        started.countDown();
+        first.set(runner.execute("demo-skill", "scripts/" + scriptFile, List.of()));
+      } finally {
+        TenantContext.clear();
+      }
     });
     Thread t2 = new Thread(() -> {
-      started.countDown();
-      second.set(runner.execute("demo-skill", "scripts/" + scriptFile, List.of()));
+      TenantContext.set(new com.opensca.api.auth.AuthService.SessionUser(
+          1L, "admin", "Administrator", "ADMIN", Long.MAX_VALUE, 1L));
+      try {
+        started.countDown();
+        second.set(runner.execute("demo-skill", "scripts/" + scriptFile, List.of()));
+      } finally {
+        TenantContext.clear();
+      }
     });
     t1.start();
     t2.start();

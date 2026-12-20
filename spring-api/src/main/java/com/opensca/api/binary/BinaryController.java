@@ -1,5 +1,6 @@
 package com.opensca.api.binary;
 
+import com.opensca.api.permission.RequirePermission;
 import java.util.Map;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -31,6 +32,7 @@ public class BinaryController {
    * @return 分析结果
    */
   @PostMapping("/upload")
+  @RequirePermission("binary:upload")
   public Map<String, Object> upload(
       @RequestParam("file") MultipartFile file,
       @RequestParam(value = "project_id", required = false) String projectId) {

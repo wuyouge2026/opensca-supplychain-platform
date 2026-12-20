@@ -115,10 +115,18 @@ class ResultMerger:
         deduped: dict[str, Finding] = {}
 
         for finding in findings:
+            # 位置维度参与去重键：SAST/密钥/DAST 的 component_name 是文件名 basename 或 source、
+            # 版本为空，同规则多位置命中（同文件多行、不同目录同名文件、不同 URL）不能被合并。
+            extra = finding.extra_data if isinstance(finding.extra_data, dict) else {}
+            location = "|".join(
+                str(extra.get(k, ""))
+                for k in ("file_path", "start_line", "line", "end_line", "url", "endpoint")
+            )
             key = (
                 f"{finding.rule_id}|"
                 f"{finding.component_name}|"
-                f"{finding.component_version}"
+                f"{finding.component_version}|"
+                f"{location}"
             )
 
             if key not in deduped:

@@ -135,9 +135,9 @@ export default function ScanResult() {
         { value: sevHigh, name: '高危', itemStyle: { color: '#CF1322' } },
         { value: sevMedium, name: '中危', itemStyle: { color: '#FA8C16' } },
         { value: sevLow, name: '低危', itemStyle: { color: '#52C41A' } },
-      ].filter(d => d.value > 0) : [
-        { value: r.findings || 1, name: '总发现', itemStyle: { color: 'var(--os-accent)' } },
-      ]
+      ].filter(d => d.value > 0) : (r.findings > 0 ? [
+        { value: r.findings, name: '总发现', itemStyle: { color: 'var(--os-accent)' } },
+      ] : [])
     }],
   }
 

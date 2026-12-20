@@ -65,13 +65,13 @@ public class AssetService {
                  WHERE (f.asset_id = a.id
                         OR (f.asset_id IS NULL
                             AND f.project_id = a.project_id
-                            AND f.component_name = a.name))
+                            AND f.component_name = a.name\n                            AND COALESCE(f.component_version, '') = COALESCE(a.version, '')))
                    AND f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)) AS vulns,
                (SELECT COUNT(*) FROM finding f
                  WHERE (f.asset_id = a.id
                         OR (f.asset_id IS NULL
                             AND f.project_id = a.project_id
-                            AND f.component_name = a.name))
+                            AND f.component_name = a.name\n                            AND COALESCE(f.component_version, '') = COALESCE(a.version, '')))
                    AND f.severity IN ('critical','CRITICAL')
                    AND f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)) AS critical,
                a.created_at, a.updated_at
@@ -98,13 +98,13 @@ public class AssetService {
                    WHERE (f.asset_id = a.id
                           OR (f.asset_id IS NULL
                               AND f.project_id = a.project_id
-                              AND f.component_name = a.name))
+                              AND f.component_name = a.name\n                            AND COALESCE(f.component_version, '') = COALESCE(a.version, '')))
                      AND f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)) AS vulns,
                  (SELECT COUNT(*) FROM finding f
                    WHERE (f.asset_id = a.id
                           OR (f.asset_id IS NULL
                               AND f.project_id = a.project_id
-                              AND f.component_name = a.name))
+                              AND f.component_name = a.name\n                            AND COALESCE(f.component_version, '') = COALESCE(a.version, '')))
                      AND f.severity IN ('critical','CRITICAL')
                      AND f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)) AS critical,
                  a.created_at, a.updated_at

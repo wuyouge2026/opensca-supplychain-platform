@@ -57,6 +57,18 @@ public class AuthController {
    *
    * <p>三个字段都从同一份角色集合派生，不可能互相矛盾。
    */
+  /**
+   * 自助修改口令（A-09 首登强制改密）：校验当前口令，更新哈希并清除强制标记，签发新令牌。
+   *
+   * <p>无需单独权限：任意已登录用户都可以改自己的口令。
+   */
+  @PostMapping(value = "/password", consumes = MediaType.APPLICATION_JSON_VALUE)
+  public LoginResponse changePassword(
+      @RequestHeader(value = "Authorization", required = false) String authorization,
+      @Valid @RequestBody ChangePasswordRequest request) {
+    return authService.changePassword(authorization, request.currentPassword(), request.newPassword());
+  }
+
   @GetMapping("/me")
   public Map<String, Object> me(
       @RequestHeader(value = "Authorization", required = false) String authorization) {
@@ -150,6 +162,10 @@ public class AuthController {
   public record LoginRequest(
       @NotBlank(message = "用户名不能为空") String username,
       @NotBlank(message = "密码不能为空") String password) {}
+
+  public record ChangePasswordRequest(
+      @NotBlank(message = "当前口令不能为空") String currentPassword,
+      @NotBlank(message = "新口令不能为空") String newPassword) {}
 
   public record LoginResponse(
       String token,

@@ -52,14 +52,16 @@ public class DataInitializer implements CommandLineRunner {
       }
       jdbcTemplate.update(
           """
-          INSERT INTO sys_user (username, password_hash, display_name, role, enabled)
-          VALUES (?, ?, ?, 'ADMIN', 1)
+          INSERT INTO sys_user (username, password_hash, display_name, role, enabled, must_change_password)
+          VALUES (?, ?, ?, 'ADMIN', 1, 1)
           """,
           admin.getUsername(),
           passwordEncoder.encode(admin.getPassword()),
           admin.getDisplayName());
+      // 仅在首次创建时授予 ADMIN：已存在账号不再补写关联行，
+      // 否则管理员降权会在每次重启后被 INSERT IGNORE 静默还原（R23：启动期只告警、不静默改权限）。
+      seedUserRole(admin.getUsername(), "ADMIN");
     }
-    seedUserRole(admin.getUsername(), "ADMIN");
   }
 
   private void seedRoles() {

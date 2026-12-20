@@ -1850,6 +1850,7 @@ public class CopilotActionService {
              expires_at, created_at
       FROM copilot_action_proposal
       WHERE id = ? AND tenant_id = ? AND user_id = ?
+      FOR UPDATE
       """;
 
   /**

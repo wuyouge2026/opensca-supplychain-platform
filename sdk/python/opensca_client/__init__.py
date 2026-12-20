@@ -84,10 +84,24 @@ class OpenScaClient:
         for k, v in (extra or {}).items():
             fields[k] = str(v)
         if repo_url:
-            fields["repoUrl"] = repo_url
-            data, boundary = _form(fields, None, None, None)
-            filename = None
-        elif file_path:
+            # 仓库扫描是独立端点 POST /api/scans/repo（JSON），multipart /api/scans
+            # 必填 file 字段，传 repoUrl 只会 400。
+            payload: dict[str, Any] = {"repoUrl": repo_url, "formats": formats}
+            if project_id is not None:
+                payload["projectId"] = project_id
+            if project_name:
+                payload["projectName"] = project_name
+            for k, v in (extra or {}).items():
+                payload[k] = v
+            st, body = self._req(
+                "POST",
+                "/api/scans/repo",
+                data=json.dumps(payload).encode(),
+                headers={"Content-Type": "application/json"},
+                timeout=300,
+            )
+            return {"status": st, "task": _json(body)}
+        if file_path:
             with open(file_path, "rb") as f:
                 content = f.read()
             filename = file_path.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]

@@ -344,9 +344,14 @@ public class AiConfigService {
     return null;
   }
 
-  /** 读取原始配置（内部凭据调用扫描服务的通用配置存储）。 */
+  /**
+   * 读取原始配置（内部凭据调用扫描服务的通用配置存储）。
+   *
+   * <p>走服务间内部端点而不是业务端点 {@code /system/config}：后者按当前用户角色判权
+   * （要求管理员），而扫描派发 / Copilot 状态是普通用户路径，必须能读到生效配置。
+   */
   private Map<String, Object> rawConfig() {
-    Map<String, Object> stored = scanner.getMap("/system/config");
+    Map<String, Object> stored = scanner.getInternalMap("/internal/system/config");
     return stored == null ? Map.of() : stored;
   }
 

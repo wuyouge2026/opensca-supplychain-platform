@@ -172,7 +172,7 @@ public class CustomRuleDirectoryService {
 
   /** 读取持久化注册表（宽容读取：坏数据/非数组按空清单处理，与模型通道同口径）。 */
   private List<String> storedRegistry() {
-    Map<String, Object> stored = scanner.getMap("/system/config");
+    Map<String, Object> stored = scanner.getInternalMap("/internal/system/config");
     if (stored == null) {
       return List.of();
     }

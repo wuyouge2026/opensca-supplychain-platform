@@ -52,6 +52,16 @@ const statusAlias = {
   待处理: 'pending',
 }
 
+/** 后端 finding.status 枚举是大写（OPEN/CONFIRMED/...）；展示与筛选选项按真实集合对齐。 */
+export const STATUS_FILTER_OPTIONS = [
+  { value: 'OPEN', label: '待确认' },
+  { value: 'CONFIRMED', label: '已确认' },
+  { value: 'RETESTING', label: '复测中' },
+  { value: 'FIXED', label: '已修复' },
+  { value: 'FALSE_POSITIVE', label: '误报' },
+  { value: 'WONT_FIX', label: '不修复' },
+]
+
 /**
  * 服务端 /findings/search 的 severity 参数用英文码（critical/high/medium/low/info），
  * 页面筛选下拉沿用中文标签——请求前在这里做一次映射，避免后端收中文查不到。
@@ -88,15 +98,21 @@ export function findingCveId(finding) {
 }
 
 function normalizeFinding(finding) {
+  // FindingDto 是 camelCase（componentName/projectId/createdAt）；兼容 snake_case 历史夹具。
+  // 状态枚举后端大写，统一转小写供 STATUS_COLORS 查表。
+  const rawStatus = finding.status === null || finding.status === undefined ? '' : String(finding.status).trim()
+  const normalizedStatus = statusAlias[rawStatus] || rawStatus.toLowerCase() || 'open'
   return {
     id: finding.id || finding.finding_id || finding.cveId,
     cveId: findingCveId(finding),
     severity: normalizeSeverity(finding.severity),
-    component: finding.component || finding.component_name || '--',
-    project: finding.project || finding.project_name || '--',
-    status: statusAlias[finding.status] || finding.status || 'open',
+    component: finding.componentName || finding.component || finding.component_name || '--',
+    project: finding.projectName || finding.project || finding.project_name
+      || (finding.projectId ? `#${finding.projectId}` : '--'),
+    status: normalizedStatus,
     vexStatus: finding.vexStatus || finding.vex_status || 'NOT_STARTED',
-    createdAt: finding.created_at || finding.detected_at || finding.updated_at || '',
+    createdAt: finding.createdAt || finding.created_at || finding.detected_at
+      || finding.updatedAt || finding.updated_at || '',
   }
 }
 
@@ -366,7 +382,7 @@ export default function RiskCenter() {
                 <InputLabel id="risk-status-label">状态</InputLabel>
                 <Select labelId="risk-status-label" id="risk-status" value={statusFilter} label="状态" onChange={(e) => applyFilter(setStatusFilter)(e.target.value)}>
                   <MenuItem value="">全部</MenuItem>
-                  {Object.entries(STATUS_COLORS).map(([k, v]) => <MenuItem key={k} value={k}>{v.label}</MenuItem>)}
+                  {STATUS_FILTER_OPTIONS.map((o) => <MenuItem key={o.value} value={o.value}>{o.label}</MenuItem>)}
                 </Select>
               </FormControl>
             </Grid>

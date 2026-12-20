@@ -50,7 +50,7 @@ class AiConfigServiceTest {
   }
 
   private void stored(Map<String, Object> values) {
-    when(scanner.getMap("/system/config")).thenReturn(values);
+    when(scanner.getInternalMap("/internal/system/config")).thenReturn(values);
   }
 
   @SuppressWarnings("unchecked")

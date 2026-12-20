@@ -331,7 +331,7 @@ export default function Layout({ children, mode, onToggleTheme }) {
             </Typography>
           </MenuItem>
           <Divider />
-          <MenuItem onClick={() => { localStorage.removeItem('token'); localStorage.removeItem('user'); window.location.href = '/login'; }}>
+          <MenuItem onClick={() => { localStorage.removeItem('token'); localStorage.removeItem('user'); localStorage.removeItem('activeCustomerId'); window.location.href = '/login'; }}>
             <span style={{ color: '#F5222D' }}>退出登录</span>
           </MenuItem>
         </Menu>

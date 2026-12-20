@@ -67,6 +67,7 @@ TOOL_PATH_FIELDS = (
     "dast_path",
     "iast_path",
     "fuzzing_path",
+    "zizmor_path",
 )
 
 #: 允许作为 Python 模块位置提供的请求字段（depreach_path 是模块/包目录，不是可执行文件）
@@ -294,6 +295,15 @@ def validate_scan_request_paths(request: Any) -> None:
         assert_allowed_module_path(getattr(request, field, "") or "", field=field)
     for field in INPUT_PATH_FIELDS:
         assert_allowed_input_path(getattr(request, field, "") or "", field=field)
+    # semgrep_config：允许 "auto"、受控本地路径/规则名；禁止远程 URL（否则可让 semgrep
+    # 访问内网/任意主机，绕过出站白名单）。
+    semgrep_config = (getattr(request, "semgrep_config", "") or "").strip()
+    if semgrep_config and semgrep_config != "auto":
+        if "://" in semgrep_config:
+            raise UnsafeInputError(
+                f"semgrep_config 不接受远程 URL（禁止绕过出站白名单）: {semgrep_config}"
+            )
+        assert_allowed_input_path(semgrep_config, field="semgrep_config")
 
 
 def safe_audit_log_path(requested: str, output_dir: str) -> str:

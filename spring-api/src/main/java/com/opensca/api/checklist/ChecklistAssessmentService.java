@@ -834,7 +834,30 @@ public class ChecklistAssessmentService {
     long itemId = requireItemId(assessment.templateVersionId(), itemNo);
     String manual = parseVerdict(verdict);
 
-    // 只动人工列：machine_* 与 effective_* 不在这里碰（由随后的 /resolve 写）
+    // 先向引擎取回生效判定（网络调用），成功后再写库：原实现先 INSERT 再 /resolve，
+    // /resolve 失败时批量接口虽报 failed，已插入的人工判定仍会随外层事务提交（脏数据：
+    // verdict 已改而 effective_verdict 仍为 NOT_ASSESSED）。
+    Map<String, Object> current = jdbcTemplate.query(
+        "SELECT verdict, machine_verdict FROM checklist_response "
+            + "WHERE assessment_id = ? AND item_id = ?",
+        rs -> rs.next() ? Map.of(
+            "verdict", String.valueOf(rs.getString("verdict")),
+            "machine", String.valueOf(rs.getString("machine_verdict"))) : Map.of(),
+        assessmentId, itemId);
+    Map<String, Object> request = new LinkedHashMap<>();
+    request.put("itemNo", itemNo);
+    request.put("manualVerdict", manual);
+    Object machine = current.get("machine");
+    if (machine != null && !"null".equals(machine) && !"".equals(machine)) {
+      request.put("machineVerdict", machine);
+    }
+    List<Map<String, Object>> rows = mapList(engineClient.resolve(List.of(request)).get("responses"));
+    if (rows.isEmpty()) {
+      throw new IllegalStateException("引擎未返回生效判定：" + itemNo);
+    }
+    Map<String, Object> row = rows.get(0);
+
+    // 人工列 + 生效列同一事务内原子写入（engineClient 已在写库前成功）
     jdbcTemplate.update(
         """
         INSERT INTO checklist_response
@@ -846,12 +869,24 @@ public class ChecklistAssessmentService {
           updated_by = VALUES(updated_by)
         """,
         assessmentId, itemId, manual, situationNote, responder, tenantScope.currentUsername());
+    jdbcTemplate.update(
+        """
+        UPDATE checklist_response
+        SET effective_verdict = ?, conflict_flag = ?, conflict_type = ?, conflict_reason = ?,
+            score = ?, updated_by = ?
+        WHERE assessment_id = ? AND item_id = ?
+        """,
+        str(row.get("effectiveVerdict")),
+        Boolean.TRUE.equals(row.get("conflict")) ? 1 : 0,
+        nullable(row.get("conflictType")),
+        conflictReason(row),
+        row.get("score") instanceof Number number ? number.doubleValue() : null,
+        tenantScope.currentUsername(), assessmentId, itemId);
 
-    Map<String, Object> resolved = resolveOne(assessmentId, itemId, itemNo);
     auditService.record(null, AuditService.ACTION_CHECKLIST_RESPONSE_SAVE,
         "checklist_assessment", String.valueOf(assessmentId),
         Map.of("itemNo", itemNo, "verdict", manual));
-    return resolved;
+    return row;
   }
 
   /**
@@ -926,44 +961,6 @@ public class ChecklistAssessmentService {
   }
 
   /** 调引擎重算某一条的生效值与冲突（机器判定从库里带过去，不重算规则）。 */
-  private Map<String, Object> resolveOne(long assessmentId, long itemId, String itemNo) {
-    Map<String, Object> current = jdbcTemplate.query(
-        "SELECT verdict, machine_verdict FROM checklist_response "
-            + "WHERE assessment_id = ? AND item_id = ?",
-        rs -> rs.next() ? Map.of(
-            "verdict", String.valueOf(rs.getString("verdict")),
-            "machine", String.valueOf(rs.getString("machine_verdict"))) : Map.of(),
-        assessmentId, itemId);
-
-    Map<String, Object> request = new LinkedHashMap<>();
-    request.put("itemNo", itemNo);
-    request.put("manualVerdict", current.get("verdict"));
-    Object machine = current.get("machine");
-    if (machine != null && !"null".equals(machine) && !"".equals(machine)) {
-      request.put("machineVerdict", machine);
-    }
-
-    List<Map<String, Object>> rows = mapList(engineClient.resolve(List.of(request)).get("responses"));
-    if (rows.isEmpty()) {
-      throw new IllegalStateException("引擎未返回生效判定：" + itemNo);
-    }
-    Map<String, Object> row = rows.get(0);
-    jdbcTemplate.update(
-        """
-        UPDATE checklist_response
-        SET effective_verdict = ?, conflict_flag = ?, conflict_type = ?, conflict_reason = ?,
-            score = ?, updated_by = ?
-        WHERE assessment_id = ? AND item_id = ?
-        """,
-        str(row.get("effectiveVerdict")),
-        Boolean.TRUE.equals(row.get("conflict")) ? 1 : 0,
-        nullable(row.get("conflictType")),
-        conflictReason(row),
-        row.get("score") instanceof Number number ? number.doubleValue() : null,
-        tenantScope.currentUsername(), assessmentId, itemId);
-    return row;
-  }
-
   /**
    * 逐条应答查询（供填写界面）。
    *
@@ -1196,8 +1193,8 @@ public class ChecklistAssessmentService {
     jdbcTemplate.update(con -> {
       var ps = con.prepareStatement(
           """
-          INSERT INTO report (scan_task_id, business_task_id, name, format, object_key, assessment_id)
-          VALUES (?, ?, ?, 'docx', ?, ?)
+          INSERT INTO report (scan_task_id, business_task_id, name, format, object_key, assessment_id, tenant_id)
+          VALUES (?, ?, ?, 'docx', ?, ?, ?)
           """, new String[] {"id"});
       if (scanTaskId == null) {
         ps.setNull(1, java.sql.Types.BIGINT);
@@ -1208,6 +1205,9 @@ public class ChecklistAssessmentService {
       ps.setString(3, name);
       ps.setString(4, objectKey);
       ps.setLong(5, assessmentId);
+      // V41：report.tenant_id 是查询侧租户过滤列（ReportService WHERE r.tenant_id = ?）；
+      // 漏写会让新报告在报告中心/下载/门户中全部不可见。
+      ps.setLong(6, tenantId);
       return ps;
     }, keyHolder);
     long reportId = keyHolder.getKey().longValue();

@@ -126,6 +126,15 @@ public class CopilotSkillScriptRunner {
   public Map<String, Object> execute(String skill, String script, List<String> args) {
     long start = System.nanoTime();
 
+    // 0. 权限闸门：skill.script 以服务账号执行任意已安装技能脚本，属于高权限能力；
+    //    仅 ADMIN 可用（大小写不敏感，与 AdminGuard 同口径），非管理员即使模型生成调用也拒绝。
+    AuthService.SessionUser actor = TenantContext.get();
+    boolean isAdmin = actor != null && actor.roles() != null
+        && actor.roles().stream().anyMatch(r -> "ADMIN".equalsIgnoreCase(r));
+    if (!isAdmin) {
+      return reject(skill, script, "权限不足：仅管理员可执行技能脚本");
+    }
+
     // 1. 技能存在性 + 脚本路径闸门（canonical 校验，穿越/符号链接一律拒绝）
     Path skillDir;
     try {

@@ -1,5 +1,6 @@
 package com.opensca.api.sbom;
 
+import com.opensca.api.permission.RequirePermission;
 import java.util.List;
 import java.util.Map;
 import jakarta.validation.Valid;
@@ -33,6 +34,7 @@ public class SbomController {
   }
 
   @PostMapping
+  @RequirePermission("sbom:upload")
   public SbomDto upload(@Valid @RequestBody Map<String, Object> request) {
     return sbomService.uploadSbom(request);
   }

@@ -105,7 +105,7 @@ public class AuthService {
     Map<String, Object> user;
     try {
       user = jdbcTemplate.queryForMap(
-          "SELECT id, username, password_hash, display_name, role, enabled, tenant_id FROM sys_user WHERE username = ?",
+          "SELECT id, username, password_hash, display_name, role, enabled, tenant_id, must_change_password FROM sys_user WHERE username = ?",
           username);
     } catch (EmptyResultDataAccessException ex) {
       loginThrottle.recordFailure(throttleKey, clientIp);
@@ -131,6 +131,67 @@ public class AuthService {
     Set<String> roles = resolveRoles(userId, role);
     Object tenantValue = user.get("tenant_id");
     Long tenantId = tenantValue instanceof Number number ? number.longValue() : null;
+
+    recordAuthSuccess(attemptedUsername, userId);
+    return issueSession(userId, username, displayName, role, roles, tenantId,
+        isEnabled(user.get("must_change_password")));
+  }
+
+  /**
+   * 自助修改口令（A-09）：校验当前口令 → 更新哈希 → 清除首登改密标记 → 签发新令牌。
+   *
+   * @throws InvalidCredentialsException 会话无效或当前口令不正确
+   * @throws IllegalArgumentException 新口令不符合强度要求
+   */
+  public AuthController.LoginResponse changePassword(
+      String authorization, String currentPassword, String newPassword) {
+    SessionUser session = requireSession(authorization);
+    if (newPassword == null || newPassword.length() < 10) {
+      throw new IllegalArgumentException("新口令长度至少 10 位");
+    }
+    if (newPassword.equals(currentPassword)) {
+      throw new IllegalArgumentException("新口令不能与当前口令相同");
+    }
+    Map<String, Object> row;
+    try {
+      row = jdbcTemplate.queryForMap(
+          "SELECT username, password_hash, display_name, role, enabled, tenant_id FROM sys_user WHERE id = ?",
+          session.id());
+    } catch (EmptyResultDataAccessException ex) {
+      throw new InvalidCredentialsException("登录态无效或已过期");
+    }
+    if (!isEnabled(row.get("enabled"))) {
+      throw new InvalidCredentialsException("登录态无效或已过期");
+    }
+    String hash = String.valueOf(row.get("password_hash"));
+    if (!passwordEncoder.matches(currentPassword == null ? "" : currentPassword, hash)) {
+      throw new InvalidCredentialsException("当前口令不正确");
+    }
+    jdbcTemplate.update(
+        "UPDATE sys_user SET password_hash = ?, must_change_password = 0 WHERE id = ?",
+        passwordEncoder.encode(newPassword), session.id());
+    long userId = session.id();
+    String username = String.valueOf(row.get("username"));
+    String legacyRole = row.get("role") == null ? null : String.valueOf(row.get("role"));
+    Map<String, Object> detail = new LinkedHashMap<>();
+    detail.put("username", username);
+    detail.put("userId", userId);
+    recordAuthEvent(username, AuditService.ACTION_CHANGE_PASSWORD, String.valueOf(userId), detail);
+    Set<String> roles = resolveRoles(userId, legacyRole);
+    Object tenantValue = row.get("tenant_id");
+    Long tenantId = tenantValue instanceof Number number ? number.longValue() : null;
+    String displayName = row.get("display_name") == null ? username : String.valueOf(row.get("display_name"));
+    return issueSession(userId, username, displayName, legacyRole, roles, tenantId, false);
+  }
+
+  private AuthController.LoginResponse issueSession(
+      long userId,
+      String username,
+      String displayName,
+      String role,
+      Set<String> roles,
+      Long tenantId,
+      boolean mustChangePassword) {
     // Token 有效期取自系统配置（未配置时回落环境变量），使「系统设置」里的修改真正生效
     long expiresAt = Instant.now().plusSeconds(settingsService.tokenHours() * 3600L).getEpochSecond();
 
@@ -159,8 +220,7 @@ public class AuthService {
     userMap.put("roles", roles);
     userMap.put("expiresAt", expiresAt);
     userMap.put("tenantId", tenantId);
-
-    recordAuthSuccess(attemptedUsername, userId);
+    userMap.put("mustChangePassword", mustChangePassword);
     return new AuthController.LoginResponse(token, "Bearer", expiresAt, userMap);
   }
 
@@ -275,24 +335,32 @@ public class AuthService {
           .build()
           .parseSignedClaims(token)
           .getPayload();
-      Object tenantClaim = claims.get("tenantId");
-      Long tenantId = tenantClaim instanceof Number number ? number.longValue() : null;
-      Set<String> roles = rolesFromClaim(claims.get("roles"));
-      if (roles.isEmpty()) {
-        // 硬性约束（R20）：线上存量令牌里**没有** roles 声明，只有单值 role。缺了它就会
-        // 把全部在线用户踢下线——这里把 role 包成单元素集合，语义与签发时一致。
-        String legacyRole = claims.get("role", String.class);
-        if (legacyRole != null && !legacyRole.isBlank()) {
-          roles = Set.of(legacyRole);
-        }
+      long userId = Long.parseLong(claims.getSubject());
+      // 每个请求以数据库为准重查账号状态/角色/租户：JWT 无状态意味着停用账号、
+      // 降权（收回 ADMIN）后旧令牌在过期前仍有效；这里 fail-closed，查不到或停用即拒绝。
+      Map<String, Object> row;
+      try {
+        row = jdbcTemplate.queryForMap(
+            "SELECT enabled, role, tenant_id, must_change_password FROM sys_user WHERE id = ?",
+            userId);
+      } catch (EmptyResultDataAccessException ex) {
+        throw new InvalidCredentialsException("登录态无效或已过期");
       }
+      if (!isEnabled(row.get("enabled"))) {
+        throw new InvalidCredentialsException("登录态无效或已过期");
+      }
+      String dbRole = row.get("role") == null ? null : String.valueOf(row.get("role"));
+      Set<String> roles = resolveRoles(userId, dbRole);
+      Object tenantValue = row.get("tenant_id");
+      Long tenantId = tenantValue instanceof Number number ? number.longValue() : null;
       return new SessionUser(
-          Long.parseLong(claims.getSubject()),
+          userId,
           claims.get("username", String.class),
           claims.get("displayName", String.class),
           roles,
           claims.getExpiration().getTime() / 1000L,
-          tenantId);
+          tenantId,
+          isEnabled(row.get("must_change_password")));
     } catch (JwtException | NumberFormatException ex) {
       throw new InvalidCredentialsException("登录态无效或已过期");
     }
@@ -343,10 +411,22 @@ public class AuthService {
    * 单值 String 构造器是旧调用点的简写，二者由同一份集合派生，所以永远自洽。
    */
   public record SessionUser(
-      long id, String username, String displayName, Set<String> roles, long expiresAt, Long tenantId) {
+      long id,
+      String username,
+      String displayName,
+      Set<String> roles,
+      long expiresAt,
+      Long tenantId,
+      boolean mustChangePassword) {
 
     public SessionUser {
       roles = immutableSorted(roles);
+    }
+
+    /** 旧调用点简写：不强制改密。 */
+    public SessionUser(
+        long id, String username, String displayName, Set<String> roles, long expiresAt, Long tenantId) {
+      this(id, username, displayName, roles, expiresAt, tenantId, false);
     }
 
     /** 旧调用点的简写：单值角色等价于单元素集合（null/空白等价于空集）。 */
@@ -358,7 +438,8 @@ public class AuthService {
           displayName,
           role == null || role.isBlank() ? Set.of() : Set.of(role),
           expiresAt,
-          tenantId);
+          tenantId,
+          false);
     }
 
     /**
@@ -398,6 +479,7 @@ public class AuthService {
       values.put("roles", roles);
       values.put("expiresAt", expiresAt);
       values.put("tenantId", tenantId);
+      values.put("mustChangePassword", mustChangePassword);
       return values;
     }
 

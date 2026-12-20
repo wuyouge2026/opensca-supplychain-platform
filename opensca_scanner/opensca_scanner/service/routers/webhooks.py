@@ -181,13 +181,21 @@ async def _process_webhook_payload(
 
         clone_ok = clone_repo(repo_url, branch or "main", clone_dir)
         if not clone_ok:
-            _active_webhook_scans -= 1
+            # 计数统一由 finally 释放：此处再减一次会把计数打成负数，后续并发上限永久失效
             return {"status": "error", "reason": "git clone 失败，请检查仓库 URL 和权限"}
 
         # 创建扫描记录
         storage = _get_storage()
         now = datetime.now().isoformat()
         formats = (config or {}).get("scan_formats", ["json", "html"])
+        # 字段名必须与 schemas.ScanRequest 一致（enable_malicious，无 enable_dast）
+        scan_options = {
+            "enable_cn_vuln": True,
+            "enable_malicious": True,
+            "enable_source_risk": True,
+            "enable_version_policy": True,
+            "enable_license_check": True,
+        }
 
         scan_record = {
             "scan_id": scan_id,
@@ -199,15 +207,7 @@ async def _process_webhook_payload(
             "workspace_id": "",
             "created_at": now,
             "queued_at": now,
-            "request_data": {
-                "enable_cn_vuln": True,
-                "enable_malicious_check": True,
-                "enable_source_risk": True,
-                "enable_version_policy": True,
-                "enable_license_check": True,
-                "enable_dast": False,
-                "formats": formats,
-            },
+            "request_data": {**scan_options, "formats": formats},
             "source": "webhook",
             "webhook_info": {
                 "provider": payload.get("provider", ""),
@@ -223,7 +223,7 @@ async def _process_webhook_payload(
         # 提交扫描到队列
         from opensca_scanner.service.fastapi_app import _enqueue_scan
         from opensca_scanner.service.schemas import ScanRequest
-        req = ScanRequest(project_path=clone_dir, formats=formats)
+        req = ScanRequest(project_path=clone_dir, formats=formats, **scan_options)
         _enqueue_scan(scan_id, req)
 
         return {

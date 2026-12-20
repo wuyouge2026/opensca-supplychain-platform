@@ -1026,10 +1026,15 @@ public class CopilotService {
     // V36 工具栏：模型通道清单（enabled 视图，apiKey 掩码不回显——前端「模型通道」下拉的数据源）。
     // 修复：此前 status 不吐通道清单，前端 enabledChannels 恒为空 → 工具栏永远只有「默认通道」，
     // 管理员注册的 17 个通道一个都选不了。
+    // 直接从已读取的生效配置里取通道（不再调管理员专用的 aiConfigService.read()：
+    // 普通用户调用会 403 被吞成空列表）。脱敏：只回 id/name/model/enabled/hasKey，不含密钥。
     List<Map<String, Object>> enabledChannels = new ArrayList<>();
     try {
-        Map<String, Object> view = aiConfigService.read();
-        Object channels = view.get("model_channels");
+        Object channels = config.get("model_channels");
+        if (channels instanceof String text && !text.isBlank()) {
+            channels = new com.fasterxml.jackson.databind.ObjectMapper()
+                .readValue(text, List.class);
+        }
         if (channels instanceof List<?> list) {
             for (Object item : list) {
                 if (item instanceof Map<?, ?> channel
@@ -1039,7 +1044,7 @@ public class CopilotService {
                     entry.put("name", channel.get("name"));
                     entry.put("model", channel.get("model"));
                     entry.put("enabled", true);
-                    entry.put("hasKey", channel.get("hasKey"));
+                    entry.put("hasKey", !String.valueOf(channel.get("apiKey") == null ? "" : channel.get("apiKey")).isBlank());
                     enabledChannels.add(entry);
                 }
             }
@@ -1048,7 +1053,9 @@ public class CopilotService {
         // 通道视图读取失败不影响 Copilot 可用性：下拉退化为仅「默认通道」
         log.warn("读取模型通道清单失败（模型通道下拉将只显示默认通道）: {}", ex.getMessage());
     }
+    // 两个键同时下发：前端读 model_channels（既有契约），保留 enabledChannels 兼容旧调用方
     status.put("enabledChannels", enabledChannels);
+    status.put("model_channels", enabledChannels);
     return status;
   }
 

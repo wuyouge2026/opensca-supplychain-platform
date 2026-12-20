@@ -6,7 +6,9 @@
 import json
 import logging
 import os
+import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -102,7 +104,11 @@ class OpenSCAWrapper:
         except OSError as exc:
             logger.warning("检查 CLI 文件失败: %s", exc)
 
-        cmd = self._build_command(project_path)
+        # 每次扫描使用独立临时目录与绝对输出路径：固定相对 output.json 会让并发任务
+        # 互相覆盖，或在 CLI 失败时读到上一次扫描的陈旧结果（组件/漏洞错挂）。
+        output_dir = tempfile.mkdtemp(prefix="opensca-cli-")
+        output_path = Path(output_dir) / "output.json"
+        cmd = self._build_command(project_path, output_path)
         logger.info(f"执行 CLI 命令: {' '.join(cmd)}")
 
         try:
@@ -139,14 +145,20 @@ class OpenSCAWrapper:
                         continue
                 logger.debug("stdout 非 JSON（CLI banner/logo），转 output.json 主通道")
 
-            # 检查是否有输出文件
-            output_path = Path("output.json")
+            # 检查本任务专属的输出文件（不读工作目录里可能陈旧的 output.json）
             if output_path.exists():
                 with open(output_path, encoding="utf-8") as f:
                     return json.loads(f.read())
 
             logger.warning(
                 "CLI 未返回有效 JSON 输出，回退到 mock 模式"
+            )
+            # 失败不能伪装成“干净结果”：登记降级（含退出码），报告/复测门禁据此不判 FIXED。
+            scan_degradations.record(
+                "opensca",
+                "核心 SCA CLI 未返回有效 JSON，已回退到 demo 数据（扫描结果不可信）",
+                f"cli_path={cli_path} returncode={result.returncode}",
+                "error",
             )
             return self._load_mock_data()
 
@@ -158,7 +170,15 @@ class OpenSCAWrapper:
                 "CLI 无法执行: %s，回退到 mock 模式",
                 exc,
             )
+            scan_degradations.record(
+                "opensca",
+                "核心 SCA CLI 无法执行，已回退到 demo 数据",
+                f"cli_path={cli_path} error={exc}",
+                "error",
+            )
             return self._load_mock_data()
+        finally:
+            shutil.rmtree(output_dir, ignore_errors=True)
 
     def can_execute_cli(self) -> bool:
         """Return whether the configured CLI can run in the current container."""
@@ -179,11 +199,12 @@ class OpenSCAWrapper:
         # 复用 scan 结果中的组件列表
         return self.scan(project_path)
 
-    def _build_command(self, project_path: str) -> list[str]:
+    def _build_command(self, project_path: str, output_path: Path | str | None = None) -> list[str]:
         """构建 CLI 调用命令。
 
         Args:
             project_path: 项目路径
+            output_path: 本次扫描专属的 JSON 输出路径；缺省为相对 output.json（仅为兼容旧调用方）
 
         Returns:
             命令参数列表
@@ -197,8 +218,8 @@ class OpenSCAWrapper:
         if self.config_path:
             cmd.extend(["-config", str(Path(self.config_path).resolve())])
 
-        # 添加输出格式
-        cmd.extend(["-out", "output.json"])
+        # 添加输出路径（scan() 总是传绝对路径，避免跨任务共享 output.json）
+        cmd.extend(["-out", str(output_path) if output_path is not None else "output.json"])
 
         return cmd
 

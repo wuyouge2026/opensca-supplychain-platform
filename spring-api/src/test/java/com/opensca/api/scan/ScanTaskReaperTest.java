@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
@@ -55,6 +56,8 @@ class ScanTaskReaperTest {
     jdbcTemplate = mock(JdbcTemplate.class);
     auditService = mock(AuditService.class);
     reaper = new ScanTaskReaper(jdbcTemplate, auditService);
+    // 条件回收：UPDATE 影响行数 >0 才继续收口复测/写审计（默认 1 模拟命中仍超时任务）
+    when(jdbcTemplate.update(contains("UPDATE scan_task"), any(Object[].class))).thenReturn(1);
   }
 
   private void setField(String name, Object value) throws Exception {
@@ -138,9 +141,9 @@ class ScanTaskReaperTest {
     assertThat(taskUpdates).hasSize(2);
     assertThat(taskUpdates).allSatisfy(call -> assertThat(call.sql())
         .contains("SET status = 'FAILED', error_message = ?, updated_at = NOW()")
-        .contains("WHERE id = ?"));
-    assertThat(taskUpdates.get(0).args()).containsExactly(ERROR_MESSAGE, 7L);
-    assertThat(taskUpdates.get(1).args()).containsExactly(ERROR_MESSAGE, 8L);
+        .contains("WHERE id = ? AND status IN ('CREATED', 'QUEUED', 'RUNNING')"));
+    assertThat(taskUpdates.get(0).args()).containsExactly(ERROR_MESSAGE, 7L, 30);
+    assertThat(taskUpdates.get(1).args()).containsExactly(ERROR_MESSAGE, 8L, 30);
 
     ArgumentCaptor<String> targetId = ArgumentCaptor.forClass(String.class);
     ArgumentCaptor<Map<String, Object>> detail = ArgumentCaptor.forClass(Map.class);

@@ -54,6 +54,9 @@ export function criticalEdgeKeys(graph) {
 
 /** 把接口返回的图转成 ECharts option（纯函数，便于单测）。 */
 export function buildGraphOption(graph) {
+  const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[ch]))
   const nodes = (graph && graph.nodes) || []
   const edges = (graph && graph.edges) || []
   const critical = criticalEdgeKeys(graph)
@@ -64,11 +67,13 @@ export function buildGraphOption(graph) {
       formatter: (params) => {
         if (params.dataType === 'edge') return `${params.data.source} → ${params.data.target}`
         const raw = (params.data && params.data.raw) || {}
+        // 组件名/版本来自被扫描制品的 SBOM（第三方可控），ECharts tooltip 默认按 HTML
+        // 写入 innerHTML——必须转义，否则恶意组件名可触发存储型 DOM XSS。
         return [
-          `${raw.name || raw.id}`,
-          `版本：${raw.version || '--'}`,
+          `${escapeHtml(raw.name || raw.id)}`,
+          `版本：${escapeHtml(raw.version || '--')}`,
           `风险分：${raw.score ?? 0}`,
-          `最高级别：${raw.maxSeverity || '--'}`,
+          `最高级别：${escapeHtml(raw.maxSeverity || '--')}`,
           `发现数：${raw.vulnerabilityCount ?? 0}`,
           `来源：${raw.source === 'binary' ? '二进制成分' : '依赖'}`,
         ].join('<br/>')

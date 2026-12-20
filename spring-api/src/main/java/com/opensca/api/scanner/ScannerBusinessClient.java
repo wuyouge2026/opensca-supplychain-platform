@@ -78,6 +78,25 @@ public class ScannerBusinessClient {
   }
 
   /**
+   * GET 服务间内部端点（{@code /api/internal/**}），仅携带内部共享凭据，不携带操作者声明。
+   *
+   * <p>为什么不用 {@link #getMap(String)}：业务接口按当前用户角色判权（如
+   * {@code /system/config} 要求管理员），而普通用户发起扫描 / 使用 Copilot 时需要读取
+   * 生效配置，携带 USER 角色会被 403。内部端点以内部凭据为信任边界（与
+   * {@code /api/internal/scanner/**} 一致），调用方必须是本服务写死的固定路径。
+   *
+   * @param path 以 {@code /} 开头的内部路径（不含 {@code /api} 前缀）
+   * @return 响应对象
+   */
+  public Map<String, Object> getInternalMap(String path) {
+    return execute(() -> restClient.get()
+        .uri(url(path))
+        .headers(headers -> headers.set(INTERNAL_TOKEN_HEADER, internalToken()))
+        .retrieve()
+        .body(MAP_TYPE));
+  }
+
+  /**
    * POST 业务接口（JSON 请求体），返回单个对象。
    *
    * @param path 以 {@code /} 开头的业务路径（不含 {@code /api} 前缀）

@@ -54,7 +54,7 @@ class AuthServiceTest {
     // AuthService 对缺失/过短的 JWT 密钥 fail-fast，单测必须提供合法密钥
     properties.getAuth().setJwtSecret(SECRET);
     when(jdbcTemplate.queryForMap(
-            "SELECT id, username, password_hash, display_name, role, enabled, tenant_id FROM sys_user WHERE username = ?",
+            "SELECT id, username, password_hash, display_name, role, enabled, tenant_id, must_change_password FROM sys_user WHERE username = ?",
             "admin"))
         .thenReturn(Map.of(
             "id", 1L,
@@ -63,7 +63,17 @@ class AuthServiceTest {
             "display_name", "Administrator",
             "role", "ADMIN",
             "tenant_id", 7L,
-            "enabled", Boolean.TRUE));
+            "enabled", Boolean.TRUE,
+            "must_change_password", 0));
+    // 每个请求的会话重查（parseToken）：以数据库当前账号状态/角色为准
+    when(jdbcTemplate.queryForMap(
+            "SELECT enabled, role, tenant_id, must_change_password FROM sys_user WHERE id = ?",
+            1L))
+        .thenReturn(Map.of(
+            "enabled", Boolean.TRUE,
+            "role", "ADMIN",
+            "tenant_id", 7L,
+            "must_change_password", 0));
     when(passwordEncoder.matches("admin123", HASH)).thenReturn(true);
     // 登录时角色集合来自关联表（sys_user_role + sys_role），不再读 sys_user.role
     when(roleService.rolesOf(1L)).thenReturn(Set.of("ADMIN"));
@@ -135,7 +145,7 @@ class AuthServiceTest {
   @SuppressWarnings("unchecked")
   void unknownUser_auditsAttemptedUsernameOnly() {
     when(jdbcTemplate.queryForMap(
-            "SELECT id, username, password_hash, display_name, role, enabled, tenant_id FROM sys_user WHERE username = ?",
+            "SELECT id, username, password_hash, display_name, role, enabled, tenant_id, must_change_password FROM sys_user WHERE username = ?",
             "ghost"))
         .thenThrow(new EmptyResultDataAccessException(1));
 
@@ -182,17 +192,58 @@ class AuthServiceTest {
   }
 
   @Test
-  void 新令牌优先使用roles声明而不是role() {
-    // role 写 USER、roles 写 USER+ADMIN：多角色语义下主角色必须是 ADMIN，
-    // 若实现仍只读 role，这条会退化成 USER，双角色用户就进不去管理面。
+  void 令牌声明不再被信任_以数据库当前角色为准() {
+    // 安全修复：JWT 只做身份来源，每次请求以 sys_user_role 当前授权为准；
+    // 即使旧令牌里写着 USER+ADMIN，数据库已降权为 USER 时也只能得到 USER。
+    when(roleService.rolesOf(1L)).thenReturn(Set.of("USER"));
     String token = token(builder -> builder
         .claim("role", "USER")
         .claim("roles", List.of("USER", "ADMIN")));
 
     AuthService.SessionUser session = service.requireSession(token);
 
-    assertThat(session.roles()).containsExactlyInAnyOrder("USER", "ADMIN");
-    assertThat(session.role()).isEqualTo("ADMIN");
+    assertThat(session.roles()).containsExactly("USER");
+    assertThat(session.role()).isEqualTo("USER");
+  }
+
+  @Test
+  void 停用用户的旧令牌立即失效() {
+    when(jdbcTemplate.queryForMap(
+            "SELECT enabled, role, tenant_id, must_change_password FROM sys_user WHERE id = ?",
+            1L))
+        .thenReturn(Map.of(
+            "enabled", Boolean.FALSE,
+            "role", "ADMIN",
+            "tenant_id", 7L,
+            "must_change_password", 0));
+
+    assertThatThrownBy(() -> service.requireSession(token(builder -> builder.claim("role", "ADMIN"))))
+        .isInstanceOf(InvalidCredentialsException.class);
+  }
+
+  @Test
+  void 修改口令校验当前口令并清除首登改密标记() {
+    when(passwordEncoder.matches("admin123", HASH)).thenReturn(true);
+    when(passwordEncoder.encode("NewPassw0rd!")).thenReturn("NEW_HASH");
+    when(jdbcTemplate.queryForMap(
+            "SELECT username, password_hash, display_name, role, enabled, tenant_id FROM sys_user WHERE id = ?",
+            1L))
+        .thenReturn(Map.of(
+            "username", "admin",
+            "password_hash", HASH,
+            "display_name", "Administrator",
+            "role", "ADMIN",
+            "enabled", Boolean.TRUE,
+            "tenant_id", 7L));
+
+    AuthController.LoginResponse response =
+        service.changePassword(token(builder -> builder.claim("role", "ADMIN")), "admin123", "NewPassw0rd!");
+
+    verify(jdbcTemplate).update(
+        "UPDATE sys_user SET password_hash = ?, must_change_password = 0 WHERE id = ?",
+        "NEW_HASH", 1L);
+    assertThat(response.token()).isNotBlank();
+    assertThat(response.user().get("mustChangePassword")).isEqualTo(false);
   }
 
   @Test
@@ -218,7 +269,17 @@ class AuthServiceTest {
   }
 
   @Test
-  void role与roles声明都缺失时角色集合为空() {
+  void 数据库角色也为空时角色集合为空() {
+    when(roleService.rolesOf(1L)).thenReturn(Set.of());
+    when(jdbcTemplate.queryForMap(
+            "SELECT enabled, role, tenant_id, must_change_password FROM sys_user WHERE id = ?",
+            1L))
+        .thenReturn(Map.of(
+            "enabled", Boolean.TRUE,
+            "role", "",
+            "tenant_id", 7L,
+            "must_change_password", 0));
+
     AuthService.SessionUser session = service.requireSession(token(builder -> {}));
 
     assertThat(session.roles()).isEmpty();

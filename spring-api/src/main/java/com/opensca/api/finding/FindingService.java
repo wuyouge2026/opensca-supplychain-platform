@@ -397,6 +397,11 @@ public class FindingService {
   public FindingDto submitRetest(long findingId, Long scanTaskId, String comment) {
     FindingDto finding = getFinding(findingId);
     rejectIfRetestInFlight(findingId);
+    // 归属校验：复测基线只能是这条发现所属的扫描任务；传入其他任务（同租户其他项目）
+    // 会把比对结果挂到错误基线上并误判 FIXED。
+    if (scanTaskId != null && !scanTaskId.equals(finding.scanTaskId())) {
+      throw new IllegalArgumentException("复测基线必须为该发现所属的扫描任务");
+    }
     Long baselineTaskId = scanTaskId != null ? scanTaskId : finding.scanTaskId();
     String previousStatus = finding.status();
     String note = comment != null ? comment : "";

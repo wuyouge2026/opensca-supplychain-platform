@@ -54,7 +54,7 @@ class AiConfigModelChannelsTest {
   }
 
   private void stored(Map<String, Object> values) {
-    when(scanner.getMap("/system/config")).thenReturn(values);
+    when(scanner.getInternalMap("/internal/system/config")).thenReturn(values);
   }
 
   /** 合法通道集：两个通道，第二个 enabled。 */
@@ -226,7 +226,7 @@ class AiConfigModelChannelsTest {
     Map<String, Object> store = new HashMap<>();
     store.put("llm_api_key", "sk-global-fallback");
     store.put(AiConfigService.CHANNELS_KEY, List.of());
-    when(scanner.getMap("/system/config")).thenAnswer(inv -> store);
+    when(scanner.getInternalMap("/internal/system/config")).thenAnswer(inv -> store);
     when(scanner.putMap(eq("/system/config"), any())).thenAnswer(inv -> {
       Object body = inv.getArgument(1);
       if (body instanceof Map<?, ?> map) {

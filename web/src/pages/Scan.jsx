@@ -347,6 +347,8 @@ export default function Scan() {
       try {
         const upload = new FormData()
         upload.append('file', selectedFile)
+        // 回退通道也必须携带已选项目 id，否则扫描结果不归属项目/客户（需管理员事后归档）
+        if (projectId) upload.append('projectId', String(projectId))
         upload.append('projectName', projectName || selectedFile.name)
         upload.append('formats', Object.keys(formats).filter(f => formats[f]).map(f => f.toLowerCase()).join(','))
         upload.append('reportTemplate', reportTemplate)

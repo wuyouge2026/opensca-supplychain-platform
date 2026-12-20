@@ -1,5 +1,6 @@
 package com.opensca.api.supplier;
 
+import com.opensca.api.permission.RequirePermission;
 import java.util.List;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -33,16 +34,19 @@ public class SupplierController {
   }
 
   @PostMapping
+  @RequirePermission("supplier:edit")
   public SupplierDto create(@Valid @RequestBody UpsertSupplierRequest request) {
     return supplierService.createSupplier(request);
   }
 
   @PutMapping("/{id}")
+  @RequirePermission("supplier:edit")
   public SupplierDto update(@PathVariable long id, @Valid @RequestBody UpsertSupplierRequest request) {
     return supplierService.updateSupplier(id, request);
   }
 
   @DeleteMapping("/{id}")
+  @RequirePermission("supplier:edit")
   public void delete(@PathVariable long id) {
     supplierService.deleteSupplier(id);
   }

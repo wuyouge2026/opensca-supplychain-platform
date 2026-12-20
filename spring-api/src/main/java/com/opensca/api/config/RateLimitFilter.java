@@ -25,6 +25,11 @@ public class RateLimitFilter implements Filter {
 
   private final Map<String, RateWindow> windows = new ConcurrentHashMap<>();
 
+  /** 窗口表硬上限：超过即强制清理，防止限流器本身成为内存耗尽面。 */
+  private static final int MAX_WINDOW_ENTRIES = 10_000;
+
+  private volatile long lastSweep = System.currentTimeMillis();
+
   /** Max requests per window */
   private static final int MAX_REQUESTS = 100;
 
@@ -40,13 +45,23 @@ public class RateLimitFilter implements Filter {
 
     HttpServletRequest request = (HttpServletRequest) servletRequest;
     HttpServletResponse response = (HttpServletResponse) servletResponse;
-    String path = request.getRequestURI();
+    // 用解码后的 servletPath 分组（getRequestURI 是攻击者可控的原始串：/api/%73cans
+    // 能绕过 /api/scans 的突发桶）。测试里 mock 未 stub servletPath 时回退原 URI。
+    String path = request.getServletPath();
+    if (path == null || path.isEmpty()) {
+      path = request.getRequestURI();
+    }
 
-    // Skip rate limiting for health and auth endpoints
-    if (path.startsWith("/api/health") || path.startsWith("/api/auth/")) {
+    // Skip rate limiting for health and auth endpoints；服务间内部回调已有内部凭据鉴权，
+    // 不计入用户 IP 桶（否则高并发扫描时 COMPLETED 回调会被 429 丢弃）。
+    if (path.startsWith("/api/health")
+        || path.startsWith("/api/auth/")
+        || path.startsWith("/api/internal/")) {
       chain.doFilter(request, response);
       return;
     }
+
+    sweepIfNeeded(System.currentTimeMillis());
 
     String ip = getClientIp(request);
     String key = ip + ":" + (path.startsWith("/api/scans") ? "scan" : "default");
@@ -74,12 +89,40 @@ public class RateLimitFilter implements Filter {
   }
 
   private String getClientIp(HttpServletRequest request) {
+    // 优先 X-Real-IP：nginx 用 $remote_addr 覆盖写入，客户端伪造无效。
+    String realIp = request.getHeader("X-Real-IP");
+    if (realIp != null && !realIp.isBlank()) {
+      return realIp.trim();
+    }
+    // X-Forwarded-For 由 nginx 以 $proxy_add_x_forwarded_for 追加，**最后一跳**才是真实来源；
+    // 取首个元素等于信任客户端自带的伪造值（轮换即换桶）。
     String xff = request.getHeader("X-Forwarded-For");
     if (xff != null && !xff.isBlank()) {
-      return xff.split(",")[0].trim();
+      String[] parts = xff.split(",");
+      for (int i = parts.length - 1; i >= 0; i--) {
+        String candidate = parts[i].trim();
+        if (!candidate.isEmpty()) {
+          return candidate;
+        }
+      }
     }
     String ip = request.getRemoteAddr();
+    if (ip == null) {
+      return "unknown";
+    }
     return "0:0:0:0:0:0:0:1".equals(ip) ? "127.0.0.1" : ip;
+  }
+
+  /** 有界清理：删除过期窗口，避免伪造来源不断创建条目导致堆内存无界增长。 */
+  private void sweepIfNeeded(long now) {
+    if (now - lastSweep < WINDOW_MS && windows.size() < MAX_WINDOW_ENTRIES) {
+      return;
+    }
+    lastSweep = now;
+    windows.entrySet().removeIf(entry -> now - entry.getValue().windowStart > WINDOW_MS * 2);
+    if (windows.size() > MAX_WINDOW_ENTRIES) {
+      windows.clear();
+    }
   }
 
   static class RateWindow {

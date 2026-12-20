@@ -19,7 +19,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.method.HandlerMethod;
-import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.web.servlet.AsyncHandlerInterceptor;
 
 /**
  * Role-based access control interceptor.
@@ -37,7 +37,7 @@ import org.springframework.web.servlet.HandlerInterceptor;
  * {@code SessionUser.role()} 仍然保留，但只用于日志与错误信息里的可读展示，不参与判定。
  */
 @Component
-public class AuthInterceptor implements HandlerInterceptor {
+public class AuthInterceptor implements AsyncHandlerInterceptor {
 
   // Endpoint prefix -> required role. Only ADMIN-restricted paths are listed.
   private static final Map<String, String> ADMIN_ENDPOINTS = Map.of(
@@ -146,6 +146,14 @@ public class AuthInterceptor implements HandlerInterceptor {
       return false;
     }
 
+    // A-09 首登强制改密：引导期账号在改密前只允许访问改密与自查会话端点，其余一律拒绝。
+    if (user.mustChangePassword()
+        && !path.startsWith("/api/auth/password")
+        && !path.startsWith("/api/auth/me")) {
+      writeError(response, 403, "首次登录必须修改初始口令");
+      return false;
+    }
+
     // 客户门户账号硬隔离：角色含 CUSTOMER 且不含 ADMIN 时，只允许认证类路径与门户只读路径。
     // 普通 USER/ADMIN 完全不受影响；即使误给 CUSTOMER 授了业务权限，这一道也会在进入控制器前拒绝。
     Set<String> roles = user.roles();
@@ -211,6 +219,17 @@ public class AuthInterceptor implements HandlerInterceptor {
   public void afterCompletion(
       HttpServletRequest request, HttpServletResponse response, Object handler, Exception ex) {
     // 必须清理：容器线程会复用，否则可能把上一个请求的身份带给下一个请求
+    TenantContext.clear();
+  }
+
+  /**
+   * 异步请求（SseEmitter / StreamingResponseBody）启动后，Spring 调本回调而不是 afterCompletion：
+   * 必须在这里清理请求线程上的身份，否则该 Tomcat 线程后续处理登录/健康检查/内部回调时
+   * 仍会读到上一个用户的 TenantContext（审计归属污染）。
+   */
+  @Override
+  public void afterConcurrentHandlingStarted(
+      HttpServletRequest request, HttpServletResponse response, Object handler) {
     TenantContext.clear();
   }
 

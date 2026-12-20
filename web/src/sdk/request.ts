@@ -16,8 +16,12 @@ request.interceptors.request.use((config) => {
 request.interceptors.response.use(
   (res) => res,
   (err) => {
-    if (err.response?.status === 401) {
+    // /auth/login 的 401 是“用户名或密码错误”：不能整页重载，否则登录页拿不到错误提示
+    const url = err.config?.url || "";
+    if (err.response?.status === 401 && !url.includes("/auth/login")) {
       localStorage.removeItem("token");
+      localStorage.removeItem("user");
+      localStorage.removeItem("activeCustomerId");
       window.location.href = "/login";
     }
     return Promise.reject(err);

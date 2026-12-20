@@ -58,7 +58,7 @@ class CustomRuleDirectoryServiceTest {
   }
 
   private void storedRegistry(List<String> paths) {
-    when(scannerClient.getMap("/system/config"))
+    when(scannerClient.getInternalMap("/internal/system/config"))
         .thenReturn(paths.isEmpty()
             ? Map.of()
             : Map.of(CustomRuleDirectoryService.REGISTRY_KEY, paths));
@@ -124,7 +124,7 @@ class CustomRuleDirectoryServiceTest {
 
   @Test
   void list_注册表坏数据_按空清单降级(@TempDir Path tmp) {
-    when(scannerClient.getMap("/system/config"))
+    when(scannerClient.getInternalMap("/internal/system/config"))
         .thenReturn(Map.of(CustomRuleDirectoryService.REGISTRY_KEY, "not-a-list"));
 
     Map<String, Object> view = service.listFrom(tmp.resolve("root"));
@@ -249,7 +249,7 @@ class CustomRuleDirectoryServiceTest {
 
   @Test
   void list_配置存储不可用_降级为仅自动发现不抛错(@TempDir Path tmp) throws IOException {
-    when(scannerClient.getMap("/system/config")).thenThrow(new IllegalStateException("调用扫描服务失败"));
+    when(scannerClient.getInternalMap("/internal/system/config")).thenThrow(new IllegalStateException("调用扫描服务失败"));
     Path rules = tmp.resolve("auto-rules");
     Files.createDirectories(rules);
     Files.writeString(rules.resolve("r.yaml"), "rules: []");

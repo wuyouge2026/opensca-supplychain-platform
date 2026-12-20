@@ -278,9 +278,12 @@ class ScoreCalculator:
         if not findings:
             return 0.0
 
-        # 按基础分降序
+        # 按基础分降序（VEX 已声明 false_positive / closed 的发现不计分）
+        active = [f for f in findings if self._is_scored(f)]
+        if not active:
+            return 0.0
         scores = []
-        for f in findings:
+        for f in active:
             scores.append(self._get_finding_score(f))
 
         scores.sort(reverse=True)
@@ -362,6 +365,8 @@ class ScoreCalculator:
             "exploit": 0.0,
         }
 
+        # VEX 豁免（false_positive / closed）不计入维度评分与利用优先级
+        all_findings = [f for f in all_findings if self._is_scored(f)]
         # 按 category 分组 Finding
         cat_findings: dict[str, list[Finding]] = {k: [] for k in dimensions if k != "exploit"}
         for f in all_findings:
@@ -388,6 +393,12 @@ class ScoreCalculator:
             dimensions["exploit"] = round(sum(exploit_scores) / len(exploit_scores), 2)
 
         return dimensions
+
+    @staticmethod
+    def _is_scored(finding: Finding) -> bool:
+        """VEX 已声明为 false_positive / closed 的发现不参与评分。"""
+        status = str(getattr(finding, "status", "") or "").strip().lower()
+        return status not in {"false_positive", "closed"}
 
     def _get_exploit_priority_score(self, finding: Finding) -> float:
         """单个漏洞发现的"利用优先级"分（0-100，越高越危险）。

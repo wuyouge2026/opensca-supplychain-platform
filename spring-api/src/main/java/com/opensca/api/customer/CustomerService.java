@@ -323,11 +323,12 @@ public class CustomerService {
     String customerName = jdbcTemplate.queryForObject(
         "SELECT name FROM customer WHERE id = ? AND tenant_id = ?", String.class, id, tenantId);
 
-    // ── 1. 客户名下评估作业（客户级 scope=CUSTOMER 挂 customer_id；项目级作业的 project
-    //    行随客户删除，其头行也在这里一并按 customer_id 收集——两张口径都不漏） ──
+    // ── 1. 客户名下评估作业：客户级挂 customer_id；项目级作业 customer_id=NULL、project_id 挂项目 ——
+    //    只按 customer_id 收集会漏掉项目级作业，其 project_id 上的 RESTRICT 外键会阻止删除 project/scan_task。 ──
     List<Long> assessmentIds = jdbcTemplate.query(
-        "SELECT id FROM checklist_assessment WHERE customer_id = ? AND tenant_id = ?",
-        (rs, rowNum) -> rs.getLong("id"), id, tenantId);
+        "SELECT id FROM checklist_assessment WHERE tenant_id = ?"
+            + " AND (customer_id = ? OR project_id IN (SELECT id FROM project WHERE tenant_id = ? AND customer_id = ?))",
+        (rs, rowNum) -> rs.getLong("id"), tenantId, id, tenantId, id);
 
     // ── 2. 证据对象键必须在 DB 删除前收集（行删了就再也查不到了） ──
     List<String> evidenceObjectKeys = List.of();
@@ -347,14 +348,15 @@ public class CustomerService {
             + " AND project_id IN (SELECT id FROM project WHERE tenant_id = ? AND customer_id = ?))";
     String findingIn = projectIn + " OR " + scanIn;
     String assessmentIn =
-        "assessment_id IN (SELECT id FROM checklist_assessment WHERE tenant_id = ? AND customer_id = ?)";
+        "assessment_id IN (SELECT id FROM checklist_assessment WHERE tenant_id = ?"
+            + " AND (customer_id = ? OR project_id IN (SELECT id FROM project WHERE tenant_id = ? AND customer_id = ?)))";
 
     // (1) report：customer_id / assessment / scan_task 三路谓词。report 没有 tenant_id 列
     //     （V1+V21），三路谓词各自已收窄到本客户；FK report→scan_task 为 RESTRICT（V1），
     //     交付物随客户走，必须先于 scan_task 删除
     int reportCount = jdbcTemplate.update(
         "DELETE FROM report WHERE customer_id = ? OR " + assessmentIn + " OR " + scanIn,
-        id, tenantId, id, tenantId, tenantId, id);
+        id, tenantId, id, tenantId, id, tenantId, tenantId, id);
 
     // (2) finding_retest / finding_review：finding 的子表（V1 RESTRICT），先于 finding；
     //     经 finding 中转（finding 无租户列，谓词走 project/scan_task 双路）
@@ -372,17 +374,19 @@ public class CustomerService {
 
     // (4) checklist 子表（V12/V14 多为 ON DELETE CASCADE，仍显式删——不依赖隐式级联）+ 头行
     jdbcTemplate.update(
-        "DELETE FROM checklist_assessment_scan WHERE " + assessmentIn, tenantId, id);
+        "DELETE FROM checklist_assessment_scan WHERE " + assessmentIn, tenantId, id, tenantId, id);
     jdbcTemplate.update(
-        "DELETE FROM checklist_response WHERE " + assessmentIn, tenantId, id);
+        "DELETE FROM checklist_response WHERE " + assessmentIn, tenantId, id, tenantId, id);
     jdbcTemplate.update(
-        "DELETE FROM checklist_evidence WHERE " + assessmentIn, tenantId, id);
+        "DELETE FROM checklist_evidence WHERE " + assessmentIn, tenantId, id, tenantId, id);
     jdbcTemplate.update(
-        "DELETE FROM checklist_manual_fact WHERE " + assessmentIn, tenantId, id);
+        "DELETE FROM checklist_manual_fact WHERE " + assessmentIn, tenantId, id, tenantId, id);
     jdbcTemplate.update(
-        "DELETE FROM checklist_assessment_summary WHERE " + assessmentIn, tenantId, id);
+        "DELETE FROM checklist_assessment_summary WHERE " + assessmentIn, tenantId, id, tenantId, id);
     int assessmentCount = jdbcTemplate.update(
-        "DELETE FROM checklist_assessment WHERE customer_id = ? AND tenant_id = ?", id, tenantId);
+        "DELETE FROM checklist_assessment WHERE tenant_id = ?"
+            + " AND (customer_id = ? OR project_id IN (SELECT id FROM project WHERE tenant_id = ? AND customer_id = ?))",
+        tenantId, id, tenantId, id);
 
     // (5) sbom_record（project + scan_task 双挂，V1）、scan_result（scan_task，V1）
     jdbcTemplate.update(

@@ -91,10 +91,11 @@ class TestTrivyEngine:
         assert len(findings) == 0
 
     def test_parse_output_invalid_json(self):
-        """无效 JSON 不应崩溃。"""
+        """无效 JSON 必须上抛（不得静默当作 0 漏洞）。"""
+        import pytest
         engine = TrivyEngine()
-        findings = engine._parse_output("not json")
-        assert len(findings) == 0
+        with pytest.raises(ValueError):
+            engine._parse_output("not json")
 
     def test_parse_output_with_vulns(self):
         """正常输出解析。"""

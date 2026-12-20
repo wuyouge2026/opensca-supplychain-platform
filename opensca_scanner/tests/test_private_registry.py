@@ -170,11 +170,13 @@ class TestRegistryClientFactory:
     """仓库客户端工厂测试。"""
 
     def test_create_nexus_client(self):
-        client = create_registry_client("nexus", "https://nexus.example.com")
+        with patch("opensca_scanner.core.scan_guard.assert_safe_outbound_url"):
+            client = create_registry_client("nexus", "https://nexus.example.com")
         assert client.registry_type == "nexus"
 
     def test_create_artifactory_client(self):
-        client = create_registry_client("artifactory", "https://artifactory.example.com")
+        with patch("opensca_scanner.core.scan_guard.assert_safe_outbound_url"):
+            client = create_registry_client("artifactory", "https://artifactory.example.com")
         assert client.registry_type == "artifactory"
 
     def test_create_invalid_type(self):
@@ -217,12 +219,13 @@ class TestScanRegistry:
             {"name": "comp-b", "version": "2.0", "source": "nexus", "ecosystem": "java", "format": "maven"},
         ]
 
-        result = scan_registry(
-            registry_type="nexus",
-            url="https://nexus.example.com",
-            username="admin",
-            password="admin123",
-        )
+        with patch("opensca_scanner.core.scan_guard.assert_safe_outbound_url"):
+            result = scan_registry(
+                registry_type="nexus",
+                url="https://nexus.example.com",
+                username="admin",
+                password="admin123",
+            )
 
         assert result["components_found"] == 2
         assert result["new_components"] == 2

@@ -45,8 +45,9 @@ class SupplierServiceTest {
 
     service.listSuppliers(7L);
 
+    // SQL 占位符顺序：外层 s.tenant_id → 子查询 p.tenant_id → p.customer_id
     verify(jdbcTemplate).query(contains("s.name IN (SELECT p.supplier_name FROM project p"),
-        any(RowMapper.class), eq(1L), eq(7L), eq(1L));
+        any(RowMapper.class), eq(1L), eq(1L), eq(7L));
   }
 
   @Test

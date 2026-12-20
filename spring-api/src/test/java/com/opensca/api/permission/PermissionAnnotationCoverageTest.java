@@ -6,12 +6,15 @@ import com.opensca.api.ai.AiController;
 import com.opensca.api.ai.CopilotController;
 import com.opensca.api.ai.RemediationDraftController;
 import com.opensca.api.asset.AssetController;
+import com.opensca.api.binary.BinaryController;
 import com.opensca.api.checklist.ChecklistAssessmentController;
 import com.opensca.api.customer.CustomerController;
 import com.opensca.api.finding.FindingController;
 import com.opensca.api.project.ProjectController;
 import com.opensca.api.remediation.RemediationPlanController;
 import com.opensca.api.scan.ScanController;
+import com.opensca.api.sbom.SbomController;
+import com.opensca.api.supplier.SupplierController;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -66,7 +69,10 @@ class PermissionAnnotationCoverageTest {
           ChecklistAssessmentController.class,
           AiController.class,
           CopilotController.class,
-          CustomerController.class);
+          CustomerController.class,
+          SupplierController.class,
+          SbomController.class,
+          BinaryController.class);
 
   /**
    * 已知动作权限码：V23 种子的 7 个 + V32 新增的 {@code remediation:manage} + V30 新增的
@@ -86,10 +92,13 @@ class PermissionAnnotationCoverageTest {
           "scan:cancel",
           "project:edit",
           "asset:edit",
-          "report:export");
+          "report:export",
+          "supplier:edit",
+          "sbom:upload",
+          "binary:upload");
 
   /** 写端点总数：11 个控制器 × 各自的 POST/PUT/DELETE/PATCH。见下方基线用例。 */
-  private static final int WRITE_ENDPOINT_COUNT = 53;
+  private static final int WRITE_ENDPOINT_COUNT = 58;
 
   /** "本端点显式不需要动作权限"在期望表里的取值（Map 不允许 null 值）。 */
   private static final String NO_PERMISSION = "NO_PERMISSION_REQUIRED";
@@ -165,7 +174,13 @@ class PermissionAnnotationCoverageTest {
           Map.entry("CopilotController#deleteConversation", NO_PERMISSION),
           Map.entry("CopilotController#clearConversations", NO_PERMISSION),
           Map.entry("CopilotController#confirmAction", NO_PERMISSION),
-          Map.entry("CopilotController#cancelAction", NO_PERMISSION));
+          Map.entry("CopilotController#cancelAction", NO_PERMISSION),
+          // 2026-12-20 评审：Supplier / SBOM / Binary 写端点补权限注解（V42 种子）
+          Map.entry("SupplierController#create", "supplier:edit"),
+          Map.entry("SupplierController#update", "supplier:edit"),
+          Map.entry("SupplierController#delete", "supplier:edit"),
+          Map.entry("SbomController#upload", "sbom:upload"),
+          Map.entry("BinaryController#upload", "binary:upload"));
 
   @Test
   void 写端点基线数量发生变化时必须在清单里显式同步() {

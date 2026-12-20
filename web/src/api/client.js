@@ -64,6 +64,8 @@ export function clearAuthToken() {
   setAuthToken('')
   if (typeof window !== 'undefined') {
     window.localStorage.removeItem('user')
+    // 会话清理必须一并清掉客户视角，否则下一个登录用户会继承上一用户的 activeCustomerId
+    window.localStorage.removeItem(ACTIVE_CUSTOMER_KEY)
   }
 }
 
@@ -385,6 +387,21 @@ export function getTopologyAppendixUrl(projectId, scanTaskId) {
  * 带鉴权的文件下载：用 Authorization 头请求后以 blob 落盘。
  * 不再把令牌拼进 URL（避免进入浏览器历史、Referer 与网关 access log）。
  */
+function filenameFromContentDisposition(disposition) {
+  if (!disposition) return ''
+  // 优先 RFC 5987 的 filename*=UTF-8''xxx，回退 filename="xxx"
+  const utf8 = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(disposition)
+  if (utf8) {
+    try {
+      return decodeURIComponent(utf8[1].trim())
+    } catch {
+      return utf8[1].trim()
+    }
+  }
+  const plain = /filename\s*=\s*"?([^";]+)"?/i.exec(disposition)
+  return plain ? plain[1].trim() : ''
+}
+
 export async function downloadWithAuth(url, filename) {
   const token = getAuthToken()
   const res = await fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
@@ -393,11 +410,16 @@ export async function downloadWithAuth(url, filename) {
   const objectUrl = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = objectUrl
-  if (filename) link.download = filename
+  // 始终设置 download：没有它时 blob URL 会按 MIME 内联打开（HTML/PDF 替换当前 SPA 页面）
+  // 或存成无扩展名的随机 UUID。优先调用方传名 → 响应头 Content-Disposition → 默认名。
+  link.download = filename
+    || filenameFromContentDisposition(res.headers.get('Content-Disposition'))
+    || 'download'
   document.body.appendChild(link)
   link.click()
   link.remove()
-  URL.revokeObjectURL(objectUrl)
+  // 延迟释放：部分浏览器在 click 后同一 tick 立即 revoke 会中断下载
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
 }
 
 /** GET /projects/:id/evidence/export — 证据包下载地址（令牌走 Authorization 头） */
@@ -750,7 +772,9 @@ export async function fetchLicensePolicies() {
 export async function upsertLicensePolicy(licenseId, payload) {
   return request(`/license-policy/${encodeURIComponent(licenseId)}`, {
     method: 'PUT',
-    body: JSON.stringify(payload),
+    // 直接传对象：由 axios 序列化并设置 application/json。
+    // 手动 JSON.stringify 会因 Content-Type 退化为 x-www-form-urlencoded 而被后端 415。
+    body: payload,
   })
 }
 

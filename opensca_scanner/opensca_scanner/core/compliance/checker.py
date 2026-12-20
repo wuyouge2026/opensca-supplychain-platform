@@ -128,37 +128,47 @@ class ComplianceChecker:
                 for item in mapping
             ]
 
-        # 按 rule_id 前缀分组 Finding
-        finding_rules = set()
-        for f in all_findings:
-            rid = f.rule_id
+        def _finding_tags(f) -> set[str]:
+            """发现的检测器/规则标签集合（rule_id 前缀 + source 归一）。
+
+            Trivy 的 rule_id 是 CVE-*（前缀 CVE），OSV-Scanner 的 source 是 osv-scanner；
+            基线里写的是 TRIVY / OSVSCANNER，单靠 rule_id 前缀判定会把高危 Trivy 发现
+            误判为“符合”。
+            """
+            rid = f.rule_id or ""
+            tags: set[str] = set()
             prefix = rid.split("-")[0] if "-" in rid else rid
-            finding_rules.add(prefix)
+            tags.add(prefix)
             if "_" in prefix:
-                for part in prefix.split("_"):
-                    if part:
-                        finding_rules.add(part)
-            source = f.extra_data.get("source", "")
+                tags.update(part for part in prefix.split("_") if part)
+            source = (f.extra_data or {}).get("source", "")
             if source:
-                finding_rules.add(source.upper().replace("-", "_"))
+                up = str(source).upper()
+                tags.add(up.replace("-", "_"))
+                tags.add(up.replace("-", ""))
+            return tags
+
+        # 按 rule_id 前缀 + source 分组 Finding
+        finding_rules: set[str] = set()
+        for f in all_findings:
+            finding_rules |= _finding_tags(f)
 
         results = []
         for item in controls:
             related = item.get("related_rules", [])
             matched = [r for r in related if r in finding_rules]
+            related_set = set(related)
+            related_findings = [f for f in all_findings if _finding_tags(f) & related_set]
 
-            # 确定合规状态
+            # 确定合规状态（同一口径：命中即相关，不再一处按 source、一处只按 rule_id 前缀）
             critical_findings = [
-                f for f in all_findings
-                if f.severity in ("critical", "high")
-                and any(f.rule_id.startswith(r) for r in related)
+                f for f in related_findings if f.severity in ("critical", "high")
             ]
 
             if critical_findings:
                 status = "不符合"
             elif matched:
-                high_sev = [f for f in all_findings if any(f.rule_id.startswith(r) for r in related)]
-                status = "部分符合" if high_sev else "符合"
+                status = "部分符合" if related_findings else "符合"
             else:
                 status = "未覆盖"
 

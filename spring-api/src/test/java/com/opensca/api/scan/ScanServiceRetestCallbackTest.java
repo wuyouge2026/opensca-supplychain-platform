@@ -64,7 +64,7 @@ class ScanServiceRetestCallbackTest {
     ScanTaskDto task =
         new ScanTaskDto(
             TASK_ID, BUSINESS_TASK_ID, 50L, "Demo", "scan-1", "uploads/biz/x.zip",
-            "results/biz", "x.zip", List.of("json"), "COMPLETED", 100, Map.of(), "",
+            "results/biz", "x.zip", List.of("json"), "RUNNING", 50, Map.of(), "",
             List.of(), "", Instant.now(), Instant.now());
     when(jdbcTemplate.queryForObject(anyString(), any(RowMapper.class), any(Object[].class)))
         .thenReturn(task);

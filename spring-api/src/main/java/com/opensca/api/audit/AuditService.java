@@ -33,6 +33,7 @@ public class AuditService {
   /** 认证事件：即使运行时审计开关关闭，登录成功/失败也必须留痕。 */
   public static final String ACTION_AUTH_LOGIN_SUCCESS = "AUTH_LOGIN_SUCCESS";
   public static final String ACTION_AUTH_LOGIN_FAILED = "AUTH_LOGIN_FAILED";
+  public static final String ACTION_CHANGE_PASSWORD = "CHANGE_PASSWORD";
   /** 扫描任务创建（上传/对象/仓库/复测）。 */
   public static final String ACTION_SCAN_CREATED = "SCAN_CREATED";
   /** 报告文件下载。 */

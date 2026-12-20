@@ -100,14 +100,22 @@ public class ScanTaskReaper {
             rs.getString("scanner_task_id")),
         staleMinutes);
 
+    int reaped = 0;
     for (ScanTaskRow task : stale) {
       String message = "扫描任务长时间无进展（超过 " + staleMinutes + " 分钟），已自动标记失败；"
           + "如为引擎中断，请重新发起扫描。";
-      jdbcTemplate.update("""
+      // 条件更新（原状态 + 仍超时）：先 SELECT 后盲改时，与完成回调并发会把刚 COMPLETED 的
+      // 任务覆盖为 FAILED，并错误回滚复测。影响行数 0 说明任务已继续推进，跳过收尾。
+      int affected = jdbcTemplate.update("""
           UPDATE scan_task
              SET status = 'FAILED', error_message = ?, updated_at = NOW()
-           WHERE id = ?
-          """, message, task.id());
+           WHERE id = ? AND status IN ('CREATED', 'QUEUED', 'RUNNING')
+             AND updated_at < NOW() - INTERVAL ? MINUTE
+          """, message, task.id(), staleMinutes);
+      if (affected == 0) {
+        continue;
+      }
+      reaped++;
       closeRetestsOf(task.id());
       auditService.record("system", "SCAN_TIMEOUT_REAP", "scan_task", String.valueOf(task.id()),
           Map.of(
@@ -116,7 +124,7 @@ public class ScanTaskReaper {
               "scannerTaskId", String.valueOf(task.scannerTaskId()),
               "staleMinutes", staleMinutes));
     }
-    return stale.size();
+    return reaped;
   }
 
   /** 关闭该任务下卡住的复测记录，并把 finding 从 RETESTING 回滚到复测前状态。 */
@@ -133,7 +141,7 @@ public class ScanTaskReaper {
           UPDATE finding_retest
              SET status = 'FAILED', result = 'UNKNOWN', finished_at = NOW(),
                  comment = CONCAT(COALESCE(comment, ''), ' [扫描任务超时，已自动判定失败]')
-           WHERE id = ?
+           WHERE id = ? AND status IN ('RUNNING', 'QUEUED', 'PENDING')
           """, retest.get("id"));
       Object findingId = retest.get("finding_id");
       Object previousStatus = retest.get("previous_status");

@@ -44,6 +44,7 @@ from opensca_scanner.service.auth import (
     is_admin,
     is_auth_required,
     require_auth,
+    require_internal_token,
 )
 from opensca_scanner.service.binary import router as binary_router
 from opensca_scanner.service.crypto import router as crypto_router
@@ -2603,20 +2604,24 @@ def sign_finding_review(
     if not req.signer_name.strip():
         raise HTTPException(status_code=400, detail="签名者姓名不能为空")
 
-    # 验证签名密码
-    username = req.signer_name
+    # 验证签名密码：不再接受固定确认词 SIGN_CONFIRM（等同口令后门）；
+    # 开启认证时签名者必须为当前登录用户，禁止代签。
+    username = req.signer_name.strip()
+    if user is not None:
+        current_username = str(user.get("username") or "")
+        if current_username and username != current_username:
+            raise HTTPException(status_code=403, detail="签名者必须为当前登录用户")
+        username = current_username or username
     password_ok = False
-    # S105：这是"确认签署"的固定确认词（用户必须原样输入），不是凭据
-    if req.signer_password == "SIGN_CONFIRM":  # noqa: S105
-        password_ok = True
-    else:
-        # 尝试与用户密码匹配（从 auth 模块验证）
-        try:
-            from opensca_scanner.service.auth import _USERS
-            if username in _USERS and _USERS[username].get("password") == req.signer_password:
-                password_ok = True
-        except Exception as exc:
-            logger.debug("VEX 签名用户表加载失败（按验证失败处理）: %s", exc)
+    try:
+        from opensca_scanner.service.auth import _USERS, _verify_password
+        record = _USERS.get(username)
+        if record and _verify_password(
+            req.signer_password or "", str(record.get("password") or "")
+        ):
+            password_ok = True
+    except Exception as exc:
+        logger.debug("VEX 签名用户表加载失败（按验证失败处理）: %s", exc)
 
     if not password_ok:
         raise HTTPException(status_code=403, detail="签名密码验证失败")
@@ -3047,6 +3052,18 @@ def _save_named_config(
 
 @_api_router.get("/system/config")
 def get_system_config(user: dict[str, Any] = Depends(_admin_user)):
+    return _load_named_config("system_config", _SYSTEM_CONFIG)
+
+
+@_api_router.get("/internal/system/config", dependencies=[Depends(require_internal_token)])
+def get_internal_system_config():
+    """服务间只读系统配置（Java 后端凭内部共享凭据调用）。
+
+    为什么需要：Java 侧在扫描派发/ Copilot 状态等普通用户路径上需要读取生效配置，
+    但它代理调用 /api/system/config 时携带的是用户主角色（如 USER），会被 _admin_user
+    拒绝（403），导致非管理员无法扫描/用 Copilot。该端点仅接受内部凭据（fail-closed），
+    与 /api/internal/** 同一信任边界；管理员的读写仍走 /api/system/config。
+    """
     return _load_named_config("system_config", _SYSTEM_CONFIG)
 
 

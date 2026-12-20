@@ -101,6 +101,13 @@ class TrivyEngine:
 
             if result.stdout:
                 return self._parse_output(result.stdout)
+            if result.returncode != 0:
+                # 非零退出且无输出（典型：漏洞库下载失败/网络受限）：不能当作“扫描成功、0 漏洞”
+                # 上报——阶段应标记 skipped 并登记降级，否则复测会把消失的基线漏洞误判为已修复。
+                detail = (result.stderr or "").strip().replace("\n", " ")[:300]
+                raise RuntimeError(
+                    f"Trivy 扫描失败（退出码 {result.returncode}，无输出）: {detail or '无 stderr'}"
+                )
             logger.warning("Trivy 无输出")
             return []
 
@@ -302,7 +309,8 @@ class TrivyEngine:
             data = json.loads(stdout)
         except json.JSONDecodeError as e:
             logger.error(f"解析 Trivy JSON 输出失败: {e}")
-            return findings
+            # 不能静默返回空列表（会被当作“无漏洞”）；上抛给 TrivyStage 记为跳过 + 降级。
+            raise ValueError(f"解析 Trivy JSON 输出失败: {e}") from e
 
         for result in data.get("Results", []):
             target = result.get("Target", "")

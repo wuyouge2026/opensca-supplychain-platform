@@ -19,7 +19,9 @@ services:
       - trivy-cache:/app/.cache/trivy
       - osv-cache:/app/.cache/osv-scanner
       - appthreat-data:/app/.local/share
-      - libpack:/opt/opensca/libpack:ro
+      # 规则库/特征库需可写（RuleHub 更新在此原子替换）；rulehub 客户端从宿主挂载
+      - libpack:/opt/opensca/libpack
+      - ./rulehub:/opt/rulehub:ro
       - opensca-output:/app/output
       - ./config.json:/app/config.json:ro
       - ./VERSION:/app/VERSION:ro
@@ -34,7 +36,9 @@ services:
       - trivy-cache:/app/.cache/trivy
       - osv-cache:/app/.cache/osv-scanner
       - appthreat-data:/app/.local/share
-      - libpack:/opt/opensca/libpack:ro
+      # worker 执行 RuleHub 更新：libpack 必须可写，且需要 rulehub_client 代码挂载
+      - libpack:/opt/opensca/libpack
+      - ./rulehub:/opt/rulehub:ro
       - opensca-output:/app/output
       - ./config.json:/app/config.json:ro
       - ./VERSION:/app/VERSION:ro

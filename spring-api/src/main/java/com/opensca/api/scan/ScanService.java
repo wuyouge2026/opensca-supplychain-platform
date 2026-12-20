@@ -38,6 +38,7 @@ import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -416,9 +417,11 @@ public class ScanService {
       throw new com.opensca.api.common.StateConflictException(
           "仅终态任务可删除（当前 " + status + "），请先取消运行中的任务");
     }
-    // finding_retest/finding_review 通过 finding_id 关联（无 scan_task_id 列），经 finding 中转
+    // finding_retest 有两个关联：finding_id（本任务发现）与 scan_task_id（复测任务持有，V1 外键
+    // RESTRICT）。只按 finding_id 删会漏掉“复测任务自己名下”的记录，删除时触发 1451 外键错误。
     jdbcTemplate.update(
-        "DELETE FROM finding_retest WHERE finding_id IN (SELECT id FROM finding WHERE scan_task_id = ?)", id);
+        "DELETE FROM finding_retest WHERE finding_id IN (SELECT id FROM finding WHERE scan_task_id = ?) OR scan_task_id = ?",
+        id, id);
     jdbcTemplate.update(
         "DELETE FROM finding_review WHERE finding_id IN (SELECT id FROM finding WHERE scan_task_id = ?)", id);
     jdbcTemplate.update("DELETE FROM finding WHERE scan_task_id = ?", id);
@@ -427,6 +430,9 @@ public class ScanService {
     jdbcTemplate.update("DELETE FROM scan_result WHERE scan_task_id = ?", id);
     jdbcTemplate.update(
         "DELETE FROM checklist_assessment_scan WHERE scan_task_id = ?", id);
+    // 拓扑表无外键但按 scan_task_id 归属；不删会残留旧拓扑（GraphService 取 MAX(scan_task_id)）。
+    jdbcTemplate.update("DELETE FROM component_edge WHERE scan_task_id = ?", id);
+    jdbcTemplate.update("DELETE FROM component_node WHERE scan_task_id = ?", id);
     jdbcTemplate.update("DELETE FROM scan_task WHERE id = ?", id);
     auditService.record("system", "DELETE_SCAN", "scan_task", String.valueOf(id),
         Map.of("status", status, "projectName", task.projectName()));
@@ -436,9 +442,22 @@ public class ScanService {
   public void applyCallback(ScannerCallbackController.ScannerCallbackRequest request) {
     ScanTaskDto task = getByBusinessTaskId(request.businessTaskId());
     String status = normalizeScannerStatus(request.status());
+    // 终态保护：已完成/失败/已取消的任务不再接受不同状态的迟到/乱序回调。
+    // 背景：进度回调在扫描器侧按事件异步 POST，可能晚于 COMPLETED 到达；无保护时会把
+    // COMPLETED 改回 RUNNING 并清空 result/report 键（或把 CANCELLED 复活并入库）。
+    String existingStatus = task.status() == null ? "" : task.status().trim().toUpperCase(Locale.ROOT);
+    if (isTerminalStatus(existingStatus) && !existingStatus.equals(status)) {
+      log.info("忽略终态任务的乱序回调: task={} existing={} incoming={}",
+          task.id(), existingStatus, status);
+      return;
+    }
     // 阶段进度：扫描服务显式上报的 progress 优先于状态阶梯值（RUNNING 期间不再恒为 50）；
     // 阶段文字并入 summary_json.stageMessage，供详情页进度条旁展示。
     int progress = request.progress() != null ? request.progress() : progressFor(status);
+    // 进度单调：RUNNING 期间不允许被迟到的小进度值回退
+    if ("RUNNING".equals(status) && progress < task.progress()) {
+      progress = task.progress();
+    }
     Map<String, Object> summaryWithStage = new LinkedHashMap<>(
         request.summary() == null ? Map.of() : request.summary());
     if (request.stageMessage() != null && !request.stageMessage().isBlank()) {
@@ -1120,7 +1139,15 @@ public class ScanService {
    *
    * @return 新任务 + 是否复用了原任务记录的引擎开关（供调用方写入可读的复测备注）
    */
-  @Transactional
+  /**
+   * 创建复测任务（独立事务：REQUIRES_NEW）。
+   *
+   * <p>为什么不用默认 REQUIRED：调用方 {@code FindingService.submitRetest} 在事务内 catch 异常后
+   * 仍要继续写失败记录；若内层参与共享事务，异常会把外层标为 rollback-only，提交时报
+   * UnexpectedRollbackException（500）并回滚整条登记。独立事务失败只回滚自己的派发，
+   * 外层可以按“派发失败”如实落 FAILED 备注。
+   */
+  @Transactional(propagation = Propagation.REQUIRES_NEW)
   public RetestDispatch createRetestTask(long sourceTaskId) {
     RetestSource source = loadRetestSource(sourceTaskId);
     if (!isFinished(source.status())) {
@@ -1799,17 +1826,25 @@ public class ScanService {
         continue;
       }
       String format = objectKey.contains(".") ? objectKey.substring(objectKey.lastIndexOf('.') + 1) : "";
+      // V41：tenant_id 从任务行取（insertReports 只拿到 taskId/businessTaskId），避免新报告 tenant_id 为 NULL
+      // 而被 ReportService 的 WHERE r.tenant_id = ? 过滤掉。
       jdbcTemplate.update(
           """
-          INSERT IGNORE INTO report (scan_task_id, business_task_id, name, format, object_key)
-          VALUES (?, ?, ?, ?, ?)
+          INSERT IGNORE INTO report (scan_task_id, business_task_id, name, format, object_key, tenant_id)
+          SELECT ?, ?, ?, ?, ?, tenant_id FROM scan_task WHERE id = ?
           """,
           taskId,
           businessTaskId,
           objectKey.substring(objectKey.lastIndexOf('/') + 1),
           format,
-          objectKey);
+          objectKey,
+          taskId);
     }
+  }
+
+  /** 终态集合：不再接受状态变更的回调。 */
+  private static boolean isTerminalStatus(String status) {
+    return "COMPLETED".equals(status) || "FAILED".equals(status) || "CANCELLED".equals(status);
   }
 
   private Object firstPresent(Map<String, Object> map, String first, String second) {

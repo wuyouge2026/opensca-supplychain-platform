@@ -235,13 +235,23 @@ public class ProjectStageEvidenceService {
         throw new IllegalArgumentException("证据文件过大：上限 20MB（" + MAX_UPLOAD_BYTES
             + " 字节），当前 " + file.getSize() + " 字节");
       }
-      fileOrLink = uploadToMinio(tenantId, projectId, stageNo, file);
-      sha256 = sha256Of(fileOrLink, file);
-      // 流式上传路径已在 uploadToMinio 内算好哈希；这里从落库值取（uploadToMinio 返回
-      // 对象键，哈希经 DigestInputStream 同源计算，见 sha256OfUpload 重载）
-      sha256 = lastUploadSha256;
+      UploadResult upload = uploadToMinio(tenantId, projectId, stageNo, file);
+      fileOrLink = upload.objectKey();
+      sha256 = upload.sha256();
     } else {
       fileOrLink = link.trim();
+      // 链接型证据只接受外部 http(s) 链接：不接受 evidence/ 内部对象键，否则任何用户都能
+      // 把同桶内其他项目的证据对象键登记到自己项目下，并经下载/删除跨项目读写 MinIO 对象。
+      String lower = fileOrLink.toLowerCase(Locale.ROOT);
+      if (lower.startsWith("evidence/") || lower.startsWith("sbom/") || lower.startsWith("uploads/")) {
+        throw new IllegalArgumentException("链接型证据不接受内部对象键（evidence/ 等前缀），请上传文件或填写 http(s) 链接");
+      }
+      if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+        throw new IllegalArgumentException("链接型证据只允许 http:// 或 https:// 链接");
+      }
+      if (fileOrLink.length() > 500) {
+        throw new IllegalArgumentException("链接长度不能超过 500 字符");
+      }
       sha256 = null; // 链接型证据平台不持有内容，如实留 NULL，绝不伪造哈希
     }
 
@@ -421,7 +431,7 @@ public class ProjectStageEvidenceService {
       throw new NotFoundException("证据不存在: " + evidenceId);
     }
 
-    if (row.fileOrLink() != null && row.fileOrLink().startsWith(OBJECT_KEY_PREFIX)) {
+    if (belongsToScope(row.fileOrLink(), tenantId, projectId, stageNo)) {
       try {
         minioClient.removeObject(io.minio.RemoveObjectArgs.builder()
             .bucket(properties.getMinio().getBucket())
@@ -444,6 +454,15 @@ public class ProjectStageEvidenceService {
     log.info("阶段证据已删除：project={} stage={} evidence={} by={}",
         projectId, stageNo, evidenceId, actor);
     return Map.of("evidenceId", evidenceId, "deleted", true);
+  }
+
+  /** 对象键是否属于指定租户/项目/阶段的分层前缀。 */
+  private static boolean belongsToScope(String objectKey, Long tenantId, long projectId, int stageNo) {
+    if (objectKey == null) {
+      return false;
+    }
+    String prefix = OBJECT_KEY_PREFIX + tenantId + "/" + projectId + "/" + stageNo + "/";
+    return objectKey.startsWith(prefix);
   }
 
   // ── 下载回读（上传型证据从 MinIO 流式读取） ────────────────
@@ -477,6 +496,11 @@ public class ProjectStageEvidenceService {
     String objectKey = row.fileOrLink();
     if (objectKey == null || !objectKey.startsWith(OBJECT_KEY_PREFIX)) {
       throw new IllegalArgumentException("链接型证据无对象内容，请直接访问链接");
+    }
+    // 对象键归属：必须落在 evidence/{tenantId}/{projectId}/{stageNo}/ 下，
+    // 防止历史/异常行的键指向同桶其他项目的证据对象（跨项目读取/删除）。
+    if (!belongsToScope(objectKey, tenantId, projectId, stageNo)) {
+      throw new NotFoundException("证据对象不属于当前项目/阶段: " + evidenceId);
     }
 
     InputStream stream;
@@ -740,14 +764,14 @@ public class ProjectStageEvidenceService {
 
   // ── 内部 ─────────────────────────────────────────────────
 
-  /** 流式上传后暂存的 SHA-256（同一次调用内使用；与 DigestInputStream 同源）。 */
-  private String lastUploadSha256;
+  /** 上传结果：对象键 + 同一次流式读出的 SHA-256（无共享可变状态，并发安全）。 */
+  private record UploadResult(String objectKey, String sha256) {}
 
   /**
    * 落 MinIO（同桶 evidence/ 前缀分层）并流式计算 SHA-256；失败转可读 400，
    * 绝不落无对象的证据行（调用方在异常时不写库）。
    */
-  private String uploadToMinio(long tenantId, long projectId, int stageNo, MultipartFile file) {
+  private UploadResult uploadToMinio(long tenantId, long projectId, int stageNo, MultipartFile file) {
     String sourceName = sanitizeFileName(file.getOriginalFilename());
     String objectKey = OBJECT_KEY_PREFIX + tenantId + "/" + projectId + "/" + stageNo + "/"
         + UUID.randomUUID() + extensionSuffix(sourceName);
@@ -767,17 +791,11 @@ public class ProjectStageEvidenceService {
                 ? "application/octet-stream" : file.getContentType())
             .build());
       }
-      lastUploadSha256 = hexOf(digest.digest());
-      return objectKey;
+      return new UploadResult(objectKey, hexOf(digest.digest()));
     } catch (Exception ex) {
       log.warn("阶段证据上传 MinIO 失败: objectKey={} 原因: {}", objectKey, ex.getMessage());
       throw new IllegalArgumentException("上传 MinIO 失败: " + ex.getMessage(), ex);
     }
-  }
-
-  /** 兼容签名：multipart 路径的哈希已由 uploadToMinio 流式算出，这里只为显式对齐。 */
-  private static String sha256Of(String objectKey, MultipartFile file) {
-    return null; // 由 lastUploadSha256 提供，不再单独读取
   }
 
   private long insertEvidence(long tenantId, long projectId, int stageNo, String evidenceType,

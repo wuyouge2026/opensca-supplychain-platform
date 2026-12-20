@@ -101,6 +101,15 @@ public class CustomerReportService {
     Map<String, Object> blocks = Map.of();
     Long linkedAssessmentId = assessmentId != null ? assessmentId : latestCustomerAssessment(customerId);
     if (linkedAssessmentId != null) {
+      // 归属校验：只接受本客户名下、CUSTOMER 级的评估作业。assembleEnginePayload 只校租户，
+      // 否则传同租户另一个客户的 assessmentId 会把对方评估数据写进本客户报告。
+      Integer ownedAssessment = jdbcTemplate.queryForObject(
+          "SELECT COUNT(*) FROM checklist_assessment WHERE id = ? AND tenant_id = ? AND customer_id = ? AND scope = 'CUSTOMER'",
+          Integer.class, linkedAssessmentId, tenantId, customerId);
+      if (ownedAssessment == null || ownedAssessment == 0) {
+        throw new IllegalArgumentException(
+            "评估作业不属于当前客户（必须为该客户的客户级作业）: " + linkedAssessmentId);
+      }
       ChecklistAssessmentService.EnginePayload payload =
           assessmentService.assembleEnginePayload(linkedAssessmentId, null, mergedParams);
       items = payload.items();
@@ -120,8 +129,8 @@ public class CustomerReportService {
     jdbcTemplate.update(con -> {
       var ps = con.prepareStatement(
           """
-          INSERT INTO report (scan_task_id, business_task_id, name, format, object_key, assessment_id, customer_id)
-          VALUES (?, ?, ?, 'docx', ?, ?, ?)
+          INSERT INTO report (scan_task_id, business_task_id, name, format, object_key, assessment_id, customer_id, tenant_id)
+          VALUES (?, ?, ?, 'docx', ?, ?, ?, ?)
           """, new String[] {"id"});
       ps.setNull(1, java.sql.Types.BIGINT);
       ps.setString(2, BUSINESS_TASK_PREFIX + customerId);
@@ -133,6 +142,9 @@ public class CustomerReportService {
         ps.setLong(5, linkedAssessmentId);
       }
       ps.setLong(6, customerId);
+      // V41：report.tenant_id 是查询侧租户过滤列（ReportService.REPORT_SELECT WHERE r.tenant_id = ?），
+      // 漏写会使新报告在列表/下载/门户中全部不可见。
+      ps.setLong(7, tenantId);
       return ps;
     }, keyHolder);
     long reportId = keyHolder.getKey().longValue();

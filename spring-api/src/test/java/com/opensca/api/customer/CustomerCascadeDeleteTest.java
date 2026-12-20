@@ -59,7 +59,8 @@ class CustomerCascadeDeleteTest {
   private static final String PROJECT_IN =
       "project_id IN (SELECT id FROM project WHERE tenant_id = ? AND customer_id = ?)";
   private static final String ASSESSMENT_IN =
-      "assessment_id IN (SELECT id FROM checklist_assessment WHERE tenant_id = ? AND customer_id = ?)";
+      "assessment_id IN (SELECT id FROM checklist_assessment WHERE tenant_id = ?"
+          + " AND (customer_id = ? OR project_id IN (SELECT id FROM project WHERE tenant_id = ? AND customer_id = ?)))";
   private static final String SCAN_IN =
       "scan_task_id IN (SELECT id FROM scan_task WHERE tenant_id = ?"
           + " AND project_id IN (SELECT id FROM project WHERE tenant_id = ? AND customer_id = ?))";
@@ -180,8 +181,8 @@ class CustomerCascadeDeleteTest {
     for (int i = 4; i <= 8; i++) {
       assertThat(statements.get(i)).contains(ASSESSMENT_IN);
     }
-    assertThat(statements.get(9)).contains("DELETE FROM checklist_assessment WHERE customer_id = ? AND tenant_id = ?")
-        .doesNotContain("IN (SELECT");
+    assertThat(statements.get(9)).contains("DELETE FROM checklist_assessment WHERE tenant_id = ?")
+        .contains("(customer_id = ? OR project_id IN (SELECT id FROM project WHERE tenant_id = ? AND customer_id = ?))");
     assertThat(statements.get(10)).contains("DELETE FROM sbom_record")
         .contains(SCAN_IN).contains("OR " + PROJECT_IN);
     assertThat(statements.get(11)).contains("DELETE FROM scan_result").contains(SCAN_IN);
@@ -194,13 +195,13 @@ class CustomerCascadeDeleteTest {
     assertThat(statements.get(19)).contains("UPDATE sys_user SET customer_id = NULL WHERE customer_id = ? AND tenant_id = ?");
     assertThat(statements.get(20)).contains("DELETE FROM customer WHERE id = ? AND tenant_id = ?");
 
-    // 关键绑定参数抽查：report 三路谓词（6 参）、检查表子表走 (tenant, customer)、客户行收尾
+    // 关键绑定参数抽查：report 三路谓词（8 参）、检查表子表走 (tenant, customer, tenant, customer)、客户行收尾
     assertThat(args.getAllValues().get(0)).containsExactly(
-        CUSTOMER_ID, TENANT_ID, CUSTOMER_ID, TENANT_ID, TENANT_ID, CUSTOMER_ID);
+        CUSTOMER_ID, TENANT_ID, CUSTOMER_ID, TENANT_ID, CUSTOMER_ID, TENANT_ID, TENANT_ID, CUSTOMER_ID);
     for (int i = 4; i <= 8; i++) {
-      assertThat(args.getAllValues().get(i)).containsExactly(TENANT_ID, CUSTOMER_ID);
+      assertThat(args.getAllValues().get(i)).containsExactly(TENANT_ID, CUSTOMER_ID, TENANT_ID, CUSTOMER_ID);
     }
-    assertThat(args.getAllValues().get(9)).containsExactly(CUSTOMER_ID, TENANT_ID);
+    assertThat(args.getAllValues().get(9)).containsExactly(TENANT_ID, CUSTOMER_ID, TENANT_ID, CUSTOMER_ID);
     assertThat(args.getAllValues().get(19)).containsExactly(CUSTOMER_ID, TENANT_ID);
     assertThat(args.getAllValues().get(20)).containsExactly(CUSTOMER_ID, TENANT_ID);
 
@@ -337,8 +338,8 @@ class CustomerCascadeDeleteTest {
     when(jdbcTemplate.queryForObject(contains("FROM project WHERE customer_id = ?"),
         eq(Integer.class), eq(CUSTOMER_ID))).thenReturn(2);
     // 客户名下评估作业（级联收集证据键的来源）
-    when(jdbcTemplate.query(contains("FROM checklist_assessment WHERE customer_id = ? AND tenant_id = ?"),
-        any(RowMapper.class), eq(CUSTOMER_ID), eq(TENANT_ID)))
+    when(jdbcTemplate.query(contains("SELECT id FROM checklist_assessment WHERE tenant_id = ?"),
+        any(RowMapper.class), eq(TENANT_ID), eq(CUSTOMER_ID), eq(TENANT_ID), eq(CUSTOMER_ID)))
         .thenAnswer(this::answerAssessmentIds);
     // 证据对象键（单列 object_key，按列索引读取）
     when(jdbcTemplate.query(contains("SELECT object_key FROM checklist_evidence WHERE assessment_id IN"),
@@ -351,7 +352,7 @@ class CustomerCascadeDeleteTest {
     when(jdbcTemplate.update(contains("DELETE FROM report"), any(Object[].class))).thenReturn(2);
     when(jdbcTemplate.update(contains("DELETE FROM finding "), any(Object[].class))).thenReturn(1);
     when(jdbcTemplate.update(contains("DELETE FROM project"), any(Object[].class))).thenReturn(2);
-    when(jdbcTemplate.update(contains("DELETE FROM checklist_assessment WHERE customer_id"),
+    when(jdbcTemplate.update(contains("DELETE FROM checklist_assessment WHERE tenant_id = ?"),
         any(Object[].class))).thenReturn(1);
     when(jdbcTemplate.update(contains("DELETE FROM customer WHERE id = ? AND tenant_id = ?"),
         any(Object[].class))).thenReturn(1);

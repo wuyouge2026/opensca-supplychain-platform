@@ -119,8 +119,8 @@ public class ReportCompositeService {
     jdbcTemplate.update(con -> {
       var ps = con.prepareStatement(
           """
-          INSERT INTO report (scan_task_id, business_task_id, name, format, object_key, assessment_id)
-          VALUES (?, ?, ?, 'docx', ?, ?)
+          INSERT INTO report (scan_task_id, business_task_id, name, format, object_key, assessment_id, tenant_id)
+          VALUES (?, ?, ?, 'docx', ?, ?, ?)
           """, new String[] {"id"});
       if (payload.scanTaskId() == null) {
         ps.setNull(1, java.sql.Types.BIGINT);
@@ -131,6 +131,8 @@ public class ReportCompositeService {
       ps.setString(3, name);
       ps.setString(4, objectKey);
       ps.setLong(5, assessmentId);
+      // V41：不写 tenant_id 会被 ReportService 的 WHERE r.tenant_id = ? 过滤掉（生成即不可见/404）。
+      ps.setLong(6, tenantId);
       return ps;
     }, keyHolder);
     long reportId = keyHolder.getKey().longValue();

@@ -67,6 +67,11 @@ class CustomerReportServiceTest {
         .thenReturn(List.of());
     when(jdbcTemplate.query(contains("FROM checklist_assessment WHERE customer_id = ?"),
         any(RowMapper.class), eq(CUSTOMER_ID))).thenReturn(List.of(8L));
+    // 2026-12-20：客户报告的评估作业归属校验（必须为本客户 CUSTOMER 级作业）
+    when(jdbcTemplate.queryForObject(
+            contains("FROM checklist_assessment WHERE id = ?"),
+            eq(Integer.class), eq(8L), eq(1L), eq(CUSTOMER_ID)))
+        .thenReturn(1);
     when(assessmentService.assembleEnginePayload(eq(8L), isNull(), any()))
         .thenReturn(new ChecklistAssessmentService.EnginePayload(
             8L, 61L, 3L, 38L, List.of(), mock(ChecklistFacts.class), Map.of()));
@@ -108,6 +113,22 @@ class CustomerReportServiceTest {
     ArgumentCaptor<List<Map<String, Object>>> items = ArgumentCaptor.captor();
     verify(engineClient).renderCustomer(any(), any(), items.capture(), any(), any(), any());
     assertThat(items.getValue()).isEmpty();
+  }
+
+  @Test
+  void 评估作业不属于当前客户_拒绝生成() {
+    stubHappyPath();
+    when(jdbcTemplate.queryForObject(
+            contains("FROM checklist_assessment WHERE id = ?"),
+            eq(Integer.class), eq(8L), eq(1L), eq(CUSTOMER_ID)))
+        .thenReturn(0);
+
+    org.assertj.core.api.Assertions.assertThatThrownBy(
+            () -> service.generate(CUSTOMER_ID, 8L, null))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("不属于当前客户");
+    verify(assessmentService, never()).assembleEnginePayload(
+        org.mockito.ArgumentMatchers.anyLong(), any(), any());
   }
 
   @Test

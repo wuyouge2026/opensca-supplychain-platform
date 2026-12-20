@@ -146,6 +146,12 @@ public class VexService {
         errors.add("语句缺少 vulnerability.name，已跳过");
         continue;
       }
+      // 漏洞编号白名单：禁止 % / _ 等 LIKE 通配符与空白；单条 '%' 会匹配租户全部 finding，
+      // 把整表风险批量改成 NOT_AFFECTED（实际发生的越界豁免）。
+      if (!vulnId.matches("[A-Za-z0-9][A-Za-z0-9.:-]{2,63}")) {
+        errors.add(vulnId + "：漏洞编号格式不合法（允许字母/数字/.-:，不含空格与通配符）");
+        continue;
+      }
       try {
         FindingVex.Status status = FindingVex.parseStatus(text(statement.get("status")));
         FindingVex.Justification justification =
@@ -241,11 +247,17 @@ public class VexService {
             """
             SELECT f.id FROM finding f
             WHERE f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
-              AND UPPER(f.title) LIKE ?
+              AND UPPER(f.title) LIKE ? ESCAPE '!'
             """);
     List<Object> params = new ArrayList<>();
     params.add(tenantId);
-    params.add("%" + vulnId.toUpperCase(java.util.Locale.ROOT) + "%");
+    // LIKE 通配符转义（ESCAPE '!'）：外部文档里的 % / _ 不得当作通配符参与匹配。
+    String escaped =
+        vulnId.toUpperCase(java.util.Locale.ROOT)
+            .replace("!", "!!")
+            .replace("%", "!%")
+            .replace("_", "!_");
+    params.add("%" + escaped + "%");
     if (!components.isEmpty()) {
       sql.append(" AND f.component_name IN (")
           .append("?,".repeat(components.size() - 1))

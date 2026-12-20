@@ -73,7 +73,7 @@ export default function SupplierCenter() {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [customerId])
 
   useEffect(() => { loadSuppliers() }, [loadSuppliers, customerId])
 

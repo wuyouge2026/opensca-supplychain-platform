@@ -311,6 +311,9 @@ class DASTEngine:
                     except ValueError:
                         continue
 
+        # 规范化：Nuclei 原始字段（template-id / info.severity / matched-at）与 merger
+        # 期望的 id/title/severity/url 不一致；不归一会被全部归为 DAST_UNKNOWN 并被去重成一条。
+        findings = [self._normalize_nuclei(entry) for entry in findings if isinstance(entry, dict)]
         logger.info(
             f"Nuclei 扫描完成: {len(findings)} 个发现 (返回码: {returncode})"
         )

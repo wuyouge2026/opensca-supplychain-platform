@@ -411,6 +411,11 @@ def create_registry_client(
     token: str = "",
 ) -> RegistryClient:
     """创建仓库客户端实例。"""
+    # SSRF 防护：仓库 URL 来自请求，统一走出站护栏（内网仓库需显式列入
+    # OPENSCA_ALLOWED_OUTBOUND_HOSTS）。
+    from opensca_scanner.core.scan_guard import assert_safe_outbound_url
+
+    assert_safe_outbound_url(url, purpose="私有仓库 URL")
     if registry_type == "nexus":
         return NexusClient(url, username, password, token)
     if registry_type == "artifactory":

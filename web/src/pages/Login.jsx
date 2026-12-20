@@ -40,11 +40,15 @@ export default function Login({ onLoginSuccess }) {
         displayName: user.displayName || user.username || username,
       }
       if (roles.length > 0) stored.roles = roles
+      // A-09 首登强制改密：引导期账号首次登录后必须先去改密页（后端也会封锁其余接口）
+      if (user.mustChangePassword) stored.mustChangePassword = true
       localStorage.setItem('user', JSON.stringify(stored))
       onLoginSuccess?.(data.token || '')
-      // 客户门户账号直接进入只读门户：普通业务壳会请求 /customers 等接口（门户账号 403），
-      // 且门户自身有独立的最小壳，不经过 Layout / CustomerGate。
-      navigate(isPortalOf(user) ? '/portal' : '/', { replace: true })
+      // 客户门户账号直接进入只读门户；引导期账号先强制改密
+      const target = isPortalOf(user)
+        ? '/portal'
+        : (user.mustChangePassword ? '/change-password' : '/')
+      navigate(target, { replace: true })
     } catch (err) {
       setError(err.message || '登录失败，请检查凭据')
     } finally {

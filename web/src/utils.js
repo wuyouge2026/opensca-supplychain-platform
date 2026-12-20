@@ -43,6 +43,10 @@ export const STATUS_COLORS = {
   resolved:     { text: '#52C41A', bg: '#f6ffed', label: '已解决' },
   false_positive: { text: '#8C8C8C', bg: '#f5f5f5', label: '误报' },
   accepted:     { text: '#FA8C16', bg: '#fff7e6', label: '已接受' },
+  // 后端 finding.status 真实枚举（大写入库，前端归一为小写展示）：
+  fixed:        { text: '#237804', bg: '#f6ffed', label: '已修复' },
+  wont_fix:     { text: '#FA8C16', bg: '#fff7e6', label: '不修复' },
+  retesting:    { text: '#1677FF', bg: '#e6f7ff', label: '复测中' },
 }
 
 // ---- Severity labels (backward compatible) ----

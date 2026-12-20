@@ -8,6 +8,7 @@ import Button from '@mui/material/Button'
 import Chip from '@mui/material/Chip'
 import Grid from '@mui/material/Grid'
 import TextField from '@mui/material/TextField'
+import MenuItem from '@mui/material/MenuItem'
 import CircularProgress from '@mui/material/CircularProgress'
 import Alert from '@mui/material/Alert'
 import Divider from '@mui/material/Divider'
@@ -25,6 +26,8 @@ export default function RetestDetail() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [retestComment, setRetestComment] = useState('')
+  // 复测结论由用户显式选择（不再用备注是否非空推断——写“漏洞仍存在”也会被当成 FIXED）
+  const [conclusion, setConclusion] = useState('CONFIRMED')
   const [submitting, setSubmitting] = useState(false)
 
   useEffect(() => {
@@ -41,9 +44,8 @@ export default function RetestDetail() {
     setSubmitting(true)
     try {
       const res = await request.post('/findings/' + retestId + '/review', {
-        reviewer: '',
-        status: retestComment.trim() ? 'FIXED' : 'CONFIRMED',
-        comment: retestComment || '复测完成',
+        status: conclusion,
+        comment: retestComment || (conclusion === 'FIXED' ? '复测通过' : '复测未通过'),
       })
       setFinding(res.data)
       alert('复测结果已提交')
@@ -105,8 +107,14 @@ export default function RetestDetail() {
           )}
 
           <Divider sx={{ my: 2 }} />
-          <TextField fullWidth multiline rows={3} label="复测结果" placeholder="输入复测结果说明..." value={retestComment}
-            onChange={e => setRetestComment(e.target.value)} sx={{ mt: 1 }} />
+          <TextField select fullWidth size="small" label="复测结论" value={conclusion}
+            onChange={e => setConclusion(e.target.value)} sx={{ mt: 1, maxWidth: 280 }}
+            inputProps={{ 'aria-label': 'retest-conclusion' }}>
+            <MenuItem value="FIXED">复测通过（已修复）</MenuItem>
+            <MenuItem value="CONFIRMED">问题仍存在（确认风险）</MenuItem>
+          </TextField>
+          <TextField fullWidth multiline rows={3} label="复测结果说明" placeholder="输入复测结果说明..." value={retestComment}
+            onChange={e => setRetestComment(e.target.value)} sx={{ mt: 2 }} />
           <Box sx={{ display: 'flex', gap: 1, mt: 2 }}>
             <Button variant="contained" disabled={submitting} onClick={handleSubmitResult} sx={{ textTransform: 'none', borderRadius: 6 }}>
               {submitting ? '提交中...' : '提交复测结果'}

@@ -531,7 +531,11 @@ def run_sync(upstream: dict[str, Any], staging_dir: Path,
     elif stype == "composite":
         for sub in upstream.get("sources", []):
             try:
-                run_sync(sub, staging, cache_dir=cache_dir)
+                # 必须收集子源返回值：丢弄 written 会让外层恒为空（sync_job 判「未拉取到任何文件」
+                # failed 并删除 staging），composite 永远无法发布版本。
+                sub_result = run_sync(sub, staging, cache_dir=cache_dir)
+                written.extend(sub_result.get("written", []))
+                failed.extend(sub_result.get("failed", []))
             except Exception as exc:  # noqa: BLE001 - 每源独立失败
                 failed.append({"source": json.dumps(sub, ensure_ascii=False)[:120],
                                "error": str(exc)[:500]})
