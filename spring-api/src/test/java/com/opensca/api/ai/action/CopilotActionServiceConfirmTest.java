@@ -1033,4 +1033,37 @@ class CopilotActionServiceConfirmTest {
     verify(jdbcTemplate, never()).update(anyString(), any(Object[].class));
     verifyNoInteractions(auditService);
   }
+
+  // ── 结构：Spring 构造器解析护栏（评审回归修复，ScanServiceTest 同款） ──
+
+  /**
+   * Spring 构造器解析的结构性护栏：候选公共构造器多于一个且都无 {@code @Autowired} 时，
+   * 组件扫描回退 getDefaultConstructor 失败——应用上下文启动即 {@code BeanCreationException}
+   * （ScanService 双公共构造器回归的同一坑，第二次踩在 CopilotActionService 上）。编译期与
+   * mock 单测都不暴露（直调不走容器），只能在静态结构上钉死：必须恰好有一个
+   * {@code @Autowired} 构造器，且它带 {@code PlatformTransactionManager}（过期终态回写的
+   * REQUIRES_NEW 载体；防注解挂错到 17 参兼容构造器上，以及防兼容构造器漏传 null 之外的值）。
+   * 仓库先例：ScanService（ScanServiceTest#scanService构造器可被Spring解析_唯一autowired候选）
+   * 与 FindingService/AuditService 的「全参 @Autowired + 兼容短构造器委托」同款。
+   *
+   * <p>本机无 {@code @SpringBootTest} 基建起不了真容器，这条反射断言就是启动可行性的静态证明。
+   */
+  @Test
+  void copilotActionService构造器可被Spring解析_唯一autowired候选() {
+    java.lang.reflect.Constructor<?>[] constructors = CopilotActionService.class.getConstructors();
+    java.util.List<java.lang.reflect.Constructor<?>> annotated =
+        java.util.Arrays.stream(constructors)
+            .filter(c -> c.isAnnotationPresent(
+                org.springframework.beans.factory.annotation.Autowired.class))
+            .toList();
+
+    assertThat(annotated)
+        .as("CopilotActionService 必须恰好有一个 @Autowired 构造器——多公共构造器且无注解时 "
+                + "Spring 上下文启动抛 BeanCreationException（No default constructor found），"
+                + "实际公共构造器 %d 个", constructors.length)
+        .hasSize(1);
+    assertThat(annotated.get(0).getParameterTypes())
+        .as("@Autowired 必须落在全参构造器上（含 PlatformTransactionManager）")
+        .contains(org.springframework.transaction.PlatformTransactionManager.class);
+  }
 }

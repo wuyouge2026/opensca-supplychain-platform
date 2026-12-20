@@ -21,7 +21,7 @@
 | ~~B2~~ | 被拒动作载荷的 WARN/审计只区分两种原因，不落 args | 已落 agent+actionId；可补 preview 长度 | **已完成**：agent+actionId 已落；preview 长度不再补（收益低） |
 | ~~B3~~ | `IllegalStateException` 捕获过宽 | 引入专用异常（NoTenantException） | **已完成**：NoTenantException 已存在并使用 |
 | ~~B4~~ | `pending()` 截断 20 且无 hasMore | 返回 `hasMore` 标志 | **已完成**：hasMore 已有 |
-| ~~B5~~ | `proposalAnswer` 用模型关键词指代项目，且 javadoc 过期 | 用冻结的 projectName，javadoc 同步 | **已完成**：proposalAnswer 已不存在（代码已演进） |
+| ~~B5~~ | `proposalAnswer` 用模型关键词指代项目，且 javadoc 过期 | 用冻结的 projectName，javadoc 同步 | **已完成**：proposalAnswer 已改用冻结 projectName 作答（CopilotService.java:2051），关键词指代与过期 javadoc 问题不复存在 |
 
 ## 批次 C：体验补全（大，按需排期）
 

@@ -145,6 +145,11 @@ public class CopilotActionService {
    */
   private final PlatformTransactionManager transactionManager;
 
+  /**
+   * 兼容构造器（纯单测直调）：委托全参构造器传 {@code transactionManager = null}——无事务基建
+   * 时过期终态回写退化直跑（语义由集成测试验证）。**无注解**：多公共构造器时 Spring 要求恰好
+   * 一个 {@code @Autowired} 候选（ScanService 双构造器回归的先例），注解只落在全参构造器上。
+   */
   public CopilotActionService(
       JdbcTemplate jdbcTemplate,
       FindingService findingService,
@@ -163,31 +168,20 @@ public class CopilotActionService {
       ProjectStageService projectStageService,
       ProjectStageEvidenceService projectStageEvidenceService,
       ProjectExceptionService projectExceptionService) {
-    this.jdbcTemplate = jdbcTemplate;
-    this.findingService = findingService;
-    this.projectService = projectService;
-    this.json = json;
-    this.auditService = auditService;
-    this.permissionService = permissionService;
-    this.conversationService = conversationService;
-    this.scanService = scanService;
-    this.reportGenerationService = reportGenerationService;
-    this.reportCompositeService = reportCompositeService;
-    this.assessmentService = assessmentService;
-    this.customerService = customerService;
-    this.assetService = assetService;
-    this.remediationDraftService = remediationDraftService;
-    this.projectStageService = projectStageService;
-    this.projectStageEvidenceService = projectStageEvidenceService;
-    this.projectExceptionService = projectExceptionService;
-    this.transactionManager = null;
+    this(jdbcTemplate, findingService, projectService, json, auditService, permissionService,
+        conversationService, scanService, reportGenerationService, reportCompositeService,
+        assessmentService, customerService, assetService, remediationDraftService,
+        projectStageService, projectStageEvidenceService, projectExceptionService, null);
   }
 
   /**
-   * 测试专用重载：显式提供事务管理器（过期终态回写的 REQUIRES_NEW 需要）。
-   * 17 参 {@code @Autowired} 主构造器仍是 Spring 的唯一注入入口（ScanService 双构造器
-   * 回归的先例：多公共构造器必须显式标注，故保持 {@code @Autowired} 在主构造器上）。
+   * Spring 生产上下文的唯一注入入口（评审回归修复）：多公共构造器时组件扫描要求显式
+   * {@code @Autowired} 才能解析（否则回退 getDefaultConstructor 失败，应用启动即
+   * {@code BeanCreationException}）。18 参全参构造器带 {@code PlatformTransactionManager}
+   * ——过期终态回写的 REQUIRES_NEW 载体；17 参兼容构造器委托本构造器传 null（纯单测
+   * 直调退化直跑），与 ScanService/FindingService/AuditService 的兼容形态同款。
    */
+  @org.springframework.beans.factory.annotation.Autowired
   public CopilotActionService(
       JdbcTemplate jdbcTemplate,
       FindingService findingService,
