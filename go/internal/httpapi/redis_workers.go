@@ -98,7 +98,12 @@ func sleepCtx(ctx context.Context, d time.Duration) {
 }
 
 func (s *Server) handleRedisTask(ctx context.Context, consumer string, msg tasks.QueueMessage) {
-	task, ok := s.registry.Get(msg.TaskID)
+	task, ok, err := s.getTaskChecked(msg.TaskID)
+	if err != nil {
+		// Redis 暂不可用：不 ACK，留给租约/空闲超时后的重新认领，避免丢任务。
+		log.Printf("tasks: redis 读取任务状态失败 task=%s: %v", msg.TaskID, err)
+		return
+	}
 	if !ok || tasks.IsTerminal(task.Status) {
 		ackCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_ = s.redisTasks.Ack(ackCtx, msg.ID)
@@ -159,8 +164,13 @@ func (s *Server) handleRedisTask(ctx context.Context, consumer string, msg tasks
 	<-leaseDone
 	releaseCtx, releaseCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	s.redisTasks.ReleaseLease(releaseCtx, msg.TaskID, consumer)
-	// 服务器关闭或租约被接管导致未跑完：不 ACK，留给接管方/其他副本处理。
-	if ctx.Err() == nil && !leaseLost.Load() {
+	// 只有确认任务已到终态（或已不存在）且没有被接管时才 ACK；
+	// Redis 故障/执行未完成时保留消息，等待重新认领。
+	ackable := false
+	if final, ok, getErr := s.getTaskChecked(msg.TaskID); getErr == nil {
+		ackable = !ok || tasks.IsTerminal(final.Status)
+	}
+	if ctx.Err() == nil && !leaseLost.Load() && ackable {
 		_ = s.redisTasks.Ack(releaseCtx, msg.ID)
 	}
 	releaseCancel()

@@ -47,6 +47,8 @@ type Config struct {
 	RedisURL string
 	// RedisWorkers 是每个副本内的并发消费协程数（OPENSCA_GO_REDIS_WORKERS，默认 2）。
 	RedisWorkers int
+	// RedisStreamMaxLen 是任务 Stream 的近似最大长度（OPENSCA_GO_REDIS_STREAM_MAXLEN，默认 10000）。
+	RedisStreamMaxLen int64
 	// ScanWorkRoot 是扫描任务工作目录根（OPENSCA_GO_SCAN_WORK_ROOT；空 = 系统临时目录）。
 	// 配置为与 opensca-ai 共享的卷路径（如 /app/data/scan-work）时，DepReach sidecar 可读取项目目录。
 	ScanWorkRoot string
@@ -82,6 +84,7 @@ func Load() Config {
 		TaskDB:                  env("OPENSCA_GO_TASK_DB", ""),
 		RedisURL:                strings.TrimSpace(os.Getenv("OPENSCA_GO_REDIS_URL")),
 		RedisWorkers:            envInt("OPENSCA_GO_REDIS_WORKERS", 2),
+		RedisStreamMaxLen:       envInt64("OPENSCA_GO_REDIS_STREAM_MAXLEN", 10000),
 		ScanWorkRoot:            env("OPENSCA_GO_SCAN_WORK_ROOT", ""),
 		ActivityRefreshInterval: envDurationAllowZero("OPENSCA_GO_ACTIVITY_REFRESH_INTERVAL", 24*time.Hour),
 		ActivityMaxRepos:        envInt("OPENSCA_GO_ACTIVITY_MAX_REPOS", 200),
@@ -128,6 +131,17 @@ func envInt(key string, fallback int) int {
 		return fallback
 	}
 	if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+		return n
+	}
+	return fallback
+}
+
+func envInt64(key string, fallback int64) int64 {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n > 0 {
 		return n
 	}
 	return fallback

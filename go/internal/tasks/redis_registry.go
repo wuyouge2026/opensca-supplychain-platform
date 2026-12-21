@@ -31,10 +31,11 @@ type QueueMessage struct {
 // 消费组保证一条消息只被一个副本领取；副本崩溃后消息留在 PEL，由其他副本
 // 在租约过期后自动认领（XAUTOCLAIM）。
 type RedisRegistry struct {
-	client *redis.Client
-	ttl    time.Duration
-	max    int
-	now    func() time.Time
+	client       *redis.Client
+	ttl          time.Duration
+	max          int
+	streamMaxLen int64
+	now          func() time.Time
 }
 
 // NewRedisRegistry 构造 Redis 注册表；ttl<=0 默认 24h，max<=0 默认 1000。
@@ -45,7 +46,19 @@ func NewRedisRegistry(client *redis.Client, ttl time.Duration, max int) *RedisRe
 	if max <= 0 {
 		max = 1000
 	}
-	return &RedisRegistry{client: client, ttl: ttl, max: max, now: time.Now}
+	return &RedisRegistry{client: client, ttl: ttl, max: max, streamMaxLen: 10000, now: time.Now}
+}
+
+// SetStreamMaxLen 设置任务 Stream 的近似最大长度（<=0 表示不裁剪）。
+func (r *RedisRegistry) SetStreamMaxLen(n int64) {
+	if n > 0 {
+		r.streamMaxLen = n
+	}
+}
+
+// Ping 检查 Redis 连通性（供 /health 使用）。
+func (r *RedisRegistry) Ping(ctx context.Context) error {
+	return r.client.Ping(ctx).Err()
 }
 
 // RedisTaskStream 返回任务队列 Stream 名。
@@ -129,8 +142,17 @@ func decodeRedisTask(raw []byte) (Task, error) {
 
 func (r *RedisRegistry) taskKey(id string) string { return redisTaskPrefix + id }
 
-// Create 创建任务并写入共享状态，同时投递到 Stream 队列。
+// Create 创建任务并写入共享状态（入队由调用方显式调用 Enqueue）。
 func (r *RedisRegistry) Create(businessTaskID string, request map[string]any) Task {
+	t, err := r.CreateChecked(businessTaskID, request)
+	if err != nil {
+		log.Printf("tasks: redis save task failed: %v", err)
+	}
+	return t
+}
+
+// CreateChecked 与 Create 相同，但把 Redis 写入失败返回给调用方，供 HTTP 返回 503。
+func (r *RedisRegistry) CreateChecked(businessTaskID string, request map[string]any) (Task, error) {
 	now := r.now()
 	id := newTaskID()
 	t := &Task{
@@ -146,18 +168,15 @@ func (r *RedisRegistry) Create(businessTaskID string, request map[string]any) Ta
 	}
 	raw, err := encodeRedisTask(t)
 	if err != nil {
-		log.Printf("tasks: redis encode failed: %v", err)
-		return cloneTask(t)
+		return Task{}, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := r.client.Set(ctx, r.taskKey(id), raw, r.ttl).Err(); err != nil {
-		log.Printf("tasks: redis save task %s failed: %v", id, err)
-		return cloneTask(t)
+		return Task{}, err
 	}
 	r.indexTask(ctx, t)
-	// 入队由调用方显式调用 Enqueue（以便把失败反馈给 HTTP 调用方），Create 只写共享状态。
-	return cloneTask(t)
+	return cloneTask(t), nil
 }
 
 func (r *RedisRegistry) indexTask(ctx context.Context, t *Task) {
@@ -179,23 +198,32 @@ func (r *RedisRegistry) indexTask(ctx context.Context, t *Task) {
 	}
 }
 
-// Get 读取共享任务状态。
+// Get 读取共享任务状态；存储故障时按不存在处理（HTTP 路径使用 GetChecked 区分 503）。
 func (r *RedisRegistry) Get(id string) (Task, bool) {
+	t, ok, err := r.GetChecked(id)
+	if err != nil {
+		log.Printf("tasks: redis get task %s failed: %v", id, err)
+		return Task{}, false
+	}
+	return t, ok
+}
+
+// GetChecked 读取共享任务状态；err 非空表示 Redis 不可用/数据损坏，区别于任务不存在。
+func (r *RedisRegistry) GetChecked(id string) (Task, bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	raw, err := r.client.Get(ctx, r.taskKey(id)).Bytes()
 	if err != nil {
-		if !errors.Is(err, redis.Nil) {
-			log.Printf("tasks: redis get task %s failed: %v", id, err)
+		if errors.Is(err, redis.Nil) {
+			return Task{}, false, nil
 		}
-		return Task{}, false
+		return Task{}, false, err
 	}
 	t, err := decodeRedisTask(raw)
 	if err != nil {
-		log.Printf("tasks: redis decode task %s failed: %v", id, err)
-		return Task{}, false
+		return Task{}, false, err
 	}
-	return t, true
+	return t, true, nil
 }
 
 func (r *RedisRegistry) MarkRunning(id string, progress int, stage string) (Task, bool) {
@@ -368,10 +396,15 @@ func (r *RedisRegistry) Close() error { return r.client.Close() }
 
 // Enqueue 把已落库任务投递到 Stream（用于创建流程及补偿）。
 func (r *RedisRegistry) Enqueue(ctx context.Context, taskID string) error {
-	return r.client.XAdd(ctx, &redis.XAddArgs{
+	args := &redis.XAddArgs{
 		Stream: redisTaskStream,
 		Values: map[string]any{"task_id": taskID},
-	}).Err()
+	}
+	if r.streamMaxLen > 0 {
+		args.MaxLen = r.streamMaxLen
+		args.Approx = true
+	}
+	return r.client.XAdd(ctx, args).Err()
 }
 
 // ReadGroup 阻塞读取一条新消息；无消息时返回 ok=false, err=nil。

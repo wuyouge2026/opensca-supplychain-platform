@@ -1,8 +1,13 @@
 """私有仓库扫描路由。"""
 
+import json
 import logging
+import os
+import tempfile
+import threading
 import uuid
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -19,9 +24,64 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/registries", tags=["私有仓库扫描"])
 
-# 内存存储：注册的仓库配置
-_registry_configs: dict[str, dict[str, Any]] = {}
+# Phase 3o：配置持久化到与 Go 共享的 JSON 文件（默认 $DATA_DIR/registry_configs.json，
+# 或 OPENSCA_REGISTRY_CONFIGS_FILE），不再放进程内存，避免多进程/重启丢失。
+_registry_configs_lock = threading.RLock()
 _registry_scan_history: dict[str, list[dict[str, Any]]] = {}
+
+
+def _registry_configs_path() -> Path:
+    explicit = (os.getenv("OPENSCA_REGISTRY_CONFIGS_FILE") or "").strip()
+    if explicit:
+        return Path(explicit)
+    data_dir = (os.getenv("DATA_DIR") or "/app/data").strip() or "/app/data"
+    return Path(data_dir) / "registry_configs.json"
+
+
+def _load_registry_configs() -> dict[str, dict[str, Any]]:
+    path = _registry_configs_path()
+    with _registry_configs_lock:
+        if not path.exists():
+            return {}
+        try:
+            raw = path.read_text(encoding="utf-8").strip()
+            if not raw:
+                return {}
+            payload = json.loads(raw)
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(f"解析私有仓库配置文件失败: {exc}") from exc
+        configs = payload.get("configs") if isinstance(payload, dict) else None
+        if not isinstance(configs, dict):
+            return {}
+        return {str(k): v for k, v in configs.items() if isinstance(v, dict)}
+
+
+def _save_registry_configs(configs: dict[str, dict[str, Any]]) -> None:
+    path = _registry_configs_path()
+    with _registry_configs_lock:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {"version": 1, "configs": configs}
+        tmp_name = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=str(path.parent),
+                prefix=".registry_configs-",
+                suffix=".tmp",
+                delete=False,
+            ) as fh:
+                tmp_name = fh.name
+                os.chmod(tmp_name, 0o600)
+                json.dump(payload, fh, ensure_ascii=False, indent=2)
+            os.replace(tmp_name, path)
+            os.chmod(path, 0o600)
+        finally:
+            if tmp_name and os.path.exists(tmp_name):
+                try:
+                    os.remove(tmp_name)
+                except OSError:
+                    pass
 
 
 class RegistryConfig(BaseModel):
@@ -69,10 +129,11 @@ def test_registry_connection(
 def list_registry_configs(
     user: dict[str, Any] | None = Depends(require_auth if is_auth_required() else lambda: None),
 ) -> list[dict[str, Any]]:
-    """获取所有仓库配置。"""
+    """获取所有仓库配置（脱敏）。"""
+    configs = _load_registry_configs()
     return [
         {k: v for k, v in cfg.items() if k not in ("password", "token")}
-        for cfg in _registry_configs.values()
+        for _, cfg in sorted(configs.items())
     ]
 
 
@@ -81,21 +142,27 @@ def upsert_registry_config(
     config: RegistryConfig,
     user: dict[str, Any] | None = Depends(require_auth if is_auth_required() else lambda: None),
 ) -> dict[str, Any]:
-    """创建或更新仓库配置。"""
+    """创建或更新仓库配置（持久化到共享 JSON）。"""
     cfg_id = config.name.lower().replace(" ", "-")
-    _registry_configs[cfg_id] = {
-        "id": cfg_id,
-        "name": config.name,
-        "registry_type": config.registry_type,
-        "url": config.url,
-        "username": config.username,
-        "password": config.password,
-        "token": config.token,
-        "repository": config.repository,
-        "enabled": config.enabled,
-        "scan_interval_hours": config.scan_interval_hours,
-        "created_at": datetime.now().isoformat(),
-    }
+    with _registry_configs_lock:
+        configs = _load_registry_configs()
+        existing = configs.get(cfg_id) or {}
+        now = datetime.now().isoformat()
+        configs[cfg_id] = {
+            "id": cfg_id,
+            "name": config.name,
+            "registry_type": config.registry_type,
+            "url": config.url,
+            "username": config.username,
+            "password": config.password or existing.get("password", ""),
+            "token": config.token or existing.get("token", ""),
+            "repository": config.repository,
+            "enabled": config.enabled,
+            "scan_interval_hours": config.scan_interval_hours,
+            "created_at": existing.get("created_at") or now,
+            "updated_at": now,
+        }
+        _save_registry_configs(configs)
     return {"status": "ok", "config_id": cfg_id}
 
 
@@ -105,7 +172,10 @@ def delete_registry_config(
     user: dict[str, Any] | None = Depends(require_auth if is_auth_required() else lambda: None),
 ) -> dict[str, str]:
     """删除仓库配置。"""
-    _registry_configs.pop(config_id, None)
+    with _registry_configs_lock:
+        configs = _load_registry_configs()
+        configs.pop(config_id, None)
+        _save_registry_configs(configs)
     return {"status": "ok"}
 
 
@@ -118,7 +188,7 @@ def execute_registry_scan(
     user: dict[str, Any] | None = Depends(require_auth if is_auth_required() else lambda: None),
 ) -> dict[str, Any]:
     """对指定仓库配置执行扫描。"""
-    config = _registry_configs.get(config_id)
+    config = _load_registry_configs().get(config_id)
     if not config:
         raise HTTPException(status_code=404, detail=f"仓库配置不存在: {config_id}")
 
@@ -185,8 +255,6 @@ def get_registry_state_endpoint(
 
 
 def get_registry_configs_for_celery() -> list[dict[str, Any]]:
-    """获取所有启用的仓库配置（供 Celery 定时任务使用）。"""
-    return [
-        cfg for cfg in _registry_configs.values()
-        if cfg.get("enabled", True)
-    ]
+    """获取所有启用的仓库配置（供 Go/Celery 定时任务读取共享配置文件）。"""
+    configs = _load_registry_configs()
+    return [cfg for _, cfg in sorted(configs.items()) if cfg.get("enabled", True)]

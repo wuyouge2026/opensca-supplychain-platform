@@ -13,12 +13,62 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import traceback
 from pathlib import Path
 
 
+def _feed_dir() -> Path:
+    explicit = (os.getenv("OPENSCA_INTEL_FEED_DIR") or "").strip()
+    if explicit:
+        return Path(explicit)
+    data_dir = (os.getenv("DATA_DIR") or "/app/data").strip() or "/app/data"
+    return Path(data_dir) / "intel-components"
+
+
+def _collect_from_feeds() -> list[dict[str, str]]:
+    """Phase 3p：读取 Go 扫描写出的组件 feed（$DATA_DIR/intel-components/*.json）。"""
+    feed_dir = _feed_dir()
+    if not feed_dir.is_dir():
+        return []
+    components: list[dict[str, str]] = []
+    for path in sorted(feed_dir.glob("*.json")):
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except Exception as exc:  # noqa: BLE001 - 单个损坏文件不阻断其余
+            print(f"intel_bridge: 跳过损坏的 feed {path.name}: {exc}", file=sys.stderr)
+            continue
+        entries = payload.get("components") if isinstance(payload, dict) else None
+        if not isinstance(entries, list):
+            continue
+        default_project_id = str(payload.get("project_id", "") or "")
+        default_project_name = str(payload.get("project_name", "") or "")
+        default_scan_id = str(payload.get("business_task_id", "") or "")
+        for item in entries:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name", "") or "").strip()
+            if not name:
+                continue
+            components.append(
+                {
+                    "name": name,
+                    "version": str(item.get("version", "") or ""),
+                    "project_id": str(item.get("project_id", default_project_id) or ""),
+                    "project_name": str(item.get("project_name", default_project_name) or ""),
+                    "scan_id": str(item.get("scan_id", default_scan_id) or ""),
+                }
+            )
+    return components
+
+
 def _collect_scanned_components() -> list[dict[str, str]]:
+    # 首选 Go 扫描写出的共享 feed；仅当 feed 为空时回退 legacy scan_results.json（兼容历史扫描）。
+    fed_components = _collect_from_feeds()
+    if fed_components:
+        return fed_components
+
     from opensca_scanner.service.db import create_storage
 
     storage = create_storage()

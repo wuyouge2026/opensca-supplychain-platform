@@ -77,6 +77,7 @@ services:
       # Phase 3m：多副本共享任务状态与队列（Redis 模式；开启后 SQLite TaskDB 不再使用）
       OPENSCA_GO_REDIS_URL: ${OPENSCA_GO_REDIS_URL-redis://redis:6379/0}
       OPENSCA_GO_REDIS_WORKERS: ${OPENSCA_GO_REDIS_WORKERS:-2}
+      OPENSCA_GO_REDIS_STREAM_MAXLEN: ${OPENSCA_GO_REDIS_STREAM_MAXLEN:-10000}
       # 单副本回滚模式：显式设置 OPENSCA_GO_REDIS_URL= 空时用 SQLite 持久化（容器重启不丢在途任务）
       OPENSCA_GO_TASK_DB: "/app/data/opensca_go_tasks.db"
       # 扫描工作目录（Go 与 opensca-ai 共享 opensca-data 卷，DepReach sidecar 需读取 project_path）
@@ -285,6 +286,10 @@ services:
       # DepReach：Phase 3c 起由 opensca-ai sidecar 适配（Go 扫描阶段调用 /api/internal/depreach/scan）；
       # 显式设为空可关闭（compose 插值使用 `-`：.env 缺省时取站点默认模块目录，显式空值保持禁用）。
       SCANNER_DEPREACH_PATH: ${SCANNER_DEPREACH_PATH-/usr/local/lib/python3.13/site-packages}
+
+  # Phase 3o：Redis 队列可靠性配置（AOF 持久化 + 有界内存；noeviction 防止任务状态被淘汰）。
+  redis:
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory", "${OPENSCA_REDIS_MAXMEMORY:-512mb}", "--maxmemory-policy", "noeviction"]
 
   # Phase 3n：旧 Python api/worker/beat 从默认启动栈下线（profiles=legacy 保留为显式回滚开关）。
   # 所有原 Celery 定时/扫描任务已由 opensca-go 承接（rulehub/intel/quality/scan_registries；

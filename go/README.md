@@ -318,3 +318,12 @@ docker build -t opensca-go:local .
   - Spring 经 Go 调用已迁移端点 `/api/compliance/baselines`、`/api/license-policy/spdx-ids`、`/api/system/rulehub/status`、`/api/findings/vex/summary`、`/api/projects` 均 200。
   - 通过 Spring 上传制品创建扫描任务 #153，Go 执行、回调 Spring 入库，终态 `COMPLETED`（trivy 4 条、共 8 条 findings，total_components=2），全程旧 api/worker/beat 不在运行。
 - 剩余：私有仓库配置持久化/迁移、`/api/vex/*` 等 legacy 兜底最终清理（当前仅回滚 profile）、外部前提 `GITHUB_TOKEN` 与 AI 模型运行时。
+
+### Phase 3o–3r：Redis 加固、私有仓库持久化、情报 feed、多副本测试与收尾（2026-12-21）
+
+- **Redis 加固（3o）**：`/health` 增加 Redis Ping（不可用返回 503 degraded）；新增 `GetChecked`/`CreateChecked`，任务创建/查询/取消失败返回 503 而非 404/静默失败；worker 读状态失败或任务未到终态时不 ACK（留给租约/空闲超时重认领）。Stream `XADD MAXLEN ~ OPENSCA_GO_REDIS_STREAM_MAXLEN`（默认 10000）；compose Redis 启用 AOF（everysec）、`maxmemory`（默认 512mb，`OPENSCA_REDIS_MAXMEMORY`）与 `noeviction`。
+- **私有仓库配置持久化（3p）**：新增 `internal/registrycfg` 与 `GET/POST /api/registries/configs`、`DELETE /api/registries/configs/{id}`（内部凭据，列表脱敏）；配置落共享 `/app/data/registry_configs.json`（0600 原子写），Python `service/registry.py` 同步改为读写同一文件；`opensca-go scan-registries` 可读取真实配置（实测创建配置后 `count=1`，错误为私网地址被 SSRF 护栏拒绝）。
+- **情报采集数据源（3p）**：Go 扫描完成写 `$DATA_DIR/intel-components/<business_task_id>.json`（0600，`internal/intelfeed`）；`intel_bridge.py` 优先读取 feed，仅空 feed 时回退 legacy `scan_results.json`。实测 Spring 扫描 #154 完成并生成 feed（2 组件），`POST /api/intel/collect` 读取 feed 返回 `new_vulns=50`。
+- **多副本测试与 legacy 清单（3q）**：新增 Redis 并发消费者恰好一次、Stream 裁剪、租约过期接管集成测试；新增 503 语义单测；新增 `.project/specs/go-migration/legacy-call-inventory.md`（仓库内无旧 api 调用，`legacy-usage` 为空）。
+- **外部前提与脚本收尾（3r）**：`deploy-containers.ps1` 默认拒绝执行（需显式 `-Legacy`）；`.env.example` 增补 Redis/情报/外部前提项；新增 `.project/specs/go-migration/external-prerequisites.md`（记录当前 `GITHUB_TOKEN`/NVD 未配置、模型目录存在、training-worker 未装 torch/datasets）。
+- 验证：`go test`（tasks/httpapi/config/registrycfg/intelfeed）通过；容器网络内 Redis 集成测试通过；Python 语法检查通过；compose config 通过；切流栈全部 healthy。

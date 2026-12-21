@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -24,6 +25,7 @@ import (
 	"opensca/go/internal/artifacts"
 	enginepkg "opensca/go/internal/engine"
 	"opensca/go/internal/guard"
+	"opensca/go/internal/intelfeed"
 	"opensca/go/internal/scan"
 )
 
@@ -142,8 +144,14 @@ func (r *ScanRunner) Run(ctx context.Context, request map[string]any, progress P
 	if err := os.WriteFile(filepath.Join(outputDir, "report.json"), reportJSON, 0o644); err != nil {
 		return Result{}, fmt.Errorf("写入 report.json 失败: %w", err)
 	}
-	projectID := any(reqString(request, "project_id", ""))
-	resultPayload := scan.BuildResultJSON(businessTaskID, projectID, reqString(request, "project_name", ""), report)
+	projectIDText := reqString(request, "project_id", "")
+	projectName := reqString(request, "project_name", "")
+	// Phase 3p：写入共享组件 feed，供 intel_bridge 替代 legacy scan_results.json。
+	if _, err := intelfeed.Write(report, businessTaskID, projectIDText, projectName); err != nil {
+		log.Printf("scanjob: 写入组件 feed 失败 task=%s: %v", businessTaskID, err)
+	}
+	projectID := any(projectIDText)
+	resultPayload := scan.BuildResultJSON(businessTaskID, projectID, projectName, report)
 	if _, err := scan.WriteResultJSON(outputDir, resultPayload); err != nil {
 		return Result{}, fmt.Errorf("写入 result.json 失败: %w", err)
 	}

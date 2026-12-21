@@ -28,6 +28,7 @@ import (
 	"opensca/go/internal/configstore"
 	"opensca/go/internal/engine"
 	"opensca/go/internal/guard"
+	"opensca/go/internal/registrycfg"
 	"opensca/go/internal/scanjob"
 	"opensca/go/internal/tasks"
 
@@ -38,16 +39,17 @@ const maxRequestBody = 8 << 20 // 8MB
 
 // Server 聚合 HTTP 路由与依赖。
 type Server struct {
-	cfg        config.Config
-	tokens     *auth.InternalTokenChecker
-	registry   tasks.Backend
-	redisTasks *tasks.RedisRegistry
-	bgCancel   context.CancelFunc
-	store      *configstore.Store
-	runner     scanjob.Runner
-	client     *http.Client
-	mux        *http.ServeMux
-	cancels    sync.Map // taskID -> context.CancelFunc
+	cfg             config.Config
+	tokens          *auth.InternalTokenChecker
+	registry        tasks.Backend
+	redisTasks      *tasks.RedisRegistry
+	bgCancel        context.CancelFunc
+	store           *configstore.Store
+	registryConfigs *registrycfg.Store
+	runner          scanjob.Runner
+	client          *http.Client
+	mux             *http.ServeMux
+	cancels         sync.Map // taskID -> context.CancelFunc
 	// legacy 反代命中统计（按 method+path 计数），供后续按使用频率迁移优先级参考
 	legacyUsageMu sync.Mutex
 	legacyUsage   map[string]int64
@@ -61,6 +63,10 @@ func New(cfg config.Config, runner scanjob.Runner) (*Server, error) {
 	store, err := configstore.New(cfg.ConfigFile)
 	if err != nil {
 		return nil, fmt.Errorf("加载系统配置失败: %w", err)
+	}
+	registryConfigs, err := registrycfg.New("")
+	if err != nil {
+		return nil, err
 	}
 	// 任务注册表：
 	//   - OPENSCA_GO_REDIS_URL 非空：多副本模式（Redis 共享状态 + Stream 消费组队列）；
@@ -77,6 +83,9 @@ func New(cfg config.Config, runner scanjob.Runner) (*Server, error) {
 			return nil, fmt.Errorf("解析 OPENSCA_GO_REDIS_URL 失败: %w", err)
 		}
 		rr := tasks.NewRedisRegistry(redis.NewClient(opts), cfg.TaskTTL, cfg.MaxTasks)
+		if cfg.RedisStreamMaxLen > 0 {
+			rr.SetStreamMaxLen(cfg.RedisStreamMaxLen)
+		}
 		groupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		err = rr.EnsureGroup(groupCtx)
 		cancel()
@@ -100,15 +109,16 @@ func New(cfg config.Config, runner scanjob.Runner) (*Server, error) {
 		registry = localReg
 	}
 	s := &Server{
-		cfg:         cfg,
-		tokens:      auth.NewInternalTokenChecker(cfg.InternalToken, cfg.InternalTokenPrevious),
-		registry:    registry,
-		redisTasks:  redisTasks,
-		store:       store,
-		runner:      runner,
-		client:      &http.Client{Timeout: cfg.CallbackTimeout},
-		mux:         http.NewServeMux(),
-		legacyUsage: map[string]int64{},
+		cfg:             cfg,
+		tokens:          auth.NewInternalTokenChecker(cfg.InternalToken, cfg.InternalTokenPrevious),
+		registry:        registry,
+		redisTasks:      redisTasks,
+		store:           store,
+		registryConfigs: registryConfigs,
+		runner:          runner,
+		client:          &http.Client{Timeout: cfg.CallbackTimeout},
+		mux:             http.NewServeMux(),
+		legacyUsage:     map[string]int64{},
 	}
 	if s.client.Timeout <= 0 {
 		s.client.Timeout = 30 * time.Second
@@ -150,6 +160,7 @@ func (s *Server) registerRoutes() {
 	// Phase 3d：从 legacy api 迁入的高频只读业务端点（compliance/license/intel/rulehub）。
 	s.registerLegacyMigratedRoutes()
 	s.registerBinaryRoutes()
+	s.registerRegistryRoutes()
 
 	// 内部扫描任务契约（与 Python /api/internal/scanner/** 对齐）
 	s.mux.Handle("GET /api/internal/scanner/health", s.requireInternal(http.HandlerFunc(s.handleCapabilities)))
@@ -224,6 +235,20 @@ func (s *Server) requireInternal(next http.Handler) http.Handler {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	if s.redisTasks != nil {
+		pingCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		err := s.redisTasks.Ping(pingCtx)
+		cancel()
+		if err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+				"status":  "degraded",
+				"version": s.cfg.Version,
+				"service": "opensca-go",
+				"redis":   "unavailable",
+			})
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":  "ok",
 		"version": s.cfg.Version,
@@ -275,7 +300,12 @@ func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	task := s.registry.Create(businessTaskID, body)
+	task, err := s.createTaskChecked(businessTaskID, body)
+	if err != nil {
+		log.Printf("tasks: create failed: %v", err)
+		writeError(w, http.StatusServiceUnavailable, "任务存储不可用，请稍后重试")
+		return
+	}
 	if s.redisTasks != nil {
 		// 多副本模式：任务状态已写入 Redis，投递到 Stream 由任意副本的 worker 消费。
 		enqueueCtx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
@@ -301,7 +331,12 @@ func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	task, ok := s.registry.Get(id)
+	task, ok, err := s.getTaskChecked(id)
+	if err != nil {
+		log.Printf("tasks: get %s failed: %v", id, err)
+		writeError(w, http.StatusServiceUnavailable, "任务存储不可用，请稍后重试")
+		return
+	}
 	if !ok {
 		writeError(w, http.StatusNotFound, "任务不存在: "+id)
 		return
@@ -321,7 +356,12 @@ func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCancelTask(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	task, ok := s.registry.Get(id)
+	task, ok, err := s.getTaskChecked(id)
+	if err != nil {
+		log.Printf("tasks: get %s failed: %v", id, err)
+		writeError(w, http.StatusServiceUnavailable, "任务存储不可用，请稍后重试")
+		return
+	}
 	if !ok {
 		writeError(w, http.StatusNotFound, "任务不存在: "+id)
 		return
@@ -365,6 +405,29 @@ func (s *Server) handleConfigPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "config": updated})
+}
+
+type taskGetterWithError interface {
+	GetChecked(id string) (tasks.Task, bool, error)
+}
+
+type taskCreatorWithError interface {
+	CreateChecked(businessTaskID string, request map[string]any) (tasks.Task, error)
+}
+
+func (s *Server) getTaskChecked(id string) (tasks.Task, bool, error) {
+	if getter, ok := s.registry.(taskGetterWithError); ok {
+		return getter.GetChecked(id)
+	}
+	t, found := s.registry.Get(id)
+	return t, found, nil
+}
+
+func (s *Server) createTaskChecked(businessTaskID string, request map[string]any) (tasks.Task, error) {
+	if creator, ok := s.registry.(taskCreatorWithError); ok {
+		return creator.CreateChecked(businessTaskID, request)
+	}
+	return s.registry.Create(businessTaskID, request), nil
 }
 
 // executeTask 是单个任务的生命周期编排：running → Runner → completed/failed；
