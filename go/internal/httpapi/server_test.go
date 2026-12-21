@@ -538,3 +538,77 @@ func TestLegacyScannerFallbackProxy(t *testing.T) {
 		t.Fatalf("未配置 legacy 时未匹配 /api/** 应为 404，得到 %d", code)
 	}
 }
+
+// TestCallbackRetriesOn404UntilTaskVisible 验证创建任务时的回调竞争处理：
+// Spring 在 createTask 事务提交前收到扫描器的早到回调会返回 404（任务尚不可见），
+// Go 侧对 404 做有界退避重试，任务可见后回调成功；其它状态码不重试。
+func TestCallbackRetriesOn404UntilTaskVisible(t *testing.T) {
+	runner := &fakeRunner{result: scanjob.Result{
+		Summary:          map[string]any{"total_findings": 1},
+		ResultObjectKey:  "results/biz-404/result.json",
+		ReportObjectKeys: []string{"results/biz-404/report.json"},
+	}}
+	var mu sync.Mutex
+	attempts := 0
+	var statuses []int
+	var lastPayload map[string]any
+	cb := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var p map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&p)
+		mu.Lock()
+		attempts++
+		// 前两次模拟“Spring 创建事务尚未提交 → 任务不存在 404”
+		if attempts <= 2 {
+			statuses = append(statuses, http.StatusNotFound)
+			mu.Unlock()
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"扫描任务不存在","status":404}`))
+			return
+		}
+		statuses = append(statuses, http.StatusOK)
+		lastPayload = p
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"accepted":true}`))
+	}))
+	defer cb.Close()
+
+	ts := newTestServer(t, runner, nil)
+	code, resp := doJSON(t, http.MethodPost, ts.URL+"/api/internal/scanner/tasks", testToken, map[string]any{
+		"business_task_id": "biz-404",
+		"output_prefix":    "results/biz-404",
+		"callback_url":     cb.URL + "/api/internal/scanner/callback",
+	}, nil)
+	if code != http.StatusOK || resp["status"] != "queued" {
+		t.Fatalf("create task = %d %#v", code, resp)
+	}
+	taskID, _ := resp["scanner_task_id"].(string)
+	waitForStatus(t, ts, taskID, "completed")
+
+	// 等待回调重试完成（前两次 404 → 第三次 200；退避 250ms+500ms）
+	deadline := time.Now().Add(4 * time.Second)
+	for {
+		mu.Lock()
+		done := attempts >= 3 && lastPayload != nil
+		a := attempts
+		mu.Unlock()
+		if done {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("回调重试未在预期时间内成功: attempts=%d", a)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(statuses) < 3 || statuses[0] != 404 || statuses[1] != 404 || statuses[len(statuses)-1] != 200 {
+		t.Fatalf("重试状态序列不符: %v", statuses)
+	}
+	// 第一次（running 心跳）经重试后成功送达，后续事件不应再撞 404
+	for i := 2; i < len(statuses); i++ {
+		if statuses[i] != http.StatusOK {
+			t.Fatalf("任务可见后不应再有非 2xx 回调: %v", statuses)
+		}
+	}
+}

@@ -1,0 +1,24 @@
+# ═══════════════════════════════════════════════════════════
+# 过渡期切流镜像（本地/离线构建版）：直接叠加宿主机交叉编译的 linux/amd64 二进制。
+#
+# 为什么有这份 Dockerfile：
+#   内网/受限网络下 Docker 无法拉取 docker.io/library/golang:1.22，无法用多阶段
+#   Dockerfile.cutover 从源码编译。本地/离线切流改为先在宿主机构建静态二进制：
+#
+#     cd go
+#     $env:GOOS='linux'; $env:GOARCH='amd64'; $env:CGO_ENABLED='0'
+#     go build -trimpath -ldflags "-s -w -X main.buildVersion=go-cutover" -o build/linux/opensca-go ./cmd/opensca-go
+#     go build -trimpath -ldflags "-s -w" -o build/linux/opensca-scanner ./cmd/opensca-scanner
+#
+#   有网 CI 环境仍使用 Dockerfile.cutover（多阶段源码构建）。
+# ═══════════════════════════════════════════════════════════
+
+ARG SCANNER_TAG=latest
+FROM opensca-scanner:${SCANNER_TAG}
+ARG VERSION=go-cutover
+ENV OPENSCA_VERSION=${VERSION}
+COPY --chmod=0755 build/linux/opensca-go /usr/local/bin/opensca-go
+COPY --chmod=0755 build/linux/opensca-scanner /usr/local/bin/opensca-scanner
+USER opensca
+EXPOSE 8000
+ENTRYPOINT ["/usr/local/bin/opensca-go", "serve"]

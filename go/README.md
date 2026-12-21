@@ -202,4 +202,6 @@ docker build -t opensca-go:local .
   - 覆盖 `spring-api`：`SCANNER_BASE_URL/BUSINESS_URL/GRAPH_URL` → `opensca-go:8000`、`SCANNER_DEPREACH_PATH: ""`；旧 `api/worker/beat` 保留为 legacy 目标与回滚实例。
 - **灰度对比脚本**：`scripts/ops/compare_go_python_reports.py`——对比两份 `report.json`（summary / 维度分 / findings 去重键+位置 / severity 分布 / 组件风险分与许可证）及可选回调 summary 的 `engine_coverage`；退出码 0/1，支持 `--strict-text`、`--json`。
 - **Runbook**：`.project/specs/go-migration/cutover-runbook.md`（前置条件 → 构建 → 配置导入/关 AI → 切 Spring → 冒烟 → 灰度对比 → 回滚 → 已知限制）。
-- 验证：`docker compose -f docker-compose.yml -f docker-compose.go.yml config -q` 通过且 Spring 覆盖变量解析正确；`go vet ./...`、`go test -count=1 ./...` 全绿；对比脚本在 golden 报告自比（exit 0）与构造差异样本（exit 1，逐项列出差异）均验证通过。
+- 本地/离线构建：`go/Dockerfile.cutover.prebuilt`（宿主交叉编译 `build/linux/opensca-go`、`build/linux/opensca-scanner` 后叠加 `opensca-scanner:latest`，避免 Docker Hub 拉不到 `golang:1.22`；有网 CI 可用 `GO_CUTOVER_DOCKERFILE=Dockerfile.cutover`）。
+- 回调早到竞争：`httpapi.notifyCallback` 对 404（Spring `createTask` 事务未提交、任务尚不可见）做有界退避重试（250ms/500ms/1s/1.5s），其余非 2xx 仍只告警不重试。
+- 验证：`docker compose -f docker-compose.yml -f docker-compose.go.yml config -q` 通过且 Spring 覆盖变量解析正确；`go vet ./...`、`go test -count=1 ./...` 全绿；对比脚本在 golden 报告自比（exit 0）与构造差异样本（exit 1，逐项列出差异）均验证通过；本地 Docker 栈已实切并通过探烟（详见 `cutover-runbook.md` §10）。

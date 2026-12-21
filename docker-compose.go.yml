@@ -21,7 +21,9 @@ services:
   opensca-go:
     build:
       context: ./go
-      dockerfile: Dockerfile.cutover
+      # 本地/离线切流默认用预编译二进制（需先按 Dockerfile.cutover.prebuilt 注释构建 build/linux/*）；
+      # 有网 CI 可设 GO_CUTOVER_DOCKERFILE=Dockerfile.cutover 走多阶段源码构建。
+      dockerfile: ${GO_CUTOVER_DOCKERFILE:-Dockerfile.cutover.prebuilt}
       args:
         SCANNER_TAG: ${SCANNER_TAG:-latest}
         VERSION: ${VERSION:-go-cutover}
@@ -56,7 +58,7 @@ services:
       OPENSCA_INTERNAL_TOKEN: "${OPENSCA_INTERNAL_TOKEN:?OPENSCA_INTERNAL_TOKEN is required}"
       OPENSCA_INTERNAL_TOKEN_PREVIOUS: ${OPENSCA_INTERNAL_TOKEN_PREVIOUS:-}
       # 出站白名单：Spring 回调 + 内网仓库（如需）
-      OPENSCA_ALLOWED_OUTBOUND_HOSTS: ${OPENSCA_GO_ALLOWED_OUTBOUND_HOSTS:-spring-api,host.docker.internal}
+      OPENSCA_ALLOWED_OUTBOUND_HOSTS: ${OPENSCA_ALLOWED_OUTBOUND_HOSTS:-spring-api}
       # sidecar 与 legacy 反代目标
       OPENSCA_DOC_URL: "http://opensca-doc:8000"
       OPENSCA_AI_URL: "http://opensca-ai:8000"

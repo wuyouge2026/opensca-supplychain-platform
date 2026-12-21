@@ -486,42 +486,16 @@ public class ScanService {
     // Parse findings from scanner result JSON
     List<String> callbackReportObjectKeys = request.reportObjectKeys() == null ? List.of() : request.reportObjectKeys();
     if ("COMPLETED".equals(status)) {
-      try {
-        Map<String, Object> resultJson =
-            loadDetailJson(callbackReportObjectKeys, request.resultObjectKey());
-        if (resultJson == null) {
-          // M1：对象存储丢 report.json/result.json 时之前"无声失败"——抛信号异常走统一 catch，
-          // error_message 同样回写（两条失败路径共用同一文案与 WHERE，见下方 writeback）。
-          throw new IngestFailureSignal(
-              "No available detail JSON (report.json / result.json 均读取失败)");
-        }
-        ingestResultInNewTransaction(task, resultJson, callbackReportObjectKeys);
-      } catch (Exception ex) {
-        log.error("finding/SBOM 解析入库失败: {}", ex.getMessage(), ex);
-        // 把失败线索回写到任务行（2026-12 审计 P1-2 + 评审 M1/M2）：
-        // - 为什么能成功落库：入库段经 ingestResultInNewTransaction 在 REQUIRES_NEW 独立事务里
-        //   执行（评审 C1——ingestFindings/syncComponentsFromScan 自带 @Transactional(REQUIRED)，
-        //   若加入本回调事务，入库失败会把共享事务标 rollback-only，这里的回写与上面的状态
-        //   UPDATE 会随外层提交抛 UnexpectedRollbackException 整体回滚）；独立事务失败自己回滚，
-        //   本事务保持健康，回写正常提交。
-        // - 不改状态（仍 COMPLETED——结果 JSON 本身已落对象存储，POST /api/scans/{id}/reingest
-        //   可重放发现入库）；不重抛（回调来自 scanner，保持既有降级语义）。
-        // - 文案与 reingestFindings 实际能力对齐（评审 M2）：只重放 findings+assets，
-        //   SBOM/拓扑需重跑扫描，不误导运维。
-        String message = ex.getMessage() == null ? "" : ex.getMessage();
-        String hint = "结果解析入库失败："
-            + message.substring(0, Math.min(message.length(), 300))
-            + "；部分结果（发现清单）可用 POST /api/scans/" + task.id()
-            + "/reingest 重放（管理员操作），SBOM/拓扑需重跑扫描";
-        jdbcTemplate.update(
-            """
-            UPDATE scan_task
-            SET error_message = ?
-            WHERE business_task_id = ?
-            """,
-            hint,
-            request.businessTaskId());
-      }
+      // 为什么入库段放到 afterCommit 执行（2026-12-21 Go 切流实测）：
+      // applyCallback 外层 @Transactional 已 UPDATE scan_task（持该行 X 锁）；
+      // 入库段 ingestResultInNewTransaction 是 REQUIRES_NEW 子事务，INSERT finding 的
+      // FK（fk_finding_task → scan_task.id）检查需要同一行 S 锁 → 等待自身外层事务 →
+      // Lock wait timeout exceeded（finding 全部丢失）。afterCommit 时外层事务已提交并释放行锁，
+      // 子事务可正常插入；失败仍按原口径回写 error_message（不抛给扫描器）。
+      scheduleAfterCommit(
+          () -> ingestCompletedResult(task, callbackReportObjectKeys, request.resultObjectKey()),
+          "扫描结果入库",
+          task.id());
 
       // 复测收口：本任务若由「发起复测」派发，扫描完成后自动与基线比对并更新状态。
       //
@@ -564,6 +538,40 @@ public class ScanService {
 
     auditService.record("system", "SCAN_CALLBACK", "scan_task", String.valueOf(task.id()),
         Map.of("status", status, "businessTaskId", request.businessTaskId()));
+  }
+
+  /**
+   * COMPLETED 回调的结果入库（在 afterCommit 执行：外层事务已提交、scan_task 行锁已释放，
+   * 避免 REQUIRES_NEW 子事务 INSERT finding 的 FK 检查等待外层 X 锁 → Lock wait timeout）。
+   *
+   * <p>失败只回写 error_message（不重抛）：结果 JSON 已落对象存储，可用
+   * POST /api/scans/{id}/reingest 重放发现入库（SBOM/拓扑需重跑扫描）。
+   */
+  private void ingestCompletedResult(
+      ScanTaskDto task, List<String> callbackReportObjectKeys, String resultObjectKey) {
+    try {
+      Map<String, Object> resultJson = loadDetailJson(callbackReportObjectKeys, resultObjectKey);
+      if (resultJson == null) {
+        // M1：对象存储丢 report.json/result.json 时抛信号异常走统一 catch（error_message 同样回写）。
+        throw new IngestFailureSignal("No available detail JSON (report.json / result.json 均读取失败)");
+      }
+      ingestResultInNewTransaction(task, resultJson, callbackReportObjectKeys);
+    } catch (Exception ex) {
+      log.error("finding/SBOM 解析入库失败: {}", ex.getMessage(), ex);
+      String message = ex.getMessage() == null ? "" : ex.getMessage();
+      String hint = "结果解析入库失败："
+          + message.substring(0, Math.min(message.length(), 300))
+          + "；部分结果（发现清单）可用 POST /api/scans/" + task.id()
+          + "/reingest 重放（管理员操作），SBOM/拓扑需重跑扫描";
+      jdbcTemplate.update(
+          """
+          UPDATE scan_task
+          SET error_message = ?
+          WHERE business_task_id = ?
+          """,
+          hint,
+          task.businessTaskId());
+    }
   }
 
   /**

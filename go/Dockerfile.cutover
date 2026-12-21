@@ -15,6 +15,9 @@ ARG SCANNER_TAG=latest
 
 FROM golang:1.22 AS build
 WORKDIR /src
+# 内网/受限网络下 proxy.golang.org 不可达：默认走 goproxy.cn（可用 --build-arg GOPROXY=... 覆盖）
+ARG GOPROXY=https://goproxy.cn,direct
+ENV GOPROXY=${GOPROXY}
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .

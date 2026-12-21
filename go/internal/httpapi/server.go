@@ -357,24 +357,40 @@ func (s *Server) notifyCallback(task tasks.Task) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), s.cfg.CallbackTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, callbackURL, bytes.NewReader(raw))
-	if err != nil {
-		log.Printf("回调请求构造失败 task=%s: %v", task.ScannerTaskID, err)
+	// 创建任务与首次回调的竞争：Spring 在 createTask 事务内调用扫描器，
+	// 早于事务提交的 RUNNING 心跳/进度回调会拿到 404（任务尚不可见）。
+	// 404 只意味着“任务还没落库”，安全可重试；其余错误按原口径告警不重试。
+	backoffs := []time.Duration{250 * time.Millisecond, 500 * time.Millisecond, 1000 * time.Millisecond, 1500 * time.Millisecond}
+	for attempt := 0; ; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, callbackURL, bytes.NewReader(raw))
+		if err != nil {
+			log.Printf("回调请求构造失败 task=%s: %v", task.ScannerTaskID, err)
+			return
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if s.cfg.InternalToken != "" {
+			req.Header.Set("X-Internal-Token", s.cfg.InternalToken)
+		}
+		resp, err := s.client.Do(req)
+		if err != nil {
+			log.Printf("扫描回调失败 task=%s url=%s: %v", task.ScannerTaskID, callbackURL, err)
+			return
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusNotFound && attempt < len(backoffs) {
+			select {
+			case <-ctx.Done():
+				log.Printf("扫描回调返回 404 且重试超时 task=%s", task.ScannerTaskID)
+				return
+			case <-time.After(backoffs[attempt]):
+			}
+			continue
+		}
+		if resp.StatusCode >= 300 {
+			log.Printf("扫描回调返回非 2xx task=%s status=%d", task.ScannerTaskID, resp.StatusCode)
+		}
 		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if s.cfg.InternalToken != "" {
-		req.Header.Set("X-Internal-Token", s.cfg.InternalToken)
-	}
-	resp, err := s.client.Do(req)
-	if err != nil {
-		log.Printf("扫描回调失败 task=%s url=%s: %v", task.ScannerTaskID, callbackURL, err)
-		return
-	}
-	_, _ = io.Copy(io.Discard, resp.Body)
-	_ = resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		log.Printf("扫描回调返回非 2xx task=%s status=%d", task.ScannerTaskID, resp.StatusCode)
 	}
 }
 
