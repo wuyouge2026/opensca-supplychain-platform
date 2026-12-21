@@ -198,6 +198,56 @@ func (r *RedisRegistry) indexTask(ctx context.Context, t *Task) {
 	}
 }
 
+// createAndEnqueueScript 原子完成：写任务状态 + 索引 + 投递队列（Lua 在 Redis 内串行执行）。
+var createAndEnqueueScript = redis.NewScript(`
+redis.call('SET', KEYS[1], ARGV[1], 'PX', tonumber(ARGV[2]))
+redis.call('ZADD', KEYS[3], tonumber(ARGV[3]), ARGV[4])
+local maxlen = tonumber(ARGV[5])
+if maxlen and maxlen > 0 then
+  redis.call('XADD', KEYS[2], 'MAXLEN', '~', maxlen, '*', 'task_id', ARGV[4])
+else
+  redis.call('XADD', KEYS[2], '*', 'task_id', ARGV[4])
+end
+return 1
+`)
+
+// CreateAndEnqueueChecked 原子创建任务并投递 Stream，失败时不留下半成品任务。
+func (r *RedisRegistry) CreateAndEnqueueChecked(businessTaskID string, request map[string]any) (Task, error) {
+	now := r.now()
+	id := newTaskID()
+	t := &Task{
+		ScannerTaskID:    id,
+		BusinessTaskID:   businessTaskID,
+		Status:           StatusQueued,
+		Progress:         0,
+		Summary:          map[string]any{},
+		ReportObjectKeys: []string{},
+		CreatedAt:        now,
+		UpdatedAt:        now,
+		Request:          copyMap(request),
+	}
+	raw, err := encodeRedisTask(t)
+	if err != nil {
+		return Task{}, err
+	}
+	ttlMs := r.ttl.Milliseconds()
+	if ttlMs < 1000 {
+		ttlMs = 1000
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err = createAndEnqueueScript.Run(ctx, r.client,
+		[]string{r.taskKey(id), redisTaskStream, redisTaskIndexKey},
+		string(raw), ttlMs, float64(t.UpdatedAt.UnixNano()), id, r.streamMaxLen,
+	).Result()
+	if err != nil {
+		return Task{}, err
+	}
+	// 索引裁剪/容量淘汰（失败不影响已原子完成的状态与入队，仅记录日志）。
+	r.indexTask(ctx, t)
+	return cloneTask(t), nil
+}
+
 // Get 读取共享任务状态；存储故障时按不存在处理（HTTP 路径使用 GetChecked 区分 503）。
 func (r *RedisRegistry) Get(id string) (Task, bool) {
 	t, ok, err := r.GetChecked(id)

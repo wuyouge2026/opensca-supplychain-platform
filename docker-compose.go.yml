@@ -289,6 +289,8 @@ services:
 
   # Phase 3o：Redis 队列可靠性配置（AOF 持久化 + 有界内存；noeviction 防止任务状态被淘汰）。
   redis:
+    # 不向宿主机暴露 Redis 端口（内部网络访问；避免本地进程无鉴权读取任务状态）
+    ports: !override []
     command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory", "${OPENSCA_REDIS_MAXMEMORY:-512mb}", "--maxmemory-policy", "noeviction"]
 
   # Phase 3n：旧 Python api/worker/beat 从默认启动栈下线（profiles=legacy 保留为显式回滚开关）。

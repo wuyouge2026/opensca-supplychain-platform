@@ -20,14 +20,15 @@ func TestEncodeRedisTask_SanitizesSecret(t *testing.T) {
 			"output_prefix": "p",
 			"enable_llm":    true,
 			"llm_api_key":   "super-secret-key",
+			"repo_url":      "https://user:url-secret@git.example.com/team/repo.git",
 		},
 	}
 	raw, err := encodeRedisTask(task)
 	if err != nil {
 		t.Fatalf("encodeRedisTask: %v", err)
 	}
-	if strings.Contains(string(raw), "super-secret-key") {
-		t.Fatalf("encoded task leaked llm_api_key: %s", raw)
+	if strings.Contains(string(raw), "super-secret-key") || strings.Contains(string(raw), "url-secret") {
+		t.Fatalf("encoded task leaked secret: %s", raw)
 	}
 	got, err := decodeRedisTask(raw)
 	if err != nil {
@@ -38,6 +39,9 @@ func TestEncodeRedisTask_SanitizesSecret(t *testing.T) {
 	}
 	if key, _ := got.Request["llm_api_key"].(string); key != "" {
 		t.Fatalf("decoded llm_api_key = %q, want empty", key)
+	}
+	if repoURL, _ := got.Request["repo_url"].(string); repoURL != "https://git.example.com/team/repo.git" {
+		t.Fatalf("decoded repo_url = %q, want userinfo stripped", repoURL)
 	}
 }
 

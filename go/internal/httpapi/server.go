@@ -300,22 +300,32 @@ func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	task, err := s.createTaskChecked(businessTaskID, body)
+	var task tasks.Task
+	enqueued := false
+	if creator, ok := s.registry.(taskCreatorEnqueuer); ok {
+		// Redis 多副本：状态写入 + 入队由 Lua 原子完成，失败不留下 queued 残留任务。
+		task, err = creator.CreateAndEnqueueChecked(businessTaskID, body)
+		enqueued = true
+	} else {
+		task, err = s.createTaskChecked(businessTaskID, body)
+	}
 	if err != nil {
 		log.Printf("tasks: create failed: %v", err)
 		writeError(w, http.StatusServiceUnavailable, "任务存储不可用，请稍后重试")
 		return
 	}
 	if s.redisTasks != nil {
-		// 多副本模式：任务状态已写入 Redis，投递到 Stream 由任意副本的 worker 消费。
-		enqueueCtx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-		err := s.redisTasks.Enqueue(enqueueCtx, task.ScannerTaskID)
-		cancel()
-		if err != nil {
-			s.registry.Fail(task.ScannerTaskID, "任务入队失败: "+err.Error())
-			log.Printf("tasks: enqueue %s failed: %v", task.ScannerTaskID, err)
-			writeError(w, http.StatusServiceUnavailable, "任务入队失败，请稍后重试")
-			return
+		if !enqueued {
+			// 接口兼容路径：非原子创建后才入队；失败时标记 failed，避免永久 queued。
+			enqueueCtx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+			err := s.redisTasks.Enqueue(enqueueCtx, task.ScannerTaskID)
+			cancel()
+			if err != nil {
+				s.registry.Fail(task.ScannerTaskID, "任务入队失败: "+err.Error())
+				log.Printf("tasks: enqueue %s failed: %v", task.ScannerTaskID, err)
+				writeError(w, http.StatusServiceUnavailable, "任务入队失败，请稍后重试")
+				return
+			}
 		}
 	} else {
 		go s.executeTask(task.ScannerTaskID)
@@ -413,6 +423,10 @@ type taskGetterWithError interface {
 
 type taskCreatorWithError interface {
 	CreateChecked(businessTaskID string, request map[string]any) (tasks.Task, error)
+}
+
+type taskCreatorEnqueuer interface {
+	CreateAndEnqueueChecked(businessTaskID string, request map[string]any) (tasks.Task, error)
 }
 
 func (s *Server) getTaskChecked(id string) (tasks.Task, bool, error) {

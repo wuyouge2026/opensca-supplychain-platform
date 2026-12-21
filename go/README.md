@@ -327,3 +327,19 @@ docker build -t opensca-go:local .
 - **多副本测试与 legacy 清单（3q）**：新增 Redis 并发消费者恰好一次、Stream 裁剪、租约过期接管集成测试；新增 503 语义单测；新增 `.project/specs/go-migration/legacy-call-inventory.md`（仓库内无旧 api 调用，`legacy-usage` 为空）。
 - **外部前提与脚本收尾（3r）**：`deploy-containers.ps1` 默认拒绝执行（需显式 `-Legacy`）；`.env.example` 增补 Redis/情报/外部前提项；新增 `.project/specs/go-migration/external-prerequisites.md`（记录当前 `GITHUB_TOKEN`/NVD 未配置、模型目录存在、training-worker 未装 torch/datasets）。
 - 验证：`go test`（tasks/httpapi/config/registrycfg/intelfeed）通过；容器网络内 Redis 集成测试通过；Python 语法检查通过；compose config 通过；切流栈全部 healthy。
+
+### Phase 3s：P2 风险修复（2026-12-21）
+
+- **Redis 创建+入队原子化**：新增 `CreateAndEnqueueChecked`（Lua：`SET` 状态 + `ZADD` 索引 + `XADD` 队列），HTTP 创建任务失败不再留下 queued 残留任务；兼容旧路径保留 Enqueue 失败标记 failed。
+- **敏感 URL 脱敏**：`sanitizeRequestForStorage` 对 `*_url` 字段移除 `user:password@` userinfo（`repo_url` 等），Redis/SQLite 不再落盘内嵌凭据；私有仓库凭据继续走 `OPENSCA_SCM_TOKEN/OPENSCA_SCM_USERNAME`。实测 Redis 任务记录 `contains_secret=False`，`repo_url=https://example.invalid/r.git`。
+- **Redis 暴露面收紧**：compose 切流 overlay 中 `redis` 使用 `ports: !override []`，不再向宿主机发布 6379（仅内部网络可达）；仍保留 AOF/maxmemory/noeviction。
+- **多副本验证**：容器网络 Redis 集成测试新增原子创建+入队校验（XLEN 仅 +1、读回任务且脱敏），并发消费者/裁剪/租约过期/503 测试全部通过；线上双副本 POST→GET 跨副本任务流正常，单个任务仅入队一条消息。
+- 旧 Python 单文件 compose 头部标注 legacy 回滚说明；外部调用清单/前提文档沿用 Phase 3q/3r。
+
+### Phase 3t：外部前提与 legacy 归档收尾（2026-12-21）
+
+- **活动度匿名降级**：`GITHUB_TOKEN` 未配置时 `startActivityRefresher` 自动把单次抓取仓库数限制为 10（原默认 200，匿名配额仅 60/h），并在启动日志明确提示；配置 token 后恢复全量。新增 `effectiveActivityMaxRepos` 单测。
+- **外部前提自动核查**：新增 `scripts/ops/check-external-prerequisites.ps1`（只读、不打印密钥），检查容器健康/旧栈未运行/`GITHUB_TOKEN`/`NVD_API_KEY`/模型目录与 ONNX/ai sidecar 依赖/training-worker 依赖/Redis AOF+内存+暴露面/Go `/health`；`-Strict` 在 WARN 时返回非零。实测：`warnings=4, failures=0`（`GITHUB_TOKEN`、`NVD_API_KEY`、模型无 ONNX、training 缺 torch/datasets）。
+- **修正外部前提文档**：实测模型目录仅含 PyTorch/TF/Flax 权重、无 `.onnx`，`opensca-ai` 有 onnxruntime/transformers 但无 torch → 当前 AI 推理不可用（全局 AI 关闭，不阻断扫描）；training-worker 仅 Celery 存活，不等价于训练依赖就绪。
+- **legacy 归档计划**：新增 `.project/specs/go-migration/legacy-archive-plan.md`，明确归档前置条件、保留的 `training-worker`/sidecar 边界与后续归档动作；当前继续保留 `--profile legacy` 回滚开关。
+- 验证：`go test ./cmd/opensca-go ./internal/tasks ./internal/httpapi` 通过；重建镜像并部署双副本 healthy；启动日志输出匿名限流降级提示；外部前提脚本检查通过（仅 4 个预期告警）。

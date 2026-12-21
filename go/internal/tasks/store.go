@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -96,13 +97,35 @@ func sanitizeRequestForStorage(request map[string]any) map[string]any {
 	}
 	clean := make(map[string]any, len(request))
 	for k, v := range request {
+		lower := strings.ToLower(k)
 		if isSensitiveRequestKey(k) {
 			clean[k] = ""
+			continue
+		}
+		// repo_url/dast_url 等 URL 可能内嵌 user:password@ 或 token；落盘/Redis 前去掉 userinfo。
+		if lower == "url" || strings.HasSuffix(lower, "_url") {
+			clean[k] = sanitizeURLUserinfo(v)
 			continue
 		}
 		clean[k] = v
 	}
 	return clean
+}
+
+// sanitizeURLUserinfo 移除 URL 中的 userinfo（保留 scheme/host/path/query），
+// 避免私有仓库/回调地址中内嵌的账号口令被持久化到 SQLite/Redis。
+// 私有仓库凭据应通过 OPENSCA_SCM_TOKEN/OPENSCA_SCM_USERNAME 注入。
+func sanitizeURLUserinfo(v any) any {
+	raw, ok := v.(string)
+	if !ok || strings.TrimSpace(raw) == "" {
+		return v
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.User == nil {
+		return v
+	}
+	u.User = nil
+	return u.String()
 }
 
 func mustJSONString(v any, fallback string) string {

@@ -1,6 +1,9 @@
 # ═══════════════════════════════════════════════════════════
-# OpenSCA Scanner — Docker Compose（第 1 周扫描服务闭环）
+# OpenSCA Scanner — Docker Compose（旧 Python api/worker/beat 栈，现仅作 legacy 回滚基础）
 # ═══════════════════════════════════════════════════════════
+# Phase 3n：当前切流部署必须叠加 docker-compose.go.yml（api/worker/beat 已在其中标记
+# profiles=legacy，不再默认启动；所有 Go 迁移/切流常量在该 overlay 中）。
+# 不要把旧栈与 Go 切流栈同时启动写同一 opensca-data/libpack 卷。
 #
 # 目标:
 #   - 本机 Docker Desktop 可直接启动
