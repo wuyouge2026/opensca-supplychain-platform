@@ -55,19 +55,37 @@ func New(cfg config.Config, runner scanjob.Runner) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("加载系统配置失败: %w", err)
 	}
+	// 任务注册表：OPENSCA_GO_TASK_DB 非空时使用 SQLite 持久化，重启后未完成任务自动重新入队。
+	var registry *tasks.Registry
+	if strings.TrimSpace(cfg.TaskDB) != "" {
+		taskStore, err := tasks.OpenStore(cfg.TaskDB)
+		if err != nil {
+			return nil, fmt.Errorf("打开任务持久化库失败: %w", err)
+		}
+		registry, err = tasks.NewRegistryWithStore(taskStore, cfg.TaskTTL, cfg.MaxTasks)
+		if err != nil {
+			return nil, fmt.Errorf("加载任务持久化库失败: %w", err)
+		}
+	} else {
+		registry = tasks.NewRegistry(cfg.TaskTTL, cfg.MaxTasks)
+	}
 	s := &Server{
 		cfg:      cfg,
 		tokens:   auth.NewInternalTokenChecker(cfg.InternalToken, cfg.InternalTokenPrevious),
-		registry: tasks.NewRegistry(cfg.TaskTTL, cfg.MaxTasks),
+		registry: registry,
 		store:    store,
 		runner:   runner,
 		client:   &http.Client{Timeout: cfg.CallbackTimeout},
 		mux:      http.NewServeMux(),
 	}
 	if s.client.Timeout <= 0 {
-		s.client.Timeout = 10 * time.Second
+		s.client.Timeout = 30 * time.Second
 	}
 	s.registerRoutes()
+	// 重启恢复：把上次进程退出时未完成的任务重新入队执行。
+	for _, id := range registry.ResumableIDs() {
+		go s.executeTask(id)
+	}
 	return s, nil
 }
 
@@ -78,6 +96,9 @@ func (s *Server) Handler() http.Handler {
 
 // Registry 暴露注册表给测试（只读用法）。
 func (s *Server) Registry() *tasks.Registry { return s.registry }
+
+// Close 释放 Server 持有的持久化资源（任务库等）。
+func (s *Server) Close() error { return s.registry.Close() }
 
 func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /health", s.handleHealth)

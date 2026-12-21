@@ -36,13 +36,21 @@ import base64
 import logging
 import re
 import tempfile
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import ValidationError
 
-from opensca_scanner.core.models import Report
+from opensca_scanner.core.models import (
+    Component,
+    DimensionScores,
+    EnhancedComponent,
+    Finding,
+    Report,
+    Vulnerability,
+)
 from opensca_scanner.core.report.html_renderer import HTMLRenderer
 from opensca_scanner.core.report.json_renderer import JSONRenderer
 from opensca_scanner.core.report.pdf_renderer import PDFRenderer
@@ -88,14 +96,133 @@ def _parse_formats(raw: Any) -> list[str]:
     return formats
 
 
+def _looks_like_renderer_report(raw: dict[str, Any]) -> bool:
+    """判断是否为 JSONRenderer 形态（report.json：schemaVersion/summary/components/findings）。
+
+    注意与内部模型形态区分：内部形态有 enhanced_components / all_findings。
+    """
+    if "enhanced_components" in raw or "all_findings" in raw:
+        return False
+    return any(k in raw for k in ("schemaVersion", "components", "findings", "summary"))
+
+
+def _finding_from_renderer(raw: dict[str, Any]) -> Finding:
+    """把 JSONRenderer 的 finding 字典转为 Finding 模型（去掉 schemaVersion）。"""
+    data = {k: v for k, v in raw.items() if k != "schemaVersion"}
+    data.setdefault("rule_id", "")
+    data.setdefault("rule_name", "")
+    data.setdefault("category", "")
+    data.setdefault("severity", "medium")
+    data.setdefault("description", "")
+    if data.get("extra_data") is None:
+        data["extra_data"] = {}
+    return Finding(**data)
+
+
+def _report_from_renderer_dict(raw: dict[str, Any]) -> Report:
+    """把 JSONRenderer 形态的 report.json 还原为内部 Report 模型。
+
+    背景（2026-12-21 修复）：Spring 标准报告生成（ReportGenerationService）会把对象存储中的
+    report.json（JSONRenderer 形态：components/findings/summary）作为 ``report`` 直接传给本端点；
+    而 ``Report(**raw)`` 只认内部模型字段（enhanced_components/all_findings），结果是
+    components/findings 全部被忽略，渲染出空白报告。这里做一次形态转换。
+    """
+    engine = raw.get("engine") if isinstance(raw.get("engine"), dict) else {}
+    summary = raw.get("summary") if isinstance(raw.get("summary"), dict) else {}
+    dims = raw.get("dimension_scores")
+    if not isinstance(dims, dict):
+        dims = summary.get("dimension_scores") if isinstance(summary.get("dimension_scores"), dict) else {}
+
+    components: list[EnhancedComponent] = []
+    for item in raw.get("components") or []:
+        if not isinstance(item, dict):
+            continue
+        component = Component(
+            name=str(item.get("name") or ""),
+            vendor=str(item.get("vendor") or ""),
+            version=str(item.get("version") or ""),
+            language=str(item.get("language") or ""),
+            paths=list(item.get("paths") or []),
+            purl=str(item.get("purl") or ""),
+            license_name=str(item.get("license_name") or ""),
+            license_spdx_id=str(item.get("license_spdx_id") or ""),
+        )
+        vulnerabilities = [
+            Vulnerability(**v)
+            for v in (item.get("matched_vulnerabilities") or [])
+            if isinstance(v, dict)
+        ]
+        component_findings = [
+            _finding_from_renderer(f)
+            for f in (item.get("findings") or [])
+            if isinstance(f, dict)
+        ]
+        suggested_fix = item.get("suggested_fix")
+        components.append(
+            EnhancedComponent(
+                component=component,
+                matched_vulnerabilities=vulnerabilities,
+                findings=component_findings,
+                risk_score=float(item.get("risk_score") or 0.0),
+                risk_level=str(item.get("risk_level") or "unknown"),
+                suggested_fix=suggested_fix if isinstance(suggested_fix, dict) else {},
+            )
+        )
+
+    all_findings = [
+        _finding_from_renderer(f)
+        for f in (raw.get("findings") or [])
+        if isinstance(f, dict)
+    ]
+    sbom_entries = [dict(s) for s in (raw.get("sbom") or []) if isinstance(s, dict)]
+    dimension_scores = DimensionScores(
+        **{
+            k: float(dims.get(k, 0.0) or 0.0)
+            for k in (
+                "vulnerability_density",
+                "exploit_difficulty",
+                "malicious_risk",
+                "license_risk",
+                "source_risk",
+                "version_policy",
+                "deprecated",
+            )
+        }
+    )
+    return Report(
+        project_name=str(raw.get("project_name") or "project"),
+        scan_time=raw.get("scan_time") or datetime.now(),
+        engine_version=str(engine.get("version") or "1.0.0"),
+        total_components=int(summary.get("total_components", len(components)) or 0),
+        vulnerable_components=int(summary.get("vulnerable_components", 0) or 0),
+        overall_score=float(summary.get("overall_score", 0.0) or 0.0),
+        overall_level=str(summary.get("overall_level") or "unknown"),
+        dimension_scores=dimension_scores,
+        enhanced_components=components,
+        all_findings=all_findings,
+        sbom_entries=sbom_entries,
+        tool_name=str(engine.get("name") or "OpenSCA Scanner"),
+        tool_version=str(engine.get("version") or "1.0.0"),
+        detector_status=raw.get("detector_status") if isinstance(raw.get("detector_status"), dict) else {},
+    )
+
+
 def _parse_report(payload: dict[str, Any]) -> Report:
-    """把 ``report.json`` 内容还原为 ``Report`` 模型；缺失或形状不对给 400。"""
+    """把 ``report.json`` 内容还原为 ``Report`` 模型；缺失或形状不对给 400。
+
+    同时兼容两种形态：
+    - 内部模型形态（enhanced_components/all_findings，Go 扫描器渲染时使用）；
+    - JSONRenderer 形态（report.json：schemaVersion/summary/components/findings，
+      Spring ReportGenerationService 标准报告再生成使用）。
+    """
     raw_report = payload.get("report")
     if raw_report is None:
         raise HTTPException(status_code=400, detail="缺少 report（完整 Report 模型）")
     if not isinstance(raw_report, dict):
         raise HTTPException(status_code=400, detail="report 必须是对象（Report 模型）")
     try:
+        if _looks_like_renderer_report(raw_report):
+            return _report_from_renderer_dict(raw_report)
         return Report(**raw_report)
     except (ValidationError, TypeError, ValueError) as exc:
         raise HTTPException(

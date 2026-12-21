@@ -58,8 +58,10 @@ func main() {
 		runner = &scanjob.ScanRunner{
 			Store:                store,
 			RulesDir:             cfg.RulesDir,
+			WorkRoot:             cfg.ScanWorkRoot,
 			AllowedOutboundHosts: cfg.AllowedOutboundHosts,
 			DocURL:               cfg.DocURL,
+			AIURL:                cfg.AIURL,
 			InternalToken:        cfg.InternalToken,
 		}
 	case "", "unavailable":
@@ -71,6 +73,11 @@ func main() {
 	if err != nil {
 		log.Fatalf("opensca-go 启动失败: %v", err)
 	}
+	defer func() {
+		if err := server.Close(); err != nil {
+			log.Printf("关闭服务资源失败: %v", err)
+		}
+	}()
 	httpServer := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           server.Handler(),

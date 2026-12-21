@@ -3,13 +3,18 @@
 #
 # 用法（在 opensca/ 目录）：
 #   1) 旧栈已运行：docker compose up -d
-#   2) 构建切流镜像：docker compose -f docker-compose.yml -f docker-compose.go.yml build opensca-go
+#   2) 构建切流镜像：docker compose -f docker-compose.yml -f docker-compose.go.yml build opensca-go opensca-doc
 #   3) 导入旧系统配置并关闭全局 AI/LLM（切流前决策）：
 #        docker compose -f docker-compose.yml -f docker-compose.go.yml run --rm --entrypoint /usr/local/bin/opensca-go \
 #          opensca-go import-config --url http://api:8000 --token "$OPENSCA_INTERNAL_TOKEN" \
 #          --out /app/data/system_config.json --disable-ai
 #   4) 启动：docker compose -f docker-compose.yml -f docker-compose.go.yml up -d
 #   回滚：去掉 -f docker-compose.go.yml 重新 up -d spring-api（旧 api/worker/beat 始终保留）。
+#
+# 组件（Phase 3c：未迁移能力与配置缺口补齐）：
+#   - opensca-go：扫描主服务（Go 二进制叠加在 scanner 镜像上，含引擎/CLI）；
+#   - opensca-doc：文档渲染 sidecar（精简镜像，仅渲染依赖）；
+#   - opensca-ai：AI / Copilot / 模型管理 / DepReach 适配 sidecar（AI 仍默认关闭，见 system_config）；
 #
 # 保留的旧 Python 服务：
 #   - api：作为 OPENSCA_LEGACY_SCANNER_URL 的 legacy 反代目标（/api/rulehub/*、/api/fix/*、/api/intel/*、
@@ -40,21 +45,33 @@ services:
       api:
         condition: service_healthy
     volumes:
-      # 与旧 api 共用 /app/data：系统配置（system_config.json）、libpack 可写平台目录
+      # 与旧 api 共用 /app/data：系统配置（system_config.json）、libpack 可写平台目录；
+      # /app/data/scan-work 作为 Go 与 opensca-ai（DepReach）共享的扫描工作目录（OPENSCA_GO_SCAN_WORK_ROOT）
       - opensca-data:/app/data
       - trivy-cache:/app/.cache/trivy
       - osv-cache:/app/.cache/osv-scanner
+      # DepReach / AppThreat VDB 漏洞数据（与旧 api / worker 共用 appthreat-data，避免 Go 侧空库）
+      - appthreat-data:/app/.local/share
       - libpack:/opt/opensca/libpack:ro
       - opensca-output:/app/output
       - ./config.json:/app/config.json:ro
       - ./VERSION:/app/VERSION:ro
       - ${OPENSCA_LINUX_CLI_PATH:-./docker/cli/opensca-cli}:/opt/opensca/bin/opensca-cli:ro
+      # 自定义规则目录（Spring 下发的 custom_rules_path 落在此目录；此前 Go 容器不可见 → 自定义规则缺口）
+      - ./data/custom-rules:/app/data/custom-rules
+      # AI 模型目录（与 spring-api 同源；仅 AI 开启时使用，不影响默认关闭的切流口径）
+      - ${OPENSCA_MODEL_DIR:-D:/Thinkpad/Desktop/新的/供应链/chinese-roberta-wwm-ext}:/models/chinese-roberta-wwm-ext:ro
+      - ${OPENSCA_FINE_TUNED_DIR:-D:/Thinkpad/Desktop/新的/供应链/models/fine-tuned}:/models/fine-tuned:ro
     environment:
       OPENSCA_GO_ADDR: ":8000"
       OPENSCA_VERSION: ${VERSION:-go-cutover}
       # 扫描执行器：Go 扫描核心 + 对象存储上传（result.json / report.json / HTML/PDF）
       OPENSCA_GO_RUNNER: "scan"
       OPENSCA_GO_CONFIG_FILE: "/app/data/system_config.json"
+      # 任务注册表 SQLite 持久化（容器重启不丢在途任务；与旧 api 共享 opensca-data 卷，文件名独立）
+      OPENSCA_GO_TASK_DB: "/app/data/opensca_go_tasks.db"
+      # 扫描工作目录（Go 与 opensca-ai 共享 opensca-data 卷，DepReach sidecar 需读取 project_path）
+      OPENSCA_GO_SCAN_WORK_ROOT: "/app/data/scan-work"
       OPENSCA_INTERNAL_TOKEN: "${OPENSCA_INTERNAL_TOKEN:?OPENSCA_INTERNAL_TOKEN is required}"
       OPENSCA_INTERNAL_TOKEN_PREVIOUS: ${OPENSCA_INTERNAL_TOKEN_PREVIOUS:-}
       # 出站白名单：Spring 回调 + 内网仓库（如需）
@@ -68,6 +85,8 @@ services:
       OPENSCA_LIBPACK_ROOT: ${OPENSCA_LIBPACK_ROOT:-/opt/opensca/libpack/current}
       OPENSCA_CN_VULN_DB: ${OPENSCA_CN_VULN_DB:-}
       OPENSCA_NETWORK_MODE: ${OPENSCA_NETWORK_MODE:-online}
+      # 离线环境关闭 semgrep 联网版本检查（与旧 api 对齐）
+      SEMGREP_ENABLE_VERSION_CHECK: "0"
       # 路径白名单（scan_guard 等价）：外部引擎与只读输入必须落在允许根目录内
       OPENSCA_TOOL_ROOTS: "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/opensca/bin:/opt/jelly/bin"
       OPENSCA_INPUT_ROOTS: "/app:/data:/models:/opt/opensca:/opt/jelly:/tmp"
@@ -94,10 +113,80 @@ services:
       retries: 3
       start_period: 20s
 
-  # 过渡期 opensca-doc sidecar：直接复用 opensca-scanner 镜像（Phase 3b 替换为精简 doc 镜像，
-  # 仅保留 Jinja2/Playwright/docxtpl/checklist 所需依赖，不含 torch/transformers）。
+  # opensca-ai sidecar（Phase 3c）：AI / Copilot / 模型管理 / DepReach 适配。
+  # 修复配置缺口：此前 OPENSCA_AI_URL 指向不存在的 opensca-ai:8000，AI/Copilot/模型管理请求经 Go 反代 502。
+  # 切流决策不变：全局 ai_enabled/llm_enabled=false；未配置模型/LLM 时相关端点按既有语义 fail-closed。
+  opensca-ai:
+    build:
+      context: .
+      dockerfile: Dockerfile.ai
+      args:
+        APT_MIRROR: ${APT_MIRROR:-}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+    image: opensca-ai:${AI_TAG:-cutover}
+    container_name: opensca-ai
+    restart: unless-stopped
+    networks:
+      - opensca-net
+    depends_on:
+      redis:
+        condition: service_healthy
+    volumes:
+      - opensca-data:/app/data
+      - appthreat-data:/app/.local/share
+      - opensca-output:/app/output
+      - libpack:/opt/opensca/libpack:ro
+      - ./opensca_scanner/opensca_scanner:/app/opensca_scanner:ro
+      - ./config.json:/app/config.json:ro
+      - ./VERSION:/app/VERSION:ro
+      - ${OPENSCA_MODEL_DIR:-D:/Thinkpad/Desktop/新的/供应链/chinese-roberta-wwm-ext}:/models/chinese-roberta-wwm-ext:ro
+      - ${OPENSCA_FINE_TUNED_DIR:-D:/Thinkpad/Desktop/新的/供应链/models/fine-tuned}:/models/fine-tuned:ro
+    environment:
+      DATA_DIR: /app/data
+      OPENSCA_REQUIRE_AUTH: ${OPENSCA_REQUIRE_AUTH:-true}
+      OPENSCA_JWT_SECRET: "${OPENSCA_JWT_SECRET:?OPENSCA_JWT_SECRET is required (>=32 bytes random)}"
+      OPENSCA_INTERNAL_TOKEN: "${OPENSCA_INTERNAL_TOKEN:?OPENSCA_INTERNAL_TOKEN is required}"
+      OPENSCA_INTERNAL_TOKEN_PREVIOUS: ${OPENSCA_INTERNAL_TOKEN_PREVIOUS:-}
+      OPENSCA_ALLOWED_OUTBOUND_HOSTS: ${OPENSCA_ALLOWED_OUTBOUND_HOSTS:-spring-api}
+      OPENSCA_LLM_EGRESS: ${OPENSCA_LLM_EGRESS:-allowlist}
+      OPENSCA_NETWORK_MODE: ${OPENSCA_NETWORK_MODE:-online}
+      OPENSCA_RULES_DIR: ${OPENSCA_RULES_DIR:-/app/data/libpack/platform}
+      OPENSCA_LIBPACK_ROOT: ${OPENSCA_LIBPACK_ROOT:-/opt/opensca/libpack/current}
+      OPENSCA_CN_VULN_DB: ${OPENSCA_CN_VULN_DB:-}
+      # 系统配置单一事实源：切流后由 Go 的 /app/data/system_config.json 生效
+      # （旧 Python scan_results.json 仍保留切流前 ai_enabled/llm_enabled=true 快照，不能作为 AI sidecar 的配置源）。
+      OPENSCA_SYSTEM_CONFIG_FILE: "/app/data/system_config.json"
+      REDIS_URL: "redis://redis:6379/0"
+      MINIO_ENDPOINT: "http://minio:9000"
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-opensca}
+      MINIO_SECRET_KEY: "${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}"
+      MINIO_BUCKET: "opensca-artifacts"
+      # DepReach sidecar 适配：项目目录来自 Go 的扫描工作目录（共享 opensca-data 卷）
+      OPENSCA_DEPREACH_WORK_ROOT: "/app/data/scan-work"
+      OPENSCA_MODULE_ROOTS: "/app:/usr/local/lib/python3.13/site-packages"
+      OPENSCA_DEPREACH_TIMEOUT_SECONDS: ${OPENSCA_DEPREACH_TIMEOUT_SECONDS:-600}
+      OPENSCA_DEPREACH_SKIP_UPDATE: ${OPENSCA_DEPREACH_SKIP_UPDATE:-true}
+      HOME: /app
+      PYTHONPATH: /app
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
+      interval: 20s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  # opensca-doc sidecar（Phase 3b 精简 doc 镜像）：仅装文档渲染依赖（fastapi/jinja2/
+  # docxtpl/python-docx/playwright 等），不再复用 4.4GB 全量 opensca-scanner 镜像。
+  # 构建：docker compose -f docker-compose.yml -f docker-compose.go.yml build opensca-doc
   opensca-doc:
-    image: opensca-scanner:${SCANNER_TAG:-latest}
+    build:
+      context: .
+      dockerfile: Dockerfile.doc
+      args:
+        SCANNER_TAG: ${SCANNER_TAG:-latest}
+        APT_MIRROR: ${APT_MIRROR:-}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+    image: opensca-doc:${DOC_TAG:-cutover}
     container_name: opensca-doc
     restart: unless-stopped
     networks:
@@ -130,7 +219,7 @@ services:
       PLAYWRIGHT_BROWSERS_PATH: /opt/ms-playwright
       HOME: /app
       PYTHONPATH: /app
-    command: python -m uvicorn opensca_scanner.service.fastapi_app:app --host 0.0.0.0 --port 8000
+    command: python -m uvicorn opensca_scanner.service.doc_sidecar_app:app --host 0.0.0.0 --port 8000
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
       interval: 20s
@@ -149,5 +238,6 @@ services:
       SCANNER_BASE_URL: "http://opensca-go:8000/api/internal/scanner"
       SCANNER_BUSINESS_URL: "http://opensca-go:8000/api"
       SCANNER_GRAPH_URL: "http://opensca-go:8000/api/internal/graph/supply-chain"
-      # 切流前决策：先禁用 DepReach（Go 侧待 opensca-ai sidecar adapter 接入后再开启）
-      SCANNER_DEPREACH_PATH: ""
+      # DepReach：Phase 3c 起由 opensca-ai sidecar 适配（Go 扫描阶段调用 /api/internal/depreach/scan）；
+      # 显式设为空可关闭（compose 插值使用 `-`：.env 缺省时取站点默认模块目录，显式空值保持禁用）。
+      SCANNER_DEPREACH_PATH: ${SCANNER_DEPREACH_PATH-/usr/local/lib/python3.13/site-packages}

@@ -108,24 +108,29 @@ def activate_artifact(version: str, actor: str = Depends(_actor)) -> dict[str, A
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    # 复用应用自身的配置读写（与 /api/system/config 完全同源）。
-    # 注意：不能用 create_storage() 另建实例——JSON 存储每实例各自缓存，另建实例写盘后
-    # 应用侧单例仍返回旧值（本次实测到的缓存不一致）。
-    from opensca_scanner.service.fastapi_app import (  # noqa: WPS433  延迟导入避免循环依赖
-        _SYSTEM_CONFIG,
-        _load_named_config,
-        _save_named_config,
-    )
+    # 切流后（opensca-ai sidecar 设置 OPENSCA_SYSTEM_CONFIG_FILE）：写 Go 单一事实源
+    # /app/data/system_config.json（与 Go /api/system/config 同源）；不再导入 fastapi_app。
+    # 未设置时保持旧行为（复用应用自身配置单例，避免另建 storage 实例的缓存不一致）。
+    from opensca_scanner.service.runtime_config import configured_path, update_system_config
 
-    current = _load_named_config("system_config", _SYSTEM_CONFIG)
-    current["ai_model_path"] = str(meta["path"])
-    _save_named_config(
-        "system_config",
-        current,
-        {"username": actor},
-        "activate_model_artifact",
-    )
-    logger.info("已启用模型产物 %s -> %s", version, meta["path"])
+    if configured_path():
+        update_system_config({"ai_model_path": str(meta["path"])})
+    else:
+        from opensca_scanner.service.fastapi_app import (  # noqa: WPS433  延迟导入避免循环依赖
+            _SYSTEM_CONFIG,
+            _load_named_config,
+            _save_named_config,
+        )
+
+        current = _load_named_config("system_config", _SYSTEM_CONFIG)
+        current["ai_model_path"] = str(meta["path"])
+        _save_named_config(
+            "system_config",
+            current,
+            {"username": actor},
+            "activate_model_artifact",
+        )
+    logger.info("已启用模型产物 %s -> %s（操作者 %s）", version, meta["path"], actor)
     return {"status": "ok", "ai_model_path": str(meta["path"]), "artifact": meta}
 
 @router.post("/artifacts/{version}/export-onnx")

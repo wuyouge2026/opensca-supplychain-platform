@@ -8,6 +8,8 @@ package tasks
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
+	"log"
 	"sync"
 	"time"
 )
@@ -50,15 +52,20 @@ type Task struct {
 }
 
 // Registry 是并发安全的任务注册表。
+//
+// 可选 SQLite 持久化（store 非空）：每次状态变更落盘；重启时 NewRegistryWithStore
+// 加载未完成任务并重新入队（ResumableIDs），避免容器重启丢失在途任务。
 type Registry struct {
-	mu    sync.Mutex
-	tasks map[string]*Task
-	ttl   time.Duration
-	max   int
-	now   func() time.Time
+	mu        sync.Mutex
+	tasks     map[string]*Task
+	ttl       time.Duration
+	max       int
+	now       func() time.Time
+	store     *Store
+	resumable []string
 }
 
-// NewRegistry 构造注册表；ttl<=0 时默认 24h，max<=0 时默认 1000。
+// NewRegistry 构造纯内存注册表；ttl<=0 时默认 24h，max<=0 时默认 1000。
 func NewRegistry(ttl time.Duration, max int) *Registry {
 	if ttl <= 0 {
 		ttl = 24 * time.Hour
@@ -71,6 +78,89 @@ func NewRegistry(ttl time.Duration, max int) *Registry {
 		ttl:   ttl,
 		max:   max,
 		now:   time.Now,
+	}
+}
+
+// NewRegistryWithStore 构造带 SQLite 持久化的注册表：
+//   - 加载库中未过期任务；
+//   - 上次进程退出时仍为 queued/running 的任务重置为 queued（服务重启恢复执行）；
+//   - ResumableIDs 返回需要重新入队的任务 ID（调用方启动后逐个 execute）。
+func NewRegistryWithStore(store *Store, ttl time.Duration, max int) (*Registry, error) {
+	if store == nil {
+		return nil, fmt.Errorf("任务持久化 store 不能为空")
+	}
+	r := NewRegistry(ttl, max)
+	r.store = store
+	persisted, err := store.LoadAll()
+	if err != nil {
+		return nil, err
+	}
+	now := r.now()
+	for _, t := range persisted {
+		if t.UpdatedAt.IsZero() {
+			t.UpdatedAt = now
+		}
+		if t.CreatedAt.IsZero() {
+			t.CreatedAt = t.UpdatedAt
+		}
+		if now.Sub(t.UpdatedAt) > r.ttl {
+			// 已超过保留期：与内存注册表 TTL 淘汰口径一致，直接清理。
+			_ = store.Delete(t.ScannerTaskID)
+			continue
+		}
+		if !IsTerminal(t.Status) {
+			// 上次进程退出时未完成（queued/running）：重置为 queued 并重新入队。
+			// Go 扫描 Runner 对同一请求可安全重跑（产物覆盖上传；Spring 入库按任务/项目去重）。
+			t.Status = StatusQueued
+			t.Progress = 0
+			t.StageMessage = "服务重启，任务重新排队"
+			// 清空上次未完成执行可能残留的终态字段，避免恢复期间对外暴露旧摘要/错误
+			t.Error = ""
+			t.Summary = map[string]any{}
+			t.ResultObjectKey = ""
+			t.ReportObjectKeys = []string{}
+			t.UpdatedAt = now
+			if err := store.Save(t); err != nil {
+				log.Printf("任务持久化失败（重启恢复，task=%s）: %v", t.ScannerTaskID, err)
+			}
+			r.resumable = append(r.resumable, t.ScannerTaskID)
+		}
+		r.tasks[t.ScannerTaskID] = t
+	}
+	return r, nil
+}
+
+// Close 关闭注册表持有的持久化存储（纯内存注册表为空操作）。
+func (r *Registry) Close() error {
+	if r == nil || r.store == nil {
+		return nil
+	}
+	return r.store.Close()
+}
+
+// ResumableIDs 返回启动时需要重新入队执行的任务 ID（仅 NewRegistryWithStore 加载时填充）。
+func (r *Registry) ResumableIDs() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.resumable...)
+}
+
+// persistLocked 将任务写入持久化存储；调用方持锁。失败只记日志（不阻断内存状态更新）。
+func (r *Registry) persistLocked(t *Task) {
+	if r.store == nil || t == nil {
+		return
+	}
+	if err := r.store.Save(t); err != nil {
+		log.Printf("任务持久化失败（task=%s）: %v", t.ScannerTaskID, err)
+	}
+}
+
+func (r *Registry) deletePersistedLocked(id string) {
+	if r.store == nil || id == "" {
+		return
+	}
+	if err := r.store.Delete(id); err != nil {
+		log.Printf("任务持久化删除失败（task=%s）: %v", id, err)
 	}
 }
 
@@ -97,6 +187,7 @@ func (r *Registry) Create(businessTaskID string, request map[string]any) Task {
 	for len(r.tasks) > r.max {
 		r.evictOldestLocked()
 	}
+	r.persistLocked(t)
 	return cloneTask(t)
 }
 
@@ -201,6 +292,7 @@ func (r *Registry) Cancel(id string) (Task, bool, bool) {
 	t.Status = StatusCancelled
 	t.StageMessage = "已取消"
 	t.UpdatedAt = r.now()
+	r.persistLocked(t)
 	return cloneTask(t), true, true
 }
 
@@ -219,6 +311,9 @@ func (r *Registry) update(id string, fn func(t *Task, now time.Time) bool) (Task
 		return Task{}, false
 	}
 	changed := fn(t, r.now())
+	if changed {
+		r.persistLocked(t)
+	}
 	return cloneTask(t), changed
 }
 
@@ -227,6 +322,7 @@ func (r *Registry) evictLocked(now time.Time) {
 	for id, t := range r.tasks {
 		if now.Sub(t.UpdatedAt) > r.ttl {
 			delete(r.tasks, id)
+			r.deletePersistedLocked(id)
 		}
 	}
 }
@@ -241,6 +337,7 @@ func (r *Registry) evictOldestLocked() {
 	}
 	if oldestID != "" {
 		delete(r.tasks, oldestID)
+		r.deletePersistedLocked(oldestID)
 	}
 }
 

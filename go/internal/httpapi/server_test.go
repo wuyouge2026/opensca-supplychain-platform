@@ -73,6 +73,7 @@ func newTestServer(t *testing.T, runner scanjob.Runner, mutate func(*config.Conf
 	}
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
+	t.Cleanup(func() { _ = srv.Close() })
 	return ts
 }
 

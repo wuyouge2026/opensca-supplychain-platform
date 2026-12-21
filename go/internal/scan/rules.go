@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -104,6 +105,8 @@ type RuleData struct {
 	CNVulnSQLiteRecords int
 	// EOLDB 是组件生命周期规则的 EOL 表（rules_dir/eol-db.json 可用时覆盖，否则内置表）。
 	EOLDB []eolEntry
+	// CustomRules 是自定义规则目录加载的规则（CustomRulesPath；按 priority 稳定排序执行）。
+	CustomRules []CustomRule
 }
 
 func loadJSONFile(path string, out any) bool {
@@ -160,33 +163,50 @@ func LoadRuleData(rulesDir string) *RuleData {
 // cnVulnSeverityMap 对齐 CNVulnRule.SEVERITY_MAP。
 var cnVulnSeverityMap = map[int]string{1: "critical", 2: "high", 3: "medium", 4: "low", 0: "info"}
 
-// AnalyzeComponent 按 Python 默认规则优先级（10/20/30/40/48/50/55）对单组件执行已启用规则。
+// AnalyzeComponent 按 Python 规则优先级（内置 10/20/30/40/45/48/50/55 + 自定义规则 priority）
+// 对单组件执行已启用规则。
 // allComponents 是项目全部组件（LicenseCompatibilityRule 需要跨组件比对）。
+//
+// 排序口径与 Python Pipeline 一致：按 priority 升序稳定排序；内置规则先注册，
+// 同优先级的自定义规则排在其后（CustomRuleLoader 在默认规则之后注册）。
 func (d *RuleData) AnalyzeComponent(comp Component, allComponents []Component, flags RuleFlags) []Finding {
-	findings := []Finding{}
+	type ruleStep struct {
+		priority int
+		run      func() []Finding
+	}
+	steps := make([]ruleStep, 0, 8+len(d.CustomRules))
 	if flags.CNVuln {
-		findings = append(findings, d.analyzeCNVuln(comp)...)
+		steps = append(steps, ruleStep{10, func() []Finding { return d.analyzeCNVuln(comp) }})
 	}
 	if flags.Malicious {
-		findings = append(findings, d.analyzeMalicious(comp)...)
+		steps = append(steps, ruleStep{20, func() []Finding { return d.analyzeMalicious(comp) }})
 	}
 	if flags.SourceRisk {
-		findings = append(findings, d.analyzeSourceRisk(comp)...)
+		steps = append(steps, ruleStep{30, func() []Finding { return d.analyzeSourceRisk(comp) }})
 	}
 	if flags.VersionPolicy {
-		findings = append(findings, analyzeVersionPolicy(comp)...)
+		steps = append(steps, ruleStep{40, func() []Finding { return analyzeVersionPolicy(comp) }})
 	}
 	if flags.Lifecycle {
-		findings = append(findings, AnalyzeComponentLifecycle(comp, d.EOLDB)...)
+		steps = append(steps, ruleStep{45, func() []Finding { return AnalyzeComponentLifecycle(comp, d.EOLDB) }})
 	}
 	if flags.LicenseCompat {
-		findings = append(findings, AnalyzeLicenseCompatibility(comp, allComponents)...)
+		steps = append(steps, ruleStep{48, func() []Finding { return AnalyzeLicenseCompatibility(comp, allComponents) }})
 	}
 	if flags.LicenseCheck {
-		findings = append(findings, d.analyzeLicenseCheck(comp)...)
+		steps = append(steps, ruleStep{50, func() []Finding { return d.analyzeLicenseCheck(comp) }})
 	}
 	if flags.ContainerCheck {
-		findings = append(findings, AnalyzeContainerConfig(comp)...)
+		steps = append(steps, ruleStep{55, func() []Finding { return AnalyzeContainerConfig(comp) }})
+	}
+	for _, rule := range d.CustomRules {
+		r := rule
+		steps = append(steps, ruleStep{r.Priority, func() []Finding { return r.AnalyzeComponent(comp) }})
+	}
+	sort.SliceStable(steps, func(i, j int) bool { return steps[i].priority < steps[j].priority })
+	findings := []Finding{}
+	for _, step := range steps {
+		findings = append(findings, step.run()...)
 	}
 	return findings
 }

@@ -20,7 +20,7 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.DocURL != "http://opensca-doc:8000" || cfg.AIURL != "http://opensca-ai:8000" {
 		t.Fatalf("sidecar defaults wrong: %q %q", cfg.DocURL, cfg.AIURL)
 	}
-	if cfg.CallbackTimeout != 10*time.Second || cfg.TaskTimeout != 60*time.Minute || cfg.TaskTTL != 24*time.Hour {
+	if cfg.CallbackTimeout != 30*time.Second || cfg.TaskTimeout != 60*time.Minute || cfg.TaskTTL != 24*time.Hour {
 		t.Fatalf("timeout defaults wrong: %+v", cfg)
 	}
 	if cfg.MaxTasks != 1000 || cfg.Version != "dev" {
@@ -64,8 +64,8 @@ func TestLoadInvalidNumbersFallback(t *testing.T) {
 	if cfg.MaxTasks != 1000 {
 		t.Fatalf("MaxTasks = %d, want fallback 1000", cfg.MaxTasks)
 	}
-	if cfg.CallbackTimeout != 10*time.Second {
-		t.Fatalf("CallbackTimeout = %v, want 10s", cfg.CallbackTimeout)
+	if cfg.CallbackTimeout != 30*time.Second {
+		t.Fatalf("CallbackTimeout = %v, want 30s", cfg.CallbackTimeout)
 	}
 	if cfg.TaskTTL != 24*time.Hour {
 		t.Fatalf("TaskTTL = %v, want 24h", cfg.TaskTTL)

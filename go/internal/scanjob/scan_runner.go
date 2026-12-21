@@ -46,11 +46,15 @@ type ScanRunner struct {
 	SCMToken             string
 	SCMUsername          string
 	Now                  func() time.Time
-	// DocURL / InternalToken 用于调用 opensca-doc sidecar 渲染 HTML/PDF；
-	// 空值时回落环境变量 OPENSCA_DOC_URL（默认 http://opensca-doc:8000）/ OPENSCA_INTERNAL_TOKEN。
-	DocURL           string
-	InternalToken    string
-	RenderHTTPClient *http.Client
+	// DocURL / AIURL / InternalToken 用于调用 sidecar：
+	//   - DocURL：opensca-doc 渲染 HTML/PDF（空时回落 OPENSCA_DOC_URL，默认 http://opensca-doc:8000）；
+	//   - AIURL：opensca-ai 的 DepReach 适配（空时回落 OPENSCA_AI_URL，默认 http://opensca-ai:8000）；
+	//   - InternalToken：内部凭据（空时回落 OPENSCA_INTERNAL_TOKEN）。
+	DocURL             string
+	AIURL              string
+	InternalToken      string
+	RenderHTTPClient   *http.Client
+	DepReachHTTPClient *http.Client
 }
 
 const unknownBinaryRejectBytes = 64 * 1024 * 1024
@@ -96,6 +100,12 @@ func (r *ScanRunner) Run(ctx context.Context, request map[string]any, progress P
 		return Result{}, err
 	}
 
+	if root := strings.TrimSpace(r.WorkRoot); root != "" {
+		// opensca-ai（DepReach）需在共享卷中读取 project_path，工作目录根必须先存在。
+		if err := os.MkdirAll(root, 0o755); err != nil {
+			return Result{}, fmt.Errorf("创建扫描工作目录根失败: %w", err)
+		}
+	}
 	workDir, err := os.MkdirTemp(r.WorkRoot, "opensca-scan-go-")
 	if err != nil {
 		return Result{}, fmt.Errorf("创建任务工作目录失败: %w", err)
@@ -248,9 +258,7 @@ func rejectUnsupportedRequest(request map[string]any) error {
 	if reqBool(request, "enable_llm", false) && strings.TrimSpace(reqString(request, "llm_api_key", "")) != "" {
 		return errors.New("LLM 版本区间辅助抽取尚未迁入 Go 主服务（Phase 2b），请关闭 LLM 或继续使用 Python scanner")
 	}
-	if strings.TrimSpace(reqString(request, "custom_rules_path", "")) != "" {
-		return errors.New("自定义规则目录（custom_rules_path）尚未迁入 Go 主服务（Phase 2b）")
-	}
+	// 自定义规则目录（custom_rules_path）自 Phase 3c 起由 Go 扫描核心直接加载（YAML/JSON），不再 fail-fast。
 	return nil
 }
 
@@ -308,6 +316,7 @@ func (r *ScanRunner) buildScanConfig(request map[string]any, projectPath, output
 		EnableCompliance:      reqBool(request, "enable_compliance", false),
 		EnableSummary:         reqBool(request, "enable_summary", false),
 		RulesDir:              resolveRunnerRulesDir(r.RulesDir),
+		CustomRulesPath:       strings.TrimSpace(reqString(request, "custom_rules_path", "")),
 		VEXDocument:           reqString(request, "vex_document", ""),
 		CNVulnDB:              reqString(request, "cn_vuln_db", ""),
 		JellyVulnsPath:        reqString(request, "jelly_vulns_path", ""),
@@ -333,6 +342,9 @@ func (r *ScanRunner) buildScanConfig(request map[string]any, projectPath, output
 	}
 	if cfg.DedupStrategy == "" {
 		cfg.DedupStrategy = "standard"
+	}
+	if strings.TrimSpace(cfg.DepreachPath) != "" {
+		cfg.DepReachScan = r.scanDepReach
 	}
 	return cfg
 }

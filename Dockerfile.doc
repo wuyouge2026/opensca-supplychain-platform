@@ -1,0 +1,94 @@
+# ═══════════════════════════════════════════════════════════
+# OpenSCA Doc Sidecar — 精简文档渲染镜像（Phase 3b）
+# ═══════════════════════════════════════════════════════════
+#
+# 用途：只承接文档/检查表渲染相关的内部路由（见 doc_sidecar_app.py）：
+#   POST /api/internal/reports/render        标准报告（HTML/JSON/PDF）
+#   POST /api/internal/report/composite      综合报告（DOCX）
+#   POST /api/internal/report/customer       客户报告（DOCX）
+#   *    /api/internal/checklist/**          检查表解析/填充/渲染/摘要
+#   GET  /api/health
+#
+# 与全量 opensca-scanner:latest（约 4.4GB，含扫描引擎/外部 CLI/AI 运行时/torch 可选）相比，
+# 本镜像只装文档渲染必需的 Python 依赖：
+#   fastapi / uvicorn / pydantic / PyYAML / jinja2 / python-multipart /
+#   python-docx / docxtpl / lxml / playwright（Chromium 浏览器从 opensca-scanner 镜像复用）
+#
+# 构建（在 opensca/ 目录）：
+#   docker build -f Dockerfile.doc -t opensca-doc:cutover .
+#   # 国内慢网络可加：--build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+#   #                 --build-arg APT_MIRROR=mirrors.aliyun.com
+#
+# 注意：PLAYWRIGHT_VERSION 必须与 SCANNER_TAG 基础镜像内安装的 playwright 版本一致，
+# 否则复用的 Chromium 浏览器版本不匹配（升级 opensca-scanner 镜像时同步更新此默认值）。
+# ═══════════════════════════════════════════════════════════
+
+ARG SCANNER_TAG=latest
+
+# 浏览器来源：从已构建的 opensca-scanner 镜像复用 /opt/ms-playwright（避免重复下载 Chromium）
+FROM opensca-scanner:${SCANNER_TAG} AS browser-src
+
+FROM public.ecr.aws/docker/library/python:3.13-slim AS runtime
+
+LABEL org.opencontainers.image.title="OpenSCA Doc Sidecar"
+LABEL org.opencontainers.image.description="OpenSCA 文档/报告渲染 sidecar"
+LABEL org.opencontainers.image.version="1.0.0"
+
+ARG APT_MIRROR=""
+ARG PIP_INDEX_URL=""
+ARG PLAYWRIGHT_VERSION=1.66.0
+ARG PIP_CONSTRAINTS="/app/constraints.txt"
+
+# ── 安全：创建非 root 用户 ──
+RUN groupadd -r opensca && useradd -r -g opensca -d /app -s /sbin/nologin opensca \
+    && mkdir -p /app /app/output /app/data \
+    && chown -R opensca:opensca /app
+
+# ── 系统运行时依赖（最小集） ──
+# curl/ca-certificates：健康检查与 HTTPS；libatomic1：playwright 自带 driver node 依赖（slim 缺失）
+RUN set -eux; \
+    if [ -n "${APT_MIRROR}" ]; then \
+      sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR}|g" \
+        /etc/apt/sources.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true; \
+    fi; \
+    apt-get update && apt-get install -y --no-install-recommends \
+      curl ca-certificates libatomic1 \
+    && rm -rf /var/lib/apt/lists/*
+
+# ── Python 依赖（版本由 constraints.txt 锁定，与 opensca-scanner 同源） ──
+COPY constraints.txt /app/constraints.txt
+RUN --mount=type=cache,target=/root/.cache/pip \
+    set -eux; \
+    pip install --no-cache-dir \
+      ${PIP_INDEX_URL:+-i "${PIP_INDEX_URL}"} \
+      --constraint "${PIP_CONSTRAINTS}" \
+      fastapi uvicorn pydantic PyYAML jinja2 python-multipart python-docx docxtpl lxml \
+      "playwright==${PLAYWRIGHT_VERSION}"
+
+# ── PDF 报告导出：复用 opensca-scanner 镜像内的 Chromium + 安装对应系统库 ──
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+COPY --from=browser-src /opt/ms-playwright /opt/ms-playwright
+RUN set -eux; \
+    python -m playwright install-deps chromium; \
+    rm -rf /var/lib/apt/lists/*; \
+    python -c "from playwright.sync_api import sync_playwright; print('playwright OK')"
+
+# ── 应用代码 ──
+COPY opensca_scanner/opensca_scanner/ /app/opensca_scanner/
+COPY config.json /app/
+COPY VERSION /app/
+
+# 构建期自检：最小应用可导入、路由已注册、依赖齐全（缺 python-multipart 等会在此失败）。
+# 自检无需认证密钥（运行时由 compose 注入 OPENSCA_JWT_SECRET）；仅本次构建进程关闭 fail-fast。
+RUN set -eux; \
+    cd /app; \
+    OPENSCA_REQUIRE_AUTH=false PYTHONPATH=/app python -c "from opensca_scanner.service.doc_sidecar_app import app; paths=set(app.openapi()['paths']); print('doc sidecar paths:', sorted(paths)); required={'/api/health','/api/internal/reports/render','/api/internal/report/composite','/api/internal/report/customer','/api/internal/checklist/render','/api/internal/checklist/summarize'}; missing=required-paths; assert not missing, f'missing routes: {missing}'"
+
+WORKDIR /app
+RUN chown -R opensca:opensca /app
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
+    CMD curl -f http://localhost:8000/api/health || exit 1
+
+USER opensca
+CMD ["python", "-m", "uvicorn", "opensca_scanner.service.doc_sidecar_app:app", "--host", "0.0.0.0", "--port", "8000"]

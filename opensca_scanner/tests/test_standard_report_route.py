@@ -124,3 +124,111 @@ def test_仅PDF不可用返回空files与可读failures(monkeypatch):
     assert len(result["failures"]) == 1
     assert result["failures"][0]["format"] == "pdf"
     assert "Playwright" in result["failures"][0]["reason"]
+
+# ── 2026-12-21：兼容 JSONRenderer 形态（Spring 标准报告再生成路径） ──
+
+RENDERER_REPORT_PAYLOAD = {
+    "schemaVersion": "1.0",
+    "project_name": "demo-project",
+    "scan_time": "2026-12-15T10:00:00",
+    "engine": {"name": "OpenSCA Scanner", "version": "1.0.0"},
+    "summary": {
+        "total_components": 1,
+        "vulnerable_components": 1,
+        "total_findings": 1,
+        "overall_score": 42.0,
+        "overall_level": "Medium",
+        "dimension_scores": {"vulnerability_density": 40.0},
+    },
+    "dimension_scores": {"vulnerability_density": 40.0, "exploit_difficulty": 45.0},
+    "risk_level_distribution": {"medium": 1},
+    "findings": [
+        {
+            "schemaVersion": 1,
+            "rule_id": "CVE-2024-0001",
+            "rule_name": "Trivy: log4j-core",
+            "category": "vulnerability",
+            "severity": "high",
+            "description": "[Trivy] RCE - log4j-core@2.14.1",
+            "recommendation": "升级 log4j-core 2.14.1 至 2.17.0",
+            "extra_data": {"source": "trivy"},
+            "component_name": "log4j-core",
+            "component_version": "2.14.1",
+            "status": "open",
+        }
+    ],
+    "components": [
+        {
+            "name": "log4j-core",
+            "vendor": "",
+            "version": "2.14.1",
+            "language": "java",
+            "purl": "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1",
+            "license_name": "",
+            "license_spdx_id": "",
+            "paths": [],
+            "risk_score": 70.0,
+            "risk_level": "High",
+            "suggested_fix": {},
+            "matched_vulnerabilities": [],
+            "findings": [
+                {
+                    "schemaVersion": 1,
+                    "rule_id": "CVE-2024-0001",
+                    "rule_name": "Trivy: log4j-core",
+                    "category": "vulnerability",
+                    "severity": "high",
+                    "description": "[Trivy] RCE - log4j-core@2.14.1",
+                    "recommendation": "升级 log4j-core 2.14.1 至 2.17.0",
+                    "extra_data": {"source": "trivy"},
+                    "component_name": "log4j-core",
+                    "component_version": "2.14.1",
+                    "status": "open",
+                }
+            ],
+        }
+    ],
+    "sbom": [
+        {
+            "name": "log4j-core",
+            "vendor": "",
+            "version": "2.14.1",
+            "license_name": "",
+            "license_spdx_id": "",
+            "purl": "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1",
+            "paths": [],
+        }
+    ],
+    "detector_status": {},
+}
+
+
+def test_兼容JSONRenderer形态_report_json也能渲染出组件与发现():
+    """Spring ReportGenerationService 发送的是 report.json（JSONRenderer 形态）。
+
+    修复前 Report(**raw) 会忽略 components/findings，渲染出空白报告；现在必须完整还原。
+    """
+    result = render_standard_report(
+        {"report": RENDERER_REPORT_PAYLOAD, "formats": ["html", "json"]}
+    )
+    assert result["failures"] == []
+    files = {item["format"]: item for item in result["files"]}
+    html = base64.b64decode(files["html"]["contentBase64"]).decode("utf-8")
+    assert "demo-project" in html
+    assert "log4j-core" in html
+    assert "CVE-2024-0001" in html
+
+    rendered = json.loads(base64.b64decode(files["json"]["contentBase64"]).decode("utf-8"))
+    assert rendered["project_name"] == "demo-project"
+    assert rendered["summary"]["total_components"] == 1
+    assert rendered["summary"]["total_findings"] == 1
+    assert rendered["summary"]["overall_score"] == 42.0
+    assert [c["name"] for c in rendered["components"]] == ["log4j-core"]
+    assert rendered["findings"][0]["rule_id"] == "CVE-2024-0001"
+    assert [s["name"] for s in rendered["sbom"]] == ["log4j-core"]
+
+
+def test_形态判定_缺少必要字段仍返回400():
+    with pytest.raises(HTTPException) as ei:
+        render_standard_report({"report": {"project_name": "x"}, "formats": ["json"]})
+    assert ei.value.status_code == 400

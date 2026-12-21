@@ -38,6 +38,12 @@ type Config struct {
 	TaskTTL time.Duration
 	// MaxTasks 是注册表条目硬上限（防止无界增长）。
 	MaxTasks int
+	// TaskDB 是任务注册表 SQLite 持久化路径（OPENSCA_GO_TASK_DB；空 = 纯内存）。
+	// 非空时任务状态落盘，重启后未完成任务自动重新入队。
+	TaskDB string
+	// ScanWorkRoot 是扫描任务工作目录根（OPENSCA_GO_SCAN_WORK_ROOT；空 = 系统临时目录）。
+	// 配置为与 opensca-ai 共享的卷路径（如 /app/data/scan-work）时，DepReach sidecar 可读取项目目录。
+	ScanWorkRoot string
 	// RunnerMode 是扫描任务执行器模式：unavailable（默认，占位 Runner 如实失败）
 	// 或 scan（Go 扫描核心 + 对象存储，对应 OPENSCA_GO_RUNNER）。
 	RunnerMode string
@@ -58,10 +64,12 @@ func Load() Config {
 		AIURL:                 env("OPENSCA_AI_URL", "http://opensca-ai:8000"),
 		LegacyScannerURL:      env("OPENSCA_LEGACY_SCANNER_URL", ""),
 		ConfigFile:            env("OPENSCA_GO_CONFIG_FILE", "/app/data/system_config.json"),
-		CallbackTimeout:       envDuration("OPENSCA_GO_CALLBACK_TIMEOUT", 10*time.Second),
+		CallbackTimeout:       envDuration("OPENSCA_GO_CALLBACK_TIMEOUT", 30*time.Second),
 		TaskTimeout:           envDuration("OPENSCA_GO_TASK_TIMEOUT", 60*time.Minute),
 		TaskTTL:               envDuration("OPENSCA_GO_TASK_TTL", 24*time.Hour),
 		MaxTasks:              envInt("OPENSCA_GO_MAX_TASKS", 1000),
+		TaskDB:                env("OPENSCA_GO_TASK_DB", ""),
+		ScanWorkRoot:          env("OPENSCA_GO_SCAN_WORK_ROOT", ""),
 		RunnerMode:            env("OPENSCA_GO_RUNNER", "unavailable"),
 		RulesDir:              env("OPENSCA_RULES_DIR", ""),
 		Version:               env("OPENSCA_VERSION", "dev"),

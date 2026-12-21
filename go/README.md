@@ -14,7 +14,7 @@ Go 承接内部 HTTP 契约（扫描任务 / 系统配置 / sidecar 反代），
 | `GET /api/internal/scanner/tasks/{id}` | 任务状态（`business_task_id/scanner_task_id/status/progress/stage_message/error/result_object_key/report_object_keys/summary`，snake_case 对齐 Python） |
 | `POST /api/internal/scanner/tasks/{id}/cancel` | 取消任务；终态任务返回 `{"status":...,"message":"任务已结束"}` |
 | 任务回调 | 与 Spring `ScannerCallbackController` 相同的 camelCase 载荷（`businessTaskId/scannerTaskId/status/progress/stageMessage/summary/resultObjectKey/reportObjectKeys/error`）+ `X-Internal-Token`；同任务串行发送（修正 Python 版“每进度新建线程”）；终态后不重发 |
-| 任务注册表 | 内存并发安全；有界容量（`OPENSCA_GO_MAX_TASKS`，默认 1000）+ TTL（默认 24h）淘汰；进度单调不回退；终态（completed/failed/cancelled）不可被迟到回调覆盖（取消后不“复活”） |
+| 任务注册表 | 并发安全；有界容量（`OPENSCA_GO_MAX_TASKS`，默认 1000）+ TTL（默认 24h）淘汰；进度单调不回退；终态（completed/failed/cancelled）不可被迟到回调覆盖（取消后不“复活”）。**SQLite 持久化**（`OPENSCA_GO_TASK_DB` 非空时）：每次状态变更写入 `scan_tasks` 表；重启时加载未过期任务，上次退出仍为 `queued/running` 的任务重置为 `queued` 并自动重新入队执行（`ResumableIDs`），不再因容器重启丢在途任务；空值=纯内存（兼容旧行为） |
 | `GET /api/internal/system/config`、`GET/PUT /api/system/config` | JSON 文件存储（`OPENSCA_GO_CONFIG_FILE`，原子写）；`PUT` 要求 `X-OpenSCA-Actor-Role: ADMIN`（非管理员 403） |
 | sidecar 反代 | `/api/internal/report/**`、`/api/internal/reports/**`、`/api/internal/checklist/**` → `OPENSCA_DOC_URL`；`/api/internal/ai/**`、`/api/internal/copilot/**`、`/api/internal/models/**` → `OPENSCA_AI_URL`；保留原路径并注入 `X-Internal-Token` |
 | 出站 URL 护栏 | 等价 `scan_guard.assert_safe_outbound_url`：仅 http/https；拒绝本机/私网/链路本地/元数据地址；`OPENSCA_ALLOWED_OUTBOUND_HOSTS` 显式放行（如 `spring-api`）；解析到内网拒绝；无法解析 fail-closed |
@@ -33,10 +33,12 @@ Go 承接内部 HTTP 契约（扫描任务 / 系统配置 / sidecar 反代），
 | `OPENSCA_AI_URL` | `http://opensca-ai:8000` | AI sidecar |
 | `OPENSCA_LEGACY_SCANNER_URL` | 空 | 旧 Python 扫描服务基址（切流期 legacy 反代目标：未迁入 `/api/**` 原样转发；空=不启用） |
 | `OPENSCA_GO_CONFIG_FILE` | `/app/data/system_config.json` | 系统配置 JSON 文件 |
-| `OPENSCA_GO_CALLBACK_TIMEOUT` | `10s` | 单次回调超时 |
+| `OPENSCA_GO_CALLBACK_TIMEOUT` | `30s` | 单次回调超时（原 10s；大项目 COMPLETED 回调入库耗时可能超 10s，避免误判回调失败） |
 | `OPENSCA_GO_TASK_TIMEOUT` | `60m` | 单任务上下文超时 |
 | `OPENSCA_GO_TASK_TTL` | `24h` | 终态任务在注册表保留时长 |
 | `OPENSCA_GO_MAX_TASKS` | `1000` | 注册表容量上限 |
+| `OPENSCA_GO_TASK_DB` | 空（纯内存） | 任务注册表 SQLite 持久化路径（如 `/app/data/opensca_go_tasks.db`）；非空时重启自动恢复未完成任务 |
+| `OPENSCA_GO_SCAN_WORK_ROOT` | 空（系统临时目录） | 扫描任务工作目录根；compose 设为 `/app/data/scan-work`（与 opensca-ai 共享 opensca-data 卷，DepReach sidecar 据此读取 project_path） |
 | `OPENSCA_GO_RUNNER` | `unavailable` | 扫描执行器：`unavailable`（占位，如实失败）或 `scan`（Go 扫描核心；需可用的对象存储） |
 | `OPENSCA_RULES_DIR` | 空（自动解析） | Go 扫描核心规则数据目录；空时按 `OPENSCA_LIBPACK_ROOT/platform` → `/app/opensca_scanner/rules` 回落 |
 | `OPENSCA_VERSION` | `dev` | 版本（也可用 ldflags 注入） |
@@ -205,3 +207,31 @@ docker build -t opensca-go:local .
 - 本地/离线构建：`go/Dockerfile.cutover.prebuilt`（宿主交叉编译 `build/linux/opensca-go`、`build/linux/opensca-scanner` 后叠加 `opensca-scanner:latest`，避免 Docker Hub 拉不到 `golang:1.22`；有网 CI 可用 `GO_CUTOVER_DOCKERFILE=Dockerfile.cutover`）。
 - 回调早到竞争：`httpapi.notifyCallback` 对 404（Spring `createTask` 事务未提交、任务尚不可见）做有界退避重试（250ms/500ms/1s/1.5s），其余非 2xx 仍只告警不重试。
 - 验证：`docker compose -f docker-compose.yml -f docker-compose.go.yml config -q` 通过且 Spring 覆盖变量解析正确；`go vet ./...`、`go test -count=1 ./...` 全绿；对比脚本在 golden 报告自比（exit 0）与构造差异样本（exit 1，逐项列出差异）均验证通过；本地 Docker 栈已实切并通过探烟（详见 `cutover-runbook.md` §10）。
+
+---
+
+## Phase 3b：高优先级问题修复（报告渲染 / 精简 doc 镜像 / 在途任务恢复 / 回调超时）
+
+- **空白报告修复（P1）**：`opensca_scanner/service/routers/internal_report_render.py` 的 `_parse_report` 兼容 JSONRenderer 形态的 `report.json`（`schemaVersion/summary/components/findings/sbom/dimension_scores`）——此前 Go 直接把 `report.json` 传给 `/api/internal/reports/render`，`Report(**raw)` 忽略未知字段导致组件/发现全空、HTML/PDF 渲染空白。现在经 `_looks_like_renderer_report` → `_finding_from_renderer` → `_report_from_renderer_dict` 转换后渲染；Spring 生成报告链路产出与扫描结果一致的组件/发现/评分。
+- **精简 doc sidecar 镜像（Phase 3b）**：新增 `opensca/Dockerfile.doc` + `opensca_scanner/service/doc_sidecar_app.py`（仅挂载 `internal_report_render`、`internal_composite`、`internal_customer`、`internal_checklist` + `/api/health`，不加载扫描引擎/AI/Copilot/RuleHub）。镜像基于 `python:3.13-slim`，只装 `fastapi/uvicorn/pydantic/PyYAML/jinja2/python-multipart/python-docx/docxtpl/lxml/playwright`（版本由 `constraints.txt` 锁定），Chromium 从 `opensca-scanner` 镜像的 `/opt/ms-playwright` 复用；`docker-compose.go.yml` 中 `opensca-doc` 改为 `build: Dockerfile.doc` + `image: opensca-doc:${DOC_TAG:-cutover}`，启动入口 `opensca_scanner.service.doc_sidecar_app:app`。镜像体积 **4.39GB → 2.35GB**（-46%）；实测 HTTP 渲染 HTML/JSON/PDF 全成功（PDF 595KB，`%PDF-`）。
+- **回调默认超时 10s → 30s**：`internal/config` 默认 `OPENSCA_GO_CALLBACK_TIMEOUT=30s`（大项目入库/复测比对耗时较长）。
+- **任务持久化（在途任务恢复）**：`internal/tasks/store.go`（SQLite，`modernc.org/sqlite`，表 `scan_tasks`，`OPENSCA_GO_TASK_DB`）+ `NewRegistryWithStore`/`ResumableIDs`/`Close`；`httpapi.New` 启动时加载并把未完成任务重新 `go s.executeTask(id)`；`cmd/opensca-go` 退出时 `server.Close()`；`docker-compose.go.yml` 为 `opensca-go` 设置 `OPENSCA_GO_TASK_DB=/app/data/opensca_go_tasks.db`。测试：`internal/tasks/store_test.go`、`internal/httpapi/resume_test.go`。持久化安全：库文件创建权限 `0600`；请求凭据字段（`llm_api_key`/`*_api_key`/`token`/`secret`/`password`）落盘前清空（重启恢复时 AI/LLM 为关闭状态，不需要密钥；`input_object_key`/`output_prefix` 等业务字段保留）；SQLite `SetMaxOpenConns(1)` 串行化写入避免 `SQLITE_BUSY`。
+
+---
+
+## Phase 3c：未迁移能力与配置缺口补齐
+
+### 新增/修复
+
+- **opensca-ai sidecar**：新增 `opensca_scanner/service/ai_sidecar_app.py`（挂载 `internal_ai`、`internal_remediation`、`internal_copilot`、`internal_models`、`internal_depreach` + `/api/health`）与 `opensca/Dockerfile.ai`（`python:3.13-slim`，只装 AI/模型管理/DepReach 依赖，1.12GB；`depreach==0.2.0`）。`docker-compose.go.yml` 新增 `opensca-ai` 服务并挂载 `opensca-data`/`appthreat-data`/模型目录；修复 `OPENSCA_AI_URL` 指向不存在服务导致 AI/Copilot/模型管理反代 502 的配置缺口。切流口径不变：全局 `ai_enabled=false` / `llm_enabled=false`，未配置模型/LLM 时 fail-closed（`/api/internal/copilot/status` 返回 `enabled=false`，`/api/internal/ai/remediation` 返回 503 可读原因）。
+- **系统配置单一事实源**：新增 `opensca_scanner/service/runtime_config.py`。AI sidecar 设置 `OPENSCA_SYSTEM_CONFIG_FILE=/app/data/system_config.json`：`llm_gateway.llm_settings()` 读 Go 配置（不再依赖 `fastapi_app` 与旧 Python `scan_results.json`，避免旧配置里 `ai_enabled/llm_enabled=true` 在 Go 关闭 AI 后泄漏生效）；`internal_models` 启用模型产物时原子写回 Go 配置 JSON。未设置该环境变量时保持旧 api/worker 行为不变。
+- **DepReach 迁移（sidecar 适配，D-3）**：`opensca-ai` 新增 `POST /api/internal/depreach/scan`（`internal_depreach.py` + `depreach_bridge.py` 子进程隔离：临时 CWD、stdout 重定向、超时终止、`skipped_reason` 降级语义）；Go `internal/scanjob/depreach_client.go` 调用 sidecar，`internal/scan/engine.go` 的 `depreach` 阶段真实执行并合并（含按组件名挂载、与 trivy/osv 同 CVE 标准去重）；compose 补 `appthreat-data:/app/.local/share`（VDB）与 `OPENSCA_GO_SCAN_WORK_ROOT=/app/data/scan-work`，并恢复 Spring `SCANNER_DEPREACH_PATH`（`-` 插值：`.env` 缺省取默认模块目录，显式空值可关闭）。
+- **自定义规则目录（`custom_rules_path`）**：新增 `internal/scan/custom_rules.go`（YAML/JSON 解析，依赖 `gopkg.in/yaml.v3`；支持 component_name/vendor/language/license × exact/contains/prefix/suffix/regex、模板变量、默认值与坏文件跳过）；与内置规则按 priority 升序稳定合并（同优先级内置在前）；不再 fail-fast。compose 为 `opensca-go` 挂载 `./data/custom-rules:/app/data/custom-rules`。
+- **配置对齐**：`opensca-go` 补挂 `appthreat-data`、`./data/custom-rules`、模型目录，新增 `SEMGREP_ENABLE_VERSION_CHECK=0`、`OPENSCA_GO_SCAN_WORK_ROOT`；`cmd/opensca-go/main.go` 注入 `WorkRoot`/`AIURL`。
+
+### 仍未迁入（本阶段明确保留，已在 runbook 登记）
+
+- DAST / code_clone（scancode）：Python 侧依赖 nuclei/scancode 及额外环境，当前镜像未预置且默认关闭；启用时 Go 侧如实 `ran=false` 并给出原因。
+- ActivityScoreRule：依赖 `activity-snapshot.json`（当前 libpack 未产出）或 `GITHUB_TOKEN`；启用时仍如实跳过。
+- AI 恶意包检测 / LLM 版本区间抽取（扫描期 `enable_ai`/`enable_llm`）：切流决策保持全局关闭，Go 仍 fail-fast；UI 侧 AI 误报分析/Copilot/模型管理已由 `opensca-ai` 恢复。
+- legacy 反代端点（rulehub/fix/intel/graph/compliance 等）与 Celery 非扫描任务（worker/beat/training-worker）、Redis 队列多副本：仍由旧栈承接。

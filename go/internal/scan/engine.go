@@ -41,8 +41,12 @@ type Config struct {
 	OSVBin string
 	OSV    OSVOptions
 
+	// DepReach 由 opensca-ai sidecar 适配（Phase 3c）：由 ScanRunner 注入；nil 时如实跳过。
+	DepReachScan func(ctx context.Context, projectPath, depreachPath string) (items []map[string]any, skipReason string, err error)
+	DepreachPath string
+	// CustomRulesPath 是自定义规则目录（YAML/JSON）；空 = 不加载。
+	CustomRulesPath string
 	// 未迁入引擎的配置项：只要被配置/启用，就如实上报 ran=false + 原因。
-	DepreachPath          string
 	JellyBin              string
 	DastURL               string
 	DastPath              string
@@ -222,6 +226,8 @@ func (s *Scanner) Run(ctx context.Context) (*Report, error) {
 	flags := cfg.ruleFlags()
 	calc := NewScoreCalculator(cfg.WeightsPath)
 	ruleData := LoadRuleData(cfg.RulesDir)
+	// 自定义规则目录（Phase 3c：YAML/JSON，按 priority 与内置规则合并排序执行）。
+	ruleData.CustomRules = LoadCustomRules(cfg.CustomRulesPath)
 	// 国内漏洞库 SQLite 优先（显式/环境变量/rules_dir 下的 vulndb.sqlite），不可用则 JSON 兜底。
 	ruleData.CNVulnSQLite = ResolveCNVulnSQLite(cfg.CNVulnDB, cfg.RulesDir)
 	if ruleData.CNVulnSQLite != "" {
@@ -758,13 +764,57 @@ func (s *Scanner) buildStages() []*engineStage {
 				return nil
 			},
 		},
-		{ // 4. depreach（sidecar 适配，Phase 2b）
+		{ // 4. depreach（opensca-ai sidecar 适配，Phase 3c）
 			name: "depreach",
 			shouldRun: func(st *scanState) bool {
 				return cfg.DepreachPath != "" && cfg.engineEnabled("depreach")
 			},
 			scan: func(ctx context.Context, st *scanState) (any, string) {
-				return nil, "DepReach 模块由 opensca-ai sidecar 适配（Phase 2b 接入），本次未执行"
+				if cfg.DepReachScan == nil {
+					return nil, "DepReach 适配器未配置（需 opensca-ai sidecar，OPENSCA_AI_URL）"
+				}
+				items, skip, err := cfg.DepReachScan(ctx, cfg.ProjectPath, cfg.DepreachPath)
+				if err != nil {
+					st.recordDegradation("depreach", "DepReach 可达性分析失败，本次结果不含可达性数据", err.Error(), "warning")
+					return nil, "DepReach 扫描失败: " + err.Error()
+				}
+				if skip != "" {
+					st.recordDegradation("depreach", "DepReach 可达性分析未能完成，本次结果不含可达性数据", skip, "warning")
+					return nil, skip
+				}
+				if items == nil {
+					items = []map[string]any{}
+				}
+				return items, ""
+			},
+			merge: func(st *scanState, results any) error {
+				items, _ := results.([]map[string]any)
+				if len(items) == 0 {
+					return nil
+				}
+				findings := MergeToFindingsDepreach(items, st.calc)
+				st.allFindings = append(st.allFindings, findings...)
+				// 与 Python DepreachStage.merge 一致：按组件名挂到 EnhancedComponent.Findings，
+				// 使标准去重可与 trivy/osv 的同 CVE 发现合并（保留 reachability），且组件级列表可见。
+				byPkg := map[string][]Finding{}
+				for _, f := range findings {
+					byPkg[f.ComponentName] = append(byPkg[f.ComponentName], f)
+				}
+				for i := range st.components {
+					if list, ok := byPkg[st.components[i].Component.Name]; ok {
+						st.components[i].Findings = append(st.components[i].Findings, list...)
+					}
+				}
+				return nil
+			},
+			coverageFindings: func(st *scanState) int {
+				count := 0
+				for _, f := range st.allFindings {
+					if src, _ := f.ExtraData["source"].(string); src == "depreach" {
+						count++
+					}
+				}
+				return count
 			},
 		},
 		{ // 5. osv-scanner

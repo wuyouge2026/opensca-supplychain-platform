@@ -523,8 +523,6 @@ func TestScanRunner_UnsupportedFeaturesFailFast(t *testing.T) {
 	t.Setenv("OPENSCA_MODULE_ROOTS", t.TempDir())
 	modelDir := filepath.Join(artifactsRoot, "model")
 	os.MkdirAll(modelDir, 0o755)
-	rulesDir := filepath.Join(artifactsRoot, "custom-rules")
-	os.MkdirAll(rulesDir, 0o755)
 	runner := &ScanRunner{Store: store}
 	base := func() map[string]any {
 		return map[string]any{
@@ -538,7 +536,6 @@ func TestScanRunner_UnsupportedFeaturesFailFast(t *testing.T) {
 	}{
 		{"ai effective", func(m map[string]any) { m["enable_ai"] = true; m["ai_model_path"] = modelDir }, "AI 恶意包"},
 		{"llm effective", func(m map[string]any) { m["enable_llm"] = true; m["llm_api_key"] = "sk-test" }, "LLM"},
-		{"custom rules", func(m map[string]any) { m["custom_rules_path"] = rulesDir }, "自定义规则"},
 		{"output prefix traversal", func(m map[string]any) { m["output_prefix"] = "out/../escape" }, "output_prefix 非法"},
 		{"empty formats", func(m map[string]any) { m["formats"] = []any{} }, "至少指定一种输出格式"},
 		{"invalid enabled engines", func(m map[string]any) { m["enabled_engines"] = []any{"nope"} }, "未知的扫描引擎"},

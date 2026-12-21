@@ -1,0 +1,82 @@
+# ═══════════════════════════════════════════════════════════
+# OpenSCA AI Sidecar — AI / Copilot / 模型管理 / DepReach 适配镜像（Phase 3c）
+# ═══════════════════════════════════════════════════════════
+#
+# 用途：承接 Go 主服务反代的 AI 相关内部路由（见 ai_sidecar_app.py）：
+#   /api/internal/ai/**          AI 误报分析、AI 修复建议草稿
+#   /api/internal/copilot/**     Copilot 对话
+#   /api/internal/models/**      数据集 / 训练作业 / 模型产物
+#   /api/internal/depreach/**    DepReach 可达性分析（供 Go 扫描阶段调用）
+#   GET /api/health
+#
+# 与完整 opensca-scanner:latest（约 4.4GB，含扫描引擎 / 外部 CLI / Playwright）相比，
+# 本镜像只安装 AI 推理 + 模型管理 + DepReach 依赖：
+#   fastapi/uvicorn/pydantic/numpy/onnxruntime/transformers/httpx/celery/redis/
+#   python-multipart/pyyaml + depreach==0.2.0（含 appthreat-vulnerability-db VDB 读取）
+#
+# 构建（在 opensca/ 目录）：
+#   docker build -f Dockerfile.ai -t opensca-ai:cutover .
+#   # 国内慢网络可加：--build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+#
+# 说明：切流决策仍是「全局 AI/LLM 关闭」；sidecar 就绪后 AI 路由不再 502，
+# 未配置模型/LLM 时按既有语义 fail-closed。DepReach 需要的 VDB 由 compose 以
+# appthreat-data 卷挂载到 /app/.local/share（与旧 api/api 共用）。
+# ═══════════════════════════════════════════════════════════
+
+FROM public.ecr.aws/docker/library/python:3.13-slim AS runtime
+
+LABEL org.opencontainers.image.title="OpenSCA AI Sidecar"
+LABEL org.opencontainers.image.description="OpenSCA AI/Copilot/DepReach sidecar"
+LABEL org.opencontainers.image.version="1.0.0"
+
+ARG APT_MIRROR=""
+ARG PIP_INDEX_URL=""
+ARG PIP_CONSTRAINTS="/app/constraints.txt"
+
+# ── 安全：创建非 root 用户 ──
+RUN groupadd -r opensca && useradd -r -g opensca -d /app -s /sbin/nologin opensca \
+    && mkdir -p /app /app/output /app/data \
+    && chown -R opensca:opensca /app
+
+RUN set -eux; \
+    if [ -n "${APT_MIRROR}" ]; then \
+      sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR}|g" \
+        /etc/apt/sources.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true; \
+    fi; \
+    apt-get update && apt-get install -y --no-install-recommends \
+      curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# ── Python 依赖（共享版本锁 constraints.txt；与 opensca-scanner 镜像内版本对齐） ──
+COPY constraints.txt /app/constraints.txt
+RUN --mount=type=cache,target=/root/.cache/pip \
+    set -eux; \
+    pip install --no-cache-dir \
+      ${PIP_INDEX_URL:+-i "${PIP_INDEX_URL}"} \
+      --constraint "${PIP_CONSTRAINTS}" \
+      fastapi uvicorn pydantic pydantic-settings python-multipart PyYAML \
+      httpx celery redis numpy rich requests \
+      onnxruntime==1.32.0 transformers==5.27.1 tokenizers==0.23.3 \
+      depreach==0.2.0
+
+# ── 应用代码 ──
+COPY opensca_scanner/opensca_scanner/ /app/opensca_scanner/
+COPY config.json /app/
+COPY VERSION /app/
+
+# 构建期自检：AI/DepReach 路由已注册、依赖齐全
+RUN set -eux; \
+    cd /app; \
+    OPENSCA_REQUIRE_AUTH=false PYTHONPATH=/app python -c "from opensca_scanner.service.ai_sidecar_app import app; paths=set(app.openapi()['paths']); print('ai sidecar paths:', sorted(paths)); required={'/api/health','/api/internal/ai/suggestion','/api/internal/ai/remediation','/api/internal/copilot/chat','/api/internal/models/datasets','/api/internal/depreach/scan'}; missing=required-paths; assert not missing, f'missing routes: {missing}'"
+
+WORKDIR /app
+ENV DATA_DIR=/app/data \
+    PYTHONPATH=/app \
+    HOME=/app
+RUN chown -R opensca:opensca /app
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
+    CMD curl -f http://localhost:8000/api/health || exit 1
+
+USER opensca
+CMD ["python", "-m", "uvicorn", "opensca_scanner.service.ai_sidecar_app:app", "--host", "0.0.0.0", "--port", "8000"]
