@@ -285,6 +285,13 @@ def detection_quality_task():
 @celery_app.task
 def scan_registries_task():
     """定时扫描所有已注册的私有仓库。"""
+    # Phase 3l：私有仓库扫描调度已由 opensca-go 接管时，旧 beat 触发的任务直接跳过。
+    import os as _os
+
+    if (_os.getenv("OPENSCA_GO_OWNS_SCAN_REGISTRIES") or "").strip().lower() in {
+        "1", "true", "yes", "on"
+    }:
+        return {"skipped": True, "reason": "scan registries owned by opensca-go"}
     from opensca_scanner.service.registry import get_registry_configs_for_celery
 
     configs = get_registry_configs_for_celery()

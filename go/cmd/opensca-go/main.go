@@ -44,9 +44,11 @@ func main() {
 		os.Exit(runDisableLegacyAI(os.Args[2:]))
 	case "detection-quality":
 		os.Exit(runDetectionQuality(os.Args[2:]))
+	case "scan-registries":
+		os.Exit(runRegistryScan(os.Args[2:]))
 	case "serve":
 	default:
-		fmt.Fprintf(os.Stderr, "usage: opensca-go [serve|import-config|refresh-activity|disable-legacy-ai|detection-quality|version]\n")
+		fmt.Fprintf(os.Stderr, "usage: opensca-go [serve|import-config|refresh-activity|disable-legacy-ai|detection-quality|scan-registries|version]\n")
 		os.Exit(2)
 	}
 	cfg := config.Load()
@@ -98,6 +100,7 @@ func main() {
 	startRulehubUpdater(ctx)
 	startQualityChecker(ctx)
 	startIntelCollector(ctx)
+	startRegistryScanner(ctx)
 	go func() {
 		log.Printf("opensca-go listening on %s (version=%s)", cfg.Addr, cfg.Version)
 		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

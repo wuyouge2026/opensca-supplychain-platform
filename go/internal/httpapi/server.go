@@ -30,20 +30,24 @@ import (
 	"opensca/go/internal/guard"
 	"opensca/go/internal/scanjob"
 	"opensca/go/internal/tasks"
+
+	"github.com/redis/go-redis/v9"
 )
 
 const maxRequestBody = 8 << 20 // 8MB
 
 // Server 聚合 HTTP 路由与依赖。
 type Server struct {
-	cfg      config.Config
-	tokens   *auth.InternalTokenChecker
-	registry *tasks.Registry
-	store    *configstore.Store
-	runner   scanjob.Runner
-	client   *http.Client
-	mux      *http.ServeMux
-	cancels  sync.Map // taskID -> context.CancelFunc
+	cfg        config.Config
+	tokens     *auth.InternalTokenChecker
+	registry   tasks.Backend
+	redisTasks *tasks.RedisRegistry
+	bgCancel   context.CancelFunc
+	store      *configstore.Store
+	runner     scanjob.Runner
+	client     *http.Client
+	mux        *http.ServeMux
+	cancels    sync.Map // taskID -> context.CancelFunc
 	// legacy 反代命中统计（按 method+path 计数），供后续按使用频率迁移优先级参考
 	legacyUsageMu sync.Mutex
 	legacyUsage   map[string]int64
@@ -58,24 +62,48 @@ func New(cfg config.Config, runner scanjob.Runner) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("加载系统配置失败: %w", err)
 	}
-	// 任务注册表：OPENSCA_GO_TASK_DB 非空时使用 SQLite 持久化，重启后未完成任务自动重新入队。
-	var registry *tasks.Registry
-	if strings.TrimSpace(cfg.TaskDB) != "" {
+	// 任务注册表：
+	//   - OPENSCA_GO_REDIS_URL 非空：多副本模式（Redis 共享状态 + Stream 消费组队列）；
+	//   - 否则 OPENSCA_GO_TASK_DB 非空：SQLite 持久化（单副本，重启后恢复）；
+	//   - 否则纯内存（单副本，重启丢失）。
+	var (
+		registry   tasks.Backend
+		redisTasks *tasks.RedisRegistry
+		localReg   *tasks.Registry
+	)
+	if strings.TrimSpace(cfg.RedisURL) != "" {
+		opts, err := redis.ParseURL(cfg.RedisURL)
+		if err != nil {
+			return nil, fmt.Errorf("解析 OPENSCA_GO_REDIS_URL 失败: %w", err)
+		}
+		rr := tasks.NewRedisRegistry(redis.NewClient(opts), cfg.TaskTTL, cfg.MaxTasks)
+		groupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		err = rr.EnsureGroup(groupCtx)
+		cancel()
+		if err != nil {
+			_ = rr.Close()
+			return nil, err
+		}
+		registry, redisTasks = rr, rr
+	} else if strings.TrimSpace(cfg.TaskDB) != "" {
 		taskStore, err := tasks.OpenStore(cfg.TaskDB)
 		if err != nil {
 			return nil, fmt.Errorf("打开任务持久化库失败: %w", err)
 		}
-		registry, err = tasks.NewRegistryWithStore(taskStore, cfg.TaskTTL, cfg.MaxTasks)
+		localReg, err = tasks.NewRegistryWithStore(taskStore, cfg.TaskTTL, cfg.MaxTasks)
 		if err != nil {
 			return nil, fmt.Errorf("加载任务持久化库失败: %w", err)
 		}
+		registry = localReg
 	} else {
-		registry = tasks.NewRegistry(cfg.TaskTTL, cfg.MaxTasks)
+		localReg = tasks.NewRegistry(cfg.TaskTTL, cfg.MaxTasks)
+		registry = localReg
 	}
 	s := &Server{
 		cfg:         cfg,
 		tokens:      auth.NewInternalTokenChecker(cfg.InternalToken, cfg.InternalTokenPrevious),
 		registry:    registry,
+		redisTasks:  redisTasks,
 		store:       store,
 		runner:      runner,
 		client:      &http.Client{Timeout: cfg.CallbackTimeout},
@@ -86,12 +114,17 @@ func New(cfg config.Config, runner scanjob.Runner) (*Server, error) {
 		s.client.Timeout = 30 * time.Second
 	}
 	s.registerRoutes()
-	// 重启恢复：把上次进程退出时未完成的任务重新入队执行。
-	// 任务库落盘时已脱敏（llm_api_key 等为空），恢复时从 Go 配置单一事实源回填凭据。
-	for _, id := range registry.ResumableIDs() {
-		systemConfig := s.store.Get()
-		registry.PrepareResume(id, func(t *tasks.Task) { hydrateResumedRequest(t, systemConfig) })
-		go s.executeTask(id)
+	if localReg != nil {
+		// 重启恢复：把上次进程退出时未完成的任务重新入队执行。
+		// 任务库落盘时已脱敏（llm_api_key 等为空），恢复时从 Go 配置单一事实源回填凭据。
+		for _, id := range localReg.ResumableIDs() {
+			systemConfig := s.store.Get()
+			localReg.PrepareResume(id, func(t *tasks.Task) { hydrateResumedRequest(t, systemConfig) })
+			go s.executeTask(id)
+		}
+	}
+	if s.redisTasks != nil {
+		s.startRedisWorkers()
 	}
 	return s, nil
 }
@@ -102,15 +135,21 @@ func (s *Server) Handler() http.Handler {
 }
 
 // Registry 暴露注册表给测试（只读用法）。
-func (s *Server) Registry() *tasks.Registry { return s.registry }
+func (s *Server) Registry() tasks.Backend { return s.registry }
 
-// Close 释放 Server 持有的持久化资源（任务库等）。
-func (s *Server) Close() error { return s.registry.Close() }
+// Close 释放 Server 持有的持久化资源（任务库/Redis 连接/后台消费协程）。
+func (s *Server) Close() error {
+	if s.bgCancel != nil {
+		s.bgCancel()
+	}
+	return s.registry.Close()
+}
 
 func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /health", s.handleHealth)
 	// Phase 3d：从 legacy api 迁入的高频只读业务端点（compliance/license/intel/rulehub）。
 	s.registerLegacyMigratedRoutes()
+	s.registerBinaryRoutes()
 
 	// 内部扫描任务契约（与 Python /api/internal/scanner/** 对齐）
 	s.mux.Handle("GET /api/internal/scanner/health", s.requireInternal(http.HandlerFunc(s.handleCapabilities)))
@@ -237,7 +276,20 @@ func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	task := s.registry.Create(businessTaskID, body)
-	go s.executeTask(task.ScannerTaskID)
+	if s.redisTasks != nil {
+		// 多副本模式：任务状态已写入 Redis，投递到 Stream 由任意副本的 worker 消费。
+		enqueueCtx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		err := s.redisTasks.Enqueue(enqueueCtx, task.ScannerTaskID)
+		cancel()
+		if err != nil {
+			s.registry.Fail(task.ScannerTaskID, "任务入队失败: "+err.Error())
+			log.Printf("tasks: enqueue %s failed: %v", task.ScannerTaskID, err)
+			writeError(w, http.StatusServiceUnavailable, "任务入队失败，请稍后重试")
+			return
+		}
+	} else {
+		go s.executeTask(task.ScannerTaskID)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"business_task_id": task.BusinessTaskID,
 		"scanner_task_id":  task.ScannerTaskID,
@@ -322,11 +374,39 @@ func (s *Server) executeTask(taskID string) {
 	if !ok {
 		return
 	}
+	// 深拷贝请求：脱敏存储的任务在恢复/多副本执行时从配置单一事实源回填凭据，
+	// 不能直接修改注册表里的原 map。
+	if task.Request != nil {
+		cp := make(map[string]any, len(task.Request))
+		for k, v := range task.Request {
+			cp[k] = v
+		}
+		task.Request = cp
+	}
+	hydrateResumedRequest(&task, s.store.Get())
 	request := task.Request
 	ctx, cancel := context.WithTimeout(context.Background(), s.cfg.TaskTimeout)
 	defer cancel()
 	s.cancels.Store(taskID, cancel)
 	defer s.cancels.Delete(taskID)
+	if s.redisTasks != nil {
+		// 取消可能落在其他副本：本副本执行期间轮询共享状态，发现 cancelled 则终止 Runner。
+		go func() {
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					if cur, ok := s.registry.Get(taskID); ok && cur.Status == tasks.StatusCancelled {
+						cancel()
+						return
+					}
+				}
+			}
+		}()
+	}
 	// 排队阶段可能已被取消：此时注册表已是终态，不再启动 Runner（也不发回调）。
 	if cur, ok := s.registry.Get(taskID); ok && tasks.IsTerminal(cur.Status) {
 		return

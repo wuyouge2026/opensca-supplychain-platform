@@ -286,3 +286,35 @@ docker build -t opensca-go:local .
 - `opensca-go` 增加 `startIntelCollector`（`OPENSCA_GO_INTEL_COLLECT_INTERVAL` 默认 6h，`0` 关闭）；旧 `worker`/`beat` 配 `OPENSCA_GO_OWNS_INTEL_COLLECT=1`，`intel_collect_task` 直接跳过；compose 为 `opensca-go` 只读挂载源码（提供 intel_bridge）并设 `OPENSCA_INTEL_COLLECT_TIMEOUT` 默认 900s。
 - 实测：容器内 `POST /api/intel/collect` → 200，13.2s，返回 `{new_vulns:0, matches:0, findings_created:0, notifications:0}`；`opensca-go`/`worker`/`beat` healthy，worker 环境 `OPENSCA_GO_OWNS_INTEL_COLLECT=1`。
 - 剩余：`/api/binary/upload`；Celery `scan_registries`、`training`；Redis 多副本与旧栈下线；外部前提 `GITHUB_TOKEN` 与 AI 模型运行时。
+
+### Phase 3k：`/api/binary/upload` 迁入 Go（过渡：Python 桥接）
+
+- 新增 `POST /api/binary/upload`（内部凭据）：Go 以流式 multipart 落临时文件（不整包读入内存，500MB 上限），调用 `internal/binaryupload` → `python3 -m opensca_scanner.service.binary_bridge`（复用现有类型检测 / 固件引擎 / OSV 二进制扫描 / L1 指纹归属 / L2 深度判定，编排与旧 `upload_binary` 一致）；错误状态码（400/413/500/504）与响应字段保持一致。
+- 新增 `opensca_scanner/service/binary_analyze.py`（共享分析入口，复用 `service/binary.py` 内部实现）与 `binary_bridge.py`；桥接进程内设置 `OPENSCA_REQUIRE_AUTH=false`（不对外提供鉴权，仅避免导入 auth 时缺 JWT 密钥 fail-fast）。
+- 实测：容器内上传最小 JAR（314B，project_id=42）→ 200，`type=jar`、`binary_id=bin_...`，返回 `analysis/components_count/attribution/deepScan/project_id/size`；`attribution` 显示 `evaluatedFiles=1/unrecognizedFiles=1/unrecognizedRatio=1`，`deepScan.scannedFiles=1`。
+- 剩余：Celery `scan_registries`、`training`；Redis 多副本/旧 api/worker/beat 下线；外部前提 `GITHUB_TOKEN` 与 AI 模型运行时。
+
+### Phase 3l：`scan_registries` 调度迁入 Go + `training` 边界声明
+
+- 新增 `internal/registryscan` 与命令 `opensca-go scan-registries`、`startRegistryScanner`（`OPENSCA_GO_REGISTRY_SCAN_INTERVAL` 默认 24h，`0` 关闭）；执行体过渡期调用 `opensca_scanner.service.registry_scan_bridge`（`get_registry_configs_for_celery` → `scan_registry` → `evaluate_admission`），错误可读、并发防重入。
+- 旧 `worker`/`beat` 注入 `OPENSCA_GO_OWNS_SCAN_REGISTRIES=1`，`scan_registries_task` 直接跳过；实测 `opensca-go scan-registries` 返回 `{"count":0,"results":[]}`（当前旧 `service/registry.py` 配置为进程内存态，跨进程任务本就看不到 API 进程的配置；配置持久化/迁移是下一步遗留）。
+- **Training 边界声明**：`training-worker`（Celery `queue=training`）明确保留为长期 Python 边界（torch/datasets/训练脚本/数据集卷），不迁 Go；旧 api/worker/beat 下线后仅保留 training-worker（可选 profile）；详见 `.project/specs/go-migration/training-boundary.md`。
+
+### Phase 3m：Redis 多副本任务状态与队列（2026-12-21）
+
+- 新增 `internal/tasks.Backend` 接口与 `RedisRegistry`：任务状态以 JSON 存 Redis（`opensca:go:task:<id>`，更新用 WATCH/Tx 保证终态与进度单调），任务队列使用 Redis Stream `opensca:go:scan:tasks` + 消费组 `opensca-go`（`XREADGROUP` 领取，同组只投递一个副本；`XAUTOCLAIM` 认领崩溃副本滞留消息）。
+- 多副本执行：`OPENSCA_GO_REDIS_URL` 非空启用 Redis 模式（`docker-compose.go.yml` 默认 `redis://redis:6379/0`）；每副本 `OPENSCA_GO_REDIS_WORKERS` 个消费协程（默认 2）。执行期间持有 `opensca:go:lease:<task>` 租约（60s TTL、20s 续租），防止长任务被误认领；取消可落在任意副本，执行副本轮询共享状态并在 1s 内终止 Runner；创建/查询/取消均读写共享状态，无需粘性会话。
+- 多副本切换：`opensca-go` 不再固定 `container_name`，可 `docker compose ... up -d --no-deps --scale opensca-go=2 opensca-go`；服务名 `opensca-go` 由 Docker DNS 返回全部副本。回滚单副本时显式设置 `OPENSCA_GO_REDIS_URL=`（空）即切回 SQLite `OPENSCA_GO_TASK_DB` 模式。
+- 凭据：Redis 中的任务请求与 SQLite 同样脱敏（`llm_api_key` 等清空），执行时从 Go 配置单一事实源回填。
+- 验证：Go 单测 `internal/tasks`（含 Redis 集成测试，在容器网络内对真实 Redis 测试库 15 运行通过）、`internal/httpapi`、`internal/config` 通过；本地栈以 `--scale opensca-go=2` 启动两个副本（均 healthy，DNS `opensca-go` 返回两个 IP）；从副本 1 POST 创建任务、副本 2 GET 读到执行结果（failed，缺少输入）、副本 2 POST cancel 返回已结束；Redis Stream 消费组 pending=0、lag=0。
+- 剩余：私有仓库配置持久化/迁移、`/api/vex/*` 等 legacy 兜底、旧 `api`/`worker`/`beat` 下线、外部前提 `GITHUB_TOKEN` 与 AI 模型运行时。
+
+### Phase 3n：旧 Python `api` / `worker` / `beat` 下线（2026-12-21）
+
+- 默认切流栈不再启动旧三件套：`docker-compose.go.yml` 为 `api` / `worker` / `beat` 设置 `profiles: ["legacy"]`；仅在显式 `--profile legacy` 时启动，保留为回滚开关。保留独立 `training-worker`（长期 Python 边界）。
+- 移除旧依赖：`opensca-go` 不再 `depends_on api`；`spring-api` 通过 `depends_on: !override` 只依赖 mysql/redis/minio/opensca-go/opensca-doc；`web` 只依赖 `spring-api`。
+- Go legacy 反代默认关闭：`OPENSCA_LEGACY_SCANNER_URL` 默认空，未迁入的 `/api/**` 直接 404，不再转发旧 api；需要回滚时设置 `OPENSCA_LEGACY_SCANNER_URL=http://api:8000` 并启用 legacy profile。
+- 实测：删除运行中的 `opensca-api`、`opensca-worker`、`opensca-beat` 后，默认栈剩余服务（Go 双副本、Spring、doc、ai、training-worker、web、redis、mysql、minio、rulehub）全部 healthy；`legacy-usage` 为空。
+  - Spring 经 Go 调用已迁移端点 `/api/compliance/baselines`、`/api/license-policy/spdx-ids`、`/api/system/rulehub/status`、`/api/findings/vex/summary`、`/api/projects` 均 200。
+  - 通过 Spring 上传制品创建扫描任务 #153，Go 执行、回调 Spring 入库，终态 `COMPLETED`（trivy 4 条、共 8 条 findings，total_components=2），全程旧 api/worker/beat 不在运行。
+- 剩余：私有仓库配置持久化/迁移、`/api/vex/*` 等 legacy 兜底最终清理（当前仅回滚 profile）、外部前提 `GITHUB_TOKEN` 与 AI 模型运行时。

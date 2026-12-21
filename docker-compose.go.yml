@@ -33,7 +33,8 @@ services:
         SCANNER_TAG: ${SCANNER_TAG:-latest}
         VERSION: ${VERSION:-go-cutover}
     image: opensca-go:${GO_TAG:-cutover}
-    container_name: opensca-go
+    # Phase 3m：不再固定 container_name，支持 `docker compose up --scale opensca-go=N`
+    # 多副本；副本间通过 Redis 共享任务状态与 Stream 队列，服务名 opensca-go 由 Docker DNS 轮询。
     restart: unless-stopped
     networks:
       - opensca-net
@@ -41,8 +42,6 @@ services:
       redis:
         condition: service_healthy
       minio:
-        condition: service_healthy
-      api:
         condition: service_healthy
     volumes:
       # 与旧 api 共用 /app/data：系统配置（system_config.json）、libpack 可写平台目录；
@@ -75,7 +74,10 @@ services:
       # 扫描执行器：Go 扫描核心 + 对象存储上传（result.json / report.json / HTML/PDF）
       OPENSCA_GO_RUNNER: "scan"
       OPENSCA_GO_CONFIG_FILE: "/app/data/system_config.json"
-      # 任务注册表 SQLite 持久化（容器重启不丢在途任务；与旧 api 共享 opensca-data 卷，文件名独立）
+      # Phase 3m：多副本共享任务状态与队列（Redis 模式；开启后 SQLite TaskDB 不再使用）
+      OPENSCA_GO_REDIS_URL: ${OPENSCA_GO_REDIS_URL-redis://redis:6379/0}
+      OPENSCA_GO_REDIS_WORKERS: ${OPENSCA_GO_REDIS_WORKERS:-2}
+      # 单副本回滚模式：显式设置 OPENSCA_GO_REDIS_URL= 空时用 SQLite 持久化（容器重启不丢在途任务）
       OPENSCA_GO_TASK_DB: "/app/data/opensca_go_tasks.db"
       # 扫描工作目录（Go 与 opensca-ai 共享 opensca-data 卷，DepReach sidecar 需读取 project_path）
       OPENSCA_GO_SCAN_WORK_ROOT: "/app/data/scan-work"
@@ -86,7 +88,9 @@ services:
       # sidecar 与 legacy 反代目标
       OPENSCA_DOC_URL: "http://opensca-doc:8000"
       OPENSCA_AI_URL: "http://opensca-ai:8000"
-      OPENSCA_LEGACY_SCANNER_URL: "http://api:8000"
+      # Phase 3n：旧 Python api/worker/beat 已下线；默认不配置 legacy 反代（未迁入的 /api/** 返回 404）。
+      # 如需回滚旧栈：启用 --profile legacy 并设置 OPENSCA_LEGACY_SCANNER_URL=http://api:8000。
+      OPENSCA_LEGACY_SCANNER_URL: ${OPENSCA_LEGACY_SCANNER_URL-}
       # 规则/漏洞库/运行模式（与旧 api 同源）
       OPENSCA_RULES_DIR: ${OPENSCA_RULES_DIR:-/app/data/libpack/platform}
       OPENSCA_LIBPACK_ROOT: ${OPENSCA_LIBPACK_ROOT:-/opt/opensca/libpack/current}
@@ -110,6 +114,9 @@ services:
       # Phase 3j：情报采集入口/调度（旧 Celery intel_collect_task 跳过）
       OPENSCA_GO_INTEL_COLLECT_INTERVAL: ${OPENSCA_GO_INTEL_COLLECT_INTERVAL:-6h}
       OPENSCA_INTEL_COLLECT_TIMEOUT: ${OPENSCA_INTEL_COLLECT_TIMEOUT:-900}
+      # Phase 3l：私有仓库扫描调度（旧 Celery scan_registries_task 跳过）
+      OPENSCA_GO_REGISTRY_SCAN_INTERVAL: ${OPENSCA_GO_REGISTRY_SCAN_INTERVAL:-24h}
+      OPENSCA_REGISTRY_SCAN_TIMEOUT: ${OPENSCA_REGISTRY_SCAN_TIMEOUT:-900}
       OPENSCA_INTEL_KNOWN_IDS_LIMIT: ${OPENSCA_INTEL_KNOWN_IDS_LIMIT:-50000}
       OPENSCA_DAST_PATH: ${OPENSCA_DAST_PATH:-/usr/local/bin/nuclei}
       OPENSCA_DAST_TEMPLATES_DIR: ${OPENSCA_DAST_TEMPLATES_DIR:-/opt/nuclei-templates}
@@ -259,13 +266,19 @@ services:
       start_period: 20s
 
   spring-api:
-    depends_on:
+    depends_on: !override
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
       opensca-go:
         condition: service_healthy
       opensca-doc:
         condition: service_healthy
     environment:
-      # 扫描任务 API 与业务接口全部指向 Go 主服务（未迁入端点由 Go legacy 反代到 api:8000）
+      # 扫描任务 API 与业务接口全部指向 Go 主服务（旧 api 已下线；未迁入 /api/** 默认 404，回滚时显式启用 legacy profile）
       SCANNER_BASE_URL: "http://opensca-go:8000/api/internal/scanner"
       SCANNER_BUSINESS_URL: "http://opensca-go:8000/api"
       SCANNER_GRAPH_URL: "http://opensca-go:8000/api/internal/graph/supply-chain"
@@ -273,15 +286,31 @@ services:
       # 显式设为空可关闭（compose 插值使用 `-`：.env 缺省时取站点默认模块目录，显式空值保持禁用）。
       SCANNER_DEPREACH_PATH: ${SCANNER_DEPREACH_PATH-/usr/local/lib/python3.13/site-packages}
 
-  # Phase 3h：RuleHub 更新由 opensca-go 触发/调度（rulehub_update_task 与 /api/rulehub/update 已迁 Go）；
-  # 旧 worker/beat 仍执行其他 Celery 任务，但 rulehub_update_task 通过该开关直接跳过，避免重复更新 libpack。
+  # Phase 3n：旧 Python api/worker/beat 从默认启动栈下线（profiles=legacy 保留为显式回滚开关）。
+  # 所有原 Celery 定时/扫描任务已由 opensca-go 承接（rulehub/intel/quality/scan_registries；
+  # training 走独立 training-worker），正常切流栈不再启动 api/worker/beat。
+  api:
+    profiles: ["legacy"]
   worker:
+    profiles: ["legacy"]
     environment:
       OPENSCA_GO_OWNS_RULEHUB_UPDATE: "1"
       OPENSCA_GO_OWNS_DETECTION_QUALITY: "1"
       OPENSCA_GO_OWNS_INTEL_COLLECT: "1"
+      OPENSCA_GO_OWNS_SCAN_REGISTRIES: "1"
   beat:
+    profiles: ["legacy"]
     environment:
       OPENSCA_GO_OWNS_RULEHUB_UPDATE: "1"
       OPENSCA_GO_OWNS_DETECTION_QUALITY: "1"
       OPENSCA_GO_OWNS_INTEL_COLLECT: "1"
+      OPENSCA_GO_OWNS_SCAN_REGISTRIES: "1"
+  # web 只经 Spring 访问业务 API；旧 api 下线后移除对 api 健康检查的启动依赖。
+  web:
+    depends_on: !override
+      spring-api:
+        condition: service_healthy
+
+# 明确保留的 Python 边界：`training-worker`（Celery queue=training）
+# 原因：模型训练依赖 torch/datasets/训练脚本与大数据集卷，调用频率低、与模型资产强绑定；
+# 不作为 Go 迁移目标。旧 api/worker/beat 下线后仅保留 training-worker（可选 profile）。

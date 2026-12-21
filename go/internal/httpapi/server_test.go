@@ -483,8 +483,8 @@ func TestLegacyScannerFallbackProxy(t *testing.T) {
 		t.Fatalf("legacy 收到请求不符: %+v", last)
 	}
 
-	// 2) 未迁入业务端点 POST → legacy（请求体透传；rulehub/update 已于 Phase 3h 迁入 Go，改用 /api/binary/upload）
-	code, body = doJSON(t, http.MethodPost, ts.URL+"/api/binary/upload", testToken, map[string]any{"force": true}, nil)
+	// 2) 未迁入业务端点 POST → legacy（请求体透传；rulehub/update 已于 Phase 3h 迁入 Go，改用 /api/vex/parse）
+	code, body = doJSON(t, http.MethodPost, ts.URL+"/api/vex/parse", testToken, map[string]any{"force": true}, nil)
 	if code != http.StatusOK || body["backend"] != "legacy" || body["method"] != http.MethodPost {
 		t.Fatalf("rulehub update proxy = %d %#v", code, body)
 	}
@@ -525,7 +525,7 @@ func TestLegacyScannerFallbackProxy(t *testing.T) {
 	}
 
 	// 6) 未带内部凭据 → 401 且不触达 legacy
-	code, _ = doJSON(t, http.MethodGet, ts.URL+"/api/binary/upload", "", nil, nil)
+	code, _ = doJSON(t, http.MethodGet, ts.URL+"/api/vex/parse", "", nil, nil)
 	if code != http.StatusUnauthorized {
 		t.Fatalf("legacy proxy unauthorized code = %d, want 401", code)
 	}
@@ -535,7 +535,7 @@ func TestLegacyScannerFallbackProxy(t *testing.T) {
 
 	// 7) 未配置 legacy URL → 未匹配 /api/** 为 404
 	ts2 := newTestServer(t, &fakeRunner{}, nil)
-	code, _ = doJSON(t, http.MethodGet, ts2.URL+"/api/binary/upload", testToken, nil, nil)
+	code, _ = doJSON(t, http.MethodGet, ts2.URL+"/api/vex/parse", testToken, nil, nil)
 	if code != http.StatusNotFound {
 		t.Fatalf("未配置 legacy 时未匹配 /api/** 应为 404，得到 %d", code)
 	}

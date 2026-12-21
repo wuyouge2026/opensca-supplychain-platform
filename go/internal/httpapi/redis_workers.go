@@ -1,0 +1,175 @@
+package httpapi
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"sync/atomic"
+	"time"
+
+	"opensca/go/internal/tasks"
+)
+
+const (
+	redisLeaseTTL     = 60 * time.Second
+	redisLeaseRefresh = 20 * time.Second
+	redisReclaimEvery = 15 * time.Second
+	redisReclaimIdle  = 60 * time.Second
+	redisReadBlock    = 2 * time.Second
+)
+
+// startRedisWorkers 启动本副本的队列消费循环。
+//
+// 同一条消息只会被消费组内一个副本领取；副本崩溃后消息留在 PEL，
+// 由其他副本在空闲超过 redisReclaimIdle 且租约过期后认领重试。
+func (s *Server) startRedisWorkers() {
+	ctx, cancel := context.WithCancel(context.Background())
+	s.bgCancel = cancel
+	host, _ := os.Hostname()
+	consumer := fmt.Sprintf("%s-%d-%d", host, os.Getpid(), time.Now().UnixNano()%1000000)
+	log.Printf("tasks: redis 多副本模式已启用，消费者=%s stream=%s group=opensca-go", consumer, tasks.RedisTaskStream())
+
+	workers := s.cfg.RedisWorkers
+	if workers <= 0 {
+		workers = 1
+	}
+	for i := 0; i < workers; i++ {
+		go s.readRedisLoop(ctx, consumer)
+	}
+
+	go func() {
+		ticker := time.NewTicker(redisReclaimEvery)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				claimCtx, claimCancel := context.WithTimeout(ctx, 10*time.Second)
+				msgs, err := s.redisTasks.AutoClaim(claimCtx, consumer, redisReclaimIdle)
+				claimCancel()
+				if err != nil {
+					if ctx.Err() != nil {
+						return
+					}
+					log.Printf("tasks: redis 认领滞留任务失败: %v", err)
+					continue
+				}
+				for _, msg := range msgs {
+					if ctx.Err() != nil {
+						return
+					}
+					s.handleRedisTask(ctx, consumer, msg)
+				}
+			}
+		}
+	}()
+}
+
+func (s *Server) readRedisLoop(ctx context.Context, consumer string) {
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		msg, ok, err := s.redisTasks.ReadGroup(ctx, consumer, redisReadBlock)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			log.Printf("tasks: redis 读取任务队列失败: %v", err)
+			sleepCtx(ctx, 500*time.Millisecond)
+			continue
+		}
+		if !ok {
+			continue
+		}
+		s.handleRedisTask(ctx, consumer, msg)
+	}
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+	case <-t.C:
+	}
+}
+
+func (s *Server) handleRedisTask(ctx context.Context, consumer string, msg tasks.QueueMessage) {
+	task, ok := s.registry.Get(msg.TaskID)
+	if !ok || tasks.IsTerminal(task.Status) {
+		ackCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = s.redisTasks.Ack(ackCtx, msg.ID)
+		cancel()
+		return
+	}
+	// 其他副本仍在执行（租约有效）：不重复执行，也不 ACK，等待原副本完成或崩溃后租约过期。
+	checkCtx, checkCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	held := s.redisTasks.LeaseHeld(checkCtx, msg.TaskID)
+	checkCancel()
+	if held {
+		return
+	}
+	leaseCtx, leaseCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	acquired, err := s.redisTasks.AcquireLease(leaseCtx, msg.TaskID, consumer, redisLeaseTTL)
+	leaseCancel()
+	if err != nil {
+		log.Printf("tasks: redis 获取任务租约失败 task=%s: %v", msg.TaskID, err)
+		return
+	}
+	if !acquired {
+		return
+	}
+
+	var leaseLost atomic.Bool
+	leaseCtxBG, leaseStop := context.WithCancel(ctx)
+	leaseDone := make(chan struct{})
+	go func() {
+		defer close(leaseDone)
+		ticker := time.NewTicker(redisLeaseRefresh)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-leaseCtxBG.Done():
+				return
+			case <-ticker.C:
+				refreshCtx, refreshCancel := context.WithTimeout(context.Background(), 5*time.Second)
+				stillOwner, err := s.redisTasks.RefreshLease(refreshCtx, msg.TaskID, consumer, redisLeaseTTL)
+				refreshCancel()
+				if err != nil {
+					log.Printf("tasks: redis 续租失败 task=%s: %v", msg.TaskID, err)
+					continue
+				}
+				if !stillOwner {
+					// 租约已被其他副本接管：放弃本地执行，避免双跑，且不能 ACK
+					// （消息已归新副本处理，ACK 会破坏其崩溃恢复）。
+					leaseLost.Store(true)
+					s.cancelsCancel(msg.TaskID)
+					return
+				}
+			}
+		}
+	}()
+
+	s.executeTask(msg.TaskID)
+	// 停止续租并释放租约。
+	leaseStop()
+	<-leaseDone
+	releaseCtx, releaseCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	s.redisTasks.ReleaseLease(releaseCtx, msg.TaskID, consumer)
+	// 服务器关闭或租约被接管导致未跑完：不 ACK，留给接管方/其他副本处理。
+	if ctx.Err() == nil && !leaseLost.Load() {
+		_ = s.redisTasks.Ack(releaseCtx, msg.ID)
+	}
+	releaseCancel()
+}
+
+func (s *Server) cancelsCancel(taskID string) {
+	if cancel, ok := s.cancels.Load(taskID); ok {
+		if fn, ok := cancel.(context.CancelFunc); ok {
+			fn()
+		}
+	}
+}

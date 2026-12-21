@@ -416,7 +416,7 @@ func TestLegacyUsageTracking(t *testing.T) {
 	defer legacy.Close()
 	ts := newTestServer(t, &fakeRunner{}, func(c *config.Config) { c.LegacyScannerURL = legacy.URL })
 	for i := 0; i < 2; i++ {
-		code, _ := doJSON(t, http.MethodPost, ts.URL+"/api/binary/upload", testToken, map[string]any{}, nil)
+		code, _ := doJSON(t, http.MethodPost, ts.URL+"/api/vex/parse", testToken, map[string]any{}, nil)
 		if code != http.StatusOK {
 			t.Fatalf("legacy binary status=%d", code)
 		}
@@ -430,7 +430,7 @@ func TestLegacyUsageTracking(t *testing.T) {
 		t.Fatalf("usage = %v", usage)
 	}
 	first := usage[0].(map[string]any)
-	if first["method"] != "POST" || first["path"] != "/api/binary/upload" || int(first["count"].(float64)) != 2 {
+	if first["method"] != "POST" || first["path"] != "/api/vex/parse" || int(first["count"].(float64)) != 2 {
 		t.Errorf("usage entry = %v", first)
 	}
 }
