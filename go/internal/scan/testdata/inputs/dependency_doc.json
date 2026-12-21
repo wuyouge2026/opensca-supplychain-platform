@@ -1,0 +1,86 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "bom-ref": "root-uuid",
+      "type": "application",
+      "name": "fixture-project"
+    }
+  },
+  "components": [
+    {
+      "bom-ref": "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1",
+      "type": "library",
+      "name": "log4j-core",
+      "version": "2.14.1",
+      "purl": "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1",
+      "hashes": [
+        {"alg": "SHA-256", "content": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+      ]
+    },
+    {
+      "bom-ref": "pkg:npm/lodash@4.17.21-beta.1",
+      "type": "library",
+      "name": "lodash",
+      "version": "4.17.21-beta.1",
+      "purl": "pkg:npm/lodash@4.17.21-beta.1"
+    },
+    {
+      "bom-ref": "pkg:npm/canvas@0.1.0",
+      "type": "library",
+      "name": "canvas",
+      "version": "0.1.0",
+      "purl": "pkg:npm/%40napi-rs/canvas@0.1.0"
+    },
+    {
+      "bom-ref": "pkg:pypi/requests@2.25.0",
+      "type": "library",
+      "name": "requests",
+      "version": "2.25.0",
+      "purl": "pkg:pypi/requests@2.25.0"
+    },
+    {
+      "bom-ref": "pkg:pypi/requesrs@1.0.0",
+      "type": "library",
+      "name": "requesrs",
+      "version": "1.0.0",
+      "purl": "pkg:pypi/requesrs@1.0.0"
+    },
+    {
+      "bom-ref": "pkg:npm/left-pad@1.x",
+      "type": "library",
+      "name": "left-pad",
+      "version": "1.x",
+      "purl": "pkg:npm/left-pad@1.x"
+    },
+    {
+      "bom-ref": "pkg:generic/emptyver",
+      "type": "library",
+      "name": "emptyver",
+      "version": "",
+      "purl": ""
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "root-uuid",
+      "dependsOn": [
+        "lock-uuid"
+      ]
+    },
+    {
+      "ref": "lock-uuid",
+      "dependsOn": [
+        "pkg:npm/lodash@4.17.21-beta.1",
+        "pkg:npm/%40napi-rs/canvas@0.1.0"
+      ]
+    },
+    {
+      "ref": "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1",
+      "dependsOn": []
+    }
+  ]
+}

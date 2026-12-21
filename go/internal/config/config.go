@@ -1,0 +1,108 @@
+// Package config loads process configuration from environment variables.
+//
+// 变量名沿用现有部署约定（OPENSCA_*），保证从 Python 服务切换到 Go 服务时
+// 无需改 compose/.env 的变量名。
+package config
+
+import (
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Config 是 opensca-go 进程的运行时配置。
+type Config struct {
+	// Addr 是 HTTP 监听地址（默认 :8000，与 Python api 容器端口一致，便于灰度切换）。
+	Addr string
+	// InternalToken / InternalTokenPrevious 是 /api/internal/** 的服务间共享凭据
+	// （与 Python 的 OPENSCA_INTERNAL_TOKEN 同一语义；Previous 用于轮换宽限）。
+	InternalToken         string
+	InternalTokenPrevious string
+	// AllowedOutboundHosts 是出站 URL 校验白名单（对应 OPENSCA_ALLOWED_OUTBOUND_HOSTS）。
+	AllowedOutboundHosts []string
+	// DocURL / AIURL 是最小 Python sidecar 的基址（文档渲染 / AI）。
+	DocURL string
+	AIURL  string
+	// LegacyScannerURL 是旧 Python 扫描服务基址（绞杀者过渡期 legacy 代理目标）：
+	// 未迁入的 /api/** 业务端点（rulehub/fix/intel/graph 等）原样反代到旧服务；
+	// 空串 = 不启用（未匹配的 /api/** 返回 404）。
+	LegacyScannerURL string
+	// ConfigFile 是系统配置 JSON 文件路径（替代 Python FileStorage 的 system_config 键）。
+	ConfigFile string
+	// CallbackTimeout 是扫描结果回调单次超时。
+	CallbackTimeout time.Duration
+	// TaskTimeout 是单个扫描任务上下文超时。
+	TaskTimeout time.Duration
+	// TaskTTL 是已完成任务在内存注册表中的保留时长。
+	TaskTTL time.Duration
+	// MaxTasks 是注册表条目硬上限（防止无界增长）。
+	MaxTasks int
+	// RunnerMode 是扫描任务执行器模式：unavailable（默认，占位 Runner 如实失败）
+	// 或 scan（Go 扫描核心 + 对象存储，对应 OPENSCA_GO_RUNNER）。
+	RunnerMode string
+	// RulesDir 是 Go 扫描核心的规则数据目录（OPENSCA_RULES_DIR）。
+	RulesDir string
+	// Version 是二进制版本（构建时通过 -ldflags 注入，默认 dev）。
+	Version string
+}
+
+// Load 从环境变量读取配置；未设置的项使用与现有部署兼容的默认值。
+func Load() Config {
+	return Config{
+		Addr:                  env("OPENSCA_GO_ADDR", ":8000"),
+		InternalToken:         strings.TrimSpace(os.Getenv("OPENSCA_INTERNAL_TOKEN")),
+		InternalTokenPrevious: strings.TrimSpace(os.Getenv("OPENSCA_INTERNAL_TOKEN_PREVIOUS")),
+		AllowedOutboundHosts:  splitCSV(os.Getenv("OPENSCA_ALLOWED_OUTBOUND_HOSTS")),
+		DocURL:                env("OPENSCA_DOC_URL", "http://opensca-doc:8000"),
+		AIURL:                 env("OPENSCA_AI_URL", "http://opensca-ai:8000"),
+		LegacyScannerURL:      env("OPENSCA_LEGACY_SCANNER_URL", ""),
+		ConfigFile:            env("OPENSCA_GO_CONFIG_FILE", "/app/data/system_config.json"),
+		CallbackTimeout:       envDuration("OPENSCA_GO_CALLBACK_TIMEOUT", 10*time.Second),
+		TaskTimeout:           envDuration("OPENSCA_GO_TASK_TIMEOUT", 60*time.Minute),
+		TaskTTL:               envDuration("OPENSCA_GO_TASK_TTL", 24*time.Hour),
+		MaxTasks:              envInt("OPENSCA_GO_MAX_TASKS", 1000),
+		RunnerMode:            env("OPENSCA_GO_RUNNER", "unavailable"),
+		RulesDir:              env("OPENSCA_RULES_DIR", ""),
+		Version:               env("OPENSCA_VERSION", "dev"),
+	}
+}
+
+func env(key, fallback string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func envDuration(key string, fallback time.Duration) time.Duration {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+		return d
+	}
+	return fallback
+}
+
+func envInt(key string, fallback int) int {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+		return n
+	}
+	return fallback
+}
+
+func splitCSV(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if v := strings.ToLower(strings.TrimSpace(part)); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}

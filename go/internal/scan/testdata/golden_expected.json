@@ -1,0 +1,1282 @@
+{
+  "schemaVersion": "1.0",
+  "project_name": "project",
+  "scan_time": "2026-01-01T00:00:00",
+  "engine": {
+    "name": "OpenSCA Scanner",
+    "version": "1.0.0"
+  },
+  "summary": {
+    "total_components": 7,
+    "vulnerable_components": 3,
+    "total_findings": 29,
+    "overall_score": 75.1,
+    "overall_level": "High",
+    "dimension_scores": {
+      "vulnerability_density": 56.42,
+      "exploit_difficulty": 47.08,
+      "malicious_risk": 65.0,
+      "license_risk": 5.0,
+      "source_risk": 5.0,
+      "version_policy": 27.5,
+      "deprecated": 0.0
+    }
+  },
+  "dimension_scores": {
+    "vulnerability_density": 56.42,
+    "exploit_difficulty": 47.08,
+    "malicious_risk": 65.0,
+    "license_risk": 5.0,
+    "source_risk": 5.0,
+    "version_policy": 27.5,
+    "deprecated": 0.0
+  },
+  "risk_level_distribution": {
+    "critical": 0,
+    "high": 0,
+    "medium": 0,
+    "low": 0,
+    "safe": 0,
+    "unknown": 0,
+    "Medium": 2,
+    "Critical": 1,
+    "None": 2,
+    "High": 2
+  },
+  "findings": [
+    {
+      "schemaVersion": 1,
+      "rule_id": "CN_VULN_001",
+      "rule_name": "国内漏洞库匹配",
+      "category": "vulnerability",
+      "severity": "medium",
+      "description": "组件 log4j-core (2.14.1) 命中国内漏洞库: Apache Log4j 远程代码执行漏洞",
+      "recommendation": "升级至 Log4j 2.17.1 或 2.12.4",
+      "extra_data": {
+        "vuln_id": "CUSTOM-ID-0006",
+        "cve_id": "CVE-2021-44832",
+        "cnnvd_id": "CNNVD-202112-2743",
+        "cnvd_id": ""
+      },
+      "component_name": "log4j-core",
+      "component_version": "2.14.1",
+      "status": "open"
+    },
+    {
+      "schemaVersion": 1,
+      "rule_id": "SOURCE_RISK_001",
+      "rule_name": "来源风险检测",
+      "category": "source_risk",
+      "severity": "info",
+      "description": "组件 log4j-core 来源未知，建议人工审核",
+      "recommendation": "请确认组件 log4j-core 的下载来源是否可信",
+      "extra_data": {
+        "source_url": "",
+        "match_domain": "",
+        "match_type": "unknown"
+      },
+      "component_name": "log4j-core",
+      "component_version": "2.14.1",
+      "status": "open"
+    },
+    {
+      "schemaVersion": 1,
+      "rule_id": "LICENSE_CHECK_001",
+      "rule_name": "许可证合规分析",
+      "category": "license",
+      "severity": "info",
+      "description": "组件 log4j-core 未声明许可证信息",
+      "recommendation": "请确认组件的许可证信息并更新",
+      "extra_data": {
+        "spdx_id": "",
+        "license_name": "",
+        "category": "unknown",
+        "restrictions": []
+      },
+      "component_name": "log4j-core",
+      "component_version": "2.14.1",
+      "status": "open"
+    },
+    {
+      "schemaVersion": 1,
+      "rule_id": "CVE-2021-44228",
+      "rule_name": "OSV-Scanner: log4j-core",
+      "category": "vulnerability",
+      "severity": "critical",
+      "description": "[OSV-Scanner][NOT_CALLED] JNDI lookup remote code execution. - log4j-core@2.14.1",
+      "recommendation": "升级 log4j-core 2.14.1 至 2.15.0, 2.12.2",
+      "extra_data": {
+        "source": "osv-scanner",
+        "cvss_score": 9.5,
+        "fixed_version": "2.15.0, 2.12.2",
+        "ecosystem": "Maven",
+        "osv_id": "GHSA-log4j-0001",
+        "is_called": false,
+        "references": [
+          "https://example.com/log4shell"
+        ],
+        "base_score": 70
+      },
+      "component_name": "log4j-core",
+      "component_version": "2.14.1",
+      "status": "open"
+    },
+    {
+      "schemaVersion": 1,
+      "rule_id": "SOURCE_RISK_001",
+      "rule_name": "来源风险检测",
+      "category": "source_risk",
+      "severity": "info",
+      "description": "组件 lodash 来源未知，建议人工审核",
+      "recommendation": "请确认组件 lodash 的下载来源是否可信",
+      "extra_data": {
+        "source_url": "",
+        "match_domain": "",
+        "match_type": "unknown"
+      },
+      "component_name": "lodash",
+      "component_version": "4.17.21-beta.1",
+      "status": "open"
+    },
+    {
+      "schemaVersion": 1,
+      "rule_id": "VERSION_POLICY_001",
+      "rule_name": "版本策略检测",
+      "category": "version_policy",
+      "severity": "low",
+      "description": "组件 lodash 使用了预发布版本 '4.17.21-beta.1'",
+      "recommendation": "建议使用正式发布版本以确保稳定性和安全性",
+      "extra_data": {
+        "policy_type": "prerelease",
+        "version": "4.17.21-beta.1"
+      },
+      "component_name": "lodash",
+      "component_version": "4.17.21-beta.1",
+      "status": "open"
+    },
+    {
+      "schemaVersion": 1,
+      "rule_id": "LICENSE_CHECK_001",
+      "rule_name": "许可证合规分析",
+      "category": "license",
+      "severity": "info",
+      "description": "组件 lodash 未声明许可证信息",
+      "recommendation": "请确认组件的许可证信息并更新",
+      "extra_data": {
+        "spdx_id": "",
+        "license_name": "",
+        "category": "unknown",
+        "restrictions": []
+      },
+      "component_name": "lodash",
+      "component_version": "4.17.21-beta.1",
+      "status": "open"
+    },
+    {
+      "schemaVersion": 1,
+      "rule_id": "CVE-2021-23337",
+      "rule_name": "Trivy: lodash",
+      "category": "vulnerability",
+      "severity": "high",
+      "description": "[Trivy] Command Injection in lodash - lodash@4.17.21-beta.1",
+      "recommendation": "升级 lodash 至 4.17.21",
+      "extra_data": {
+        "source": "trivy",
+        "cvss_score": 7.2,
+        "fixed_version": "4.17.21",
+        "pkg_path": "package-lock.json",
+        "pkg_type": "npm",
+        "references": [
+          "https://nvd.nist.gov/vuln/detail/CVE-2021-23337",
+          "https://github.com/lodash/lodash/commit/test"
+        ],
+        "base_score": 70
+      },
+      "component_name": "lodash",
+      "component_version": "4.17.21-beta.1",
+      "status": "open"
+    },
+    {
+      "schemaVersion": 1,
+      "rule_id": "CVE-2020-8203",
+      "rule_name": "Trivy: lodash",
+      "category": "vulnerability",
+      "severity": "medium",
+      "description": "[Trivy] Prototype pollution in lodash - lodash@4.17.21-beta.1",
+      "recommendation": "升级 lodash 至 4.17.21",
+      "extra_data": {
+        "source": "trivy",
+        "cvss_score": 5.3,
+        "fixed_version": "4.17.21",
+        "pkg_path": "package-lock.json",
+        "pkg_type": "npm",
+        "references": [],
+        "base_score": 70
+      },
+      "component_name": "lodash",
+      "component_version": "4.17.21-beta.1",
+      "status": "open"
+    },
+    {
+      "schemaVersion": 1,
+      "rule_id": "OSV-2024-1",
+      "rule_name": "OSV-Scanner: lodash",
+      "category": "vulnerability",
+      "severity": "info",
+      "description": "[OSV-Scanner] Lodash issue - lodash@4.17.21-beta.1",
+      "recommendation": "升级 lodash 4.17.21-beta.1 至 <=4.17.20",
+      "extra_data": {
+        "source": "osv-scanner",
+        "cvss_score": 5.5,
+        "fixed_version": "<=4.17.20",
+        "ecosystem": "npm",
+        "osv_id": "OSV-2024-1",
+        "is_called": null,
+        "references": [],
+        "base_score": 70
+      },
+      "component_name": "lodash",
+      "component_version": "4.17.21-beta.1",
+      "status": "open"
+    },
+    {
+      "schemaVersion": 1,
+      "rule_id": "SOURCE_RISK_001",
+      "rule_name": "来源风险检测",
+      "category": "source_risk",
+      "severity": "info",
+      "description": "组件 @napi-rs/canvas 来源未知，建议人工审核",
+      "recommendation": "请确认组件 @napi-rs/canvas 的下载来源是否可信",
+      "extra_data": {
+        "source_url": "",
+        "match_domain": "",
+        "match_type": "unknown"
+      },
+      "component_name": "@napi-rs/canvas",
+      "component_version": "0.1.0",
+      "status": "open"
+    },
+    {
+      "schemaVersion": 1,
+      "rule_id": "LICENSE_CHECK_001",
+      "rule_name": "许可证合规分析",
+      "category": "license",
+      "severity": "info",
+      "description": "组件 @napi-rs/canvas 未声明许可证信息",
+      "recommendation": "请确认组件的许可证信息并更新",
+      "extra_data": {
+        "spdx_id": "",
+        "license_name": "",
+        "category": "unknown",
+        "restrictions": []
+      },
+      "component_name": "@napi-rs/canvas",
+      "component_version": "0.1.0",
+      "status": "open"
+    },
+    {
+      "schemaVersion": 1,
+      "rule_id": "SOURCE_RISK_001",
+      "rule_name": "来源风险检测",
+      "category": "source_risk",
+      "severity": "info",
+      "description": "组件 requests 来源未知，建议人工审核",
+      "recommendation": "请确认组件 requests 的下载来源是否可信",
+      "extra_data": {
+        "source_url": "",
+        "match_domain": "",
+        "match_type": "unknown"
+      },
+      "component_name": "requests",
+      "component_version": "2.25.0",
+      "status": "open"
+    },
+    {
+      "schemaVersion": 1,
+      "rule_id": "LICENSE_CHECK_001",
+      "rule_name": "许可证合规分析",
+      "category": "license",
+      "severity": "info",
+      "description": "组件 requests 未声明许可证信息",
+      "recommendation": "请确认组件的许可证信息并更新",
+      "extra_data": {
+        "spdx_id": "",
+        "license_name": "",
+        "category": "unknown",
+        "restrictions": []
+      },
+      "component_name": "requests",
+      "component_version": "2.25.0",
+      "status": "open"
+    },
+    {
+      "schemaVersion": 1,
+      "rule_id": "CVE-2024-0001",
+      "rule_name": "OSV-Scanner: requests",
+      "category": "vulnerability",
+      "severity": "high",
+      "description": "[OSV-Scanner][CALLED] Detailed description of the requests vulnerability. - requests@2.25.0",
+      "recommendation": "升级 requests 2.25.0 至 2.32.0",
+      "extra_data": {
+        "source": "osv-scanner+trivy",
+        "cvss_score": 7.5,
+        "fixed_version": "2.32.0",
+        "ecosystem": "PyPI",
+        "osv_id": "GHSA-aaaa-bbbb-cccc",
+        "is_called": true,
+        "references": [
+          "https://example.com/advisory/1"
+        ],
+        "base_score": 70
+      },
+      "component_name": "requests",
+      "component_version": "2.25.0",
+      "status": "open"
+    },
+    {
+      "schemaVersion": 1,
+      "rule_id": "MALICIOUS_001",
+      "rule_name": "恶意包检测",
+      "category": "malicious",
+      "severity": "high",
+      "description": "组件 requesrs 匹配恶意包黑名单: requesrs（仿冒 requests 的恶意 PyPI 包）",
+      "recommendation": "请确认是否意外引入了恶意包 requesrs，如确认误报请联系安全团队",
+      "extra_data": {
+        "blacklist_name": "requesrs",
+        "match_type": "exact",
+        "match_target": "requests",
+        "source": "PyPI",
+        "reference": "https://example.com/malicious/requesrs"
+      },
+      "component_name": "requesrs",
+      "component_version": "1.0.0",
+      "status": "open"
+    },
+    {
+      "schemaVersion": 1,
+      "rule_id": "SOURCE_RISK_001",
+      "rule_name": "来源风险检测",
+      "category": "source_risk",
+      "severity": "info",
+      "description": "组件 requesrs 来源未知，建议人工审核",
+      "recommendation": "请确认组件 requesrs 的下载来源是否可信",
+      "extra_data": {
+        "source_url": "",
+        "match_domain": "",
+        "match_type": "unknown"
+      },
+      "component_name": "requesrs",
+      "component_version": "1.0.0",
+      "status": "open"
+    },
+    {
+      "schemaVersion": 1,
+      "rule_id": "LICENSE_CHECK_001",
+      "rule_name": "许可证合规分析",
+      "category": "license",
+      "severity": "info",
+      "description": "组件 requesrs 未声明许可证信息",
+      "recommendation": "请确认组件的许可证信息并更新",
+      "extra_data": {
+        "spdx_id": "",
+        "license_name": "",
+        "category": "unknown",
+        "restrictions": []
+      },
+      "component_name": "requesrs",
+      "component_version": "1.0.0",
+      "status": "open"
+    },
+    {
+      "schemaVersion": 1,
+      "rule_id": "SOURCE_RISK_001",
+      "rule_name": "来源风险检测",
+      "category": "source_risk",
+      "severity": "info",
+      "description": "组件 left-pad 来源未知，建议人工审核",
+      "recommendation": "请确认组件 left-pad 的下载来源是否可信",
+      "extra_data": {
+        "source_url": "",
+        "match_domain": "",
+        "match_type": "unknown"
+      },
+      "component_name": "left-pad",
+      "component_version": "1.x",
+      "status": "open"
+    },
+    {
+      "schemaVersion": 1,
+      "rule_id": "VERSION_POLICY_001",
+      "rule_name": "版本策略检测",
+      "category": "version_policy",
+      "severity": "medium",
+      "description": "组件 left-pad 使用了非固定版本 '1.x'",
+      "recommendation": "建议锁定具体版本号以避免意外引入不兼容变更或恶意版本",
+      "extra_data": {
+        "policy_type": "unpinned",
+        "version": "1.x"
+      },
+      "component_name": "left-pad",
+      "component_version": "1.x",
+      "status": "open"
+    },
+    {
+      "schemaVersion": 1,
+      "rule_id": "LICENSE_CHECK_001",
+      "rule_name": "许可证合规分析",
+      "category": "license",
+      "severity": "info",
+      "description": "组件 left-pad 未声明许可证信息",
+      "recommendation": "请确认组件的许可证信息并更新",
+      "extra_data": {
+        "spdx_id": "",
+        "license_name": "",
+        "category": "unknown",
+        "restrictions": []
+      },
+      "component_name": "left-pad",
+      "component_version": "1.x",
+      "status": "open"
+    },
+    {
+      "schemaVersion": 1,
+      "rule_id": "SOURCE_RISK_001",
+      "rule_name": "来源风险检测",
+      "category": "source_risk",
+      "severity": "info",
+      "description": "组件 emptyver 来源未知，建议人工审核",
+      "recommendation": "请确认组件 emptyver 的下载来源是否可信",
+      "extra_data": {
+        "source_url": "",
+        "match_domain": "",
+        "match_type": "unknown"
+      },
+      "component_name": "emptyver",
+      "component_version": "unknown",
+      "status": "open"
+    },
+    {
+      "schemaVersion": 1,
+      "rule_id": "LICENSE_CHECK_001",
+      "rule_name": "许可证合规分析",
+      "category": "license",
+      "severity": "info",
+      "description": "组件 emptyver 未声明许可证信息",
+      "recommendation": "请确认组件的许可证信息并更新",
+      "extra_data": {
+        "spdx_id": "",
+        "license_name": "",
+        "category": "unknown",
+        "restrictions": []
+      },
+      "component_name": "emptyver",
+      "component_version": "unknown",
+      "status": "open"
+    },
+    {
+      "schemaVersion": 1,
+      "rule_id": "python.lang.security.audit.sql-injection",
+      "rule_name": "Semgrep: Detected SQL injection: string-formatted query passed to exe",
+      "category": "code_quality",
+      "severity": "high",
+      "description": "[Semgrep] Detected SQL injection: string-formatted query passed to execute() - src/app.py:42",
+      "recommendation": "建议修复代码: cursor.execute(\"SELECT * FROM users WHERE id = %s\", (uid,))",
+      "extra_data": {
+        "source": "semgrep",
+        "file_path": "src/app.py",
+        "start_line": 42,
+        "end_line": 44,
+        "code_snippet": "cursor.execute(f\"SELECT * FROM users WHERE id = {uid}\")",
+        "fix": "cursor.execute(\"SELECT * FROM users WHERE id = %s\", (uid,))",
+        "cve": "",
+        "references": [
+          "https://semgrep.dev/r/python.lang.security.audit.sql-injection"
+        ],
+        "base_score": 70
+      },
+      "component_name": "app.py",
+      "component_version": "",
+      "status": "open"
+    },
+    {
+      "schemaVersion": 1,
+      "rule_id": "python.lang.correctness.unused",
+      "rule_name": "Semgrep: Unused variable x",
+      "category": "vulnerability",
+      "severity": "medium",
+      "description": "[Semgrep] Unused variable x - src/util.py:10",
+      "recommendation": "建议修复代码: _ = x",
+      "extra_data": {
+        "source": "semgrep",
+        "file_path": "src/util.py",
+        "start_line": 10,
+        "end_line": 10,
+        "code_snippet": "x = 1",
+        "fix": "_ = x",
+        "cve": "CVE-2024-1234",
+        "references": [],
+        "base_score": 70
+      },
+      "component_name": "util.py",
+      "component_version": "",
+      "status": "open"
+    },
+    {
+      "schemaVersion": 1,
+      "rule_id": "js.best-practice.console",
+      "rule_name": "Semgrep: Avoid console.log in production",
+      "category": "code_quality",
+      "severity": "info",
+      "description": "[Semgrep] Avoid console.log in production - src/index.js:3",
+      "recommendation": "请检查 src/index.js 第 3 行的代码安全问题",
+      "extra_data": {
+        "source": "semgrep",
+        "file_path": "src/index.js",
+        "start_line": 3,
+        "end_line": 3,
+        "code_snippet": "console.log(1)",
+        "fix": "",
+        "cve": "",
+        "references": [],
+        "base_score": 70
+      },
+      "component_name": "index.js",
+      "component_version": "",
+      "status": "open"
+    },
+    {
+      "schemaVersion": 1,
+      "rule_id": "github-actions/unpinned-action",
+      "rule_name": "zizmor: Unpinned action",
+      "category": "cicd",
+      "severity": "high",
+      "description": "uses: actions/checkout@v4 is not pinned to a commit SHA (testdata\\project\\.github\\workflows\\ci.yml)",
+      "recommendation": "请结合检测证据复核并制定修复措施。",
+      "extra_data": {
+        "source": "zizmor",
+        "file_path": "testdata\\project\\.github\\workflows\\ci.yml",
+        "endpoint": "",
+        "evidence": {},
+        "target": "",
+        "base_score": 70
+      },
+      "component_name": "ci.yml",
+      "component_version": "",
+      "status": "open"
+    },
+    {
+      "schemaVersion": 1,
+      "rule_id": "dangerous-triggers",
+      "rule_name": "zizmor: Dangerous triggers",
+      "category": "cicd",
+      "severity": "medium",
+      "description": "workflow uses pull_request_target (testdata\\project\\.github\\workflows\\ci.yml)",
+      "recommendation": "请结合检测证据复核并制定修复措施。",
+      "extra_data": {
+        "source": "zizmor",
+        "file_path": "testdata\\project\\.github\\workflows\\ci.yml",
+        "endpoint": "",
+        "evidence": {},
+        "target": "",
+        "base_score": 70
+      },
+      "component_name": "ci.yml",
+      "component_version": "",
+      "status": "open"
+    },
+    {
+      "schemaVersion": 1,
+      "rule_id": "unknown-rule",
+      "rule_name": "zizmor: note message",
+      "category": "cicd",
+      "severity": "low",
+      "description": "note message",
+      "recommendation": "请结合检测证据复核并制定修复措施。",
+      "extra_data": {
+        "source": "zizmor",
+        "file_path": "",
+        "endpoint": "",
+        "evidence": {},
+        "target": "",
+        "base_score": 70
+      },
+      "component_name": "zizmor",
+      "component_version": "",
+      "status": "open"
+    }
+  ],
+  "components": [
+    {
+      "name": "log4j-core",
+      "vendor": "",
+      "version": "2.14.1",
+      "language": "library",
+      "purl": "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1",
+      "license_name": "",
+      "license_spdx_id": "",
+      "paths": [],
+      "risk_score": 50.85,
+      "risk_level": "Medium",
+      "suggested_fix": {
+        "strategy": "manual",
+        "current_version": "2.14.1",
+        "suggested_version": "",
+        "same_major": false,
+        "reason": "漏洞缺少受影响版本区间，请参考漏洞通告人工确认"
+      },
+      "matched_vulnerabilities": [
+        {
+          "id": "CUSTOM-ID-0003",
+          "cve_id": "CVE-2021-44228",
+          "cnnvd_id": "CNNVD-202112-799",
+          "cnvd_id": "CNVD-2021-100238",
+          "name": "组件 log4j-core (2.14.1) 命中国内漏洞库: Apache Log4j 远程代码执行漏洞（Log4Shell）",
+          "description": "组件 log4j-core (2.14.1) 命中国内漏洞库: Apache Log4j 远程代码执行漏洞（Log4Shell）",
+          "suggestion": "立即升级至 Log4j 2.15.0 或更高版本",
+          "attack_type": "",
+          "security_level_id": 0,
+          "exploit_level_id": 0,
+          "source": "vulnerability",
+          "affected_version": ""
+        },
+        {
+          "id": "CUSTOM-ID-0004",
+          "cve_id": "CVE-2021-45046",
+          "cnnvd_id": "CNNVD-202112-1065",
+          "cnvd_id": "",
+          "name": "组件 log4j-core (2.14.1) 命中国内漏洞库: Apache Log4j 拒绝服务漏洞",
+          "description": "组件 log4j-core (2.14.1) 命中国内漏洞库: Apache Log4j 拒绝服务漏洞",
+          "suggestion": "升级至 Log4j 2.16.0 或 2.12.2",
+          "attack_type": "",
+          "security_level_id": 0,
+          "exploit_level_id": 0,
+          "source": "vulnerability",
+          "affected_version": ""
+        },
+        {
+          "id": "CUSTOM-ID-0005",
+          "cve_id": "CVE-2021-45105",
+          "cnnvd_id": "CNNVD-202112-1493",
+          "cnvd_id": "CNVD-2021-101661",
+          "name": "组件 log4j-core (2.14.1) 命中国内漏洞库: Apache Log4j 拒绝服务漏洞",
+          "description": "组件 log4j-core (2.14.1) 命中国内漏洞库: Apache Log4j 拒绝服务漏洞",
+          "suggestion": "升级至 Log4j 2.17.0 或 2.12.3",
+          "attack_type": "",
+          "security_level_id": 0,
+          "exploit_level_id": 0,
+          "source": "vulnerability",
+          "affected_version": ""
+        },
+        {
+          "id": "CUSTOM-ID-0006",
+          "cve_id": "CVE-2021-44832",
+          "cnnvd_id": "CNNVD-202112-2743",
+          "cnvd_id": "",
+          "name": "组件 log4j-core (2.14.1) 命中国内漏洞库: Apache Log4j 远程代码执行漏洞",
+          "description": "组件 log4j-core (2.14.1) 命中国内漏洞库: Apache Log4j 远程代码执行漏洞",
+          "suggestion": "升级至 Log4j 2.17.1 或 2.12.4",
+          "attack_type": "",
+          "security_level_id": 0,
+          "exploit_level_id": 0,
+          "source": "vulnerability",
+          "affected_version": ""
+        }
+      ],
+      "findings": [
+        {
+          "schemaVersion": 1,
+          "rule_id": "CN_VULN_001",
+          "rule_name": "国内漏洞库匹配",
+          "category": "vulnerability",
+          "severity": "medium",
+          "description": "组件 log4j-core (2.14.1) 命中国内漏洞库: Apache Log4j 远程代码执行漏洞",
+          "recommendation": "升级至 Log4j 2.17.1 或 2.12.4",
+          "extra_data": {
+            "vuln_id": "CUSTOM-ID-0006",
+            "cve_id": "CVE-2021-44832",
+            "cnnvd_id": "CNNVD-202112-2743",
+            "cnvd_id": ""
+          },
+          "component_name": "log4j-core",
+          "component_version": "2.14.1",
+          "status": "open"
+        },
+        {
+          "schemaVersion": 1,
+          "rule_id": "SOURCE_RISK_001",
+          "rule_name": "来源风险检测",
+          "category": "source_risk",
+          "severity": "info",
+          "description": "组件 log4j-core 来源未知，建议人工审核",
+          "recommendation": "请确认组件 log4j-core 的下载来源是否可信",
+          "extra_data": {
+            "source_url": "",
+            "match_domain": "",
+            "match_type": "unknown"
+          },
+          "component_name": "log4j-core",
+          "component_version": "2.14.1",
+          "status": "open"
+        },
+        {
+          "schemaVersion": 1,
+          "rule_id": "LICENSE_CHECK_001",
+          "rule_name": "许可证合规分析",
+          "category": "license",
+          "severity": "info",
+          "description": "组件 log4j-core 未声明许可证信息",
+          "recommendation": "请确认组件的许可证信息并更新",
+          "extra_data": {
+            "spdx_id": "",
+            "license_name": "",
+            "category": "unknown",
+            "restrictions": []
+          },
+          "component_name": "log4j-core",
+          "component_version": "2.14.1",
+          "status": "open"
+        },
+        {
+          "schemaVersion": 1,
+          "rule_id": "CVE-2021-44228",
+          "rule_name": "OSV-Scanner: log4j-core",
+          "category": "vulnerability",
+          "severity": "critical",
+          "description": "[OSV-Scanner][NOT_CALLED] JNDI lookup remote code execution. - log4j-core@2.14.1",
+          "recommendation": "升级 log4j-core 2.14.1 至 2.15.0, 2.12.2",
+          "extra_data": {
+            "source": "osv-scanner",
+            "cvss_score": 9.5,
+            "fixed_version": "2.15.0, 2.12.2",
+            "ecosystem": "Maven",
+            "osv_id": "GHSA-log4j-0001",
+            "is_called": false,
+            "references": [
+              "https://example.com/log4shell"
+            ],
+            "base_score": 70
+          },
+          "component_name": "log4j-core",
+          "component_version": "2.14.1",
+          "status": "open"
+        }
+      ]
+    },
+    {
+      "name": "lodash",
+      "vendor": "",
+      "version": "4.17.21-beta.1",
+      "language": "library",
+      "purl": "pkg:npm/lodash@4.17.21-beta.1",
+      "license_name": "",
+      "license_spdx_id": "",
+      "paths": [],
+      "risk_score": 92.05,
+      "risk_level": "Critical",
+      "suggested_fix": {},
+      "matched_vulnerabilities": [],
+      "findings": [
+        {
+          "schemaVersion": 1,
+          "rule_id": "SOURCE_RISK_001",
+          "rule_name": "来源风险检测",
+          "category": "source_risk",
+          "severity": "info",
+          "description": "组件 lodash 来源未知，建议人工审核",
+          "recommendation": "请确认组件 lodash 的下载来源是否可信",
+          "extra_data": {
+            "source_url": "",
+            "match_domain": "",
+            "match_type": "unknown"
+          },
+          "component_name": "lodash",
+          "component_version": "4.17.21-beta.1",
+          "status": "open"
+        },
+        {
+          "schemaVersion": 1,
+          "rule_id": "VERSION_POLICY_001",
+          "rule_name": "版本策略检测",
+          "category": "version_policy",
+          "severity": "low",
+          "description": "组件 lodash 使用了预发布版本 '4.17.21-beta.1'",
+          "recommendation": "建议使用正式发布版本以确保稳定性和安全性",
+          "extra_data": {
+            "policy_type": "prerelease",
+            "version": "4.17.21-beta.1"
+          },
+          "component_name": "lodash",
+          "component_version": "4.17.21-beta.1",
+          "status": "open"
+        },
+        {
+          "schemaVersion": 1,
+          "rule_id": "LICENSE_CHECK_001",
+          "rule_name": "许可证合规分析",
+          "category": "license",
+          "severity": "info",
+          "description": "组件 lodash 未声明许可证信息",
+          "recommendation": "请确认组件的许可证信息并更新",
+          "extra_data": {
+            "spdx_id": "",
+            "license_name": "",
+            "category": "unknown",
+            "restrictions": []
+          },
+          "component_name": "lodash",
+          "component_version": "4.17.21-beta.1",
+          "status": "open"
+        },
+        {
+          "schemaVersion": 1,
+          "rule_id": "CVE-2021-23337",
+          "rule_name": "Trivy: lodash",
+          "category": "vulnerability",
+          "severity": "high",
+          "description": "[Trivy] Command Injection in lodash - lodash@4.17.21-beta.1",
+          "recommendation": "升级 lodash 至 4.17.21",
+          "extra_data": {
+            "source": "trivy",
+            "cvss_score": 7.2,
+            "fixed_version": "4.17.21",
+            "pkg_path": "package-lock.json",
+            "pkg_type": "npm",
+            "references": [
+              "https://nvd.nist.gov/vuln/detail/CVE-2021-23337",
+              "https://github.com/lodash/lodash/commit/test"
+            ],
+            "base_score": 70
+          },
+          "component_name": "lodash",
+          "component_version": "4.17.21-beta.1",
+          "status": "open"
+        },
+        {
+          "schemaVersion": 1,
+          "rule_id": "CVE-2020-8203",
+          "rule_name": "Trivy: lodash",
+          "category": "vulnerability",
+          "severity": "medium",
+          "description": "[Trivy] Prototype pollution in lodash - lodash@4.17.21-beta.1",
+          "recommendation": "升级 lodash 至 4.17.21",
+          "extra_data": {
+            "source": "trivy",
+            "cvss_score": 5.3,
+            "fixed_version": "4.17.21",
+            "pkg_path": "package-lock.json",
+            "pkg_type": "npm",
+            "references": [],
+            "base_score": 70
+          },
+          "component_name": "lodash",
+          "component_version": "4.17.21-beta.1",
+          "status": "open"
+        },
+        {
+          "schemaVersion": 1,
+          "rule_id": "OSV-2024-1",
+          "rule_name": "OSV-Scanner: lodash",
+          "category": "vulnerability",
+          "severity": "info",
+          "description": "[OSV-Scanner] Lodash issue - lodash@4.17.21-beta.1",
+          "recommendation": "升级 lodash 4.17.21-beta.1 至 <=4.17.20",
+          "extra_data": {
+            "source": "osv-scanner",
+            "cvss_score": 5.5,
+            "fixed_version": "<=4.17.20",
+            "ecosystem": "npm",
+            "osv_id": "OSV-2024-1",
+            "is_called": null,
+            "references": [],
+            "base_score": 70
+          },
+          "component_name": "lodash",
+          "component_version": "4.17.21-beta.1",
+          "status": "open"
+        }
+      ]
+    },
+    {
+      "name": "@napi-rs/canvas",
+      "vendor": "",
+      "version": "0.1.0",
+      "language": "library",
+      "purl": "pkg:npm/%40napi-rs/canvas@0.1.0",
+      "license_name": "",
+      "license_spdx_id": "",
+      "paths": [],
+      "risk_score": 6.75,
+      "risk_level": "None",
+      "suggested_fix": {},
+      "matched_vulnerabilities": [],
+      "findings": [
+        {
+          "schemaVersion": 1,
+          "rule_id": "SOURCE_RISK_001",
+          "rule_name": "来源风险检测",
+          "category": "source_risk",
+          "severity": "info",
+          "description": "组件 @napi-rs/canvas 来源未知，建议人工审核",
+          "recommendation": "请确认组件 @napi-rs/canvas 的下载来源是否可信",
+          "extra_data": {
+            "source_url": "",
+            "match_domain": "",
+            "match_type": "unknown"
+          },
+          "component_name": "@napi-rs/canvas",
+          "component_version": "0.1.0",
+          "status": "open"
+        },
+        {
+          "schemaVersion": 1,
+          "rule_id": "LICENSE_CHECK_001",
+          "rule_name": "许可证合规分析",
+          "category": "license",
+          "severity": "info",
+          "description": "组件 @napi-rs/canvas 未声明许可证信息",
+          "recommendation": "请确认组件的许可证信息并更新",
+          "extra_data": {
+            "spdx_id": "",
+            "license_name": "",
+            "category": "unknown",
+            "restrictions": []
+          },
+          "component_name": "@napi-rs/canvas",
+          "component_version": "0.1.0",
+          "status": "open"
+        }
+      ]
+    },
+    {
+      "name": "requests",
+      "vendor": "",
+      "version": "2.25.0",
+      "language": "library",
+      "purl": "pkg:pypi/requests@2.25.0",
+      "license_name": "",
+      "license_spdx_id": "",
+      "paths": [],
+      "risk_score": 73.5,
+      "risk_level": "High",
+      "suggested_fix": {},
+      "matched_vulnerabilities": [],
+      "findings": [
+        {
+          "schemaVersion": 1,
+          "rule_id": "SOURCE_RISK_001",
+          "rule_name": "来源风险检测",
+          "category": "source_risk",
+          "severity": "info",
+          "description": "组件 requests 来源未知，建议人工审核",
+          "recommendation": "请确认组件 requests 的下载来源是否可信",
+          "extra_data": {
+            "source_url": "",
+            "match_domain": "",
+            "match_type": "unknown"
+          },
+          "component_name": "requests",
+          "component_version": "2.25.0",
+          "status": "open"
+        },
+        {
+          "schemaVersion": 1,
+          "rule_id": "LICENSE_CHECK_001",
+          "rule_name": "许可证合规分析",
+          "category": "license",
+          "severity": "info",
+          "description": "组件 requests 未声明许可证信息",
+          "recommendation": "请确认组件的许可证信息并更新",
+          "extra_data": {
+            "spdx_id": "",
+            "license_name": "",
+            "category": "unknown",
+            "restrictions": []
+          },
+          "component_name": "requests",
+          "component_version": "2.25.0",
+          "status": "open"
+        },
+        {
+          "schemaVersion": 1,
+          "rule_id": "CVE-2024-0001",
+          "rule_name": "OSV-Scanner: requests",
+          "category": "vulnerability",
+          "severity": "high",
+          "description": "[OSV-Scanner][CALLED] Detailed description of the requests vulnerability. - requests@2.25.0",
+          "recommendation": "升级 requests 2.25.0 至 2.32.0",
+          "extra_data": {
+            "source": "osv-scanner+trivy",
+            "cvss_score": 7.5,
+            "fixed_version": "2.32.0",
+            "ecosystem": "PyPI",
+            "osv_id": "GHSA-aaaa-bbbb-cccc",
+            "is_called": true,
+            "references": [
+              "https://example.com/advisory/1"
+            ],
+            "base_score": 70
+          },
+          "component_name": "requests",
+          "component_version": "2.25.0",
+          "status": "open"
+        }
+      ]
+    },
+    {
+      "name": "requesrs",
+      "vendor": "",
+      "version": "1.0.0",
+      "language": "library",
+      "purl": "pkg:pypi/requesrs@1.0.0",
+      "license_name": "",
+      "license_spdx_id": "",
+      "paths": [],
+      "risk_score": 68.5,
+      "risk_level": "High",
+      "suggested_fix": {},
+      "matched_vulnerabilities": [],
+      "findings": [
+        {
+          "schemaVersion": 1,
+          "rule_id": "MALICIOUS_001",
+          "rule_name": "恶意包检测",
+          "category": "malicious",
+          "severity": "high",
+          "description": "组件 requesrs 匹配恶意包黑名单: requesrs（仿冒 requests 的恶意 PyPI 包）",
+          "recommendation": "请确认是否意外引入了恶意包 requesrs，如确认误报请联系安全团队",
+          "extra_data": {
+            "blacklist_name": "requesrs",
+            "match_type": "exact",
+            "match_target": "requests",
+            "source": "PyPI",
+            "reference": "https://example.com/malicious/requesrs"
+          },
+          "component_name": "requesrs",
+          "component_version": "1.0.0",
+          "status": "open"
+        },
+        {
+          "schemaVersion": 1,
+          "rule_id": "SOURCE_RISK_001",
+          "rule_name": "来源风险检测",
+          "category": "source_risk",
+          "severity": "info",
+          "description": "组件 requesrs 来源未知，建议人工审核",
+          "recommendation": "请确认组件 requesrs 的下载来源是否可信",
+          "extra_data": {
+            "source_url": "",
+            "match_domain": "",
+            "match_type": "unknown"
+          },
+          "component_name": "requesrs",
+          "component_version": "1.0.0",
+          "status": "open"
+        },
+        {
+          "schemaVersion": 1,
+          "rule_id": "LICENSE_CHECK_001",
+          "rule_name": "许可证合规分析",
+          "category": "license",
+          "severity": "info",
+          "description": "组件 requesrs 未声明许可证信息",
+          "recommendation": "请确认组件的许可证信息并更新",
+          "extra_data": {
+            "spdx_id": "",
+            "license_name": "",
+            "category": "unknown",
+            "restrictions": []
+          },
+          "component_name": "requesrs",
+          "component_version": "1.0.0",
+          "status": "open"
+        }
+      ]
+    },
+    {
+      "name": "left-pad",
+      "vendor": "",
+      "version": "1.x",
+      "language": "library",
+      "purl": "pkg:npm/left-pad@1.x",
+      "license_name": "",
+      "license_spdx_id": "",
+      "paths": [],
+      "risk_score": 43.5,
+      "risk_level": "Medium",
+      "suggested_fix": {},
+      "matched_vulnerabilities": [],
+      "findings": [
+        {
+          "schemaVersion": 1,
+          "rule_id": "SOURCE_RISK_001",
+          "rule_name": "来源风险检测",
+          "category": "source_risk",
+          "severity": "info",
+          "description": "组件 left-pad 来源未知，建议人工审核",
+          "recommendation": "请确认组件 left-pad 的下载来源是否可信",
+          "extra_data": {
+            "source_url": "",
+            "match_domain": "",
+            "match_type": "unknown"
+          },
+          "component_name": "left-pad",
+          "component_version": "1.x",
+          "status": "open"
+        },
+        {
+          "schemaVersion": 1,
+          "rule_id": "VERSION_POLICY_001",
+          "rule_name": "版本策略检测",
+          "category": "version_policy",
+          "severity": "medium",
+          "description": "组件 left-pad 使用了非固定版本 '1.x'",
+          "recommendation": "建议锁定具体版本号以避免意外引入不兼容变更或恶意版本",
+          "extra_data": {
+            "policy_type": "unpinned",
+            "version": "1.x"
+          },
+          "component_name": "left-pad",
+          "component_version": "1.x",
+          "status": "open"
+        },
+        {
+          "schemaVersion": 1,
+          "rule_id": "LICENSE_CHECK_001",
+          "rule_name": "许可证合规分析",
+          "category": "license",
+          "severity": "info",
+          "description": "组件 left-pad 未声明许可证信息",
+          "recommendation": "请确认组件的许可证信息并更新",
+          "extra_data": {
+            "spdx_id": "",
+            "license_name": "",
+            "category": "unknown",
+            "restrictions": []
+          },
+          "component_name": "left-pad",
+          "component_version": "1.x",
+          "status": "open"
+        }
+      ]
+    },
+    {
+      "name": "emptyver",
+      "vendor": "",
+      "version": "unknown",
+      "language": "library",
+      "purl": "",
+      "license_name": "",
+      "license_spdx_id": "",
+      "paths": [],
+      "risk_score": 6.75,
+      "risk_level": "None",
+      "suggested_fix": {},
+      "matched_vulnerabilities": [],
+      "findings": [
+        {
+          "schemaVersion": 1,
+          "rule_id": "SOURCE_RISK_001",
+          "rule_name": "来源风险检测",
+          "category": "source_risk",
+          "severity": "info",
+          "description": "组件 emptyver 来源未知，建议人工审核",
+          "recommendation": "请确认组件 emptyver 的下载来源是否可信",
+          "extra_data": {
+            "source_url": "",
+            "match_domain": "",
+            "match_type": "unknown"
+          },
+          "component_name": "emptyver",
+          "component_version": "unknown",
+          "status": "open"
+        },
+        {
+          "schemaVersion": 1,
+          "rule_id": "LICENSE_CHECK_001",
+          "rule_name": "许可证合规分析",
+          "category": "license",
+          "severity": "info",
+          "description": "组件 emptyver 未声明许可证信息",
+          "recommendation": "请确认组件的许可证信息并更新",
+          "extra_data": {
+            "spdx_id": "",
+            "license_name": "",
+            "category": "unknown",
+            "restrictions": []
+          },
+          "component_name": "emptyver",
+          "component_version": "unknown",
+          "status": "open"
+        }
+      ]
+    }
+  ],
+  "sbom": [
+    {
+      "name": "log4j-core",
+      "vendor": "",
+      "version": "2.14.1",
+      "license_name": "",
+      "license_spdx_id": "",
+      "purl": "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1",
+      "paths": []
+    },
+    {
+      "name": "lodash",
+      "vendor": "",
+      "version": "4.17.21-beta.1",
+      "license_name": "",
+      "license_spdx_id": "",
+      "purl": "pkg:npm/lodash@4.17.21-beta.1",
+      "paths": []
+    },
+    {
+      "name": "@napi-rs/canvas",
+      "vendor": "",
+      "version": "0.1.0",
+      "license_name": "",
+      "license_spdx_id": "",
+      "purl": "pkg:npm/%40napi-rs/canvas@0.1.0",
+      "paths": []
+    },
+    {
+      "name": "requests",
+      "vendor": "",
+      "version": "2.25.0",
+      "license_name": "",
+      "license_spdx_id": "",
+      "purl": "pkg:pypi/requests@2.25.0",
+      "paths": []
+    },
+    {
+      "name": "requesrs",
+      "vendor": "",
+      "version": "1.0.0",
+      "license_name": "",
+      "license_spdx_id": "",
+      "purl": "pkg:pypi/requesrs@1.0.0",
+      "paths": []
+    },
+    {
+      "name": "left-pad",
+      "vendor": "",
+      "version": "1.x",
+      "license_name": "",
+      "license_spdx_id": "",
+      "purl": "pkg:npm/left-pad@1.x",
+      "paths": []
+    },
+    {
+      "name": "emptyver",
+      "vendor": "",
+      "version": "unknown",
+      "license_name": "",
+      "license_spdx_id": "",
+      "purl": "",
+      "paths": []
+    }
+  ],
+  "executive_summary": null,
+  "compliance_results": null,
+  "detector_status": {}
+}

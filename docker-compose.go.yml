@@ -1,0 +1,151 @@
+# ═══════════════════════════════════════════════════════════
+# Phase 3a 切流叠加文件：Spring 扫描链路切到 Go 主服务（opensca-go）+ opensca-doc sidecar。
+#
+# 用法（在 opensca/ 目录）：
+#   1) 旧栈已运行：docker compose up -d
+#   2) 构建切流镜像：docker compose -f docker-compose.yml -f docker-compose.go.yml build opensca-go
+#   3) 导入旧系统配置并关闭全局 AI/LLM（切流前决策）：
+#        docker compose -f docker-compose.yml -f docker-compose.go.yml run --rm --entrypoint /usr/local/bin/opensca-go \
+#          opensca-go import-config --url http://api:8000 --token "$OPENSCA_INTERNAL_TOKEN" \
+#          --out /app/data/system_config.json --disable-ai
+#   4) 启动：docker compose -f docker-compose.yml -f docker-compose.go.yml up -d
+#   回滚：去掉 -f docker-compose.go.yml 重新 up -d spring-api（旧 api/worker/beat 始终保留）。
+#
+# 保留的旧 Python 服务：
+#   - api：作为 OPENSCA_LEGACY_SCANNER_URL 的 legacy 反代目标（/api/rulehub/*、/api/fix/*、/api/intel/*、
+#          /api/internal/graph/* 等未迁入端点）与回滚实例；
+#   - worker / beat / training-worker：Celery 非扫描任务（情报刷新/质量自检/RuleHub 同步/训练）。
+# ═══════════════════════════════════════════════════════════
+
+services:
+  opensca-go:
+    build:
+      context: ./go
+      dockerfile: Dockerfile.cutover
+      args:
+        SCANNER_TAG: ${SCANNER_TAG:-latest}
+        VERSION: ${VERSION:-go-cutover}
+    image: opensca-go:${GO_TAG:-cutover}
+    container_name: opensca-go
+    restart: unless-stopped
+    networks:
+      - opensca-net
+    depends_on:
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    volumes:
+      # 与旧 api 共用 /app/data：系统配置（system_config.json）、libpack 可写平台目录
+      - opensca-data:/app/data
+      - trivy-cache:/app/.cache/trivy
+      - osv-cache:/app/.cache/osv-scanner
+      - libpack:/opt/opensca/libpack:ro
+      - opensca-output:/app/output
+      - ./config.json:/app/config.json:ro
+      - ./VERSION:/app/VERSION:ro
+      - ${OPENSCA_LINUX_CLI_PATH:-./docker/cli/opensca-cli}:/opt/opensca/bin/opensca-cli:ro
+    environment:
+      OPENSCA_GO_ADDR: ":8000"
+      OPENSCA_VERSION: ${VERSION:-go-cutover}
+      # 扫描执行器：Go 扫描核心 + 对象存储上传（result.json / report.json / HTML/PDF）
+      OPENSCA_GO_RUNNER: "scan"
+      OPENSCA_GO_CONFIG_FILE: "/app/data/system_config.json"
+      OPENSCA_INTERNAL_TOKEN: "${OPENSCA_INTERNAL_TOKEN:?OPENSCA_INTERNAL_TOKEN is required}"
+      OPENSCA_INTERNAL_TOKEN_PREVIOUS: ${OPENSCA_INTERNAL_TOKEN_PREVIOUS:-}
+      # 出站白名单：Spring 回调 + 内网仓库（如需）
+      OPENSCA_ALLOWED_OUTBOUND_HOSTS: ${OPENSCA_GO_ALLOWED_OUTBOUND_HOSTS:-spring-api,host.docker.internal}
+      # sidecar 与 legacy 反代目标
+      OPENSCA_DOC_URL: "http://opensca-doc:8000"
+      OPENSCA_AI_URL: "http://opensca-ai:8000"
+      OPENSCA_LEGACY_SCANNER_URL: "http://api:8000"
+      # 规则/漏洞库/运行模式（与旧 api 同源）
+      OPENSCA_RULES_DIR: ${OPENSCA_RULES_DIR:-/app/data/libpack/platform}
+      OPENSCA_LIBPACK_ROOT: ${OPENSCA_LIBPACK_ROOT:-/opt/opensca/libpack/current}
+      OPENSCA_CN_VULN_DB: ${OPENSCA_CN_VULN_DB:-}
+      OPENSCA_NETWORK_MODE: ${OPENSCA_NETWORK_MODE:-online}
+      # 路径白名单（scan_guard 等价）：外部引擎与只读输入必须落在允许根目录内
+      OPENSCA_TOOL_ROOTS: "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/opensca/bin:/opt/jelly/bin"
+      OPENSCA_INPUT_ROOTS: "/app:/data:/models:/opt/opensca:/opt/jelly:/tmp"
+      OPENSCA_MODULE_ROOTS: "/app:/usr/local/lib/python3.13/site-packages"
+      OPEN_SCA_CLI_PATH: ${OPEN_SCA_CLI_PATH:-}
+      # 许可证补全数据源
+      OPENSCA_LICENSE_SNAPSHOT: ${OPENSCA_LICENSE_SNAPSHOT:-}
+      OPENSCA_NPM_REGISTRY: ${OPENSCA_NPM_REGISTRY:-}
+      OPENSCA_PYPI_MIRROR: ${OPENSCA_PYPI_MIRROR:-}
+      OPENSCA_MAVEN_MIRROR: ${OPENSCA_MAVEN_MIRROR:-}
+      # 对象存储（与旧 api / Spring 同桶）
+      MINIO_ENDPOINT: "http://minio:9000"
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-opensca}
+      MINIO_SECRET_KEY: "${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}"
+      MINIO_BUCKET: "opensca-artifacts"
+      # 私有仓库 clone 凭据（可选）
+      OPENSCA_SCM_TOKEN: ${OPENSCA_SCM_TOKEN:-}
+      OPENSCA_SCM_USERNAME: ${OPENSCA_SCM_USERNAME:-}
+      HOME: /app
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 20s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  # 过渡期 opensca-doc sidecar：直接复用 opensca-scanner 镜像（Phase 3b 替换为精简 doc 镜像，
+  # 仅保留 Jinja2/Playwright/docxtpl/checklist 所需依赖，不含 torch/transformers）。
+  opensca-doc:
+    image: opensca-scanner:${SCANNER_TAG:-latest}
+    container_name: opensca-doc
+    restart: unless-stopped
+    networks:
+      - opensca-net
+    depends_on:
+      minio:
+        condition: service_healthy
+    volumes:
+      - opensca-data:/app/data
+      - libpack:/opt/opensca/libpack:ro
+      - opensca-output:/app/output
+      - ./opensca_scanner/opensca_scanner:/app/opensca_scanner:ro
+      - ./data/custom-rules:/app/data/custom-rules
+      - ./VERSION:/app/VERSION:ro
+    environment:
+      OPENSCA_SCAN_RESULTS_PATH: /app/data/scan_results.json
+      OPENSCA_NETWORK_MODE: ${OPENSCA_NETWORK_MODE:-online}
+      OPENSCA_LIBPACK_ROOT: ${OPENSCA_LIBPACK_ROOT:-/opt/opensca/libpack/current}
+      OPENSCA_RULES_DIR: ${OPENSCA_RULES_DIR:-/app/data/libpack/platform}
+      OPENSCA_REQUIRE_AUTH: ${OPENSCA_REQUIRE_AUTH:-true}
+      OPENSCA_JWT_SECRET: "${OPENSCA_JWT_SECRET:?OPENSCA_JWT_SECRET is required (>=32 bytes random)}"
+      OPENSCA_INTERNAL_TOKEN: "${OPENSCA_INTERNAL_TOKEN:?OPENSCA_INTERNAL_TOKEN is required}"
+      OPENSCA_ALLOWED_OUTBOUND_HOSTS: ${OPENSCA_ALLOWED_OUTBOUND_HOSTS:-spring-api}
+      OPENSCA_RULEHUB_URL: ${OPENSCA_RULEHUB_URL:-http://rulehub:8300}
+      OPENSCA_RULEHUB_TOKEN: ${OPENSCA_RULEHUB_TOKEN:-}
+      MINIO_ENDPOINT: "minio:9000"
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-opensca}
+      MINIO_SECRET_KEY: "${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}"
+      MINIO_BUCKET: "opensca-artifacts"
+      PLAYWRIGHT_BROWSERS_PATH: /opt/ms-playwright
+      HOME: /app
+      PYTHONPATH: /app
+    command: python -m uvicorn opensca_scanner.service.fastapi_app:app --host 0.0.0.0 --port 8000
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
+      interval: 20s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  spring-api:
+    depends_on:
+      opensca-go:
+        condition: service_healthy
+      opensca-doc:
+        condition: service_healthy
+    environment:
+      # 扫描任务 API 与业务接口全部指向 Go 主服务（未迁入端点由 Go legacy 反代到 api:8000）
+      SCANNER_BASE_URL: "http://opensca-go:8000/api/internal/scanner"
+      SCANNER_BUSINESS_URL: "http://opensca-go:8000/api"
+      SCANNER_GRAPH_URL: "http://opensca-go:8000/api/internal/graph/supply-chain"
+      # 切流前决策：先禁用 DepReach（Go 侧待 opensca-ai sidecar adapter 接入后再开启）
+      SCANNER_DEPREACH_PATH: ""

@@ -1,0 +1,33 @@
+# ═══════════════════════════════════════════════════════════
+# 过渡期切流镜像（Phase 3a）：在既有 opensca-scanner 镜像上叠加 Go 主服务二进制。
+#
+# 为什么基于 opensca-scanner 而不是 distroless：
+#   - 外部扫描引擎（trivy / osv-scanner / semgrep / zizmor / jelly / opensca-cli）与
+#     规则/libpack 挂载方式保持不变，切流只替换"编排与 API 运行时"（Python → Go）；
+#   - Python 扫描镜像继续作为 legacy 代理目标与回滚路径保留一个发布周期；
+#   - Phase 3b/4 再拆出精简 Go 镜像 + opensca-doc / opensca-ai sidecar。
+#
+# 构建（需先存在 opensca-scanner:${SCANNER_TAG}，即先 `docker compose build api`）：
+#   docker build -f go/Dockerfile.cutover --build-arg SCANNER_TAG=latest -t opensca-go:cutover ./go
+# ═══════════════════════════════════════════════════════════
+
+ARG SCANNER_TAG=latest
+
+FROM golang:1.22 AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+COPY . .
+ARG VERSION=go-cutover
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w -X main.buildVersion=${VERSION}" -o /out/opensca-go ./cmd/opensca-go \
+ && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w" -o /out/opensca-scanner ./cmd/opensca-scanner
+
+FROM opensca-scanner:${SCANNER_TAG}
+ARG VERSION=go-cutover
+ENV OPENSCA_VERSION=${VERSION}
+COPY --from=build /out/opensca-go /usr/local/bin/opensca-go
+COPY --from=build /out/opensca-scanner /usr/local/bin/opensca-scanner
+EXPOSE 8000
+ENTRYPOINT ["/usr/local/bin/opensca-go", "serve"]

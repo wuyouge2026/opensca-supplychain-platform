@@ -1,0 +1,105 @@
+{
+  "results": [
+    {
+      "source": {"path": "requirements.txt", "type": "lockfile"},
+      "packages": [
+        {
+          "package": {"name": "requests", "version": "2.25.0", "ecosystem": "PyPI"},
+          "groups": [
+            {
+              "ids": ["GHSA-aaaa-bbbb-cccc"],
+              "max_severity": "HIGH",
+              "experimental_analysis": {
+                "GHSA-aaaa-bbbb-cccc": {"called": true}
+              }
+            }
+          ],
+          "vulnerabilities": [
+            {
+              "id": "GHSA-aaaa-bbbb-cccc",
+              "aliases": ["CVE-2024-0001"],
+              "summary": "Requests vulnerability",
+              "details": "Detailed description of the requests vulnerability.",
+              "database_specific": {"severity": "HIGH"},
+              "affected": [
+                {
+                  "ranges": [
+                    {
+                      "type": "ECOSYSTEM",
+                      "events": [{"introduced": "0"}, {"fixed": "2.32.0"}]
+                    }
+                  ]
+                }
+              ],
+              "references": [{"type": "ADVISORY", "url": "https://example.com/advisory/1"}]
+            }
+          ]
+        },
+        {
+          "package": {"name": "lodash", "version": "4.17.21-beta.1", "ecosystem": "npm"},
+          "groups": [
+            {
+              "ids": ["OSV-2024-1"],
+              "max_severity": "UNKNOWN"
+            }
+          ],
+          "vulnerabilities": [
+            {
+              "id": "OSV-2024-1",
+              "aliases": [],
+              "summary": "Lodash issue",
+              "details": "",
+              "database_specific": {"severity": "MEDIUM"},
+              "affected": [
+                {
+                  "ranges": [
+                    {
+                      "type": "ECOSYSTEM",
+                      "events": [{"introduced": "0"}, {"last_affected": "4.17.20"}]
+                    }
+                  ]
+                }
+              ],
+              "references": []
+            }
+          ]
+        },
+        {
+          "package": {"name": "log4j-core", "version": "2.14.1", "ecosystem": "Maven"},
+          "groups": [
+            {
+              "ids": ["GHSA-log4j-0001"],
+              "max_severity": "CRITICAL",
+              "experimental_analysis": {
+                "GHSA-log4j-0001": {"called": false}
+              }
+            }
+          ],
+          "vulnerabilities": [
+            {
+              "id": "GHSA-log4j-0001",
+              "aliases": ["CVE-2021-44228", "GHSA-other"],
+              "summary": "Log4Shell",
+              "details": "JNDI lookup remote code execution.",
+              "database_specific": {"severity": "CRITICAL"},
+              "affected": [
+                {
+                  "ranges": [
+                    {
+                      "type": "ECOSYSTEM",
+                      "events": [{"introduced": "2.0.0"}, {"fixed": "2.15.0"}, {"fixed": "2.12.2"}]
+                    }
+                  ]
+                }
+              ],
+              "references": [
+                {"type": "WEB", "url": "https://example.com/log4shell"},
+                {"type": "WEB", "url": ""}
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

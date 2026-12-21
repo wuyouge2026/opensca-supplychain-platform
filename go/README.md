@@ -1,0 +1,205 @@
+# opensca-go（Go 主 + 最小 Python sidecar · Phase 0 骨架）
+
+本目录是按 `.project/specs/go-migration/design.md` 落地的 Go 主服务起点：
+Go 承接内部 HTTP 契约（扫描任务 / 系统配置 / sidecar 反代），扫描核心在 Phase 2 接入。
+旧 Python 服务保持运行（绞杀者并行），本服务默认不接入现有 compose。
+
+## 当前已实现（Phase 0）
+
+| 能力 | 说明 |
+|---|---|
+| `GET /health` | 公开健康检查：`{"status":"ok","version":...,"service":"opensca-go"}` |
+| `GET /api/internal/scanner/{health,capabilities}` | 返回 `supported_engines` / `supported_formats`（与 Python `ScannerCapabilitiesResponse` 对齐） |
+| `POST /api/internal/scanner/tasks` | 创建扫描任务：校验 `business_task_id`/`output_prefix`、`enabled_engines`（与 `ScanEngines.ALL` 同一份 8 引擎名单）、`callback_url` 出站安全校验（SSRF 护栏） |
+| `GET /api/internal/scanner/tasks/{id}` | 任务状态（`business_task_id/scanner_task_id/status/progress/stage_message/error/result_object_key/report_object_keys/summary`，snake_case 对齐 Python） |
+| `POST /api/internal/scanner/tasks/{id}/cancel` | 取消任务；终态任务返回 `{"status":...,"message":"任务已结束"}` |
+| 任务回调 | 与 Spring `ScannerCallbackController` 相同的 camelCase 载荷（`businessTaskId/scannerTaskId/status/progress/stageMessage/summary/resultObjectKey/reportObjectKeys/error`）+ `X-Internal-Token`；同任务串行发送（修正 Python 版“每进度新建线程”）；终态后不重发 |
+| 任务注册表 | 内存并发安全；有界容量（`OPENSCA_GO_MAX_TASKS`，默认 1000）+ TTL（默认 24h）淘汰；进度单调不回退；终态（completed/failed/cancelled）不可被迟到回调覆盖（取消后不“复活”） |
+| `GET /api/internal/system/config`、`GET/PUT /api/system/config` | JSON 文件存储（`OPENSCA_GO_CONFIG_FILE`，原子写）；`PUT` 要求 `X-OpenSCA-Actor-Role: ADMIN`（非管理员 403） |
+| sidecar 反代 | `/api/internal/report/**`、`/api/internal/reports/**`、`/api/internal/checklist/**` → `OPENSCA_DOC_URL`；`/api/internal/ai/**`、`/api/internal/copilot/**`、`/api/internal/models/**` → `OPENSCA_AI_URL`；保留原路径并注入 `X-Internal-Token` |
+| 出站 URL 护栏 | 等价 `scan_guard.assert_safe_outbound_url`：仅 http/https；拒绝本机/私网/链路本地/元数据地址；`OPENSCA_ALLOWED_OUTBOUND_HOSTS` 显式放行（如 `spring-api`）；解析到内网拒绝；无法解析 fail-closed |
+| 内部凭据 | `X-Internal-Token` fail-closed（未配置 503 / 缺失错误 401）；常量时间比较；支持 `OPENSCA_INTERNAL_TOKEN_PREVIOUS` 轮换宽限 |
+| 扫描 Runner | `scanjob.Runner` 接口 + `UnavailableRunner`（默认，如实失败）；`OPENSCA_GO_RUNNER=scan` 时启用 `scanjob.ScanRunner`（对象存储下载/安全解包/git clone → Go 扫描核心 → JSON/CycloneDX 自渲染 + HTML/PDF 经 `opensca-doc` sidecar 渲染 → 上传 result.json/report.json/报告对象） |
+
+## 环境变量
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `OPENSCA_GO_ADDR` | `:8000` | 监听地址（与 Python api 容器端口一致，便于后续切流） |
+| `OPENSCA_INTERNAL_TOKEN` | 空（fail-closed） | 内部接口共享凭据（沿用现有变量名） |
+| `OPENSCA_INTERNAL_TOKEN_PREVIOUS` | 空 | 轮换宽限旧凭据 |
+| `OPENSCA_ALLOWED_OUTBOUND_HOSTS` | 空 | 出站白名单（逗号分隔；如 `spring-api`） |
+| `OPENSCA_DOC_URL` | `http://opensca-doc:8000` | 文档/检查表 sidecar |
+| `OPENSCA_AI_URL` | `http://opensca-ai:8000` | AI sidecar |
+| `OPENSCA_LEGACY_SCANNER_URL` | 空 | 旧 Python 扫描服务基址（切流期 legacy 反代目标：未迁入 `/api/**` 原样转发；空=不启用） |
+| `OPENSCA_GO_CONFIG_FILE` | `/app/data/system_config.json` | 系统配置 JSON 文件 |
+| `OPENSCA_GO_CALLBACK_TIMEOUT` | `10s` | 单次回调超时 |
+| `OPENSCA_GO_TASK_TIMEOUT` | `60m` | 单任务上下文超时 |
+| `OPENSCA_GO_TASK_TTL` | `24h` | 终态任务在注册表保留时长 |
+| `OPENSCA_GO_MAX_TASKS` | `1000` | 注册表容量上限 |
+| `OPENSCA_GO_RUNNER` | `unavailable` | 扫描执行器：`unavailable`（占位，如实失败）或 `scan`（Go 扫描核心；需可用的对象存储） |
+| `OPENSCA_RULES_DIR` | 空（自动解析） | Go 扫描核心规则数据目录；空时按 `OPENSCA_LIBPACK_ROOT/platform` → `/app/opensca_scanner/rules` 回落 |
+| `OPENSCA_VERSION` | `dev` | 版本（也可用 ldflags 注入） |
+
+## 运行与测试
+
+```bash
+cd opensca/go
+go test ./...          # 全部单测（stdlib only，无外部依赖）
+go vet ./...
+go build ./cmd/opensca-go
+./opensca-go serve     # 设置 OPENSCA_INTERNAL_TOKEN 后再调用 /api/internal/**
+docker build -t opensca-go:local .
+```
+
+## 下一步（Phase 2 起）
+
+1. 把 `core/engines/**` 子进程封装、`cli/scan_engine.py` 编排、规则/评分/合规/SBOM/情报迁入 `internal/scanner`，替换 `UnavailableRunner`；
+2. 新增 `internal/queue`（Redis）承接 `worker/beat` 语义，替换 `cmd/opensca-go` 的进程内 goroutine 执行；
+3. RuleHub Go（`cmd/opensca-rulehub`）与 `rulehub_client`；
+4. 拆分 `opensca-doc` / `opensca-ai` 镜像并接入 compose/Helm（opencode 旧 Python 镜像保留回滚）。
+
+---
+
+## RuleHub Go（Phase 1 核心，`cmd/opensca-rulehub` + `internal/rulehub`）
+
+- 技术：Go 1.22 + `modernc.org/sqlite`（纯 Go SQLite，表结构与 Python 版一致，可读同一 `rulehub.db`）。
+- 已实现：Bearer 认证（`RULEHUB_TOKENS`，admin/reader，多 Token 轮换）；默认 6 通道 seed；通道 CRUD + `upstream`/`description` patch；版本列表/latest/manifest；全量包与增量包（`tar.gz` + `manifest.json`，含 `files/deletes`、增量无益 0.8 护栏、sha256 流式校验）；`packages` 查询与 `download`（`X-Package-Sha256`、`X-Channel-Version`）；`upload`（multipart 流式落盘、大小上限 413、`.tar.gz/.tgz/.tar/.zip` 安全解包、路径穿越拒绝、自动建通道、显式/自动版本、内容哈希幂等、`版本已存在` 409）；`sync` 防重入 409 与任务记录（上游同步执行器待 Phase 1b，当前 job 如实失败）；`jobs` 查询与 running 超时懒清理；`whoami`；`/admin` 占位页；启动回收遗留 running 任务；旧版本清理同时删除内容目录/全量包/数据库记录。
+- 环境变量：`RULEHUB_DATA_DIR`、`RULEHUB_HOST`、`RULEHUB_PORT`（默认 8300）、`RULEHUB_MAX_UPLOAD_MB`（2048）、`RULEHUB_KEEP_VERSIONS`（5）、`RULEHUB_JOB_STALE_SECONDS`（3600）、`RULEHUB_TOKENS`。
+- 未迁移（Phase 1b）：上游同步执行器（platform/osv/github-tarball/url-files/composite 等）、`rulehub_client` Go 版（节点更新代理）、完整 `/admin` 管理页。
+- 运行：`go run ./cmd/opensca-rulehub serve` 或 `docker build -f Dockerfile.rulehub -t opensca-rulehub-go .`。
+
+---
+
+## Phase 1b：上游同步 + rulehub-client（已完成）
+
+- **上游同步（`internal/rulehub/syncer.go`）**：`platform`（eol/license/malicious/kev/epss）、`osv`、`github-tarball`（strip_components/include_prefix、流式解包）、`url-files`（流式落盘、路径穿越拒绝）、`composite`（收集子源结果）；条件请求缓存（ETag/Last-Modified 304 复用 + 网络降级用旧缓存）、重试、下载大小上限（`RULEHUB_MAX_DOWNLOAD_MB`，默认 2048MB，413/错误时清理 `.part`）；`POST /sync` 真实执行同步→`publish_from_dir(preserve_previous=true)` merge 语义（保留非受管文件）→ job `done/done_with_errors/failed`。
+- **节点更新代理（`internal/rulehub/client.go` + `cmd/rulehub-client`）**：`HubClient`（health/list/latest/packages/下载流式 + sha256 校验 + 每轮重试重置哈希）；`Updater`（通道→libpack 映射、状态文件 `.rulehub/state.json`、增量优先全量兜底、文件型通道逐文件覆盖、目录型原子替换且失败回滚、应用后逐文件 sha 校验、包通道/版本校验、删除清单路径校验）；CLI `status / update [--channels --force --json] / daemon [--interval] / version`。
+- 验证：`go test ./...`、`go test -race ./...` 全绿；linux/amd64 静态二进制 `rulehub-client` 8.55MB。
+- 仍未迁移：RuleHub 完整 `/admin` 管理页（当前占位页）；Phase 2 扫描核心 / Phase 3 切流与 sidecar 镜像。
+
+---
+
+## Phase 2a：Go 扫描核心 + CLI（已完成，Runner 接线待 Phase 2b）
+
+- **`internal/scan`**（纯 stdlib，无新增依赖）：
+  - 模型与报告：`models.go`（`Report`/`Finding`/`Component`/`EnhancedComponent`/`DimensionScores` 与 `RenderReportJSON`/`ResultJSON`），字段与 `core/report/json_renderer.py` 一致（含 `schemaVersion`、`risk_level_distribution` 的 Python 原样行为）。
+  - 评分：`scoring.go`（`weights.yaml` 覆盖、组件/项目/七维分、可达性折扣、VEX 排除、利用优先级）、`fixadvisor.go`（`suggest_upgrade`/`suggest_for_component` 精确升级建议）。
+  - 合并：`merger.go`（`NormalizeSeverity`、`UpgradeRecommendation`、`DeduplicateFindings` standard/aggressive/minimal、trivy/semgrep/depreach/osv/jelly/zizmor/通用外部发现、SARIF 2.1.0 解析）。
+  - 规则：`rules.go`（`CN_VULN_001` / `MALICIOUS_001` / `SOURCE_RISK_001` / `VERSION_POLICY_001` / `LICENSE_CHECK_001`，顺序与 Python `create_default_pipeline` 一致），`version.go`（`VersionRange` 逐语义移植）。
+  - 组件与 SBOM：`components.go`（依赖文档组件注入、从发现反推组件、CycloneDX 1.5 SBOM + 国标字段 + 依赖边映射）。
+  - 引擎适配：`engines.go`（trivy fs/image + cyclonedx 依赖文档、semgrep、osv-scanner、zizmor；解析与执行分离）、`opensca.go`（`opensca-cli` 调用 + raw JSON 解析，失败如实降级，不回落 demo 数据）。
+  - 编排：`engine.go`（`Scanner.Run`：OpenSCA → 依赖文档注入 → 规则 → 18 个阶段 `engine_coverage` → 去重 → 反推组件 → 严重程度归一 → 重评分 → 报告 JSON/SBOM；未迁入阶段配置后如实 `ran=false` + 原因）。
+- **CLI**：`cmd/opensca-scanner`（`scan <path>`，支持 `--format/--output-dir/--trivy-path/--semgrep-path/--osvscanner-path/--zizmor-path/--engines/--dedup-strategy/--json-stdout` 等）。
+- **Golden 对比**：`internal/scan/testdata/`（夹具 + `gen_golden.py` + `golden_expected.json`）；`TestGolden_PythonParity` 用假引擎二进制端到端跑 Go 扫描，与 Python `JSONRenderer.render_to_dict` 逐字段对比（忽略 `scan_time`/`detector_status`）：**7 组件 / 29 发现 / 75.1 High 完全一致**。
+- 验证：`go vet ./...`、`go test ./...`、`go test -race ./...` 全绿；linux/amd64 静态二进制 `opensca-scanner` 2.58MB。
+
+---
+
+## Phase 2b-1：对象存储 + ScanRunner + Runner 接线（已完成）
+
+- **`internal/artifacts`**：对象存储（对应 `service/artifacts.py`）——`LocalStore`（`OPENSCA_ARTIFACTS_DIR`）与 `MinioStore`（S3 兼容，纯 stdlib AWS SigV4；`MINIO_ENDPOINT/ACCESS_KEY/SECRET_KEY/BUCKET/SECURE/REGION`），`DownloadFile` / `UploadFile` / `UploadDirectory`，路径穿越防护。
+- **`internal/scanjob`**：
+  - `paths.go`：等价 `scan_guard` 路径白名单（`OPENSCA_TOOL_ROOTS` / `OPENSCA_INPUT_ROOTS` / `OPENSCA_MODULE_ROOTS`，工具必须为可执行文件；`semgrep_config` 拒绝远程 URL）。
+  - `scan_runner.go`：`ScanRunner` 实现 `scanjob.Runner`——
+    - 输入：`repo_url` 优先（SSRF 护栏 + `git clone` 浅克隆/完整克隆兜底；令牌经 `GIT_CONFIG_*` 环境变量注入，非 https 不注入）；否则 `input_object_key`（对象存储下载；`zip/jar/war`、`tar/tar.gz/tgz/gz` 安全解包：路径穿越与符号链接成员拒绝、解压为空报错、单顶层目录下沉；`.7z` 尚未迁入 → 明确报错；≥64MB 未知格式拒绝）；两者皆空 → 拒绝扫描空目录。
+    - 扫描：按请求构造 `scan.Config`（引擎路径/开关、`enabled_engines` 校验、规则开关、去重策略、`vex_document`、`OPEN_SCA_CLI_PATH`）。
+    - 输出：写出 `report.json`（完整明细，Spring 入库读取）与 `result.json`（摘要），先上传 `<prefix>/result.json` 再上传整个输出目录；summary 含 `overall_score/overall_level/total_components/total_findings/engine_coverage`（`[]StageSummary`，供 Spring 复测门禁 `summary.engine_coverage` 消费）。
+- **报告格式**：`json`（始终生成 report.json）、`cyclonedx` 由 Go 自渲染；`html` / `pdf` 调用 `opensca-doc` sidecar 的 `POST /api/internal/reports/render`（Phase 2b-4，内部 Report 模型形态赋值），渲染文件命名与 Python 一致（`<stem>_html.html` / `<stem>_pdf.pdf`）并随目录上传；sidecar 返回 failures / 缺格式 / 非 2xx 均使任务失败（不静默缺格式）。
+- **未迁入能力 fail-fast**（不静默忽略）：生效的 `enable_ai` / `enable_llm`、`custom_rules_path`（`enable_compliance`、`enable_summary` 已分别在 Phase 2b-6/2b-7 迁入）。
+- 阶段语义补齐（Phase 2b-3 后已落地）：`enable_secret_scan` / `enable_provenance_check` / `enable_misconfig_check` / `enable_cicd_check` / `enable_container_check` / `enable_lifecycle_check` / `enable_iast` / `enable_fuzzing` 与 `jelly_path` 均已真实执行或如实降级；`enable_activity_check` 仍如实报未迁入；`cn_vuln_db` 已支持 SQLite（不可用时 JSON 兜底）。
+- **接线**：`cmd/opensca-go` 按 `OPENSCA_GO_RUNNER=scan` 构造 `ScanRunner`（对象存储 `artifacts.FromEnv()`）并注入 `httpapi.New`；默认仍为 `UnavailableRunner`。
+- 验证：`internal/artifacts`（Local/MinIO 往返与 SigV4 头断言）、`internal/scanjob`（路径白名单、zip 端到端 7 组件/29 发现/75.1 High、zip-slip/7z/缺输入/SSRF/fail-fast、`enabled_engines` 过滤、git 凭据注入、tar/zip 安全解包、sidecar HTML/PDF 渲染与失败上抛）全部通过；`go vet ./...`、`go test ./...`、`go test -race` 全绿。
+- **Phase 2b-4（报告渲染接线）**：`InternalReportJSON`（`internal/scan/report_model.go`）输出与 Python `Report` 模型同形的负载（经真实 Python `Report(**payload)` 与 `render_standard_report` 验证：7 组件/29 发现/75.1 High，HTML 1.19MB 自包含且包含组件与发现）；`ScanRunner.renderReports` 调用 sidecar、写入输出目录并随目录上传。
+
+---
+
+## Phase 2b-2：ThreatIntel（KEV/EPSS）+ VEX 消费（已完成）
+
+- **`internal/scan/threatintel.go`**：从 `$OPENSCA_LIBPACK_ROOT/platform/{kev.json,epss-top.json}` 加载情报；`ApplyPriority`（KEV → `max(base,92)`；EPSS ≥0.5/+10、≥0.1/+5、≥0.02/+2；上限 100）与 `ExtractCVE`（`extra_data.cve_id/cve/vulnerability_id` → `rule_id`）；评分时在可达性折扣之后应用，标注 `kev/epss/epss_percentile/epss_boost` 写入 `extra_data`。
+- **`internal/scan/vex.go`**：CycloneDX-VEX / OpenVEX 解析与 `ApplyVEXToFindings`（`not_affected→false_positive`、`resolved/resolved_with_pedigree/fixed→closed`、`affected/exploitable/in_triage/under_investigation→open` + `extra_data.vex` 标注；产品 `products` 与组件 `purl` 收窄）；`Scanner.Run` 在重评分前应用（`Config.VEXDocument`，可由请求 `vex_document` 传入；加载失败记降级不中断扫描）。
+- **CLI/请求**：`opensca-scanner --vex <path|json> --libpack <dir>`；`ScanRunner` 透传 `vex_document`。
+- 验证：KEV/EPSS 加价与标注、`ExtractCVE`、VEX 两种格式解析/应用/收窄、VEX 豁免不计分、引擎流水线中 VEX 生效与组件发现同步、无效 VEX 降级；golden 对比保持 7/29/75.1 不变。
+
+---
+
+## Phase 2b-3：引擎与规则补齐（已完成）
+
+- **引擎**（`engines_extra.go`、`iast_fuzzing.go`）：
+  - `secret`：内置 4 条正则（AWS Key / 私钥 / GitHub Token / 通用 API Key），按忽略目录与后缀遍历，行号定位；
+  - `provenance`：来源证明/签名元数据检查（缺失 `PROVENANCE-MISSING`、非法 JSON `PROVENANCE-INVALID`、缺 subject `PROVENANCE-SUBJECT-MISSING`）；
+  - `misconfig`：`HasIACFiles` 预检（Dockerfile/Containerfile/*.dockerfile/.tf/.tfvars/docker-compose/K8s YAML）→ `trivy config --format json` → `misconfig.<ID>` Finding（无 IaC 文件/trivy 不可用如实跳过）；
+  - `jelly`：`--vulnerabilities/--matches-file/--timeout/--ignore-dependencies` 调用 + matches-file 解析（空/坏输出记降级），按 `file_name` 关联组件路径；
+  - `iast` / `fuzzing`：外部报告 JSON（顶层数组或 `findings` 键）优先；无报告时退化为内置启发式（IAST `debug=true`/`flask_debug`；Fuzzing fuzz 入口/语料/依赖清单检查）并记降级。
+- **规则**（`license_compat.go`、`container_rule.go`、`lifecycle_rule.go`、`cnvuln_sqlite.go`）：
+  - `LICENSE_COMPAT_001`：兼容性矩阵 + `_normalize_spdx`（含 Python 回退顺序）+ 按严重度去重，恒启用（位于 LicenseCheck 之前）；
+  - `CONTAINER-CONFIG-001`：10 项 CIS Docker 检查（`enable_container_check`；无 Dockerfile 路径时 `containerCheck` 阶段报「未发现容器配置文件」）；
+  - `LIFECYCLE-001`：内置 22 条 EOL 表 + `rules_dir/eol-db.json` 覆盖（空数组不回落）+ `0.x` 早期版本提示（`enable_lifecycle_check`，priority 45）；
+  - 国内漏洞库 **SQLite 优先**：`OPENSCA_CN_VULN_DB` / 请求 `cn_vuln_db` / `rules_dir/vulndb.sqlite`（`modernc.org/sqlite`，`cn_vuln` 同表结构），不可用时 JSON 兜底；`dataReadiness` 增 `cn_vuln_sqlite`，`cnVuln` 覆盖 note 含「库 N 条（SQLite：…）」。
+- 验证：`go vet ./...`、`go test -count=1 ./...` 全绿；golden 对比保持 7 组件/29 发现/75.1 High；规则/引擎单测与 Python 行为逐项比对（许可证矩阵/描述、容器检查项、生命周期描述逐字一致）。
+
+---
+
+## Phase 2b-4：HTML/PDF 报告渲染接线（已完成）
+
+- `internal/scan/report_model.go`：`InternalReportJSON(report)` 输出 Python `Report` 内部模型形态（`enhanced_components`/`all_findings`/`sbom_entries`/`dimension_scores`/`engine_coverage`…），供 sidecar 渲染端点 `Report(**report)` 还原（JSONRenderer 的 `components/findings` 形态无法被还原）。
+- `internal/scanjob/report_render.go`：`ScanRunner.renderReports` 调用 `POST {OPENSCA_DOC_URL}/api/internal/reports/render`（`X-Internal-Token`；`ScanRunner.DocURL/InternalToken` 缺省读环境变量，默认 `http://opensca-doc:8000`），把返回的 base64 文件写入输出目录 `<stem>_html.html` / `<stem>_pdf.pdf` 并随目录上传；sidecar `failures` / 缺格式 / 非 2xx 均返回错误（不上传半套产物）。
+- 契约验证：用 Go 生成的负载在 Python venv 中执行 `Report(**payload["report"])` 与 `render_standard_report`，结果为 7 组件 / 29 发现 / 75.1 High，HTML 1.19MB 自包含且包含组件与发现内容。
+- 仍需：DOCX/组合报告/客户报告由 `opensca-doc` 承担（D-1）；切流需部署 `opensca-doc` 并保证 `OPENSCA_DOC_URL`/`OPENSCA_INTERNAL_TOKEN` 一致。
+
+---
+
+## Phase 2b-5：许可证补全（本地 LICENSE / 快照 / 注册表）（已完成）
+
+- `internal/scan/licenseresolver.go`（对齐 `core/license_resolver.py`）：
+  - 取数优先级：**离线快照**（`OPENSCA_LICENSE_SNAPSHOT` 或 `$OPENSCA_LIBPACK_ROOT/license-snapshot.json`，支持 dict/list 两种写法）→ **本地 LICENSE 证据**（仅 `node_modules/<name>/LICENSE*`，不拿项目根 LICENSE 冒充）→ **在线注册表**（npm `license/licenses`、PyPI `info.license` + classifiers、Maven POM → 父 POM → jar 内 `META-INF/LICENSE*` 兜底；`OPENSCA_NPM_REGISTRY`/`OPENSCA_PYPI_MIRROR`/`OPENSCA_MAVEN_MIRROR` 可指向内网镜像）；
+  - `OPENSCA_NETWORK_MODE=offline` 且未配内网镜像时跳过注册表并统计 `skipped_offline`；单次扫描注册表查询上限 60（超出计 `skipped_due_to_cap`，不静默截断）；
+  - 已有许可证的组件不改；回填 `license_name`/`license_spdx_id` 与 `raw_metadata.license_source`。
+- 引擎接入：规则执行前对 `openscaResult.Components` 补全（许可证规则可见），组件反推后再次补全（对应 Python 4b-3）；`detector_status.licenseStats` 输出 `{resolved, skipped_due_to_cap, skipped_offline}`；离线跳过时登记 `license` 降级项。
+- 测试：SPDX 归一化、本地 LICENSE 识别、快照两种形态、npm/PyPI/Maven（含父 POM 与 jar 兜底）mock 注册表、离线跳过/上限/缓存、增强组件补全；`ScanRunner` 端到端验证 zip 内 `node_modules/left-pad/LICENSE(MIT)` 在规则前生效（left-pad 不再报未声明，28 条发现）。
+
+---
+
+## Phase 2b-6：等保 2.0 合规检查（compliance_results）（已完成）
+
+- `internal/scan/compliance.go` + `compliance_baselines.json`（`go:embed`，从 Python `core/compliance/compliance_baselines.json` 原样复制；Python 更新基线时同步，INV-7）：
+  - 四种基线：`dengbao_general`（71 项，默认）、`dbll_v2`（6 项）、`financial_2024`（8 项）、`basic`（5 项）；未知/空基线回退 `dengbao_general`；
+  - 匹配口径与 Python `ComplianceChecker.check` 一致：`_finding_tags`（rule_id 按 `-` 取前缀并按 `_` 拆分、`extra_data.source` 大写并 `-`→`_`/去 `-` 双写）、`matched_rules` 保基线顺序、状态判定（critical/high 关联发现 → 不符合；有关联发现且有命中 → 部分符合；否则未覆盖）、中文严重度标签；
+  - `enable_compliance` 启用时 `Scanner.Run` 写入 `report.compliance_results`；未启用为 `null`。
+- `ScanRunner` 不再对 `enable_compliance` fail-fast，透传开关；`report.json` 携带 `compliance_results`。
+- 验证：golden 夹具上与 Python `ComplianceChecker` 结果逐项一致（dengbao_general：不符合 6 / 部分符合 2 / 未覆盖 63）；单测覆盖四种基线、状态判定、OSV source 标签、未知基线回退、中文严重度与引擎/ScanRunner 接入。
+
+---
+
+## Phase 2b-7：执行摘要（executive_summary）（已完成）
+
+- `internal/scan/summary.go`（对齐 Python `core/nlp/summarizer.py` 模板路径；Python ScanEngine 不加载模型/LLM → 始终走模板）：
+  - `GenerateExecutiveSummary(report, topN=3)`：按 `extra_data.base_score` 降序稳定排序（可达性为 true 时 `min(100, score×1.2)`）；输出 `summary / promptVersion(v2) / summarySource(template) / top_risks[{id,component,severity,score,reachable}] / recommendations[{priority(P0≥85 否则 P1), component, issue(≤100 字), suggestion, reachable}]`；
+  - 模板摘要文案与 Python 逐字一致（组件数/发现数/评分/中文等级/可达提示/P0→P1→P2）；
+  - `SummarizeFinding` 单词条模板摘要（vulnerability/malicious/license/code_quality/默认）与 `checkReachabilityFromExtra`（depreach reachability / osv is_called）一并移植。
+- `enable_summary` 启用时 `Scanner.Run` 写入 `report.executive_summary`（未启用为 `null`）；`ScanRunner` 不再 fail-fast，透传开关。
+- 验证：golden 夹具上与 Python `RiskSummarizer.generate_executive_summary` 输出逐字段一致（summary 文案、top_risks 3 项、recommendations 3 项）；单测覆盖可达性提取、模板摘要、可达加权与 P0 优先级、topN、空报告、引擎与 ScanRunner 接入。
+
+### Phase 2b 剩余待办
+
+1. **DepReach**：`opensca-ai` sidecar 适配端点（D-3）；**DAST**（nuclei/docker）与 **code_clone**（scancode）引擎；**Activity**（GitHub API/快照）与 **AI 恶意包**规则；**自定义规则目录**（当前 fail-fast）。
+2. **队列**：当前 Go `httpapi` 为进程内注册表 + goroutine，已与 Python `/internal/scanner`（`_REGISTRY` + FastAPI BackgroundTasks）语义一致；Redis 队列 worker/beat 属多副本扩展（D-5），非切流阻断项。
+3. **报告渲染**：HTML/PDF 已通过 `opensca-doc` sidecar 渲染（Phase 2b-4）；DOCX/组合报告/客户报告仍由 `opensca-doc` 承担（D-1）。切流时必须部署 `opensca-doc`（`OPENSCA_DOC_URL` 可达且与 Go 共用 `OPENSCA_INTERNAL_TOKEN`）；Spring 默认 `formats=json,html,cyclonedx` 已可直接走 Go 扫描器。
+
+> 切流说明：`OPENSCA_GO_RUNNER=scan` 为 opt-in；默认 `formats=json,html,cyclonedx` 现可完整走 Go 扫描器（含对象存储读写、sidecar HTML/PDF 渲染与回调）；未迁入的 AI/LLM、自定义规则仍 fail-fast（合规检查、执行摘要已迁入）。
+
+---
+
+## Phase 3a：切流准备（legacy 反代 + 配置导入 + compose 叠加 + 灰度对比）
+
+已确认的切流前决策：**关闭全局 AI/LLM**、**禁用 DepReach**（`SCANNER_DEPREACH_PATH=""`）。
+
+- **legacy 反代（绞杀者过渡）**：`OPENSCA_LEGACY_SCANNER_URL`（如 `http://api:8000`）配置后，Go 命中不到自有路由/sidecar 前缀的 `/api/**`（`/api/rulehub/*`、`/api/fix/*`、`/api/intel/*`、`/api/internal/graph/*` 等）原样反代到旧 Python 扫描服务（路径/查询串/请求体保持，注入 `X-Internal-Token`，fail-closed 需内部凭据）；空值时未匹配 `/api/**` 为 404。
+- **配置导入 + 关闭 AI**：`opensca-go import-config --url http://api:8000 --token ... --out /app/data/system_config.json --disable-ai`（`internal/configstore.ImportFromURL`）——从旧 `/api/internal/system/config` 读取系统配置（合并默认值后的扁平字典）原子写入 Go 配置，并强制 `ai_enabled=false` / `llm_enabled=false`，其余键（模型路径、自定义规则目录登记等）原样保留。
+- **切流叠加文件**：`opensca/docker-compose.go.yml`（与 `docker-compose.yml` 叠加使用）
+  - 新增 `opensca-go`（`go/Dockerfile.cutover`：在既有 `opensca-scanner` 镜像上叠加 Go 二进制，外部引擎/规则/挂载不变；`OPENSCA_GO_RUNNER=scan`、MinIO、legacy 反代、doc sidecar 均配好）；
+  - 新增 `opensca-doc`（过渡期复用 `opensca-scanner` 镜像，Phase 3b 换精简 doc 镜像）；
+  - 覆盖 `spring-api`：`SCANNER_BASE_URL/BUSINESS_URL/GRAPH_URL` → `opensca-go:8000`、`SCANNER_DEPREACH_PATH: ""`；旧 `api/worker/beat` 保留为 legacy 目标与回滚实例。
+- **灰度对比脚本**：`scripts/ops/compare_go_python_reports.py`——对比两份 `report.json`（summary / 维度分 / findings 去重键+位置 / severity 分布 / 组件风险分与许可证）及可选回调 summary 的 `engine_coverage`；退出码 0/1，支持 `--strict-text`、`--json`。
+- **Runbook**：`.project/specs/go-migration/cutover-runbook.md`（前置条件 → 构建 → 配置导入/关 AI → 切 Spring → 冒烟 → 灰度对比 → 回滚 → 已知限制）。
+- 验证：`docker compose -f docker-compose.yml -f docker-compose.go.yml config -q` 通过且 Spring 覆盖变量解析正确；`go vet ./...`、`go test -count=1 ./...` 全绿；对比脚本在 golden 报告自比（exit 0）与构造差异样本（exit 1，逐项列出差异）均验证通过。

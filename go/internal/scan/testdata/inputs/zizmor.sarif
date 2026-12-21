@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "zizmor",
+          "rules": [
+            {
+              "id": "github-actions/unpinned-action",
+              "shortDescription": {"text": "Unpinned action"},
+              "helpUri": "https://docs.zizmor.sh/audits/#unpinned-action"
+            },
+            {
+              "id": "dangerous-triggers",
+              "shortDescription": {"text": "Dangerous triggers"}
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "github-actions/unpinned-action",
+          "level": "error",
+          "message": {"text": "uses: actions/checkout@v4 is not pinned to a commit SHA"},
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {"uri": "ci.yml"},
+                "region": {"startLine": 14}
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "dangerous-triggers",
+          "level": "warning",
+          "message": {"text": "workflow uses pull_request_target"},
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {"uri": ".github/workflows/ci.yml"},
+                "region": {"startLine": 3}
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "unknown-rule",
+          "level": "note",
+          "message": {"text": "note message"},
+          "locations": []
+        }
+      ]
+    }
+  ]
+}

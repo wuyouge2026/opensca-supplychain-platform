@@ -1,0 +1,162 @@
+[
+  {
+    "spdx_id": "MIT",
+    "name": "MIT License",
+    "category": "permissive",
+    "osi_approved": true,
+    "description": "宽松许可证，允许自由使用、修改和分发",
+    "restrictions": []
+  },
+  {
+    "spdx_id": "Apache-2.0",
+    "name": "Apache License 2.0",
+    "category": "permissive",
+    "osi_approved": true,
+    "description": "宽松许可证，需保留版权声明和免责声明",
+    "restrictions": ["保留版权声明"]
+  },
+  {
+    "spdx_id": "BSD-2-Clause",
+    "name": "BSD 2-Clause License",
+    "category": "permissive",
+    "osi_approved": true,
+    "description": "宽松许可证，需保留版权声明",
+    "restrictions": ["保留版权声明"]
+  },
+  {
+    "spdx_id": "BSD-3-Clause",
+    "name": "BSD 3-Clause License",
+    "category": "permissive",
+    "osi_approved": true,
+    "description": "宽松许可证，需保留版权声明，禁止用作者名做推广",
+    "restrictions": ["保留版权声明", "禁止推广"]
+  },
+  {
+    "spdx_id": "ISC",
+    "name": "ISC License",
+    "category": "permissive",
+    "osi_approved": true,
+    "description": "宽松许可证，与 MIT 类似",
+    "restrictions": []
+  },
+  {
+    "spdx_id": "Unlicense",
+    "name": "The Unlicense",
+    "category": "permissive",
+    "osi_approved": true,
+    "description": "公有领域贡献，放弃所有权利",
+    "restrictions": []
+  },
+  {
+    "spdx_id": "LGPL-2.1-only",
+    "name": "GNU Lesser General Public License v2.1",
+    "category": "restrictive",
+    "osi_approved": true,
+    "description": "弱保护许可证，修改库文件需开源，动态链接可闭源",
+    "restrictions": ["修改需开源"]
+  },
+  {
+    "spdx_id": "LGPL-2.1-or-later",
+    "name": "GNU Lesser General Public License v2.1 or later",
+    "category": "restrictive",
+    "osi_approved": true,
+    "description": "弱保护许可证，修改库文件需开源，动态链接可闭源",
+    "restrictions": ["修改需开源"]
+  },
+  {
+    "spdx_id": "LGPL-3.0-only",
+    "name": "GNU Lesser General Public License v3.0",
+    "category": "restrictive",
+    "osi_approved": true,
+    "description": "弱保护许可证，修改库文件需开源",
+    "restrictions": ["修改需开源"]
+  },
+  {
+    "spdx_id": "LGPL-3.0-or-later",
+    "name": "GNU Lesser General Public License v3.0 or later",
+    "category": "restrictive",
+    "osi_approved": true,
+    "description": "弱保护许可证，修改库文件需开源",
+    "restrictions": ["修改需开源"]
+  },
+  {
+    "spdx_id": "GPL-2.0-only",
+    "name": "GNU General Public License v2.0",
+    "category": "restrictive",
+    "osi_approved": true,
+    "description": "强保护许可证，修改和衍生作品必须开源",
+    "restrictions": ["衍生作品需开源"]
+  },
+  {
+    "spdx_id": "GPL-2.0-or-later",
+    "name": "GNU General Public License v2.0 or later",
+    "category": "restrictive",
+    "osi_approved": true,
+    "description": "强保护许可证，修改和衍生作品必须开源",
+    "restrictions": ["衍生作品需开源"]
+  },
+  {
+    "spdx_id": "GPL-3.0-only",
+    "name": "GNU General Public License v3.0",
+    "category": "restrictive",
+    "osi_approved": true,
+    "description": "强保护许可证，修改和衍生作品必须开源",
+    "restrictions": ["衍生作品需开源"]
+  },
+  {
+    "spdx_id": "GPL-3.0-or-later",
+    "name": "GNU General Public License v3.0 or later",
+    "category": "restrictive",
+    "osi_approved": true,
+    "description": "强保护许可证，修改和衍生作品必须开源",
+    "restrictions": ["衍生作品需开源"]
+  },
+  {
+    "spdx_id": "MPL-2.0",
+    "name": "Mozilla Public License 2.0",
+    "category": "restrictive",
+    "osi_approved": true,
+    "description": "中等保护许可证，修改的文件需开源",
+    "restrictions": ["修改文件需开源"]
+  },
+  {
+    "spdx_id": "AGPL-3.0-only",
+    "name": "GNU Affero General Public License v3.0",
+    "category": "restrictive",
+    "osi_approved": true,
+    "description": "强保护许可证，网络服务使用也需开源",
+    "restrictions": ["网络服务需开源"]
+  },
+  {
+    "spdx_id": "AGPL-3.0-or-later",
+    "name": "GNU Affero General Public License v3.0 or later",
+    "category": "restrictive",
+    "osi_approved": true,
+    "description": "强保护许可证，网络服务使用也需开源",
+    "restrictions": ["网络服务需开源"]
+  },
+  {
+    "spdx_id": "SSPL-1.0",
+    "name": "Server Side Public License v1",
+    "category": "forbidden",
+    "osi_approved": false,
+    "description": "禁止用于商业云服务（MongoDB 许可证）",
+    "restrictions": ["禁止商业云服务"]
+  },
+  {
+    "spdx_id": "BUSL-1.1",
+    "name": "Business Source License 1.1",
+    "category": "forbidden",
+    "osi_approved": false,
+    "description": "商业源码许可证，生产环境使用有限制",
+    "restrictions": ["生产环境限制"]
+  },
+  {
+    "spdx_id": "Proprietary",
+    "name": "Proprietary License",
+    "category": "forbidden",
+    "osi_approved": false,
+    "description": "专有许可证，使用需获得授权",
+    "restrictions": ["需要商业授权"]
+  }
+]

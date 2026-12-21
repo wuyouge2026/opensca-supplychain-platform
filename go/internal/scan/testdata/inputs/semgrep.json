@@ -1,0 +1,50 @@
+{
+  "version": "1.0.0",
+  "results": [
+    {
+      "check_id": "python.lang.security.audit.sql-injection",
+      "path": "/tmp/opensca-scan-abc123/project/src/app.py",
+      "start": {"line": 42, "col": 5},
+      "end": {"line": 44, "col": 20},
+      "extra": {
+        "message": "Detected SQL injection: string-formatted query passed to execute()",
+        "severity": "ERROR",
+        "lines": "cursor.execute(f\"SELECT * FROM users WHERE id = {uid}\")",
+        "metadata": {
+          "cve": "",
+          "references": ["https://semgrep.dev/r/python.lang.security.audit.sql-injection"],
+          "fix": "cursor.execute(\"SELECT * FROM users WHERE id = %s\", (uid,))"
+        }
+      }
+    },
+    {
+      "check_id": "python.lang.correctness.unused",
+      "path": "/tmp/opensca-scan-abc123/project/src/util.py",
+      "start": {"line": 10, "col": 1},
+      "end": {"line": 10, "col": 5},
+      "extra": {
+        "message": "Unused variable x",
+        "severity": "WARNING",
+        "lines": "x = 1",
+        "fixed_lines": ["_ = x"],
+        "metadata": {
+          "cve": "CVE-2024-1234",
+          "references": []
+        }
+      }
+    },
+    {
+      "check_id": "js.best-practice.console",
+      "path": "src/index.js",
+      "start": {"line": 3, "col": 1},
+      "end": {"line": 3, "col": 18},
+      "extra": {
+        "message": "Avoid console.log in production",
+        "severity": "INFO",
+        "lines": "console.log(1)",
+        "metadata": {}
+      }
+    }
+  ],
+  "errors": []
+}

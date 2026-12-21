@@ -1,0 +1,90 @@
+[
+  {
+    "name": "tensrflwo",
+    "product": "tensrflwo",
+    "type": "typosquatting",
+    "language": "python",
+    "target": "tensorflow",
+    "description": "仿冒 tensorflow 的恶意 PyPI 包",
+    "severity": "critical",
+    "source": "PyPI",
+    "reference": "https://example.com/malicious/tensrflwo"
+  },
+  {
+    "name": "requesrs",
+    "product": "requesrs",
+    "type": "typosquatting",
+    "language": "python",
+    "target": "requests",
+    "description": "仿冒 requests 的恶意 PyPI 包",
+    "severity": "high",
+    "source": "PyPI",
+    "reference": "https://example.com/malicious/requesrs"
+  },
+  {
+    "name": "urlllib3",
+    "product": "urlllib3",
+    "type": "typosquatting",
+    "language": "python",
+    "target": "urllib3",
+    "description": "仿冒 urllib3 的恶意 PyPI 包",
+    "severity": "high",
+    "source": "PyPI",
+    "reference": "https://example.com/malicious/urlllib3"
+  },
+  {
+    "name": "event-stream",
+    "product": "event-stream",
+    "type": "dependency-confusion",
+    "language": "javascript",
+    "target": "flatmap-stream",
+    "description": "包含恶意后门的 npm 包（已知供应链攻击）",
+    "severity": "critical",
+    "source": "npm",
+    "reference": "https://example.com/malicious/event-stream"
+  },
+  {
+    "name": "lodash-es",
+    "product": "lodash-es",
+    "type": "typosquatting",
+    "language": "javascript",
+    "target": "lodash",
+    "description": "仿冒 lodash 的恶意 npm 包",
+    "severity": "high",
+    "source": "npm",
+    "reference": "https://example.com/malicious/lodash-es"
+  },
+  {
+    "name": "crypt-js",
+    "product": "crypt-js",
+    "type": "typosquatting",
+    "language": "javascript",
+    "target": "crypto-js",
+    "description": "仿冒 crypto-js 的恶意 npm 包",
+    "severity": "high",
+    "source": "npm",
+    "reference": "https://example.com/malicious/crypt-js"
+  },
+  {
+    "name": "log4j-core-malicious",
+    "product": "log4j-core-malicious",
+    "type": "dependency-confusion",
+    "language": "java",
+    "target": "log4j-core",
+    "description": "仿冒 log4j-core 的恶意 Maven 包",
+    "severity": "critical",
+    "source": "Maven",
+    "reference": "https://example.com/malicious/log4j-core-malicious"
+  },
+  {
+    "name": "guava-malware",
+    "product": "guava-malware",
+    "type": "typosquatting",
+    "language": "java",
+    "target": "guava",
+    "description": "仿冒 guava 的恶意 Maven 包",
+    "severity": "high",
+    "source": "Maven",
+    "reference": "https://example.com/malicious/guava-malware"
+  }
+]
