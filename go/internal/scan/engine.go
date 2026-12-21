@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"opensca/go/internal/guard"
 )
 
 // Scanner 是 Go 版扫描引擎编排器（对应 Python cli/scan_engine.py::ScanEngine）。
@@ -50,6 +52,9 @@ type Config struct {
 	JellyBin              string
 	DastURL               string
 	DastPath              string
+	DastTemplatesDir      string
+	DastScan              func(ctx context.Context, targetURL, toolPath, templatesDir string) ([]map[string]any, error)
+	AllowedOutboundHosts  []string
 	EnableIast            bool
 	IastPath              string
 	IastReportPath        string
@@ -57,6 +62,7 @@ type Config struct {
 	FuzzingPath           string
 	FuzzingCorpusPath     string
 	EnableCodeClone       bool
+	FingerprintDBPath     string
 	EnableSecretScan      bool
 	EnableProvenanceCheck bool
 	EnableMisconfigCheck  bool
@@ -69,6 +75,17 @@ type Config struct {
 	EnableCompliance bool
 	// EnableSummary 对应 enable_summary：报告 executive_summary（模板摘要）。
 	EnableSummary bool
+
+	// 扫描期 AI 能力（Phase 3d）：由 ScanRunner 经 opensca-ai sidecar 注入。
+	// 适配器为 nil 时如实降级（不伪造 AI 结论，也不使整次扫描失败）。
+	EnableAI         bool
+	AIModelPath      string
+	AIThreshold      float64
+	EnableLLM        bool
+	LLMAPIKey        string
+	LLMEndpoint      string
+	AIMaliciousScan  func(ctx context.Context, components []Component, modelPath string, threshold float64) ([]Finding, map[string]any, string, error)
+	VersionRangeScan func(ctx context.Context, items []VersionRangeItem, enableLLM bool, llmAPIKey, llmEndpoint string) ([]VersionRangeResult, string, error)
 
 	RulesDir     string
 	RuleFlags    RuleFlags
@@ -109,15 +126,16 @@ func (s *Scanner) reportProgress(percent int, msg string) {
 }
 
 type scanState struct {
-	cfg          *Config
-	calc         *ScoreCalculator
-	ruleData     *RuleData
-	allFindings  []Finding
-	components   []EnhancedComponent
-	projectPath  string
-	degradations []degradation
-	licenseStats LicenseResolveStats
-	now          time.Time
+	cfg              *Config
+	calc             *ScoreCalculator
+	ruleData         *RuleData
+	allFindings      []Finding
+	components       []EnhancedComponent
+	projectPath      string
+	degradations     []degradation
+	licenseStats     LicenseResolveStats
+	now              time.Time
+	aiDetectorStatus map[string]any
 }
 
 func (st *scanState) recordDegradation(engine, reason, detail, severity string) {
@@ -159,6 +177,7 @@ func (c *Config) ruleFlags() RuleFlags {
 	flags.LicenseCompat = true
 	flags.ContainerCheck = c.EnableContainerCheck
 	flags.Lifecycle = c.EnableLifecycleCheck
+	flags.Activity = c.EnableActivityCheck
 	return flags
 }
 
@@ -288,6 +307,41 @@ func (s *Scanner) Run(ctx context.Context) (*Report, error) {
 		st.recordDegradation("license",
 			fmt.Sprintf("离线模式跳过包注册表许可证查询：%d 个组件", st.licenseStats.SkippedOffline),
 			"可提供 license-snapshot.json 或配置内网镜像", "warning")
+	}
+
+	// 2c. 版本区间抽取（opensca-ai sidecar：正则优先，低置信度且启用 LLM 时回退 LLMExtractor）。
+	// 对应 Python scan_engine 中 pipeline.run 之后的 VersionRangeExtractor + LLMExtractor 段。
+	openscaResult.Vulnerabilities = st.extractVersionRanges(ctx, openscaResult.Vulnerabilities)
+
+	// 2d. AI 恶意包检测（opensca-ai sidecar，优先级 25）：先批量推理，再在规则步骤中按
+	// 优先级 25 汇入规则输出（对应 Python AIMaliciousRule，位于 MaliciousRule 与 SourceRiskRule 之间）。
+	if cfg.EnableAI {
+		if cfg.AIMaliciousScan == nil {
+			reason := "AI 恶意包检测适配器未配置（需 opensca-ai sidecar，OPENSCA_AI_URL）"
+			st.recordDegradation("ai_malicious", "AI 恶意包检测未执行", reason, "warning")
+			st.aiDetectorStatus = unavailableAIDetectorStatus(cfg.AIModelPath, cfg.AIThreshold, reason)
+		} else {
+			findings, status, skip, err := cfg.AIMaliciousScan(ctx, openscaResult.Components, cfg.AIModelPath, cfg.AIThreshold)
+			if err != nil {
+				st.recordDegradation("ai_malicious", "AI 恶意包检测失败，本次结果不含 AI 恶意包结论", err.Error(), "warning")
+				st.aiDetectorStatus = unavailableAIDetectorStatus(cfg.AIModelPath, cfg.AIThreshold, "AI 恶意包检测失败: "+err.Error())
+			} else if skip != "" {
+				st.recordDegradation("ai_malicious", "AI 恶意包检测未完成", skip, "warning")
+				st.aiDetectorStatus = unavailableAIDetectorStatus(cfg.AIModelPath, cfg.AIThreshold, skip)
+			} else {
+				byComp := map[string][]Finding{}
+				for _, f := range findings {
+					byComp[aiComponentKey(f.ComponentName, f.ComponentVersion)] = append(byComp[aiComponentKey(f.ComponentName, f.ComponentVersion)], f)
+				}
+				ruleData.AIMaliciousEnabled = true
+				ruleData.AIMaliciousFindings = byComp
+				if status != nil {
+					st.aiDetectorStatus = status
+				} else {
+					st.aiDetectorStatus = unavailableAIDetectorStatus(cfg.AIModelPath, cfg.AIThreshold, "sidecar 未返回检测器状态")
+				}
+			}
+		}
 	}
 
 	// 3. 管线规则（逐组件、按固定顺序）。
@@ -597,6 +651,9 @@ func buildDetectorStatus(st *scanState) map[string]any {
 	if d.CNVulnSQLite != "" {
 		addFile("cn_vuln_sqlite", d.CNVulnSQLite, true, d.CNVulnSQLiteRecords)
 	}
+	if st.cfg.ruleFlags().Activity {
+		addFile("activity_snapshot", d.ActivitySnapshotPath, d.ActivitySnapshotPresent, len(d.ActivitySnapshot))
+	}
 
 	degs := make([]map[string]any, 0, len(st.degradations))
 	for _, d := range st.degradations {
@@ -612,6 +669,9 @@ func buildDetectorStatus(st *scanState) map[string]any {
 			"skipped_due_to_cap": st.licenseStats.SkippedDueToCap,
 			"skipped_offline":    st.licenseStats.SkippedOffline,
 		},
+	}
+	if st.aiDetectorStatus != nil {
+		result["AI_MALICIOUS"] = st.aiDetectorStatus
 	}
 	return result
 }
@@ -899,14 +959,43 @@ func (s *Scanner) buildStages() []*engineStage {
 				return nil
 			},
 		},
-		{ // 7. dast（未迁入）
+		{ // 7. dast（Nuclei 本地 CLI；Phase 3d）
 			name: "dast",
 			shouldRun: func(st *scanState) bool {
 				return cfg.DastURL != "" && cfg.engineEnabled("dast")
 			},
 			scan: func(ctx context.Context, st *scanState) (any, string) {
-				st.recordDegradation("dast", "DAST 引擎尚未迁入 Go 主服务，本次未执行", cfg.DastURL, "warning")
-				return nil, "DAST 引擎尚未迁入 Go 主服务（Phase 2b）"
+				if err := guard.ValidateOutboundURL(cfg.DastURL, cfg.AllowedOutboundHosts, "DAST 目标地址"); err != nil {
+					st.recordDegradation("dast", "DAST 目标地址未通过出站安全校验", err.Error(), "warning")
+					return nil, "DAST 目标地址未通过出站安全校验: " + err.Error()
+				}
+				templatesDir := strings.TrimSpace(cfg.DastTemplatesDir)
+				if templatesDir == "" {
+					templatesDir = strings.TrimSpace(os.Getenv("OPENSCA_DAST_TEMPLATES_DIR"))
+				}
+				var items []map[string]any
+				var err error
+				if cfg.DastScan != nil {
+					items, err = cfg.DastScan(ctx, cfg.DastURL, cfg.DastPath, templatesDir)
+				} else {
+					items, err = RunNuclei(ctx, cfg.DastPath, cfg.DastURL, templatesDir, 300*time.Second)
+				}
+				if err != nil {
+					st.recordDegradation("dast", "DAST 扫描未能完成，本次未执行", err.Error(), "warning")
+					if strings.TrimSpace(cfg.DastPath) == "" && cfg.DastScan == nil {
+						return nil, "DAST 工具不可用（未配置 dast_path，需 nuclei CLI）"
+					}
+					return nil, "DAST 扫描失败: " + err.Error()
+				}
+				return items, ""
+			},
+			merge: func(st *scanState, results any) error {
+				items, _ := results.([]map[string]any)
+				if len(items) == 0 {
+					return nil
+				}
+				st.allFindings = append(st.allFindings, MergeExternalFindings(items, "dast", "dynamic_security", "DAST_UNKNOWN", st.calc)...)
+				return nil
 			},
 		},
 		{ // 8. iast（外部报告接入 / 内置启发式）
@@ -951,13 +1040,35 @@ func (s *Scanner) buildStages() []*engineStage {
 				return nil
 			},
 		},
-		{ // 10. code_clone（未迁入）
+		{ // 10. code_clone（Go MinHash 移植；Phase 3d）
 			name: "code_clone",
 			shouldRun: func(st *scanState) bool {
 				return cfg.EnableCodeClone && cfg.engineEnabled("code_clone")
 			},
 			scan: func(ctx context.Context, st *scanState) (any, string) {
-				return nil, "代码克隆检测引擎尚未迁入 Go 主服务（Phase 2b）"
+				items, _, err := RunCodeClone(cfg.ProjectPath, cfg.FingerprintDBPath)
+				if err != nil {
+					st.recordDegradation("code_clone", "代码克隆检测失败，本次未执行", err.Error(), "warning")
+					return nil, "代码克隆检测失败: " + err.Error()
+				}
+				return items, ""
+			},
+			merge: func(st *scanState, results any) error {
+				items, _ := results.([]map[string]any)
+				if len(items) == 0 {
+					return nil
+				}
+				st.allFindings = append(st.allFindings, MergeCodeCloneFindings(items, st.calc)...)
+				return nil
+			},
+			coverageFindings: func(st *scanState) int {
+				count := 0
+				for _, f := range st.allFindings {
+					if strings.HasPrefix(f.RuleID, "CODE_CLONE_") {
+						count++
+					}
+				}
+				return count
 			},
 		},
 		{ // 11. secret（内置正则敏感信息扫描）
@@ -1046,13 +1157,26 @@ func (s *Scanner) buildStages() []*engineStage {
 				return nil
 			},
 		},
-		{ // 15. activityCheck（规则尚未迁入；启用时如实跳过而非伪装未启用）
+		{ // 15. activityCheck（ActivityScoreRule 已迁入，Phase 3d；无数据源时如实跳过）
 			name: "activityCheck",
 			shouldRun: func(st *scanState) bool {
 				return cfg.EnableActivityCheck
 			},
 			scan: func(ctx context.Context, st *scanState) (any, string) {
-				return nil, "维护活跃度评分规则尚未迁入 Go 主服务（Phase 2b）"
+				if !st.ruleData.activityHasDataSource() {
+					return nil, "未配置活动度数据源（缺少 activity-snapshot.json 或 GITHUB_TOKEN）"
+				}
+				return map[string]any{"rule_loaded": true}, ""
+			},
+			merge: func(st *scanState, results any) error { return nil },
+			coverageFindings: func(st *scanState) int {
+				count := 0
+				for _, f := range st.allFindings {
+					if f.RuleID == activityRuleID {
+						count++
+					}
+				}
+				return count
 			},
 		},
 		{ // 16. containerCheck（规则型探针：ContainerConfigRule 已迁入）

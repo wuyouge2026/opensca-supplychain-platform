@@ -30,6 +30,8 @@ type RuleFlags struct {
 	ContainerCheck bool
 	// Lifecycle 对应 enable_lifecycle_check（默认 false）。
 	Lifecycle bool
+	// Activity 对应 enable_activity_check（默认 false；ACTIVITY_SCORE_001）。
+	Activity bool
 }
 
 // DefaultRuleFlags 返回与 Python ScanEngine 默认值一致的开关。
@@ -107,6 +109,15 @@ type RuleData struct {
 	EOLDB []eolEntry
 	// CustomRules 是自定义规则目录加载的规则（CustomRulesPath；按 priority 稳定排序执行）。
 	CustomRules []CustomRule
+	// AIMaliciousEnabled / AIMaliciousFindings 由 Scanner 经 opensca-ai sidecar 批量推理注入（priority=25）。
+	AIMaliciousEnabled  bool
+	AIMaliciousFindings map[string][]Finding
+	// ActivitySnapshot 是 <rules_dir>/activity-snapshot.json 加载结果（Phase 3d，ActivityScoreRule）。
+	ActivitySnapshot         map[string]map[string]any
+	ActivitySnapshotDataDate string
+	ActivitySnapshotPath     string
+	ActivitySnapshotPresent  bool
+	ActivityCache            map[string]activityRepoInfo
 }
 
 func loadJSONFile(path string, out any) bool {
@@ -128,6 +139,7 @@ func LoadRuleData(rulesDir string) *RuleData {
 		LicenseDB:   []licenseEntry{},
 		EOLDB:       LoadEOLDB(lifecycleEOLDBPath(rulesDir)),
 	}
+	data.ActivitySnapshot, data.ActivitySnapshotDataDate, data.ActivitySnapshotPath, data.ActivitySnapshotPresent = LoadActivitySnapshot(rulesDir)
 	if rulesDir == "" {
 		for _, name := range []string{"cn_vuln_db", "malicious_packages", "source_risk_domains", "license_db"} {
 			data.FilePresent[name] = false
@@ -181,8 +193,21 @@ func (d *RuleData) AnalyzeComponent(comp Component, allComponents []Component, f
 	if flags.Malicious {
 		steps = append(steps, ruleStep{20, func() []Finding { return d.analyzeMalicious(comp) }})
 	}
+	if d.AIMaliciousEnabled {
+		key := aiComponentKey(comp.Name, comp.Version)
+		steps = append(steps, ruleStep{25, func() []Finding {
+			items := d.AIMaliciousFindings[key]
+			if len(items) == 0 {
+				return nil
+			}
+			return append([]Finding{}, items...)
+		}})
+	}
 	if flags.SourceRisk {
 		steps = append(steps, ruleStep{30, func() []Finding { return d.analyzeSourceRisk(comp) }})
+	}
+	if flags.Activity {
+		steps = append(steps, ruleStep{30, func() []Finding { return d.analyzeActivity(comp) }})
 	}
 	if flags.VersionPolicy {
 		steps = append(steps, ruleStep{40, func() []Finding { return analyzeVersionPolicy(comp) }})

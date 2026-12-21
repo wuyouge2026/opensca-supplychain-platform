@@ -132,17 +132,21 @@ func TestScanner_UnsupportedEngineConfigured_ReportsReason(t *testing.T) {
 	for _, s := range report.EngineCoverage {
 		byStage[s.Stage] = s
 	}
-	for _, stage := range []string{"depreach", "code_clone", "dast"} {
+	for _, stage := range []string{"depreach", "dast"} {
 		e, ok := byStage[stage]
 		if !ok {
 			t.Fatalf("缺少阶段 %s", stage)
 		}
 		if e.Ran {
-			t.Errorf("未迁移阶段 %s 不应报告 ran=true", stage)
+			t.Errorf("阶段 %s 在适配器/工具不可用时应如实跳过", stage)
 		}
 		if e.Error == "" || e.Error == "未启用" {
-			t.Errorf("未迁移阶段 %s 应给出具体原因，得到 error=%q", stage, e.Error)
+			t.Errorf("阶段 %s 应给出具体原因，得到 error=%q", stage, e.Error)
 		}
+	}
+	// code_clone 已迁入（Go MinHash）：testdata/project 无跨文件克隆 → ran=true, findings=0
+	if e := byStage["code_clone"]; !e.Ran || e.Findings != 0 {
+		t.Errorf("code_clone 阶段应真实运行且无命中: %+v", e)
 	}
 	// jelly 已迁入：配置了不存在的二进制时应如实报“Jelly CLI 不可用”
 	if e := byStage["jelly"]; e.Ran || !strings.HasPrefix(e.Error, "Jelly CLI 不可用") {

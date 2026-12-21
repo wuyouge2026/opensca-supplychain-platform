@@ -102,6 +102,8 @@ func (s *Server) Close() error { return s.registry.Close() }
 
 func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /health", s.handleHealth)
+	// Phase 3d：从 legacy api 迁入的高频只读业务端点（compliance/license/intel/rulehub）。
+	s.registerLegacyMigratedRoutes()
 
 	// 内部扫描任务契约（与 Python /api/internal/scanner/** 对齐）
 	s.mux.Handle("GET /api/internal/scanner/health", s.requireInternal(http.HandlerFunc(s.handleCapabilities)))

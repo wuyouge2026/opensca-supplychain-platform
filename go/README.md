@@ -235,3 +235,14 @@ docker build -t opensca-go:local .
 - ActivityScoreRule：依赖 `activity-snapshot.json`（当前 libpack 未产出）或 `GITHUB_TOKEN`；启用时仍如实跳过。
 - AI 恶意包检测 / LLM 版本区间抽取（扫描期 `enable_ai`/`enable_llm`）：切流决策保持全局关闭，Go 仍 fail-fast；UI 侧 AI 误报分析/Copilot/模型管理已由 `opensca-ai` 恢复。
 - legacy 反代端点（rulehub/fix/intel/graph/compliance 等）与 Celery 非扫描任务（worker/beat/training-worker）、Redis 队列多副本：仍由旧栈承接。
+
+---
+
+## Phase 3d：按优先级补齐 4 项遗留（AI 扫描 / ActivityScore / code_clone+DAST / 高频 legacy 端点）
+
+- **扫描期 AI（opensca-ai sidecar）**：新增 `POST /api/internal/ai/malicious`（批量 `AIMaliciousRule`，返回 Python Finding + `detector_status`）与 `POST /api/internal/ai/version-ranges`（正则优先，低置信度且启用 LLM 时回退 `LLMExtractor`，保留 `OPENSCA_LLM_EGRESS` 出口门禁与 SQLite 缓存）；Go `ScanRunner` 经 `ai_client.go` 调用，`AIMaliciousRule` 按 priority=25 汇入规则步骤，版本区间回填到 `Vulnerability.AffectedVersion`；不再 fail-fast。模型/LLM 不可用时写入 `detector_status["AI_MALICIOUS"]` + `degradations`，不中断扫描。
+- **ActivityScoreRule + 快照供给**：新增 `internal/scan/activity.go`（仓库解析/评分/快照加载/内置兜底，与 Python 语义一致）与 `activity_snapshot.go`；新增命令 `opensca-go refresh-activity`（GitHub REST API → `activity-snapshot.json`，支持 `GITHUB_TOKEN`；单仓失败跳过、连续 5 次失败提前停）。`activityCheck` 阶段无数据源时如实跳过。
+- **code_clone（Go MinHash）**：新增 `internal/scan/code_clone.go`（512KB/800 文件闸门、配置类文件默认排除、64 维 MinHash、指纹库比对 + LSH 分带项目内克隆、`MergeCodeCloneFindings`）；不再返回“尚未迁入”。
+- **DAST（Nuclei CLI）**：新增 `internal/scan/dast.go`（`-j` JSONL/JSON 数组解析与归一化、本地 CLI 执行、超时）；阶段执行前用 `guard.ValidateOutboundURL` + `OPENSCA_ALLOWED_OUTBOUND_HOSTS` 做目标地址出站校验；镜像未预置 nuclei 时如实返回 `DAST 工具不可用`。
+- **高频 legacy 端点迁入 Go**：`GET /api/compliance/baselines`、`GET /api/compliance/controls`、`POST /api/compliance/check-findings`、`GET /api/license/spdx-ids`、`GET /api/intel/state`、`GET /api/rulehub/status`（`internal/httpapi/legacy_routes.go` + `scan/compliance_api.go`），响应形状与 Python 对齐；其余 legacy 端点继续反代旧 api。
+- **Celery 任务**：`refresh-activity` 替代旧 `libpack_refresh` 的 activity 段；其余任务（intel_collect / rulehub_update / detection_quality / scan_registries / training）仍由旧 worker/beat 承接（按使用频率后续逐个迁）；Redis 多副本队列与旧栈下线仍按计划延后。

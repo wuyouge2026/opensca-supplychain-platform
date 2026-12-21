@@ -35,8 +35,8 @@ import (
 //     调用 opensca-doc sidecar（POST /api/internal/reports/render）渲染自包含 HTML/PDF 后
 //     一并上传；上传到 <output_prefix>/ 并返回对象键。
 //
-// 对尚未迁入的能力（生效的 AI/LLM、自定义规则目录）采用 fail-fast：
-// 明确报错而不是静默忽略，保证结果可信（INV-4）。
+// Phase 3d 起扫描期 AI（恶意包检测 / LLM 版本抽取）由 opensca-ai sidecar 承接；
+// 模型/LLM 不可用时如实降级并写入 detector_status / degradations，不再 fail-fast。
 type ScanRunner struct {
 	Store                artifacts.Store
 	RulesDir             string
@@ -55,6 +55,7 @@ type ScanRunner struct {
 	InternalToken      string
 	RenderHTTPClient   *http.Client
 	DepReachHTTPClient *http.Client
+	AIHTTPClient       *http.Client
 }
 
 const unknownBinaryRejectBytes = 64 * 1024 * 1024
@@ -246,19 +247,10 @@ func resolveFormats(request map[string]any) (scanFormats []string, renderFormats
 }
 
 // rejectUnsupportedRequest 对尚未迁入但会影响结果可信度的请求能力 fail-fast（不静默忽略）。
+//
+// Phase 3d 起 AI 恶意包检测与 LLM 版本区间抽取均由 opensca-ai sidecar 承接，自定义规则由
+// Go 直接加载；目前不再有需要 fail-fast 的扫描选项（保留函数作为后续扩展点）。
 func rejectUnsupportedRequest(request map[string]any) error {
-	if reqBool(request, "enable_ai", false) {
-		modelPath := strings.TrimSpace(reqString(request, "ai_model_path", ""))
-		if modelPath != "" {
-			if info, err := os.Stat(modelPath); err == nil && info.IsDir() {
-				return errors.New("AI 恶意包检测规则尚未迁入 Go 主服务（Phase 2b），请关闭 AI 或继续使用 Python scanner")
-			}
-		}
-	}
-	if reqBool(request, "enable_llm", false) && strings.TrimSpace(reqString(request, "llm_api_key", "")) != "" {
-		return errors.New("LLM 版本区间辅助抽取尚未迁入 Go 主服务（Phase 2b），请关闭 LLM 或继续使用 Python scanner")
-	}
-	// 自定义规则目录（custom_rules_path）自 Phase 3c 起由 Go 扫描核心直接加载（YAML/JSON），不再 fail-fast。
 	return nil
 }
 
@@ -298,6 +290,8 @@ func (r *ScanRunner) buildScanConfig(request map[string]any, projectPath, output
 		JellyBin:              reqString(request, "jelly_path", ""),
 		DastURL:               reqString(request, "dast_url", ""),
 		DastPath:              reqString(request, "dast_path", ""),
+		DastTemplatesDir:      strings.TrimSpace(reqString(request, "dast_templates_dir", "")),
+		AllowedOutboundHosts:  r.AllowedOutboundHosts,
 		EnableIast:            reqBool(request, "enable_iast", false),
 		IastPath:              reqString(request, "iast_path", ""),
 		IastReportPath:        reqString(request, "iast_report_path", ""),
@@ -305,6 +299,7 @@ func (r *ScanRunner) buildScanConfig(request map[string]any, projectPath, output
 		FuzzingPath:           reqString(request, "fuzzing_path", ""),
 		FuzzingCorpusPath:     reqString(request, "fuzzing_corpus_path", ""),
 		EnableCodeClone:       reqBool(request, "enable_code_clone", false),
+		FingerprintDBPath:     strings.TrimSpace(reqString(request, "fingerprint_db_path", "")),
 		EnableSecretScan:      reqBool(request, "enable_secret_scan", false),
 		EnableProvenanceCheck: reqBool(request, "enable_provenance_check", false),
 		EnableMisconfigCheck:  reqBool(request, "enable_misconfig_check", false),
@@ -317,6 +312,13 @@ func (r *ScanRunner) buildScanConfig(request map[string]any, projectPath, output
 		EnableSummary:         reqBool(request, "enable_summary", false),
 		RulesDir:              resolveRunnerRulesDir(r.RulesDir),
 		CustomRulesPath:       strings.TrimSpace(reqString(request, "custom_rules_path", "")),
+		EnableAI:              reqBool(request, "enable_ai", false),
+		AIModelPath:           strings.TrimSpace(reqString(request, "ai_model_path", "")),
+		AIThreshold:           reqFloat(request, "ai_threshold", 0.8),
+		EnableLLM:             reqBool(request, "enable_llm", false),
+		LLMAPIKey:             reqString(request, "llm_api_key", ""),
+		LLMEndpoint:           strings.TrimSpace(reqString(request, "llm_endpoint", "")),
+		AIMaliciousScan:       r.scanAIMalicious,
 		VEXDocument:           reqString(request, "vex_document", ""),
 		CNVulnDB:              reqString(request, "cn_vuln_db", ""),
 		JellyVulnsPath:        reqString(request, "jelly_vulns_path", ""),
@@ -345,6 +347,10 @@ func (r *ScanRunner) buildScanConfig(request map[string]any, projectPath, output
 	}
 	if strings.TrimSpace(cfg.DepreachPath) != "" {
 		cfg.DepReachScan = r.scanDepReach
+	}
+	// 版本区间抽取走 opensca-ai sidecar；未配置 AIURL（如单测/无 sidecar 部署）时保持旧行为不调用。
+	if r.aiSidecarURL() != "" {
+		cfg.VersionRangeScan = r.scanVersionRanges
 	}
 	return cfg
 }
@@ -698,6 +704,30 @@ func reqString(m map[string]any, key, fallback string) string {
 	default:
 		return fmt.Sprint(t)
 	}
+}
+
+func reqFloat(m map[string]any, key string, fallback float64) float64 {
+	raw, ok := m[key]
+	if !ok || raw == nil {
+		return fallback
+	}
+	switch v := raw.(type) {
+	case float64:
+		return v
+	case int:
+		return float64(v)
+	case int64:
+		return float64(v)
+	case json.Number:
+		if f, err := v.Float64(); err == nil {
+			return f
+		}
+	case string:
+		if f, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil {
+			return f
+		}
+	}
+	return fallback
 }
 
 func reqBool(m map[string]any, key string, fallback bool) bool {

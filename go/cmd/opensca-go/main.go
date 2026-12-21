@@ -38,9 +38,11 @@ func main() {
 		return
 	case "import-config":
 		os.Exit(runImportConfig(os.Args[2:]))
+	case "refresh-activity":
+		os.Exit(runRefreshActivity(os.Args[2:]))
 	case "serve":
 	default:
-		fmt.Fprintf(os.Stderr, "usage: opensca-go [serve|import-config|version]\n")
+		fmt.Fprintf(os.Stderr, "usage: opensca-go [serve|import-config|refresh-activity|version]\n")
 		os.Exit(2)
 	}
 	cfg := config.Load()

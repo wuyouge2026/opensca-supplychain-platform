@@ -87,6 +87,14 @@ services:
       OPENSCA_NETWORK_MODE: ${OPENSCA_NETWORK_MODE:-online}
       # 离线环境关闭 semgrep 联网版本检查（与旧 api 对齐）
       SEMGREP_ENABLE_VERSION_CHECK: "0"
+      # 与旧 api/worker 共享的数据目录（intel/state.json、rulehub/last-update.json）
+      DATA_DIR: /app/data
+      # Phase 3d：迁移到 Go 的 rulehub/intel 只读端点所需配置
+      OPENSCA_RULEHUB_ENABLED: ${OPENSCA_RULEHUB_ENABLED:-true}
+      OPENSCA_RULEHUB_URL: ${OPENSCA_RULEHUB_URL:-http://rulehub:8300}
+      OPENSCA_RULEHUB_TOKEN: ${OPENSCA_RULEHUB_TOKEN:-}
+      OPENSCA_INTEL_KNOWN_IDS_LIMIT: ${OPENSCA_INTEL_KNOWN_IDS_LIMIT:-50000}
+      OPENSCA_DAST_TEMPLATES_DIR: ${OPENSCA_DAST_TEMPLATES_DIR:-}
       # 路径白名单（scan_guard 等价）：外部引擎与只读输入必须落在允许根目录内
       OPENSCA_TOOL_ROOTS: "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/opensca/bin:/opt/jelly/bin"
       OPENSCA_INPUT_ROOTS: "/app:/data:/models:/opt/opensca:/opt/jelly:/tmp"

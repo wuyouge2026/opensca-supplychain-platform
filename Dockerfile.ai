@@ -67,7 +67,7 @@ COPY VERSION /app/
 # 构建期自检：AI/DepReach 路由已注册、依赖齐全
 RUN set -eux; \
     cd /app; \
-    OPENSCA_REQUIRE_AUTH=false PYTHONPATH=/app python -c "from opensca_scanner.service.ai_sidecar_app import app; paths=set(app.openapi()['paths']); print('ai sidecar paths:', sorted(paths)); required={'/api/health','/api/internal/ai/suggestion','/api/internal/ai/remediation','/api/internal/copilot/chat','/api/internal/models/datasets','/api/internal/depreach/scan'}; missing=required-paths; assert not missing, f'missing routes: {missing}'"
+    OPENSCA_REQUIRE_AUTH=false PYTHONPATH=/app python -c "from opensca_scanner.service.ai_sidecar_app import app; paths=set(app.openapi()['paths']); print('ai sidecar paths:', sorted(paths)); required={'/api/health','/api/internal/ai/suggestion','/api/internal/ai/malicious','/api/internal/ai/version-ranges','/api/internal/ai/remediation','/api/internal/copilot/chat','/api/internal/models/datasets','/api/internal/depreach/scan'}; missing=required-paths; assert not missing, f'missing routes: {missing}'"
 
 WORKDIR /app
 ENV DATA_DIR=/app/data \

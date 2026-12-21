@@ -21,6 +21,7 @@ from fastapi import FastAPI
 
 from opensca_scanner import __version__
 from opensca_scanner.service.routers.internal_ai import router as internal_ai_router
+from opensca_scanner.service.routers.internal_ai_scan import router as internal_ai_scan_router
 from opensca_scanner.service.routers.internal_copilot import router as internal_copilot_router
 from opensca_scanner.service.routers.internal_depreach import router as internal_depreach_router
 from opensca_scanner.service.routers.internal_models import router as internal_models_router
@@ -37,6 +38,7 @@ def health() -> dict[str, str]:
 
 for _router in (
     internal_ai_router,
+    internal_ai_scan_router,
     internal_remediation_router,
     internal_copilot_router,
     internal_models_router,
