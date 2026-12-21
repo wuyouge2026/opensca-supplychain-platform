@@ -40,6 +40,8 @@ func New(path string) (*Store, error) {
 	if loaded != nil {
 		s.data = loaded
 	}
+	// 配置可能包含 llm_api_key 等凭据，收紧权限为 0600。
+	_ = os.Chmod(path, 0o600)
 	return s, nil
 }
 
@@ -75,10 +77,16 @@ func (s *Store) persistLocked() error {
 		return err
 	}
 	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, s.path)
+	_ = os.Chmod(tmp, 0o600)
+	if err := os.Rename(tmp, s.path); err != nil {
+		return err
+	}
+	// 兼容旧版本创建的 0644 文件：原子替换后仍强制 0600。
+	_ = os.Chmod(s.path, 0o600)
+	return nil
 }
 
 func cloneMap(src map[string]any) map[string]any {

@@ -179,6 +179,13 @@ def scanner_object_task(self, request_data: dict):
 @celery_app.task
 def intel_collect_task():
     """定时情报采集任务。"""
+    # Phase 3j：情报采集调度/入口已由 opensca-go 接管时，旧 beat 触发的任务直接跳过。
+    import os as _os
+
+    if (_os.getenv("OPENSCA_GO_OWNS_INTEL_COLLECT") or "").strip().lower() in {
+        "1", "true", "yes", "on"
+    }:
+        return {"skipped": True, "reason": "intel collect owned by opensca-go"}
     from opensca_scanner.core.intel.intel_collector import run_intel_cycle
     from opensca_scanner.service.db import create_storage
 
@@ -246,6 +253,12 @@ def detection_quality_task():
     是情报补库与模型再训练的固定输入；F1 连续两期下滑应阻断模型/情报发布。
     """
     import os
+
+    # Phase 3i：检测质量自检已由 opensca-go 定时任务接管时，旧 beat 触发的任务直接跳过。
+    if (os.getenv("OPENSCA_GO_OWNS_DETECTION_QUALITY") or "").strip().lower() in {
+        "1", "true", "yes", "on"
+    }:
+        return {"status": "skipped", "reason": "detection quality owned by opensca-go"}
 
     from opensca_scanner.core.quality import detection_quality as dq
 

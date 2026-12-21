@@ -19,6 +19,14 @@ ARG VERSION=go-cutover
 ENV OPENSCA_VERSION=${VERSION}
 COPY --chmod=0755 build/linux/opensca-go /usr/local/bin/opensca-go
 COPY --chmod=0755 build/linux/opensca-scanner /usr/local/bin/opensca-scanner
+# DAST 基础模板（可被 OPENSCA_DAST_TEMPLATES_DIR 覆盖为站点自定义模板目录）
+COPY nuclei-templates/ /opt/nuclei-templates/
+# 可选 DAST 工具：若 build/linux/nuclei 存在（本地下载/交叉编译，不入 Git），一并打入镜像；
+# 不存在时 DAST 仅在配置 dast_path/OPENSCA_DAST_PATH 时使用外部挂载的 nuclei。
+# 基础镜像末尾已切到 opensca 用户，写入 /usr/local/bin 需临时切回 root。
+USER root
+RUN --mount=type=bind,source=build/linux,target=/ctx \
+    if [ -f /ctx/nuclei ]; then cp /ctx/nuclei /usr/local/bin/nuclei && chmod 0755 /usr/local/bin/nuclei; fi
 USER opensca
 EXPOSE 8000
 ENTRYPOINT ["/usr/local/bin/opensca-go", "serve"]

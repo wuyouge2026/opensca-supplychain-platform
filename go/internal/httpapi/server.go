@@ -44,6 +44,9 @@ type Server struct {
 	client   *http.Client
 	mux      *http.ServeMux
 	cancels  sync.Map // taskID -> context.CancelFunc
+	// legacy 反代命中统计（按 method+path 计数），供后续按使用频率迁移优先级参考
+	legacyUsageMu sync.Mutex
+	legacyUsage   map[string]int64
 }
 
 // New 构造 Server。runner 为 nil 时使用 UnavailableRunner（如实失败）。
@@ -70,20 +73,24 @@ func New(cfg config.Config, runner scanjob.Runner) (*Server, error) {
 		registry = tasks.NewRegistry(cfg.TaskTTL, cfg.MaxTasks)
 	}
 	s := &Server{
-		cfg:      cfg,
-		tokens:   auth.NewInternalTokenChecker(cfg.InternalToken, cfg.InternalTokenPrevious),
-		registry: registry,
-		store:    store,
-		runner:   runner,
-		client:   &http.Client{Timeout: cfg.CallbackTimeout},
-		mux:      http.NewServeMux(),
+		cfg:         cfg,
+		tokens:      auth.NewInternalTokenChecker(cfg.InternalToken, cfg.InternalTokenPrevious),
+		registry:    registry,
+		store:       store,
+		runner:      runner,
+		client:      &http.Client{Timeout: cfg.CallbackTimeout},
+		mux:         http.NewServeMux(),
+		legacyUsage: map[string]int64{},
 	}
 	if s.client.Timeout <= 0 {
 		s.client.Timeout = 30 * time.Second
 	}
 	s.registerRoutes()
 	// 重启恢复：把上次进程退出时未完成的任务重新入队执行。
+	// 任务库落盘时已脱敏（llm_api_key 等为空），恢复时从 Go 配置单一事实源回填凭据。
 	for _, id := range registry.ResumableIDs() {
+		systemConfig := s.store.Get()
+		registry.PrepareResume(id, func(t *tasks.Task) { hydrateResumedRequest(t, systemConfig) })
 		go s.executeTask(id)
 	}
 	return s, nil
@@ -148,7 +155,17 @@ func (s *Server) registerRoutes() {
 		if err != nil {
 			panic(fmt.Sprintf("legacy 扫描服务路由配置非法 (%s): %v", s.cfg.LegacyScannerURL, err))
 		}
-		s.mux.Handle("/api/", s.requireInternal(proxy))
+		legacyHandler := s.requireInternal(proxy)
+		s.mux.Handle("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// 旧 Python 的 AI 路由（/api/ai/*）与全局关闭 AI 的切流决策冲突：明确禁用，
+			// 内部 AI 调用统一走 /api/internal/ai/*（由 opensca-ai sidecar 承接）。
+			if r.URL.Path == "/api/ai" || strings.HasPrefix(r.URL.Path, "/api/ai/") {
+				writeError(w, http.StatusForbidden, "legacy AI 路由已禁用（全局 AI 关闭；内部 AI 请使用 /api/internal/ai/*）")
+				return
+			}
+			s.recordLegacyUsage(r.Method, r.URL.Path)
+			legacyHandler.ServeHTTP(w, r)
+		}))
 	}
 }
 
@@ -444,7 +461,12 @@ func newSidecarProxy(targetRaw, internalToken string) (http.Handler, error) {
 }
 
 func readJSONObject(w http.ResponseWriter, r *http.Request) (map[string]any, error) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
+	return readJSONObjectWithLimit(w, r, maxRequestBody)
+}
+
+// readJSONObjectWithLimit 允许特定端点使用更大的请求体上限（如合规 check-findings 需支持 10000 条 finding）。
+func readJSONObjectWithLimit(w http.ResponseWriter, r *http.Request, limit int64) (map[string]any, error) {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	dec := json.NewDecoder(r.Body)
 	dec.UseNumber()
 	var body map[string]any

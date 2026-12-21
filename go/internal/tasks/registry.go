@@ -138,6 +138,21 @@ func (r *Registry) Close() error {
 	return r.store.Close()
 }
 
+// PrepareResume 在重启恢复执行前原地修改任务（不改变状态），用于回填被落盘脱敏的凭据。
+// 修改只在内存生效；后续 persistLocked 仍会由 Store 清空凭据，不把密钥写回 SQLite。
+func (r *Registry) PrepareResume(id string, mutate func(*Task)) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	t, ok := r.tasks[id]
+	if !ok {
+		return false
+	}
+	if mutate != nil {
+		mutate(t)
+	}
+	return true
+}
+
 // ResumableIDs 返回启动时需要重新入队执行的任务 ID（仅 NewRegistryWithStore 加载时填充）。
 func (r *Registry) ResumableIDs() []string {
 	r.mu.Lock()

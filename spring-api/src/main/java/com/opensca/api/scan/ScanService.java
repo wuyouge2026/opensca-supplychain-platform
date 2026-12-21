@@ -446,9 +446,15 @@ public class ScanService {
     // 背景：进度回调在扫描器侧按事件异步 POST，可能晚于 COMPLETED 到达；无保护时会把
     // COMPLETED 改回 RUNNING 并清空 result/report 键（或把 CANCELLED 复活并入库）。
     String existingStatus = task.status() == null ? "" : task.status().trim().toUpperCase(Locale.ROOT);
-    if (isTerminalStatus(existingStatus) && !existingStatus.equals(status)) {
-      log.info("忽略终态任务的乱序回调: task={} existing={} incoming={}",
-          task.id(), existingStatus, status);
+    // 幂等保护：任务已处于终态时忽略所有迟到/重复回调（含同状态重复 COMPLETED），
+    // 避免重复触加入库/复测比对；失败后的人工重放走 POST /api/scans/{id}/reingest。
+    if (isTerminalStatus(existingStatus)) {
+      if (!existingStatus.equals(status)) {
+        log.info("忽略终态任务的乱序回调: task={} existing={} incoming={}",
+            task.id(), existingStatus, status);
+      } else {
+        log.info("忽略终态任务的重复回调: task={} status={}", task.id(), status);
+      }
       return;
     }
     // 阶段进度：扫描服务显式上报的 progress 优先于状态阶梯值（RUNNING 期间不再恒为 50）；

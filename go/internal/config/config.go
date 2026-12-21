@@ -44,6 +44,11 @@ type Config struct {
 	// ScanWorkRoot 是扫描任务工作目录根（OPENSCA_GO_SCAN_WORK_ROOT；空 = 系统临时目录）。
 	// 配置为与 opensca-ai 共享的卷路径（如 /app/data/scan-work）时，DepReach sidecar 可读取项目目录。
 	ScanWorkRoot string
+	// ActivityRefreshInterval / ActivityMaxRepos / ActivitySnapshotPath 控制 Go 内置
+	// activity-snapshot.json 定时刷新（OPENSCA_GO_ACTIVITY_REFRESH_INTERVAL 默认 24h；<=0 关闭）。
+	ActivityRefreshInterval time.Duration
+	ActivityMaxRepos        int
+	ActivitySnapshotPath    string
 	// RunnerMode 是扫描任务执行器模式：unavailable（默认，占位 Runner 如实失败）
 	// 或 scan（Go 扫描核心 + 对象存储，对应 OPENSCA_GO_RUNNER）。
 	RunnerMode string
@@ -56,23 +61,26 @@ type Config struct {
 // Load 从环境变量读取配置；未设置的项使用与现有部署兼容的默认值。
 func Load() Config {
 	return Config{
-		Addr:                  env("OPENSCA_GO_ADDR", ":8000"),
-		InternalToken:         strings.TrimSpace(os.Getenv("OPENSCA_INTERNAL_TOKEN")),
-		InternalTokenPrevious: strings.TrimSpace(os.Getenv("OPENSCA_INTERNAL_TOKEN_PREVIOUS")),
-		AllowedOutboundHosts:  splitCSV(os.Getenv("OPENSCA_ALLOWED_OUTBOUND_HOSTS")),
-		DocURL:                env("OPENSCA_DOC_URL", "http://opensca-doc:8000"),
-		AIURL:                 env("OPENSCA_AI_URL", "http://opensca-ai:8000"),
-		LegacyScannerURL:      env("OPENSCA_LEGACY_SCANNER_URL", ""),
-		ConfigFile:            env("OPENSCA_GO_CONFIG_FILE", "/app/data/system_config.json"),
-		CallbackTimeout:       envDuration("OPENSCA_GO_CALLBACK_TIMEOUT", 30*time.Second),
-		TaskTimeout:           envDuration("OPENSCA_GO_TASK_TIMEOUT", 60*time.Minute),
-		TaskTTL:               envDuration("OPENSCA_GO_TASK_TTL", 24*time.Hour),
-		MaxTasks:              envInt("OPENSCA_GO_MAX_TASKS", 1000),
-		TaskDB:                env("OPENSCA_GO_TASK_DB", ""),
-		ScanWorkRoot:          env("OPENSCA_GO_SCAN_WORK_ROOT", ""),
-		RunnerMode:            env("OPENSCA_GO_RUNNER", "unavailable"),
-		RulesDir:              env("OPENSCA_RULES_DIR", ""),
-		Version:               env("OPENSCA_VERSION", "dev"),
+		Addr:                    env("OPENSCA_GO_ADDR", ":8000"),
+		InternalToken:           strings.TrimSpace(os.Getenv("OPENSCA_INTERNAL_TOKEN")),
+		InternalTokenPrevious:   strings.TrimSpace(os.Getenv("OPENSCA_INTERNAL_TOKEN_PREVIOUS")),
+		AllowedOutboundHosts:    splitCSV(os.Getenv("OPENSCA_ALLOWED_OUTBOUND_HOSTS")),
+		DocURL:                  env("OPENSCA_DOC_URL", "http://opensca-doc:8000"),
+		AIURL:                   env("OPENSCA_AI_URL", "http://opensca-ai:8000"),
+		LegacyScannerURL:        env("OPENSCA_LEGACY_SCANNER_URL", ""),
+		ConfigFile:              env("OPENSCA_GO_CONFIG_FILE", "/app/data/system_config.json"),
+		CallbackTimeout:         envDuration("OPENSCA_GO_CALLBACK_TIMEOUT", 30*time.Second),
+		TaskTimeout:             envDuration("OPENSCA_GO_TASK_TIMEOUT", 60*time.Minute),
+		TaskTTL:                 envDuration("OPENSCA_GO_TASK_TTL", 24*time.Hour),
+		MaxTasks:                envInt("OPENSCA_GO_MAX_TASKS", 1000),
+		TaskDB:                  env("OPENSCA_GO_TASK_DB", ""),
+		ScanWorkRoot:            env("OPENSCA_GO_SCAN_WORK_ROOT", ""),
+		ActivityRefreshInterval: envDurationAllowZero("OPENSCA_GO_ACTIVITY_REFRESH_INTERVAL", 24*time.Hour),
+		ActivityMaxRepos:        envInt("OPENSCA_GO_ACTIVITY_MAX_REPOS", 200),
+		ActivitySnapshotPath:    env("OPENSCA_ACTIVITY_SNAPSHOT_PATH", ""),
+		RunnerMode:              env("OPENSCA_GO_RUNNER", "unavailable"),
+		RulesDir:                env("OPENSCA_RULES_DIR", ""),
+		Version:                 env("OPENSCA_VERSION", "dev"),
 	}
 }
 
@@ -89,6 +97,18 @@ func envDuration(key string, fallback time.Duration) time.Duration {
 		return fallback
 	}
 	if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+		return d
+	}
+	return fallback
+}
+
+// envDurationAllowZero 与 envDuration 类似，但允许显式 "0"/"0s" 表示禁用。
+func envDurationAllowZero(key string, fallback time.Duration) time.Duration {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	if d, err := time.ParseDuration(raw); err == nil && d >= 0 {
 		return d
 	}
 	return fallback

@@ -246,3 +246,43 @@ docker build -t opensca-go:local .
 - **DAST（Nuclei CLI）**：新增 `internal/scan/dast.go`（`-j` JSONL/JSON 数组解析与归一化、本地 CLI 执行、超时）；阶段执行前用 `guard.ValidateOutboundURL` + `OPENSCA_ALLOWED_OUTBOUND_HOSTS` 做目标地址出站校验；镜像未预置 nuclei 时如实返回 `DAST 工具不可用`。
 - **高频 legacy 端点迁入 Go**：`GET /api/compliance/baselines`、`GET /api/compliance/controls`、`POST /api/compliance/check-findings`、`GET /api/license/spdx-ids`、`GET /api/intel/state`、`GET /api/rulehub/status`（`internal/httpapi/legacy_routes.go` + `scan/compliance_api.go`），响应形状与 Python 对齐；其余 legacy 端点继续反代旧 api。
 - **Celery 任务**：`refresh-activity` 替代旧 `libpack_refresh` 的 activity 段；其余任务（intel_collect / rulehub_update / detection_quality / scan_registries / training）仍由旧 worker/beat 承接（按使用频率后续逐个迁）；Redis 多副本队列与旧栈下线仍按计划延后。
+
+### Phase 3e：建议的 5 项风险处置
+
+1. **配置与凭据安全**：`configstore` 原子写与 `runtime_config` 写系统配置统一 `0600`；新增 `opensca-go disable-legacy-ai --scan-results <path>` 清理旧 `scan_results.json` 的 `ai_enabled/llm_enabled=true` 与 `llm_api_key`（本次已实跑：`legacy ai False / llm False / key_len 0`，并重启旧 api/worker/beat 重载）；Go legacy 反代明确禁用 `/api/ai/*`（403，内部 AI 走 `/api/internal/ai/*`）。
+2. **运行前提**：compose 透传 `GITHUB_TOKEN`，Go 内置 activity 定时刷新（`OPENSCA_GO_ACTIVITY_REFRESH_INTERVAL` 默认 24h，启动即检查缺失/过期）；`opensca-go` 镜像通过可选 `build/linux/nuclei` 打入 Nuclei v3.11.1（4.61GB），`OPENSCA_DAST_PATH` 默认 `/usr/local/bin/nuclei`（仍受目标出站校验与 `dast_url` 触发）。本地无 `GITHUB_TOKEN`，匿名 GitHub 仍限流（启动日志明确失败并按周期重试）。
+3. **合规大请求体**：`/api/compliance/check-findings` 单独放宽到 64MB（全局 8MB 不变），单测验证 9MB 请求 200；仍保留 10,000 条 finding 上限。
+4. **任务恢复健壮性**：恢复前从 Go `system_config.json` 回填被脱敏的 `llm_api_key/llm_endpoint/ai_model_path`（不写回 SQLite）；启动清理过期 `opensca-scan-go-*` 工作目录；Spring `applyCallback` 终态幂等保护扩展为忽略所有终态重复/乱序回调（含重复 COMPLETED）。
+5. **legacy/Celery 迁移推进**：新增 `GET/POST /api/intel/sources` 迁入 Go（7 个情报源状态）；activity 刷新由 Go 定时任务承接。剩余 legacy（`/intel/collect`、`/rulehub/update`、`/binary/upload`、`/vex/*`、graph）与 Celery 任务（intel_collect/rulehub_update/detection_quality/scan_registries/training）、Redis 多副本仍按频率后续迁移。
+
+### Phase 3f：继续迁移（供应链拓扑图）
+
+- `POST /api/internal/graph/supply-chain` 从旧 Python `core/analysis/supply_chain_graph.py` 移植到 Go（`internal/httpapi/supply_chain_graph.go`）：建图（components/binary_components/dependencies/findings/severity_weights）、节点评分、Kahn 深度/环统计、最高累计风险关键路径与摘要；响应 `nodes/edges/criticalPath/stats/summary` 与 Python 一致。
+- Spring `SCANNER_GRAPH_URL` 现在直接由 `opensca-go` 处理，不再反代旧 api；单测 `TestSupplyChainGraphMigrated` 与实机请求（2 节点/1 边/criticalPath `app@1.0.0 → lib@2.0.0`）通过。
+- 剩余 legacy：`/api/intel/collect`、`/api/rulehub/update`、`/api/binary/upload`；Celery 非扫描任务与 Redis 多副本、旧栈下线仍后续推进。
+
+### Phase 3g：legacy 迁移运营支撑 + DAST 模板
+
+- 新增 `GET /api/internal/scanner/legacy-usage`（内部凭据保护）：按 `method+path` 统计 legacy 反代命中次数，按次数降序返回，供后续按真实使用频率决定剩余端点迁移优先级（`server.go` 记录、`legacy_routes.go` 暴露）。
+- DAST 基础模板 `go/nuclei-templates/http-security-headers.yaml`（缺失常见安全响应头，medium）随 `opensca-go` 镜像打入 `/opt/nuclei-templates`；compose `OPENSCA_DAST_TEMPLATES_DIR` 默认 `/opt/nuclei-templates`；`nuclei -validate -t /opt/nuclei-templates` 验证通过。
+
+### Phase 3h：RuleHub 更新端点与定时任务迁入 Go
+
+- 新增 `internal/rulehubupdate`（状态文件 `DATA_DIR/rulehub/last-update.json`、并发防重入、子进程执行 `python3 -m rulehub_client update ... --json`、超时/失败状态、`channelResults` 解析）与 `POST /api/rulehub/update`（支持 query/body `channels/force`；运行中 409）。
+- `opensca-go` 增加 `startRulehubUpdater` 定时器（`OPENSCA_GO_RULEHUB_UPDATE_INTERVAL` 默认 2h，`0` 关闭）；compose 为 `opensca-go` 挂 `libpack`（rw）与 `./rulehub:/opt/rulehub:ro`，并为旧 `worker`/`beat` 设置 `OPENSCA_GO_OWNS_RULEHUB_UPDATE=1`（`rulehub_update_task` 直接跳过，避免与 Go 重复更新）。
+- 实测：容器内 `POST /api/rulehub/update` → 200 `{status:running, executor:go}`；状态文件最终 `status=done, ok=true, exit_code=0, channelResults=5`；`opensca-go`/`worker`/`beat` healthy。
+- 剩余 legacy：`/api/intel/collect`、`/api/binary/upload`；Celery：`intel_collect / detection_quality / scan_registries / training`；Redis 多副本与旧栈下线。
+
+### Phase 3i：检测质量自检（detection_quality）迁入 Go
+
+- 新增 `internal/quality`（移植 Python `detection_quality.py` + `typosquat.py`：恶意库直配、热门包名编辑距离相似度、precision/recall/F1/误报率、未命中/误报样例 JSON + Markdown）与命令 `opensca-go detection-quality --dataset --libpack --out`（默认取 `/app/datasets/malicious-package/real-dataset-*.json` 最新一份）。
+- `opensca-go` 增加 `startQualityChecker` 定时任务（`OPENSCA_GO_QUALITY_CHECK_INTERVAL` 默认 168h，启动即执行一次；产物 `/app/data/quality/detection-quality-<stamp>.json` 与 `detection-quality-latest.md`）；旧 `worker`/`beat` 设 `OPENSCA_GO_OWNS_DETECTION_QUALITY=1`，`detection_quality_task` 直接跳过。
+- compose 为 `opensca-go` 挂载 `./datasets:/app/datasets:ro` 并设置 `OPENSCA_QUALITY_OUT_DIR=/app/data/quality`。
+- 实测（真实数据集 1868 样本）：`tp=11, fp=9, tn=1260, fn=588`，Precision 0.55 / Recall 0.0184 / F1 0.0355 / FPR 0.0071；`malicious_db_hits=0, typosquat_hits=20`；`opensca-go`/`worker`/`beat` healthy。
+
+### Phase 3j：情报采集入口/调度迁入 Go（过渡：Python 桥接）
+
+- 新增 `POST /api/intel/collect`（Go 入口，内部凭据；并发调用返回 409）与 `internal/intelcollect`（调用 `python3 -m opensca_scanner.service.intel_bridge`，超时/错误可读，结果 JSON 仅走临时文件）；新增 `opensca_scanner/service/intel_bridge.py`（与旧 Python 端点同口径：从共享 `scan_results.json` 提取组件 → `run_intel_cycle`）。
+- `opensca-go` 增加 `startIntelCollector`（`OPENSCA_GO_INTEL_COLLECT_INTERVAL` 默认 6h，`0` 关闭）；旧 `worker`/`beat` 配 `OPENSCA_GO_OWNS_INTEL_COLLECT=1`，`intel_collect_task` 直接跳过；compose 为 `opensca-go` 只读挂载源码（提供 intel_bridge）并设 `OPENSCA_INTEL_COLLECT_TIMEOUT` 默认 900s。
+- 实测：容器内 `POST /api/intel/collect` → 200，13.2s，返回 `{new_vulns:0, matches:0, findings_created:0, notifications:0}`；`opensca-go`/`worker`/`beat` healthy，worker 环境 `OPENSCA_GO_OWNS_INTEL_COLLECT=1`。
+- 剩余：`/api/binary/upload`；Celery `scan_registries`、`training`；Redis 多副本与旧栈下线；外部前提 `GITHUB_TOKEN` 与 AI 模型运行时。

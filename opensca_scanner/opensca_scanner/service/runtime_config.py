@@ -74,8 +74,13 @@ def save_system_config(config: dict[str, Any], path: str = "") -> str:
             handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
-        os.chmod(tmp_name, mode)
+        # 系统配置含 llm_api_key 等凭据：统一收紧为 0600（不继承旧的 0644）
+        os.chmod(tmp_name, 0o600)
         os.replace(tmp_name, file_path)
+        try:
+            os.chmod(file_path, 0o600)
+        except OSError:
+            pass
     except Exception:
         try:
             os.unlink(tmp_name)

@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"opensca/go/internal/config"
 )
 
 func doRawJSON(t *testing.T, method, url, token string, body any) (int, any) {
@@ -146,6 +148,25 @@ func TestComplianceRoutesMigrated(t *testing.T) {
 	if code != http.StatusBadRequest || !strings.Contains(fmt.Sprint(body), "超过上限") {
 		t.Errorf("超限 findings 应 400: %d %v", code, body)
 	}
+}
+
+func TestComplianceCheckFindings_AcceptsLargeBody(t *testing.T) {
+	ts := newTestServer(t, &fakeRunner{}, nil)
+	big := strings.Repeat("x", 9<<20)
+	code, body := doRawJSON(t, http.MethodPost, ts.URL+"/api/compliance/check-findings", testToken, map[string]any{
+		"findings": []any{map[string]any{"rule_id": "LICENSE_CHECK_001", "severity": "high", "description": big, "extra_data": map[string]any{"source": "license"}}},
+		"baseline": "dengbao_general",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("超过 8MB 的合规请求应被接受（64MB 上限）: code=%d body=%v", code, fmt.Sprint(body)[:minIntTest(300, len(fmt.Sprint(body)))])
+	}
+}
+
+func minIntTest(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 func TestSPDXIDsRouteMigrated(t *testing.T) {
@@ -315,5 +336,101 @@ func TestRulehubStatusRouteMigrated(t *testing.T) {
 	}
 	if body["updateState"] == nil || body["lastUpdate"] == nil {
 		t.Errorf("未配置时仍应返回本地状态: %v", body)
+	}
+}
+
+func TestIntelSourcesMigratedAndLegacyAIDisabled(t *testing.T) {
+	legacyHits := 0
+	legacy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		legacyHits++
+		_, _ = w.Write([]byte(`{"backend":"legacy"}`))
+	}))
+	defer legacy.Close()
+	ts := newTestServer(t, &fakeRunner{}, func(c *config.Config) { c.LegacyScannerURL = legacy.URL })
+
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		code, bodyAny := doRawJSON(t, method, ts.URL+"/api/intel/sources", testToken, nil)
+		if code != http.StatusOK {
+			t.Fatalf("intel/sources %s status=%d body=%v", method, code, bodyAny)
+		}
+		sources := bodyAny.(map[string]any)["sources"].([]any)
+		if len(sources) != 7 {
+			t.Fatalf("sources 数量 = %d, want 7", len(sources))
+		}
+		first := sources[0].(map[string]any)
+		if first["id"] != "nvd" || first["enabled"] != true || first["role"] != "collect" {
+			t.Errorf("nvd source 字段不符: %v", first)
+		}
+	}
+	code, bodyAny := doRawJSON(t, http.MethodGet, ts.URL+"/api/ai/findings/1/suggestion", testToken, nil)
+	if code != http.StatusForbidden || !strings.Contains(fmt.Sprint(bodyAny), "legacy AI 路由已禁用") {
+		t.Errorf("legacy /api/ai/* 应被禁用: %d %v", code, bodyAny)
+	}
+	if legacyHits != 0 {
+		t.Errorf("legacy AI 路径不应转发旧 api: hits=%d", legacyHits)
+	}
+}
+
+func TestSupplyChainGraphMigrated(t *testing.T) {
+	ts := newTestServer(t, &fakeRunner{}, nil)
+	payload := map[string]any{
+		"components": []any{
+			map[string]any{"name": "app", "version": "1.0.0", "dependsOn": []any{"lib@2.0.0"}},
+			map[string]any{"name": "lib", "version": "2.0.0"},
+		},
+		"findings": []any{map[string]any{"component": "lib@2.0.0", "severity": "critical"}},
+	}
+	code, bodyAny := doRawJSON(t, http.MethodPost, ts.URL+"/api/internal/graph/supply-chain", testToken, payload)
+	if code != http.StatusOK {
+		t.Fatalf("graph status=%d body=%v", code, bodyAny)
+	}
+	body := bodyAny.(map[string]any)
+	nodes := body["nodes"].([]any)
+	edges := body["edges"].([]any)
+	if len(nodes) != 2 || len(edges) != 1 {
+		t.Fatalf("graph nodes/edges = %d/%d", len(nodes), len(edges))
+	}
+	path := body["criticalPath"].([]any)
+	if len(path) != 2 || path[0] != "app@1.0.0" || path[1] != "lib@2.0.0" {
+		t.Errorf("criticalPath = %v", path)
+	}
+	stats := body["stats"].(map[string]any)
+	if int(stats["nodes"].(float64)) != 2 || int(stats["edges"].(float64)) != 1 || int(stats["cycles"].(float64)) != 0 {
+		t.Errorf("stats = %v", stats)
+	}
+	summary := body["summary"].(map[string]any)
+	top := summary["topNodes"].([]any)
+	if len(top) != 1 {
+		t.Fatalf("topNodes = %v", top)
+	}
+	first := top[0].(map[string]any)
+	if first["id"] != "lib@2.0.0" || first["score"].(float64) != 40 || first["maxSeverity"] != "critical" {
+		t.Errorf("topNode = %v", first)
+	}
+}
+
+func TestLegacyUsageTracking(t *testing.T) {
+	legacy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer legacy.Close()
+	ts := newTestServer(t, &fakeRunner{}, func(c *config.Config) { c.LegacyScannerURL = legacy.URL })
+	for i := 0; i < 2; i++ {
+		code, _ := doJSON(t, http.MethodPost, ts.URL+"/api/binary/upload", testToken, map[string]any{}, nil)
+		if code != http.StatusOK {
+			t.Fatalf("legacy binary status=%d", code)
+		}
+	}
+	code, bodyAny := doRawJSON(t, http.MethodGet, ts.URL+"/api/internal/scanner/legacy-usage", testToken, nil)
+	if code != http.StatusOK {
+		t.Fatalf("legacy-usage status=%d body=%v", code, bodyAny)
+	}
+	usage := bodyAny.(map[string]any)["usage"].([]any)
+	if len(usage) != 1 {
+		t.Fatalf("usage = %v", usage)
+	}
+	first := usage[0].(map[string]any)
+	if first["method"] != "POST" || first["path"] != "/api/binary/upload" || int(first["count"].(float64)) != 2 {
+		t.Errorf("usage entry = %v", first)
 	}
 }

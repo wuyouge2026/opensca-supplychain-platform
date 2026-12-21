@@ -1,0 +1,28 @@
+id: opensca-http-missing-security-headers
+
+info:
+  name: Missing Common Security Headers
+  author: opensca
+  severity: medium
+  description: HTTP response is missing common security headers (X-Content-Type-Options / Content-Security-Policy).
+  tags: opensca,dast,headers
+
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status:
+          - 200
+      - type: word
+        words:
+          - "X-Content-Type-Options"
+        part: header
+        negative: true
+      - type: word
+        words:
+          - "Content-Security-Policy"
+        part: header
+        negative: true

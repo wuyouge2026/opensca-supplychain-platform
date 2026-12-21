@@ -306,6 +306,12 @@ def rulehub_update_task(channels: list[str] | None = None,
 
     失败不重试：下一次定时调度自然重试；避免大包任务在队列中堆积。
     """
+    # Phase 3h：RuleHub 更新调度/执行已迁入 opensca-go 时，旧 beat 触发的任务直接跳过，
+    # 避免 Go 定时器与 Celery beat 重复更新 libpack。
+    if (os.getenv("OPENSCA_GO_OWNS_RULEHUB_UPDATE") or "").strip().lower() in {
+        "1", "true", "yes", "on"
+    }:
+        return {"ok": True, "skipped": True, "reason": "rulehub update owned by opensca-go"}
     result = run_rulehub_update(channels=channels, force=force)
     if result.get("skipped"):
         logger.warning("RuleHub 更新跳过: %s", result.get("reason"))

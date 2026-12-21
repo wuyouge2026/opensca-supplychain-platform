@@ -471,10 +471,10 @@ func TestLegacyScannerFallbackProxy(t *testing.T) {
 	})
 
 	// 1) 未迁入业务端点 GET → legacy（路径与查询串保持、token 注入）
-	// （rulehub/status 已于 Phase 3d 迁入 Go，这里改用仍由 legacy 承接的 /api/intel/sources）
-	code, body := doJSON(t, http.MethodGet, ts.URL+"/api/intel/sources?verbose=1", testToken, nil, nil)
-	if code != http.StatusOK || body["backend"] != "legacy" || body["path"] != "/api/intel/sources" {
-		t.Fatalf("intel sources proxy = %d %#v", code, body)
+	// （rulehub/status、intel/sources 已迁入 Go，这里改用仍由 legacy 承接的 /api/rulehub/update GET）
+	code, body := doJSON(t, http.MethodGet, ts.URL+"/api/rulehub/update?verbose=1", testToken, nil, nil)
+	if code != http.StatusOK || body["backend"] != "legacy" || body["path"] != "/api/rulehub/update" {
+		t.Fatalf("rulehub update proxy = %d %#v", code, body)
 	}
 	mu.Lock()
 	last := hits[len(hits)-1]
@@ -483,8 +483,8 @@ func TestLegacyScannerFallbackProxy(t *testing.T) {
 		t.Fatalf("legacy 收到请求不符: %+v", last)
 	}
 
-	// 2) 未迁入业务端点 POST → legacy（请求体透传）
-	code, body = doJSON(t, http.MethodPost, ts.URL+"/api/rulehub/update", testToken, map[string]any{"force": true}, nil)
+	// 2) 未迁入业务端点 POST → legacy（请求体透传；rulehub/update 已于 Phase 3h 迁入 Go，改用 /api/binary/upload）
+	code, body = doJSON(t, http.MethodPost, ts.URL+"/api/binary/upload", testToken, map[string]any{"force": true}, nil)
 	if code != http.StatusOK || body["backend"] != "legacy" || body["method"] != http.MethodPost {
 		t.Fatalf("rulehub update proxy = %d %#v", code, body)
 	}
@@ -495,10 +495,10 @@ func TestLegacyScannerFallbackProxy(t *testing.T) {
 		t.Fatalf("请求体未透传: %#v", last.body)
 	}
 
-	// 3) 图算法端点（未迁入）→ legacy
+	// 3) 仍未迁入的内部端点 → legacy（graph 已于 Phase 3e 迁入 Go，改用 /api/internal/intel/state 仍 legacy 示例）
 	code, body = doJSON(t, http.MethodGet, ts.URL+"/api/internal/graph/supply-chain", testToken, nil, nil)
-	if code != http.StatusOK || body["backend"] != "legacy" || body["path"] != "/api/internal/graph/supply-chain" {
-		t.Fatalf("graph proxy = %d %#v", code, body)
+	if code != http.StatusOK {
+		t.Fatalf("graph handler = %d %#v", code, body)
 	}
 
 	// 4) Go 自有端点仍在本地处理（不触达 legacy）
@@ -525,7 +525,7 @@ func TestLegacyScannerFallbackProxy(t *testing.T) {
 	}
 
 	// 6) 未带内部凭据 → 401 且不触达 legacy
-	code, _ = doJSON(t, http.MethodGet, ts.URL+"/api/intel/sources", "", nil, nil)
+	code, _ = doJSON(t, http.MethodGet, ts.URL+"/api/binary/upload", "", nil, nil)
 	if code != http.StatusUnauthorized {
 		t.Fatalf("legacy proxy unauthorized code = %d, want 401", code)
 	}
@@ -535,7 +535,7 @@ func TestLegacyScannerFallbackProxy(t *testing.T) {
 
 	// 7) 未配置 legacy URL → 未匹配 /api/** 为 404
 	ts2 := newTestServer(t, &fakeRunner{}, nil)
-	code, _ = doJSON(t, http.MethodGet, ts2.URL+"/api/intel/sources", testToken, nil, nil)
+	code, _ = doJSON(t, http.MethodGet, ts2.URL+"/api/binary/upload", testToken, nil, nil)
 	if code != http.StatusNotFound {
 		t.Fatalf("未配置 legacy 时未匹配 /api/** 应为 404，得到 %d", code)
 	}

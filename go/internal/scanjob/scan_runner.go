@@ -275,6 +275,11 @@ func (r *ScanRunner) buildScanConfig(request map[string]any, projectPath, output
 	if r.Now != nil {
 		_ = r.Now // 时间注入用于测试；扫描内部 Now 单独透传
 	}
+	dastPath := strings.TrimSpace(reqString(request, "dast_path", ""))
+	if dastPath == "" {
+		// 部署方可在镜像内预置 nuclei 并通过 OPENSCA_DAST_PATH 提供默认工具路径
+		dastPath = strings.TrimSpace(os.Getenv("OPENSCA_DAST_PATH"))
+	}
 	cfg := scan.Config{
 		ProjectPath:           projectPath,
 		OutputDir:             outputDir,
@@ -289,7 +294,7 @@ func (r *ScanRunner) buildScanConfig(request map[string]any, projectPath, output
 		DepreachPath:          reqString(request, "depreach_path", ""),
 		JellyBin:              reqString(request, "jelly_path", ""),
 		DastURL:               reqString(request, "dast_url", ""),
-		DastPath:              reqString(request, "dast_path", ""),
+		DastPath:              dastPath,
 		DastTemplatesDir:      strings.TrimSpace(reqString(request, "dast_templates_dir", "")),
 		AllowedOutboundHosts:  r.AllowedOutboundHosts,
 		EnableIast:            reqBool(request, "enable_iast", false),

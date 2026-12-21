@@ -40,14 +40,21 @@ func main() {
 		os.Exit(runImportConfig(os.Args[2:]))
 	case "refresh-activity":
 		os.Exit(runRefreshActivity(os.Args[2:]))
+	case "disable-legacy-ai":
+		os.Exit(runDisableLegacyAI(os.Args[2:]))
+	case "detection-quality":
+		os.Exit(runDetectionQuality(os.Args[2:]))
 	case "serve":
 	default:
-		fmt.Fprintf(os.Stderr, "usage: opensca-go [serve|import-config|refresh-activity|version]\n")
+		fmt.Fprintf(os.Stderr, "usage: opensca-go [serve|import-config|refresh-activity|disable-legacy-ai|detection-quality|version]\n")
 		os.Exit(2)
 	}
 	cfg := config.Load()
 	if buildVersion != "" {
 		cfg.Version = buildVersion
+	}
+	if cleaned := scanjob.CleanupStaleWorkDirs(cfg.ScanWorkRoot, 24*time.Hour, time.Now()); cleaned > 0 {
+		log.Printf("已清理残留扫描工作目录 %d 个", cleaned)
 	}
 	var runner scanjob.Runner
 	switch strings.ToLower(strings.TrimSpace(cfg.RunnerMode)) {
@@ -87,6 +94,10 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	startActivityRefresher(ctx, cfg)
+	startRulehubUpdater(ctx)
+	startQualityChecker(ctx)
+	startIntelCollector(ctx)
 	go func() {
 		log.Printf("opensca-go listening on %s (version=%s)", cfg.Addr, cfg.Version)
 		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
