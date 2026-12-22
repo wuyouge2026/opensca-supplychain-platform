@@ -127,26 +127,19 @@ def test_register_and_activate_artifact_updates_global_model_path(tmp_path, monk
     assert registered["fingerprint"]["file_count"] == 2
     assert any(item["version"] == "ft_test01" for item in model_admin.list_artifacts())
 
-    from opensca_scanner.service import fastapi_app
     from opensca_scanner.service.routers.internal_models import activate_artifact
 
-    # 不碰进程级共享配置存储：套件内其它用例可能已把 mock 对象写进配置，
-    # 直接用真实存储会因 JSON 序列化而失败（与本次改动无关的既有污染）。
-    # 这里以内存替身验证 activate 的写入语义：把新路径合并进 system_config。
-    box = {"value": {"existing_key": "keep-me"}}
-    monkeypatch.setattr(fastapi_app, "_load_named_config", lambda key, default: dict(box["value"]))
-
-    def fake_save(key, value, user, action):
-        box["value"] = dict(value)
-        return {"value": value}
-
-    monkeypatch.setattr(fastapi_app, "_save_named_config", fake_save)
+    # activate 直接写 Go 单一事实源 /app/data/system_config.json；单测用临时文件验证
+    # 合并语义（新路径落到 ai_model_path，且原有配置项被保留），不碰进程级共享存储。
+    config_file = tmp_path / "system_config.json"
+    config_file.write_text(json.dumps({"existing_key": "keep-me"}), encoding="utf-8")
+    monkeypatch.setenv("OPENSCA_SYSTEM_CONFIG_FILE", str(config_file))
 
     result = activate_artifact("ft_test01", actor="admin")
 
-    # 写入语义：新路径落到 ai_model_path，且原有配置项被保留（合并而非覆盖）
-    assert box["value"]["ai_model_path"] == registered["path"]
-    assert box["value"]["existing_key"] == "keep-me"
+    saved = json.loads(config_file.read_text(encoding="utf-8"))
+    assert saved["ai_model_path"] == registered["path"]
+    assert saved["existing_key"] == "keep-me"
 
     assert result["status"] == "ok"
     assert result["ai_model_path"] == registered["path"]

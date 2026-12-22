@@ -1,10 +1,12 @@
 """私有仓库扫描路由。"""
 
+import contextlib
 import json
 import logging
 import os
 import tempfile
 import threading
+import time
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -28,6 +30,34 @@ router = APIRouter(prefix="/registries", tags=["私有仓库扫描"])
 # 或 OPENSCA_REGISTRY_CONFIGS_FILE），不再放进程内存，避免多进程/重启丢失。
 _registry_configs_lock = threading.RLock()
 _registry_scan_history: dict[str, list[dict[str, Any]]] = {}
+
+
+@contextlib.contextmanager
+def _registry_file_lock(path: Path, timeout: float = 3.0):
+    """跨进程目录锁（与 Go registrycfg 的 `<file>.lock` 约定一致）。"""
+    lock_dir = Path(str(path) + ".lock")
+    deadline = time.time() + timeout
+    while True:
+        try:
+            os.mkdir(lock_dir)
+            break
+        except FileExistsError:
+            try:
+                if time.time() - lock_dir.stat().st_mtime > 15:
+                    os.rmdir(lock_dir)
+                    continue
+            except OSError:
+                pass
+            if time.time() > deadline:
+                raise RuntimeError("获取私有仓库配置写锁超时")
+            time.sleep(0.02)
+    try:
+        yield
+    finally:
+        try:
+            os.rmdir(lock_dir)
+        except OSError:
+            pass
 
 
 def _registry_configs_path() -> Path:
@@ -144,7 +174,7 @@ def upsert_registry_config(
 ) -> dict[str, Any]:
     """创建或更新仓库配置（持久化到共享 JSON）。"""
     cfg_id = config.name.lower().replace(" ", "-")
-    with _registry_configs_lock:
+    with _registry_configs_lock, _registry_file_lock(_registry_configs_path()):
         configs = _load_registry_configs()
         existing = configs.get(cfg_id) or {}
         now = datetime.now().isoformat()
@@ -172,7 +202,7 @@ def delete_registry_config(
     user: dict[str, Any] | None = Depends(require_auth if is_auth_required() else lambda: None),
 ) -> dict[str, str]:
     """删除仓库配置。"""
-    with _registry_configs_lock:
+    with _registry_configs_lock, _registry_file_lock(_registry_configs_path()):
         configs = _load_registry_configs()
         configs.pop(config_id, None)
         _save_registry_configs(configs)

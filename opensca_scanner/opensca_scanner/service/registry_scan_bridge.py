@@ -7,12 +7,14 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import json
 import logging
 import os
 import sys
 import tempfile
+import time
 import traceback
 import uuid
 from pathlib import Path
@@ -29,42 +31,70 @@ def _history_path() -> Path:
     return Path(data_dir) / "registry_scan_history.json"
 
 
+@contextlib.contextmanager
+def _history_file_lock(path: Path, timeout: float = 3.0):
+    lock_dir = Path(str(path) + ".lock")
+    deadline = time.time() + timeout
+    while True:
+        try:
+            os.mkdir(lock_dir)
+            break
+        except FileExistsError:
+            try:
+                if time.time() - lock_dir.stat().st_mtime > 15:
+                    os.rmdir(lock_dir)
+                    continue
+            except OSError:
+                pass
+            if time.time() > deadline:
+                raise RuntimeError("获取私有仓库历史写锁超时")
+            time.sleep(0.02)
+    try:
+        yield
+    finally:
+        try:
+            os.rmdir(lock_dir)
+        except OSError:
+            pass
+
+
 def _append_history(entry: dict[str, Any]) -> None:
     """持久化扫描历史（与 Go /api/registries/{id}/history 共享文件）。"""
     path = _history_path()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        entries: list[dict[str, Any]] = []
-        if path.exists():
-            raw = path.read_text(encoding="utf-8").strip()
-            if raw:
-                payload = json.loads(raw)
-                if isinstance(payload, dict) and isinstance(payload.get("entries"), list):
-                    entries = [e for e in payload["entries"] if isinstance(e, dict)]
-        entries.append(entry)
-        if len(entries) > 500:
-            entries = entries[-500:]
-        tmp_name = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                dir=str(path.parent),
-                prefix=".registry_history-",
-                suffix=".tmp",
-                delete=False,
-            ) as fh:
-                tmp_name = fh.name
-                os.chmod(tmp_name, 0o600)
-                json.dump({"version": 1, "entries": entries}, fh, ensure_ascii=False, indent=2)
-            os.replace(tmp_name, path)
-            os.chmod(path, 0o600)
-        finally:
-            if tmp_name and os.path.exists(tmp_name):
-                try:
-                    os.remove(tmp_name)
-                except OSError:
-                    pass
+        with _history_file_lock(path):
+            entries: list[dict[str, Any]] = []
+            if path.exists():
+                raw = path.read_text(encoding="utf-8").strip()
+                if raw:
+                    payload = json.loads(raw)
+                    if isinstance(payload, dict) and isinstance(payload.get("entries"), list):
+                        entries = [e for e in payload["entries"] if isinstance(e, dict)]
+            entries.append(entry)
+            if len(entries) > 500:
+                entries = entries[-500:]
+            tmp_name = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    mode="w",
+                    encoding="utf-8",
+                    dir=str(path.parent),
+                    prefix=".registry_history-",
+                    suffix=".tmp",
+                    delete=False,
+                ) as fh:
+                    tmp_name = fh.name
+                    os.chmod(tmp_name, 0o600)
+                    json.dump({"version": 1, "entries": entries}, fh, ensure_ascii=False, indent=2)
+                os.replace(tmp_name, path)
+                os.chmod(path, 0o600)
+            finally:
+                if tmp_name and os.path.exists(tmp_name):
+                    try:
+                        os.remove(tmp_name)
+                    except OSError:
+                        pass
     except Exception as exc:  # noqa: BLE001 - 历史写入失败不阻断扫描
         print(f"registry_scan_bridge write history failed: {exc}", file=sys.stderr)
 

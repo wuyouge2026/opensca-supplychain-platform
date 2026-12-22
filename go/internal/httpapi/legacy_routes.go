@@ -308,7 +308,13 @@ func (s *Server) handleIntelSources(w http.ResponseWriter, r *http.Request) {
 // ---- intel collect（Phase 3j：Go 入口/调度 + Python 桥接） ----
 
 func (s *Server) handleIntelCollect(w http.ResponseWriter, r *http.Request) {
-	result, err := intelcollect.Run(r.Context(), intelcollect.ConfigFromEnv())
+	cfg := intelcollect.ConfigFromEnv()
+	release, ok := s.acquireOperationLock(w, r, "intel-collect-manual", cfg.Timeout+30*time.Second)
+	if !ok {
+		return
+	}
+	defer release()
+	result, err := intelcollect.Run(r.Context(), cfg)
 	if errors.Is(err, intelcollect.ErrAlreadyRunning) {
 		writeError(w, http.StatusConflict, "已有情报采集任务在运行，请稍候")
 		return
@@ -354,12 +360,20 @@ func (s *Server) handleRulehubUpdate(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	result, err := rulehubupdate.Trigger(rulehubupdate.ConfigFromEnv(), chans, force)
+	cfg := rulehubupdate.ConfigFromEnv()
+	// 异步更新：成功时保留锁至更新超时，防止其他副本同时再次触发；失败时立即释放允许重试。
+	release, ok := s.acquireOperationLock(w, r, "rulehub-update-manual", cfg.Timeout+time.Minute)
+	if !ok {
+		return
+	}
+	result, err := rulehubupdate.Trigger(cfg, chans, force)
 	if errors.Is(err, rulehubupdate.ErrAlreadyRunning) {
+		release()
 		writeError(w, http.StatusConflict, "已有更新任务在运行，请稍候")
 		return
 	}
 	if err != nil {
+		release()
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}

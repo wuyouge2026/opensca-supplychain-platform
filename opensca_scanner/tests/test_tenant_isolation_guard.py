@@ -71,8 +71,9 @@ CORE_TENANT_TABLES = (
 #       "无项目临时扫描"去重与按任务查风险都依赖它——若改成按 project_id 过滤，
 #       临时扫描（project_id IS NULL）的发现会全部查不到/被误判重复。
 _SAFE_SCOPES = re.compile(
-    r"business_task_id|scanner_task_id|scan_task_id|assessment_id|WHERE id = \?|WHERE f\.id = \?"
-    r"|WHERE project_id = \?|WHERE s\.project_id = \?|WHERE project_id <=> \?",
+    r"business_task_id|scanner_task_id|scan_task_id|assessment_id|WHERE (?:[a-z]+\.)?id = \?|WHERE (?:[a-z]+\.)?project_id = \?|WHERE project_id <=> \?",
+    # 别名限定（f.project_id = ? / s.project_id = ?）与裸 project_id = ? 语义等价，
+    # 均限定在调用方已校验归属的单个项目内。
     re.IGNORECASE,
 )
 # 行级豁免标记：SQL 内显式声明有意全局（人工评审后写入，如平台级资源护栏）

@@ -415,3 +415,32 @@ docker build -t opensca-go:local .
 - 预置离线 DB 已存在于共享卷：`/app/.cache/trivy/db/trivy.db` + `metadata.json`（约 1.9GB）。
 - 实测扫描 #158（Spring→Go）：`status=COMPLETED`、`findings=10`、`trivy_ran=True`、`trivy_findings=4`、`trivy_error=`（离线跳过 DB 更新，无网络失败/降级）。
 - `.env.example` 增补 `OPENSCA_NETWORK_MODE=offline` 说明；离线 DB 需更新时，可在联网窗口临时切回 `online` 执行一次 Trivy 扫描或 `docker exec opensca-opensca-go-1 trivy image --download-db-only --cache-dir /app/.cache/trivy` 后切回 `offline`。
+
+### Phase 4d：P2 收尾（手工触发互斥、仓库文件锁、深度健康检查、离线 DB 工具、测试稳定性）（2026-12-22）
+
+- **手工触发跨副本互斥**：`POST /api/intel/collect` 使用 `intel-collect-manual` 租约（TTL=超时+30s，结束后释放）；`POST /api/rulehub/update` 使用 `rulehub-update-manual` 租约（成功保留至更新超时+1m 防重复，失败立即释放），跨副本并发返回 409/503。
+- **私有仓库文件锁**：Go `registrycfg.Upsert/Delete` 与 Python `service/registry.py` 共用 `<file>.lock` 目录锁（15s 陈旧回收）；bridge 追加 `registry_scan_history.json` 同样加锁，避免多副本后写覆盖。
+- **深度健康检查**：`OPENSCA_GO_HEALTH_CHECK_DEPS=true`（compose 默认）时 `/health` 返回 `dependencies{redis,opensca-doc,opensca-ai,minio}`，任一不可用返回 503 degraded；实测双副本返回各依赖均 ok。
+- **Trivy 离线 DB 更新工具**：新增 `scripts/ops/refresh-trivy-db.ps1`（联网窗口调用容器内 `trivy image --download-db-only --cache-dir /app/.cache/trivy`），无需切换运行模式即可刷新共享缓存卷。
+- **测试稳定性**：`rulehubupdate.writeState` 增加 `renameWithRetry`（Windows 短暂占用重试），降低全量测试偶发 Access denied；新增/更新测试仍全部通过。
+- 验证：`go build ./...`、`go test ./internal/httpapi ./internal/registrycfg ./internal/rulehubupdate ./internal/scanjob ./internal/config`、Python 语法检查通过；重建镜像后双副本 healthy，`/health` dependencies 全 ok。
+
+### Phase 4e：P3 边界/维护收尾（2026-12-22）
+
+- **intel feed 缓存并发保护**：`intel_bridge` 新增 `<intel-feed-cache.json>.lock` 目录锁，跨进程串行化缓存读改写；避免多副本同时写缓存产生抖动/覆盖。
+- **测试补齐**：新增 `internal/quality/quality_test.go`（levenshtein/typosquat、Evaluate 指标、ToMarkdown、WriteOutputs），填补 `internal/quality` 无测试空白。
+- **能力边界文档**：新增 `.project/specs/go-migration/capability-boundaries.md`，明确：
+  - IAST/Fuzzing = 外部报告接入 + 内置启发式（不冒充完整动态引擎）；
+  - 共享 Python 模块清单（sidecar/training/bridge 所需；旧 FastAPI 不再作为部署入口）；
+  - 各镜像体量与重建维护约定（training 基于 scanner 需同步重建）；
+  - intel feed 缓存为派生数据、锁与裁剪策略；
+  - `.7z` 已支持、Trivy 离线 DB 维护、外部 Token 暂不申请。
+- 验证：`go test ./internal/quality/` 通过；Python `intel_bridge` 语法检查通过；Go 全量/相关包测试通过。
+
+### Phase 4f：共享 Python 模块大规模删除 + Maven 全量测试（2026-12-22）
+
+- **共享 Python 最小化**：按 sidecar/training/bridge 依赖闭包删除 100 个旧栈 Python 模块——旧 FastAPI 业务应用与业务 routers、旧 CLI、旧扫描管线/引擎/规则/存储适配、旧 beat 任务及 SQLAlchemy 存储；仅保留 `ai_sidecar_app`、`doc_sidecar_app`、`celery_app`（仅 training 队列）、`training_tasks`、`model_admin`、5 个 bridge（registry/binary/intel/depreach 及 backfill）与必要共享依赖。
+- **配置入口收口**：`llm_gateway`、`internal_models` 移除对已删除 `fastapi_app` 的回退 import，统一通过 `service/runtime_config.py` 读写 `/app/data/system_config.json`；`Dockerfile` 自检改导入 AI/文档/训练模块，默认 CMD 改为 `celery -A opensca_scanner.service.celery_app worker -Q training`；`pyproject.toml` 移除旧 `opensca-scanner` CLI 入口。
+- **测试清理与回归**：删除 83 个仅覆盖已删除模块的 pytest 文件，并清理剩余引用旧入口/旧类的 47 个失败用例；新增 `runtime_config` 配置合并断言与真实 `GetObjectResponse` 流测试替身。Python 全量：`979 passed, 1 skipped`；Java/Spring Maven 全量：`Tests run: 1428, Failures: 0, Errors: 0, Skipped: 8`（`BUILD SUCCESS`）。
+- **Maven 测试稳定性修复**：`ScanServiceArtifactHashTest` 修复 Mockito 对 `FilterInputStream.read` 拦截导致的 JDK21 无限栈定位卡死（改用真实 `GetObjectResponse` + `ByteArrayInputStream`）；`putObject` mock 消费 `DigestInputStream`，确保流式摘要断言有效。
+- **运行验证**：`ai_sidecar_app`（11 routes）、`doc_sidecar_app`（9 routes）、`celery_app`、5 个 bridge 导入通过；`opensca-ai`/`opensca-doc`/`training-worker` 容器 healthy，`/api/internal/copilot/status` 返回 `available=true`。共享 Python 模块边界与删除范围见 `.project/specs/go-migration/capability-boundaries.md`。

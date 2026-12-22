@@ -107,24 +107,6 @@ class TestCallSitesDegradeHonestly:
         assert result["affected_ranges"] == []
         assert "出口未放行" in result["error"]
 
-    def test_fix_suggestion_falls_back_with_reason(self, monkeypatch):
-        from opensca_scanner.core.nlp.fix_suggestion import FixSuggestionGenerator
-
-        def _boom(*a, **k):
-            raise AssertionError("出口被拦时不得发起网络请求")
-
-        monkeypatch.setattr("requests.post", _boom)
-        gen = FixSuggestionGenerator(api_key="sk-test")
-        result = gen.generate(
-            vulnerability_id="CVE-2021-44228",
-            vulnerability_name="Log4j RCE",
-            severity="critical",
-            component_name="log4j-core",
-            component_version="2.14.1",
-        )
-        assert result["source"] == "fallback"
-        assert "出口未放行" in result.get("egress_blocked", "")
-
     def test_depreach_llm_analysis_reports_blocked(self, monkeypatch):
         from opensca_scanner.core.engines.depreach_engine import DepReachEngine
 

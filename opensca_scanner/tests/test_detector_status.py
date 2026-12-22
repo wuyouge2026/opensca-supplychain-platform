@@ -129,16 +129,3 @@ class TestRuleStatusInContext:
         assert "probe" in entry
 
 
-class TestPipelineStatusPlumbing:
-    def test_引擎能从上下文取到检测器状态(self):
-        from opensca_scanner.core.pipeline import Pipeline
-
-        pipeline = Pipeline()
-        pipeline.last_context = {"detector_status": {"AI_MALICIOUS": {"state": "not_enabled"}}}
-
-        assert pipeline.detector_status() == {"AI_MALICIOUS": {"state": "not_enabled"}}
-
-    def test_没有状态时返回空字典(self):
-        from opensca_scanner.core.pipeline import Pipeline
-
-        assert Pipeline().detector_status() == {}

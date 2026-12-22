@@ -12,10 +12,12 @@ stdout/stderr 仅作日志（日志走 stderr），结构化结果只通过 --ou
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import sys
 import tempfile
+import time
 import traceback
 from pathlib import Path
 
@@ -100,7 +102,48 @@ def _parse_feed_file(path: Path) -> list[dict[str, str]] | None:
     return out
 
 
+@contextlib.contextmanager
+def _feed_cache_file_lock(path: Path, timeout: float = 3.0):
+    lock_dir = Path(str(path) + ".lock")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    deadline = time.time() + timeout
+    while True:
+        try:
+            os.mkdir(lock_dir)
+            break
+        except FileExistsError:
+            try:
+                if time.time() - lock_dir.stat().st_mtime > 15:
+                    os.rmdir(lock_dir)
+                    continue
+            except OSError:
+                pass
+            if time.time() > deadline:
+                raise RuntimeError("获取 intel feed 缓存写锁超时")
+            time.sleep(0.02)
+    try:
+        yield
+    finally:
+        try:
+            os.rmdir(lock_dir)
+        except OSError:
+            pass
+
+
 def _collect_from_feeds() -> list[dict[str, str]]:
+    """并发安全地增量读取 feed 目录（缓存读写在目录锁内完成）。"""
+    feed_dir = _feed_dir()
+    if not feed_dir.is_dir():
+        return []
+    cache_path = _feed_cache_path(feed_dir)
+    with _feed_cache_file_lock(cache_path):
+        return _collect_from_feeds_unlocked()
+
+
+def _collect_from_feeds_unlocked() -> list[dict[str, str]]:
     """Phase 3p/4：增量读取 Go 扫描写出的组件 feed（按 mtime/size 缓存，未变文件不重解析）。"""
     feed_dir = _feed_dir()
     if not feed_dir.is_dir():

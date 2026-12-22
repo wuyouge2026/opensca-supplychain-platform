@@ -2,6 +2,7 @@ package com.opensca.api.scan;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -74,9 +75,16 @@ class ScanServiceArtifactHashTest {
   }
 
   @BeforeEach
-  void setUp() {
+  void setUp() throws Exception {
     reset(jdbcTemplate, tenantScope, minioClient);
     when(tenantScope.requireTenantId()).thenReturn(1L);
+    // putObject 的 mock 必须消费传入的 DigestInputStream，否则真实 MinIO 写入时
+    // 的摘要更新不会发生，uploadToMinio 会返回空内容的 SHA-256（e3b0c442...）。
+    when(minioClient.putObject(any(io.minio.PutObjectArgs.class))).thenAnswer(inv -> {
+      io.minio.PutObjectArgs args = inv.getArgument(0);
+      args.stream().transferTo(java.io.OutputStream.nullOutputStream());
+      return null;
+    });
   }
 
   private void stubKeyHolderInserts(long id) {
@@ -259,26 +267,20 @@ class ScanServiceArtifactHashTest {
 
   // ── helpers ──────────────────────────────────────────────
 
-  /** GetObjectResponse 无 builder：mock 实例并把 getObject 的返回指到本地流（既有测试同口径）。 */
+  /**
+   * 用真实 GetObjectResponse 包 ByteArrayInputStream：不要 mock FilterInputStream 的 read。
+   * Mockito inline 拦截 InputStream.read(byte[]) 时会在 MockMethodAdvice 栈定位上反复建栈，
+   * 在 JDK21 上表现为 main 线程 CPU 100% 卡死（本文件两轮 mvn test 卡在该用例的根因）。
+   */
   private void stubObjectStream(byte[] bytes) throws Exception {
-    io.minio.GetObjectResponse response = mock(io.minio.GetObjectResponse.class);
-    when(response.read(any(byte[].class), any(Integer.class), any(Integer.class)))
-        .thenAnswer(inv -> {
-          byte[] buf = inv.getArgument(0);
-          int off = inv.getArgument(1);
-          int len = inv.getArgument(2);
-          int n = Math.min(len, bytes.length - streamPos);
-          if (n <= 0) {
-            return -1;
-          }
-          System.arraycopy(bytes, streamPos, buf, off, n);
-          streamPos += n;
-          return n;
-        });
+    io.minio.GetObjectResponse response = new io.minio.GetObjectResponse(
+        new okhttp3.Headers.Builder().build(),
+        "test-bucket",
+        "us-east-1",
+        "uploads/biz/x.zip",
+        new java.io.ByteArrayInputStream(bytes));
     when(minioClient.getObject(any(io.minio.GetObjectArgs.class))).thenReturn(response);
   }
-
-  private int streamPos;
 
   private io.minio.StatObjectResponse statObjectResponse;
 

@@ -108,28 +108,10 @@ def activate_artifact(version: str, actor: str = Depends(_actor)) -> dict[str, A
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    # 切流后（opensca-ai sidecar 设置 OPENSCA_SYSTEM_CONFIG_FILE）：写 Go 单一事实源
-    # /app/data/system_config.json（与 Go /api/system/config 同源）；不再导入 fastapi_app。
-    # 未设置时保持旧行为（复用应用自身配置单例，避免另建 storage 实例的缓存不一致）。
-    from opensca_scanner.service.runtime_config import configured_path, update_system_config
+    # 统一写 Go 单一事实源 /app/data/system_config.json（旧 Python api 存储已下线）。
+    from opensca_scanner.service.runtime_config import update_system_config
 
-    if configured_path():
-        update_system_config({"ai_model_path": str(meta["path"])})
-    else:
-        from opensca_scanner.service.fastapi_app import (  # noqa: WPS433  延迟导入避免循环依赖
-            _SYSTEM_CONFIG,
-            _load_named_config,
-            _save_named_config,
-        )
-
-        current = _load_named_config("system_config", _SYSTEM_CONFIG)
-        current["ai_model_path"] = str(meta["path"])
-        _save_named_config(
-            "system_config",
-            current,
-            {"username": actor},
-            "activate_model_artifact",
-        )
+    update_system_config({"ai_model_path": str(meta["path"])})
     logger.info("已启用模型产物 %s -> %s（操作者 %s）", version, meta["path"], actor)
     return {"status": "ok", "ai_model_path": str(meta["path"]), "artifact": meta}
 

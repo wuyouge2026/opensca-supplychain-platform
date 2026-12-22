@@ -45,6 +45,8 @@ type Config struct {
 	RedisWorkers int
 	// RedisStreamMaxLen 是任务 Stream 的近似最大长度（OPENSCA_GO_REDIS_STREAM_MAXLEN，默认 10000）。
 	RedisStreamMaxLen int64
+	// HealthCheckDeps 控制 /health 是否探测 sidecar/MinIO 等依赖（OPENSCA_GO_HEALTH_CHECK_DEPS）。
+	HealthCheckDeps bool
 	// ScanWorkRoot 是扫描任务工作目录根（OPENSCA_GO_SCAN_WORK_ROOT；空 = 系统临时目录）。
 	// 配置为与 opensca-ai 共享的卷路径（如 /app/data/scan-work）时，DepReach sidecar 可读取项目目录。
 	ScanWorkRoot string
@@ -80,6 +82,7 @@ func Load() Config {
 		RedisURL:                strings.TrimSpace(os.Getenv("OPENSCA_GO_REDIS_URL")),
 		RedisWorkers:            envInt("OPENSCA_GO_REDIS_WORKERS", 2),
 		RedisStreamMaxLen:       envInt64("OPENSCA_GO_REDIS_STREAM_MAXLEN", 10000),
+		HealthCheckDeps:         envBool("OPENSCA_GO_HEALTH_CHECK_DEPS", false),
 		ScanWorkRoot:            env("OPENSCA_GO_SCAN_WORK_ROOT", ""),
 		ActivityRefreshInterval: envDurationAllowZero("OPENSCA_GO_ACTIVITY_REFRESH_INTERVAL", 24*time.Hour),
 		ActivityMaxRepos:        envInt("OPENSCA_GO_ACTIVITY_MAX_REPOS", 200),
@@ -140,6 +143,18 @@ func envInt64(key string, fallback int64) int64 {
 		return n
 	}
 	return fallback
+}
+
+func envBool(key string, fallback bool) bool {
+	raw := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	switch raw {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return fallback
+	}
 }
 
 func splitCSV(raw string) []string {

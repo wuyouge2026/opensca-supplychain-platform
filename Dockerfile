@@ -386,7 +386,7 @@ RUN cd /app \
     && if [ "${HARDEN_PYTHON}" = "true" ]; then \
       python -OO -m compileall -b -q /app/opensca_scanner \
       && find /app/opensca_scanner -name '*.py' -delete \
-      && python -c "import opensca_scanner.cli.scan_engine" \
+      && python -c "import opensca_scanner.service.celery_app, opensca_scanner.service.registry_scan_bridge, opensca_scanner.service.binary_bridge" \
       && echo 'HARDEN_PYTHON: 字节码化交付完成（无 .py 源码残留）'; \
     else \
       echo 'HARDEN_PYTHON 关闭：交付物含源码（仅限内部开发镜像）'; \
@@ -411,4 +411,4 @@ USER opensca
 
 # ── 默认启动 ──
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
-CMD ["python", "-m", "uvicorn", "opensca_scanner.service.fastapi_app:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["python", "-m", "celery", "-A", "opensca_scanner.service.celery_app", "worker", "--loglevel=info", "-Q", "training"]

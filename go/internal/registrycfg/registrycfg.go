@@ -98,6 +98,32 @@ func New(path string) (*Store, error) {
 // Path 返回配置文件路径。
 func (s *Store) Path() string { return s.path }
 
+// acquireFileLock 跨进程互斥（目录锁，兼容 Python 侧同名约定；15s 陈旧锁回收）。
+func (s *Store) acquireFileLock() error {
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+		return fmt.Errorf("创建仓库配置目录失败: %w", err)
+	}
+	lockPath := s.path + ".lock"
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if err := os.Mkdir(lockPath, 0o700); err == nil {
+			return nil
+		} else if !os.IsExist(err) {
+			return err
+		}
+		if info, err := os.Stat(lockPath); err == nil && time.Since(info.ModTime()) > 15*time.Second {
+			_ = os.RemoveAll(lockPath)
+			continue
+		}
+		if time.Now().After(deadline) {
+			return errors.New("获取仓库配置写锁超时")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func (s *Store) releaseFileLock() { _ = os.RemoveAll(s.path + ".lock") }
+
 func (s *Store) loadLocked() (fileData, error) {
 	data := fileData{Version: 1, Configs: map[string]Config{}}
 	raw, err := os.ReadFile(s.path)
@@ -221,6 +247,10 @@ func (s *Store) Upsert(in Input) (string, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.acquireFileLock(); err != nil {
+		return "", err
+	}
+	defer s.releaseFileLock()
 	data, err := s.loadLocked()
 	if err != nil {
 		return "", err
@@ -268,6 +298,10 @@ func (s *Store) Delete(id string) (bool, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.acquireFileLock(); err != nil {
+		return false, err
+	}
+	defer s.releaseFileLock()
 	data, err := s.loadLocked()
 	if err != nil {
 		return false, err

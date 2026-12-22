@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -161,6 +162,29 @@ func (s *Server) Close() error {
 	return s.registry.Close()
 }
 
+// acquireOperationLock 为手工触发类长任务获取跨副本互斥锁（如 intel/rulehub 手动触发）。
+// 返回 release 函数；Redis 不可用返回 503，已有副本执行返回 409。
+func (s *Server) acquireOperationLock(w http.ResponseWriter, r *http.Request, name string, ttl time.Duration) (func(), bool) {
+	if s.leader == nil {
+		return func() {}, true
+	}
+	ok, err := s.leader.TryAcquire(r.Context(), name, ttl)
+	if err != nil {
+		log.Printf("tasks: 获取操作锁失败 %s: %v", name, err)
+		writeError(w, http.StatusServiceUnavailable, "操作锁服务不可用，请稍后重试")
+		return nil, false
+	}
+	if !ok {
+		writeError(w, http.StatusConflict, "已有相同任务在运行，请稍候")
+		return nil, false
+	}
+	return func() {
+		relCtx, relCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer relCancel()
+		s.leader.Release(relCtx, name)
+	}, true
+}
+
 func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /health", s.handleHealth)
 	// Phase 3d：从 legacy api 迁入的高频只读业务端点（compliance/license/intel/rulehub）。
@@ -227,25 +251,74 @@ func (s *Server) requireInternal(next http.Handler) http.Handler {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	deps := map[string]any{}
+	healthy := true
 	if s.redisTasks != nil {
 		pingCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		err := s.redisTasks.Ping(pingCtx)
 		cancel()
 		if err != nil {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
-				"status":  "degraded",
-				"version": s.cfg.Version,
-				"service": "opensca-go",
-				"redis":   "unavailable",
-			})
-			return
+			deps["redis"] = "unavailable"
+			healthy = false
+		} else {
+			deps["redis"] = "ok"
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"status":  "ok",
+	if s.cfg.HealthCheckDeps {
+		probe := func(name, baseURL, path string) {
+			base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+			if base == "" {
+				return
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), 1500*time.Millisecond)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
+			if err == nil {
+				client := &http.Client{Timeout: 1500 * time.Millisecond}
+				var resp *http.Response
+				resp, err = client.Do(req)
+				if err == nil {
+					_ = resp.Body.Close()
+					if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+						err = nil
+					} else {
+						err = fmt.Errorf("HTTP %d", resp.StatusCode)
+					}
+				}
+			}
+			if err != nil {
+				deps[name] = "unavailable: " + err.Error()
+				healthy = false
+			} else {
+				deps[name] = "ok"
+			}
+		}
+		probe("opensca-doc", s.cfg.DocURL, "/api/health")
+		probe("opensca-ai", s.cfg.AIURL, "/api/health")
+		if minio := strings.TrimSpace(os.Getenv("MINIO_ENDPOINT")); minio != "" {
+			probe("minio", minio, "/minio/health/live")
+		}
+	}
+	status := http.StatusOK
+	label := "ok"
+	if !healthy {
+		status = http.StatusServiceUnavailable
+		label = "degraded"
+	}
+	payload := map[string]any{
+		"status":  label,
 		"version": s.cfg.Version,
 		"service": "opensca-go",
-	})
+	}
+	if len(deps) > 0 {
+		payload["dependencies"] = deps
+		if !healthy {
+			if v, ok := deps["redis"]; ok && v == "unavailable" {
+				payload["redis"] = "unavailable"
+			}
+		}
+	}
+	writeJSON(w, status, payload)
 }
 
 func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {

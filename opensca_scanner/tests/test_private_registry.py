@@ -236,11 +236,12 @@ class TestScanRegistry:
         mock_fetch.return_value = [
             {"name": "comp-a", "version": "1.0", "source": "nexus", "ecosystem": "java", "format": "maven"},
         ]
-        result2 = scan_registry(
-            registry_type="nexus",
-            url="https://nexus.example.com",
-            username="admin",
-            password="admin123",
-            registry_id=result["registry_id"],
-        )
+        with patch("opensca_scanner.core.scan_guard.assert_safe_outbound_url"):
+            result2 = scan_registry(
+                registry_type="nexus",
+                url="https://nexus.example.com",
+                username="admin",
+                password="admin123",
+                registry_id=result["registry_id"],
+            )
         assert result2["new_components"] == 0

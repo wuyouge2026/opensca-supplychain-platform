@@ -57,17 +57,10 @@ def llm_settings() -> dict[str, Any]:
     通过应用自身的配置 helper 读取（与 /api/system/config 同源），避免另建存储实例导致
     读到旧值；延迟导入以规避循环依赖。
     """
-    from opensca_scanner.service.runtime_config import configured_path, load_system_config
+    from opensca_scanner.service.runtime_config import load_system_config
 
-    # 切流后（opensca-ai sidecar 设置 OPENSCA_SYSTEM_CONFIG_FILE）读 Go 的
-    # /app/data/system_config.json（单一事实源，避免旧 Python 存储里的 ai_enabled=true 泄漏）；
-    # 未设置时保持旧 api/worker 行为（读应用自身存储）。
-    if configured_path():
-        config = load_system_config()
-    else:
-        from opensca_scanner.service.fastapi_app import _SYSTEM_CONFIG, _load_named_config
-
-        config = _load_named_config("system_config", _SYSTEM_CONFIG)
+    # 统一读取 Go 单一事实源 /app/data/system_config.json（旧 Python api 存储已下线）。
+    config = load_system_config()
     return {
         "enabled": bool(config.get("llm_enabled")),
         "endpoint": str(config.get("llm_endpoint") or "").strip(),

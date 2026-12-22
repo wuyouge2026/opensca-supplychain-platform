@@ -115,11 +115,24 @@ func writeState(path string, state map[string]any) error {
 		_ = os.Remove(tmpName)
 		return err
 	}
-	if err := os.Rename(tmpName, path); err != nil {
+	if err := renameWithRetry(tmpName, path); err != nil {
 		_ = os.Remove(tmpName)
 		return err
 	}
 	return nil
+}
+
+// renameWithRetry 在 Windows 上偶发目标文件被短暂占用（杀毒/索引器）时重试，
+// 避免一次瞬时 Access denied 导致状态写入失败/测试偶发超时。
+func renameWithRetry(src, dst string) error {
+	var err error
+	for i := 0; i < 10; i++ {
+		if err = os.Rename(src, dst); err == nil {
+			return nil
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return err
 }
 
 // GetState 读取最近一次更新状态；running 超过 1800s 自愈为 interrupted，并移除 stdout。

@@ -73,7 +73,6 @@ dev = [
 ]
 
 [project.scripts]
-opensca-scanner = "opensca_scanner.cli.entry:app"
 opensca-finetune = "opensca_scanner.scripts.fine_tune.cli:run"
 
 [tool.setuptools.packages.find]
@@ -129,7 +128,6 @@ ignore = [
 "opensca_scanner/__init__.py" = ["F401"]
 "opensca_scanner/service/*" = ["B008"]
 "opensca_scanner/service/celery_app.py" = ["B904"]
-"opensca_scanner/cli/opensca_wrapper.py" = ["S603"]
     "opensca_scanner/core/engines/*.py" = ["S603", "S607"]
     # S104：ZAP 必须监听容器内所有网卡才能被 docker 端口转发命中，
     # 对宿主机的暴露面已由 -p 127.0.0.1:8090:8090 收敛（见 dast_engine._zap_docker_scan）

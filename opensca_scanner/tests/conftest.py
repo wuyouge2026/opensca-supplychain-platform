@@ -18,10 +18,7 @@ os.environ.setdefault(
     json.dumps({"admin": {"password": "pytest-admin-Passw0rd", "role": "admin", "name": "测试管理员"}}),
 )
 
-from opensca_scanner.cli.opensca_wrapper import OpenSCAWrapper
 from opensca_scanner.core.models import Component, Vulnerability
-from opensca_scanner.core.pipeline import Pipeline
-from opensca_scanner.core.rules.cn_vuln import CNVulnRule
 
 
 @pytest.fixture
@@ -149,34 +146,6 @@ def sample_vulnerability() -> Vulnerability:
     )
 
 
-@pytest.fixture
-def mock_opensca_wrapper() -> OpenSCAWrapper:
-    """返回一个 mock 模式的 OpenSCAWrapper 实例。"""
-    return OpenSCAWrapper(
-        cli_path="opensca-cli",
-        timeout=30,
-        mock=True,
-    )
-
-
-@pytest.fixture
-def cn_vuln_rule() -> CNVulnRule:
-    """返回初始化的 CNVulnRule（使用测试数据路径）。"""
-    rules_dir = (
-        Path(__file__).parent.parent
-        / "opensca_scanner"
-        / "rules"
-        / "cn_vuln_db.json"
-    )
-    return CNVulnRule(db_path=str(rules_dir))
-
-
-@pytest.fixture
-def pipeline_with_cn_vuln(cn_vuln_rule: CNVulnRule) -> Pipeline:
-    """返回注册了 CNVulnRule 的 Pipeline 实例。"""
-    pipeline = Pipeline()
-    pipeline.register_rule(cn_vuln_rule)
-    return pipeline
 
 
 @pytest.fixture

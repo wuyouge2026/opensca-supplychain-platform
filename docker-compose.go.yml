@@ -70,6 +70,8 @@ services:
       OPENSCA_GO_REDIS_URL: ${OPENSCA_GO_REDIS_URL-redis://redis:6379/0}
       OPENSCA_GO_REDIS_WORKERS: ${OPENSCA_GO_REDIS_WORKERS:-2}
       OPENSCA_GO_REDIS_STREAM_MAXLEN: ${OPENSCA_GO_REDIS_STREAM_MAXLEN:-10000}
+      # 健康检查探测 sidecar/MinIO 依赖（失败返回 503 degraded）
+      OPENSCA_GO_HEALTH_CHECK_DEPS: ${OPENSCA_GO_HEALTH_CHECK_DEPS:-true}
       # 单副本回滚模式：显式设置 OPENSCA_GO_REDIS_URL= 空时用 SQLite 持久化（容器重启不丢在途任务）
       OPENSCA_GO_TASK_DB: "/app/data/opensca_go_tasks.db"
       # 扫描工作目录（Go 与 opensca-ai 共享 opensca-data 卷，DepReach sidecar 需读取 project_path）
