@@ -7,20 +7,96 @@
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import logging
 import os
 import sys
+import tempfile
 import traceback
+import uuid
 from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
 
-def run_scan() -> list[dict]:
-    from opensca_scanner.service.registry import get_registry_configs_for_celery
+def _history_path() -> Path:
+    explicit = (os.getenv("OPENSCA_REGISTRY_HISTORY_FILE") or "").strip()
+    if explicit:
+        return Path(explicit)
+    data_dir = (os.getenv("DATA_DIR") or "/app/data").strip() or "/app/data"
+    return Path(data_dir) / "registry_scan_history.json"
 
-    configs = get_registry_configs_for_celery()
+
+def _append_history(entry: dict[str, Any]) -> None:
+    """持久化扫描历史（与 Go /api/registries/{id}/history 共享文件）。"""
+    path = _history_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        entries: list[dict[str, Any]] = []
+        if path.exists():
+            raw = path.read_text(encoding="utf-8").strip()
+            if raw:
+                payload = json.loads(raw)
+                if isinstance(payload, dict) and isinstance(payload.get("entries"), list):
+                    entries = [e for e in payload["entries"] if isinstance(e, dict)]
+        entries.append(entry)
+        if len(entries) > 500:
+            entries = entries[-500:]
+        tmp_name = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=str(path.parent),
+                prefix=".registry_history-",
+                suffix=".tmp",
+                delete=False,
+            ) as fh:
+                tmp_name = fh.name
+                os.chmod(tmp_name, 0o600)
+                json.dump({"version": 1, "entries": entries}, fh, ensure_ascii=False, indent=2)
+            os.replace(tmp_name, path)
+            os.chmod(path, 0o600)
+        finally:
+            if tmp_name and os.path.exists(tmp_name):
+                try:
+                    os.remove(tmp_name)
+                except OSError:
+                    pass
+    except Exception as exc:  # noqa: BLE001 - 历史写入失败不阻断扫描
+        print(f"registry_scan_bridge write history failed: {exc}", file=sys.stderr)
+
+
+def _load_configs(config_id: str | None = None) -> list[dict[str, Any]]:
+    from opensca_scanner.service.registry import _load_registry_configs
+
+    configs = _load_registry_configs()
+    if config_id:
+        cfg = configs.get(config_id)
+        if not cfg:
+            raise ValueError(f"仓库配置不存在: {config_id}")
+        return [cfg]
+    return [cfg for _, cfg in sorted(configs.items()) if cfg.get("enabled", True)]
+
+
+def _record_history(config_id: str, scanned_at: str, components_found: int, new_components: int, status: str, error: str = "") -> None:
+    entry: dict[str, Any] = {
+        "scan_id": uuid.uuid4().hex[:8],
+        "config_id": config_id,
+        "scanned_at": scanned_at or datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "components_found": components_found,
+        "new_components": new_components,
+        "status": status,
+    }
+    if error:
+        entry["error"] = error
+    _append_history(entry)
+
+
+def run_scan(config_id: str | None = None) -> list[dict]:
+    configs = _load_configs(config_id)
     results: list[dict] = []
     for cfg in configs:
         try:
@@ -55,6 +131,10 @@ def run_scan() -> list[dict]:
                     "config_id": cfg.get("id"),
                     "status": "ok",
                     "components": result.get("new_components", 0),
+                    "components_found": result.get("components_found", 0),
+                    "new_components": result.get("new_components", 0),
+                    "total_scanned": result.get("total_scanned", 0),
+                    "scanned_at": result.get("scanned_at", ""),
                     "admission": admission["summary"],
                     "denied": [
                         {"name": d["name"], "version": d["version"], "rule": d["rule"]}
@@ -62,21 +142,37 @@ def run_scan() -> list[dict]:
                     ],
                 }
             )
+            _record_history(
+                cfg.get("id", ""),
+                result.get("scanned_at", ""),
+                int(result.get("components_found", 0) or 0),
+                int(result.get("new_components", 0) or 0),
+                "completed",
+            )
         except Exception as exc:  # noqa: BLE001 - 单仓库失败不阻断其余
             results.append({"config_id": cfg.get("id"), "status": "error", "error": str(exc)})
+            _record_history(
+                cfg.get("id", ""),
+                datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                0,
+                0,
+                "error",
+                str(exc),
+            )
     return results
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="OpenSCA registry scan bridge")
     parser.add_argument("--out", required=True)
+    parser.add_argument("--config-id", default="", help="仅扫描指定仓库配置（手动扫描）")
     args = parser.parse_args(argv)
     out_path = Path(args.out)
     payload: dict[str, object]
     try:
         # 桥接进程不提供 HTTP 鉴权：避免 service.registry 导入 auth 时因缺 JWT 密钥 fail-fast
         os.environ.setdefault("OPENSCA_REQUIRE_AUTH", "false")
-        results = run_scan()
+        results = run_scan(args.config_id or None)
         payload = {"ok": True, "result": results}
     except Exception as exc:  # noqa: BLE001
         payload = {"ok": False, "error": str(exc)}

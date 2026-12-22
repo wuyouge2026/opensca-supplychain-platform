@@ -50,9 +50,6 @@ type Server struct {
 	client          *http.Client
 	mux             *http.ServeMux
 	cancels         sync.Map // taskID -> context.CancelFunc
-	// legacy 反代命中统计（按 method+path 计数），供后续按使用频率迁移优先级参考
-	legacyUsageMu sync.Mutex
-	legacyUsage   map[string]int64
 }
 
 // New 构造 Server。runner 为 nil 时使用 UnavailableRunner（如实失败）。
@@ -118,7 +115,6 @@ func New(cfg config.Config, runner scanjob.Runner) (*Server, error) {
 		runner:          runner,
 		client:          &http.Client{Timeout: cfg.CallbackTimeout},
 		mux:             http.NewServeMux(),
-		legacyUsage:     map[string]int64{},
 	}
 	if s.client.Timeout <= 0 {
 		s.client.Timeout = 30 * time.Second
@@ -195,28 +191,14 @@ func (s *Server) registerRoutes() {
 		s.mux.Handle(item.prefix, s.requireInternal(proxy))
 	}
 
-	// legacy 扫描服务业务接口反代（绞杀者过渡）：
-	// Go 只接管 /api/internal/scanner/**、系统配置与 sidecar 路由；其余未迁入的 /api/**
-	// （/api/rulehub/*、/api/fix/*、/api/intel/*、/api/internal/graph/* 等）原样转发到
-	// 旧 Python api，Spring 只需把 SCANNER_BASE_URL/SCANNER_BUSINESS_URL 指向 Go。
-	// ServeMux 以更长模式优先：上方的精确路由与 sidecar 前缀不受影响。
-	if strings.TrimSpace(s.cfg.LegacyScannerURL) != "" {
-		proxy, err := newSidecarProxy(s.cfg.LegacyScannerURL, s.cfg.InternalToken)
-		if err != nil {
-			panic(fmt.Sprintf("legacy 扫描服务路由配置非法 (%s): %v", s.cfg.LegacyScannerURL, err))
-		}
-		legacyHandler := s.requireInternal(proxy)
-		s.mux.Handle("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// 旧 Python 的 AI 路由（/api/ai/*）与全局关闭 AI 的切流决策冲突：明确禁用，
-			// 内部 AI 调用统一走 /api/internal/ai/*（由 opensca-ai sidecar 承接）。
-			if r.URL.Path == "/api/ai" || strings.HasPrefix(r.URL.Path, "/api/ai/") {
-				writeError(w, http.StatusForbidden, "legacy AI 路由已禁用（全局 AI 关闭；内部 AI 请使用 /api/internal/ai/*）")
-				return
-			}
-			s.recordLegacyUsage(r.Method, r.URL.Path)
-			legacyHandler.ServeHTTP(w, r)
-		}))
-	}
+	// 旧 Python AI 路由保持禁用（全局 AI 关闭；内部 AI 统一走 /api/internal/ai/*）。
+	// 其余未注册的 /api/** 由 ServeMux 返回 404（旧 api 已删除，不再有 legacy 反代）。
+	s.mux.Handle("/api/ai", http.HandlerFunc(rejectLegacyAI))
+	s.mux.Handle("/api/ai/", http.HandlerFunc(rejectLegacyAI))
+}
+
+func rejectLegacyAI(w http.ResponseWriter, r *http.Request) {
+	writeError(w, http.StatusForbidden, "legacy AI 路由已禁用（全局 AI 关闭；内部 AI 请使用 /api/internal/ai/*）")
 }
 
 func (s *Server) requireInternal(next http.Handler) http.Handler {

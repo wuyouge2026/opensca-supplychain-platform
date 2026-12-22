@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -25,8 +24,7 @@ import (
 //   - GET  /api/license/spdx-ids
 //   - GET  /api/intel/state
 //   - GET  /api/rulehub/status
-// 响应结构与 Python 实现保持一致；其余 legacy 端点（/intel/collect、/rulehub/update、
-// /binary/upload、/vex/*、/api/internal/graph/* 等）继续经 Go 反代旧 api。
+// 响应结构与 Python 实现保持一致；所有原 legacy 业务端点已迁入 Go 或 sidecar。
 
 const maxComplianceFindings = 10000
 
@@ -44,35 +42,8 @@ func (s *Server) registerLegacyMigratedRoutes() {
 	s.mux.Handle("POST /api/intel/sources", s.requireInternal(http.HandlerFunc(s.handleIntelSources)))
 	s.mux.Handle("GET /api/rulehub/status", s.requireInternal(http.HandlerFunc(s.handleRulehubStatus)))
 	s.mux.Handle("POST /api/internal/graph/supply-chain", s.requireInternal(http.HandlerFunc(s.handleSupplyChainGraph)))
-	s.mux.Handle("GET /api/internal/scanner/legacy-usage", s.requireInternal(http.HandlerFunc(s.handleLegacyUsage)))
 	s.mux.Handle("POST /api/rulehub/update", s.requireInternal(http.HandlerFunc(s.handleRulehubUpdate)))
 	s.mux.Handle("POST /api/intel/collect", s.requireInternal(http.HandlerFunc(s.handleIntelCollect)))
-}
-
-// recordLegacyUsage 记录 legacy 反代请求（method + path，不含 query），用于按使用频率排序迁移。
-func (s *Server) recordLegacyUsage(method, path string) {
-	key := method + " " + path
-	s.legacyUsageMu.Lock()
-	s.legacyUsage[key]++
-	s.legacyUsageMu.Unlock()
-}
-
-func (s *Server) handleLegacyUsage(w http.ResponseWriter, r *http.Request) {
-	s.legacyUsageMu.Lock()
-	entries := make([]map[string]any, 0, len(s.legacyUsage))
-	for key, count := range s.legacyUsage {
-		method, path, _ := strings.Cut(key, " ")
-		entries = append(entries, map[string]any{"method": method, "path": path, "count": count})
-	}
-	s.legacyUsageMu.Unlock()
-	sort.Slice(entries, func(i, j int) bool {
-		ci, cj := entries[i]["count"].(int64), entries[j]["count"].(int64)
-		if ci != cj {
-			return ci > cj
-		}
-		return entries[i]["path"].(string) < entries[j]["path"].(string)
-	})
-	writeJSON(w, http.StatusOK, map[string]any{"usage": entries})
 }
 
 // ---- compliance ----

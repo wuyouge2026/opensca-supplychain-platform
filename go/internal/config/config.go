@@ -24,10 +24,6 @@ type Config struct {
 	// DocURL / AIURL 是最小 Python sidecar 的基址（文档渲染 / AI）。
 	DocURL string
 	AIURL  string
-	// LegacyScannerURL 是旧 Python 扫描服务基址（绞杀者过渡期 legacy 代理目标）：
-	// 未迁入的 /api/** 业务端点（rulehub/fix/intel/graph 等）原样反代到旧服务；
-	// 空串 = 不启用（未匹配的 /api/** 返回 404）。
-	LegacyScannerURL string
 	// ConfigFile 是系统配置 JSON 文件路径（替代 Python FileStorage 的 system_config 键）。
 	ConfigFile string
 	// CallbackTimeout 是扫描结果回调单次超时。
@@ -75,7 +71,6 @@ func Load() Config {
 		AllowedOutboundHosts:    splitCSV(os.Getenv("OPENSCA_ALLOWED_OUTBOUND_HOSTS")),
 		DocURL:                  env("OPENSCA_DOC_URL", "http://opensca-doc:8000"),
 		AIURL:                   env("OPENSCA_AI_URL", "http://opensca-ai:8000"),
-		LegacyScannerURL:        env("OPENSCA_LEGACY_SCANNER_URL", ""),
 		ConfigFile:              env("OPENSCA_GO_CONFIG_FILE", "/app/data/system_config.json"),
 		CallbackTimeout:         envDuration("OPENSCA_GO_CALLBACK_TIMEOUT", 30*time.Second),
 		TaskTimeout:             envDuration("OPENSCA_GO_TASK_TIMEOUT", 60*time.Minute),

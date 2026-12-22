@@ -119,7 +119,7 @@ func main() {
 func runImportConfig(args []string) int {
 	fs := flag.NewFlagSet("import-config", flag.ContinueOnError)
 	cfg := config.Load()
-	fromURL := fs.String("url", envOr("OPENSCA_LEGACY_SCANNER_URL", "http://api:8000"), "旧 Python 扫描服务根地址（不含 /api）")
+	fromURL := fs.String("url", "", "待导入配置的服务根地址（不含 /api；旧 Python api 已删除，需显式指定）")
 	token := fs.String("token", cfg.InternalToken, "内部凭据 X-Internal-Token")
 	out := fs.String("out", envOr("OPENSCA_GO_CONFIG_FILE", cfg.ConfigFile), "输出配置 JSON 路径")
 	disableAI := fs.Bool("disable-ai", true, "导入时强制 ai_enabled=false / llm_enabled=false")

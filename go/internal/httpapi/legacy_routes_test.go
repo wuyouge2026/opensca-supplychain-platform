@@ -11,8 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"opensca/go/internal/config"
 )
 
 func doRawJSON(t *testing.T, method, url, token string, body any) (int, any) {
@@ -340,13 +338,7 @@ func TestRulehubStatusRouteMigrated(t *testing.T) {
 }
 
 func TestIntelSourcesMigratedAndLegacyAIDisabled(t *testing.T) {
-	legacyHits := 0
-	legacy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		legacyHits++
-		_, _ = w.Write([]byte(`{"backend":"legacy"}`))
-	}))
-	defer legacy.Close()
-	ts := newTestServer(t, &fakeRunner{}, func(c *config.Config) { c.LegacyScannerURL = legacy.URL })
+	ts := newTestServer(t, &fakeRunner{}, nil)
 
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
 		code, bodyAny := doRawJSON(t, method, ts.URL+"/api/intel/sources", testToken, nil)
@@ -365,9 +357,6 @@ func TestIntelSourcesMigratedAndLegacyAIDisabled(t *testing.T) {
 	code, bodyAny := doRawJSON(t, http.MethodGet, ts.URL+"/api/ai/findings/1/suggestion", testToken, nil)
 	if code != http.StatusForbidden || !strings.Contains(fmt.Sprint(bodyAny), "legacy AI 路由已禁用") {
 		t.Errorf("legacy /api/ai/* 应被禁用: %d %v", code, bodyAny)
-	}
-	if legacyHits != 0 {
-		t.Errorf("legacy AI 路径不应转发旧 api: hits=%d", legacyHits)
 	}
 }
 
@@ -406,31 +395,5 @@ func TestSupplyChainGraphMigrated(t *testing.T) {
 	first := top[0].(map[string]any)
 	if first["id"] != "lib@2.0.0" || first["score"].(float64) != 40 || first["maxSeverity"] != "critical" {
 		t.Errorf("topNode = %v", first)
-	}
-}
-
-func TestLegacyUsageTracking(t *testing.T) {
-	legacy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"ok":true}`))
-	}))
-	defer legacy.Close()
-	ts := newTestServer(t, &fakeRunner{}, func(c *config.Config) { c.LegacyScannerURL = legacy.URL })
-	for i := 0; i < 2; i++ {
-		code, _ := doJSON(t, http.MethodPost, ts.URL+"/api/vex/parse", testToken, map[string]any{}, nil)
-		if code != http.StatusOK {
-			t.Fatalf("legacy binary status=%d", code)
-		}
-	}
-	code, bodyAny := doRawJSON(t, http.MethodGet, ts.URL+"/api/internal/scanner/legacy-usage", testToken, nil)
-	if code != http.StatusOK {
-		t.Fatalf("legacy-usage status=%d body=%v", code, bodyAny)
-	}
-	usage := bodyAny.(map[string]any)["usage"].([]any)
-	if len(usage) != 1 {
-		t.Fatalf("usage = %v", usage)
-	}
-	first := usage[0].(map[string]any)
-	if first["method"] != "POST" || first["path"] != "/api/vex/parse" || int(first["count"].(float64)) != 2 {
-		t.Errorf("usage entry = %v", first)
 	}
 }

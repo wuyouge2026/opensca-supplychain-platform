@@ -29,7 +29,9 @@ type Config struct {
 	PythonBin string
 	WorkDir   string
 	Timeout   time.Duration
-	Exec      ExecFunc
+	// ConfigID 非空时仅扫描指定私有仓库配置（手动扫描用）。
+	ConfigID string
+	Exec     ExecFunc
 }
 
 func ConfigFromEnv() Config {
@@ -103,6 +105,9 @@ func Run(ctx context.Context, cfg Config) ([]any, error) {
 	defer os.Remove(outPath)
 
 	args := []string{"-m", "opensca_scanner.service.registry_scan_bridge", "--out", outPath}
+	if strings.TrimSpace(cfg.ConfigID) != "" {
+		args = append(args, "--config-id", strings.TrimSpace(cfg.ConfigID))
+	}
 	env := append([]string{}, os.Environ()...)
 	pythonPath := strings.TrimSpace(os.Getenv("PYTHONPATH"))
 	if pythonPath == "" {

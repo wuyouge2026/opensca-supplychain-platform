@@ -343,3 +343,31 @@ docker build -t opensca-go:local .
 - **修正外部前提文档**：实测模型目录仅含 PyTorch/TF/Flax 权重、无 `.onnx`，`opensca-ai` 有 onnxruntime/transformers 但无 torch → 当前 AI 推理不可用（全局 AI 关闭，不阻断扫描）；training-worker 仅 Celery 存活，不等价于训练依赖就绪。
 - **legacy 归档计划**：新增 `.project/specs/go-migration/legacy-archive-plan.md`，明确归档前置条件、保留的 `training-worker`/sidecar 边界与后续归档动作；当前继续保留 `--profile legacy` 回滚开关。
 - 验证：`go test ./cmd/opensca-go ./internal/tasks ./internal/httpapi` 通过；重建镜像并部署双副本 healthy；启动日志输出匿名限流降级提示；外部前提脚本检查通过（仅 4 个预期告警）。
+
+### Phase 3u：私有仓库剩余端点迁移 + 历史 feed 回填（2026-12-22）
+
+- **私有仓库端点补齐**：
+  - `POST /api/registries/test-connection`：Go 实现 Nexus（`/service/rest/v1/status`）/Artifactory（`/artifactory/api/system/ping`）连通性测试，走 `guard.ValidateOutboundURL` SSRF 护栏、禁跟随重定向、支持 `config_id` 复用已保存凭据（不回显）。
+  - `POST /api/registries/{config_id}/scan`：校验配置存在/启用，调用 `registry_scan_bridge --config-id` 单配置扫描（并发扫描返回 409，失败 502/超时 504）。
+  - `GET /api/registries/{config_id}/history`：读取共享 `registry_scan_history.json`（bridge 每次成功/失败扫描均追加，0600 原子写，最多保留 500 条）。
+  - `GET /api/registries/{config_id}/state`：读取 Python `private_registry` 状态文件（`last_scan_time`/`total_scanned`）。
+- **历史回填**：新增 `opensca_scanner.service.intel_feed_backfill`（`--scan-results/--out-dir/--overwrite`），把 legacy `scan_results.json` findings 组件转为 `intel-components` feed（0600 原子写、去重）；实际当前卷内 legacy JSON 仅含 `_configs`/`_audit_events`、无历史 findings（回填 0 条），合成样例验证 1 扫描/2 组件正确写出。
+- 验证：Go 单测（registry routes 连接测试/禁用扫描/历史/状态/404、registrycfg、registryscan）通过；重建镜像部署双副本 healthy；live 创建配置 → 手动扫描（SSRF 拒绝，502）→ history 出现 error 记录 → state 正常 → 删除配置；Python 语法检查通过。
+- 剩余：仅生产外部旧客户端确认与 legacy 代码最终归档窗口（见 `legacy-archive-plan.md`）；环境级 `GITHUB_TOKEN`/`NVD_API_KEY`/torch/ONNX 前提需部署侧补齐。
+
+### Phase 3v：运维退出闸门与外部前提操作化（2026-12-22）
+
+- **legacy 命中持久化审计**：Go `recordLegacyUsage` 在保留内存计数的同时，把每次 legacy 反代命中追加到 `$DATA_DIR/legacy_usage.jsonl`（`OPENSCA_LEGACY_USAGE_FILE` 可覆盖，0600，跨重启/多副本可审计）；默认 legacy 反代关闭，正常情况下该文件不存在。
+- **归档就绪检查脚本**：新增 `scripts/ops/check-legacy-archive-readiness.ps1`（只读）：核查旧三件套未运行、Go `OPENSCA_LEGACY_SCANNER_URL` 为空、持久化命中日志为 0、各 Go 副本内存计数为空、私有仓库 Go 端点可用，并要求运维显式 `-ExternalConfirmed` 确认外部无旧客户端；`-Strict` 下 WARN 即非零。实测当前仅 1 个预期 WARN（`external-confirmation`），其余全部 OK。
+- **外部前提操作化**：`external-prerequisites.md` 增加每项前提的具体补齐步骤（Token 配置方式、AI 模型 torch/ONNX 二选一、训练镜像 `INSTALL_TRAINING_DEPS=true` 重建），自动核查脚本继续以 WARN 呈现而不伪造密钥/权重。
+- **验证**：`go test ./internal/httpapi` 通过（含 legacy 命中持久化日志断言）；Go 镜像重建并部署双副本 healthy；两个运维脚本 PowerShell 语法解析通过；归档就绪脚本输出 `warnings=1, failures=0`（仅等待外部客户端确认）。
+- 尚未执行旧代码删除：按 `legacy-archive-plan.md`，需运维确认外部客户端并保持 legacy 命中为 0 后再进入归档窗口。
+
+### Phase 3w：删除旧栈代码与镜像（2026-12-22）
+
+- **编排清理**：`docker-compose.yml` 与 `docker-compose.go.yml` 删除旧 `api` / `worker` / `beat` 服务定义及 `legacy` profile；`spring-api` / `web` 移除对 `api` 的依赖，base 中 Spring 扫描地址改为 `http://opensca-go:8000`。`docker compose ... config --services` 不再包含旧三件套，`--profile legacy` 也不再列出。
+- **部署脚本清理**：删除根目录 `deploy-containers.ps1`（旧栈一键部署）及仅针对旧 api 的 `smoke-d11.ps1` / `smoke-d11-b.ps1`；删除旧栈归档就绪脚本。
+- **Go legacy 反代删除**：移除 `LegacyScannerURL` 配置/环境变量、`/api/**` 旧 api 反代、`legacy-usage` 统计与持久化；未注册 `/api/**` 返回 404；`/api/ai/*` 保持 403 禁用；`import-config` 的 `--url` 需显式指定（默认不再指向旧 api:8000）。旧反代相关测试已移除。
+- **验证**：`go build ./...`、`go test ./internal/httpapi ./internal/config` 通过；Go 镜像重建并部署双副本 healthy；`/api/rulehub/status` 200、`/api/vex/parse` 404、`/api/ai/findings/1/suggestion` 403；compose 配置校验通过。
+- **镜像清理**：已执行 `docker image prune -f`（无悬挂镜像可回收）；旧栈没有独立镜像标签（旧 api/worker/beat 与 `training-worker`/sidecar 构建共用 `opensca-scanner:latest` 基础镜像），该基础镜像仍被 `opensca-go` 预编译构建、`opensca-doc` 构建和 `training-worker` 使用，故保留。
+- **共享 Python 代码保留**：`fastapi_app.py`、`celery_app.py` 及相关 service/routers 被 sidecar、训练 worker、迁移桥与既有测试引用，不是旧栈独占；旧栈部署入口（`api/worker/beat` 服务）已删除，共享模块保留以避免破坏 sidecar/training/bridge。

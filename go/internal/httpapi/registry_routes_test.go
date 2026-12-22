@@ -9,8 +9,11 @@ import (
 )
 
 func TestRegistryConfigRoutes_PersistAndMask(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "registry_configs.json")
+	tmp := t.TempDir()
+	file := filepath.Join(tmp, "registry_configs.json")
 	t.Setenv("OPENSCA_REGISTRY_CONFIGS_FILE", file)
+	t.Setenv("OPENSCA_REGISTRY_HISTORY_FILE", filepath.Join(tmp, "registry_scan_history.json"))
+	t.Setenv("OPENSCA_REGISTRY_STATE_DIR", filepath.Join(tmp, "registry_scans"))
 	ts := newTestServer(t, &fakeRunner{}, nil)
 	defer ts.Close()
 

@@ -1,9 +1,8 @@
 # ═══════════════════════════════════════════════════════════
-# OpenSCA Scanner — Docker Compose（旧 Python api/worker/beat 栈，现仅作 legacy 回滚基础）
+# OpenSCA Scanner — Docker Compose 基础栈（Go 切流主架构；需叠加 docker-compose.go.yml）
 # ═══════════════════════════════════════════════════════════
-# Phase 3n：当前切流部署必须叠加 docker-compose.go.yml（api/worker/beat 已在其中标记
-# profiles=legacy，不再默认启动；所有 Go 迁移/切流常量在该 overlay 中）。
-# 不要把旧栈与 Go 切流栈同时启动写同一 opensca-data/libpack 卷。
+# Phase 3w：旧 Python api/worker/beat 服务定义与 legacy profile 已删除。
+# 默认部署：docker compose -f docker-compose.yml -f docker-compose.go.yml up -d
 #
 # 目标:
 #   - 本机 Docker Desktop 可直接启动
@@ -123,122 +122,6 @@ services:
       # 主机侧 S3 API 挪到 9002，把 9000 让给业务后端；容器网络内仍为 minio:9000
       - "127.0.0.1:9002:9000"
       - "127.0.0.1:9001:9001"
-
-  api:
-    image: opensca-scanner:${SCANNER_TAG:-latest}
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        INSTALL_SCANNER_TOOLS: ${INSTALL_SCANNER_TOOLS:-false}
-        # 本地微调（模型管理）训练依赖；仅在需要本机训练时置 true（镜像 +1GB）
-        INSTALL_TRAINING_DEPS: ${INSTALL_TRAINING_DEPS:-false}
-    container_name: opensca-api
-    restart: unless-stopped
-    networks:
-      - opensca-net
-    depends_on:
-      redis:
-        condition: service_healthy
-      minio:
-        condition: service_healthy
-    volumes:
-      - opensca-data:/app/data
-      # 引擎离线库缓存 + 离线升级包根目录（断网时可整目录替换）
-      - trivy-cache:/app/.cache/trivy
-      - osv-cache:/app/.cache/osv-scanner
-      # DepReach/AppThreat vdb 漏洞数据（user_data_dir=/app/.local/share，重建不丢）
-      - appthreat-data:/app/.local/share
-      - libpack:/opt/opensca/libpack
-      - opensca-output:/app/output
-      - ./opensca_scanner/opensca_scanner:/app/opensca_scanner:ro
-      # RuleHub 规则库中心客户端代码（rulehub_update_task 子进程调用；只读挂载）
-      - ./rulehub:/opt/rulehub:ro
-      - ./config.json:/app/config.json:ro
-      - ./VERSION:/app/VERSION:ro
-      - ${OPENSCA_LINUX_CLI_PATH:-./docker/cli/opensca-cli}:/opt/opensca/bin/opensca-cli:ro
-      - ./opensca-cli:/opt/opensca/windows/opensca-cli:ro
-      - ${OPENSCA_MODEL_DIR:-D:/Thinkpad/Desktop/新的/供应链/chinese-roberta-wwm-ext}:/models/chinese-roberta-wwm-ext:ro
-      - libpack:/opt/opensca/libpack:ro
-      - ${OPENSCA_FINE_TUNED_DIR:-D:/Thinkpad/Desktop/新的/供应链/models/fine-tuned}:/models/fine-tuned:ro
-    environment:
-      DATABASE_URL: ""
-      OPENSCA_SCAN_RESULTS_PATH: /app/data/scan_results.json
-      # online=按原行为联网自更新；offline=只用 libpack 内的库（断网）
-      OPENSCA_NETWORK_MODE: ${OPENSCA_NETWORK_MODE:-online}
-      OPENSCA_LIBPACK_ROOT: ${OPENSCA_LIBPACK_ROOT:-/opt/opensca/libpack/current}
-      # 规则目录覆盖：libpack 是只读挂载（/proc/mounts 显示 ro），情报刷新写不进去。
-      # 指向可写的 /app/data/libpack/platform（由 refresh 脚本产出），未产出时该路径为空，
-      # rules_dir() 会因为找不到文件回落到包内默认规则——注意这是"静默回落"，
-      # 部署后务必确认规则确实来自这里（见 docs/platform-defect-audit-20261208.md）。
-      OPENSCA_RULES_DIR: ${OPENSCA_RULES_DIR:-/app/data/libpack/platform}
-      # CN 漏洞库 SQLite（2026-12-16）：cnVuln 引擎默认库；未显式配置时扫描器按
-      # OPENSCA_CN_VULN_DB → rules_dir()/vulndb.sqlite 解析，留空即用默认位置。
-      OPENSCA_CN_VULN_DB: ${OPENSCA_CN_VULN_DB:-}
-      # 规则库/特征库中心（RuleHub）：开启后各通道规则更新统一从规则中心拉取应用
-      OPENSCA_RULEHUB_ENABLED: ${OPENSCA_RULEHUB_ENABLED:-true}
-      OPENSCA_RULEHUB_URL: ${OPENSCA_RULEHUB_URL:-http://rulehub:8300}
-      OPENSCA_RULEHUB_TOKEN: ${OPENSCA_RULEHUB_TOKEN:-}
-      # 私有仓库 clone 凭据（可选）；内网仓库需同时在 OPENSCA_ALLOWED_OUTBOUND_HOSTS 里放行
-      # （api 的白名单声明见下方「服务间回调地址白名单」处；worker/beat 由本段透传）
-      OPENSCA_SCM_TOKEN: ${OPENSCA_SCM_TOKEN:-}
-      OPENSCA_SCM_USERNAME: ${OPENSCA_SCM_USERNAME:-}
-      # Chromium 浏览器缓存：构建期以 root 装到 /root/.cache/ms-playwright，
-      # 运行时 HOME=/app 会让 Playwright 找错路径——显式钉住（实测缺失时 PDF 报 launch 错误）
-      PLAYWRIGHT_BROWSERS_PATH: /opt/ms-playwright
-      # 容器内 HOME 必须固定：宿主机 HOME 会渗进来（实测为 Windows 路径），导致引擎缓存路径错乱
-      HOME: /app
-      # 让挂载的源码优先于镜像内安装副本（否则 console script 会导入旧代码）
-      PYTHONPATH: /app
-      # 离线环境：关闭 semgrep 的联网版本检查与遥测，避免被误判为不可用
-      SEMGREP_ENABLE_VERSION_CHECK: "0"
-      REDIS_URL: "redis://redis:6379/0"
-      MINIO_ENDPOINT: "minio:9000"
-      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-opensca}
-      MINIO_SECRET_KEY: "${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}"
-      MINIO_BUCKET: "opensca-artifacts"
-      # R-07：ScanCode 许可证深度引擎（独立 venv；为空则禁用）
-      SCANNER_SCANCODE_PATH: ${SCANNER_SCANCODE_PATH:-}
-
-      # 情报源凭据（2026-12-13）：
-      # 本服务用 os.getenv 读取这些值，但 compose 是显式 environment 白名单，
-      # 不在这里声明则宿主机 .env 里配了也不生效（此前 NVD_API_KEY/GITHUB_TOKEN
-      # 一直处于「配了没用」的状态）。留空即走匿名限速，功能不受影响。
-      NVD_API_KEY: ${NVD_API_KEY:-}
-      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
-      # 国内源（CNNVD/CNVD）：填了数据接口地址即启用采集，未填则跳过
-      CNNVD_API_URL: ${CNNVD_API_URL:-}
-      CNNVD_API_TOKEN: ${CNNVD_API_TOKEN:-}
-      CNVD_API_URL: ${CNVD_API_URL:-}
-      CNVD_API_TOKEN: ${CNVD_API_TOKEN:-}
-
-      # 已知漏洞去重集合上限（增量判断用，不是漏洞库大小）；默认 50000，最小 1000
-      OPENSCA_INTEL_KNOWN_IDS_LIMIT: ${OPENSCA_INTEL_KNOWN_IDS_LIMIT:-50000}
-
-
-      OPENSCA_REQUIRE_AUTH: ${OPENSCA_REQUIRE_AUTH:-true}
-      OPENSCA_ALLOW_DEFAULT_USERS: ${OPENSCA_ALLOW_DEFAULT_USERS:-false}
-      OPENSCA_JWT_SECRET: "${OPENSCA_JWT_SECRET:?OPENSCA_JWT_SECRET is required (>=32 bytes random)}"
-      OPENSCA_JWT_EXPIRY: "24"
-      OPENSCA_ENABLE_MOCK_DATA: ${OPENSCA_ENABLE_MOCK_DATA:-false}
-      OPENSCA_INTERNAL_TOKEN: "${OPENSCA_INTERNAL_TOKEN:?OPENSCA_INTERNAL_TOKEN is required}"
-      # 服务间回调地址白名单（Java 后端回调本服务）
-      OPENSCA_ALLOWED_OUTBOUND_HOSTS: ${OPENSCA_ALLOWED_OUTBOUND_HOSTS:-spring-api}
-      OPEN_SCA_CLI_PATH: ${OPEN_SCA_CLI_PATH:-}
-      OUTPUT_DIR: /app/output
-      DATA_DIR: /app/data
-      LOG_LEVEL: INFO
-    # 用 python -m 而非 console script：pip --target 安装的可执行脚本不在 PATH 上
-    command: python -m uvicorn opensca_scanner.service.fastapi_app:app --host 0.0.0.0 --port 8000
-    ports:
-      - "127.0.0.1:8000:8000"
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
-      interval: 20s
-      timeout: 10s
-      retries: 3
-      start_period: 20s
-
   spring-api:
     # A-10：镜像 tag 版本化。SPRING_API_TAG 由 deploy-containers.ps1 注入
     # （<VERSION>-<git_sha8>）；回滚 = 旧 tag 重新 up（见 docs/deploy/rollback-runbook）。
@@ -260,8 +143,6 @@ services:
       redis:
         condition: service_healthy
       minio:
-        condition: service_healthy
-      api:
         condition: service_healthy
     volumes:
       # 离线库包（规则库/特征库）只读挂载：/api/system/libpack 与系统设置页靠它读「生效版本 + 数据日期」
@@ -285,9 +166,9 @@ services:
       SPRING_DATASOURCE_PASSWORD: "${MYSQL_PASSWORD:?MYSQL_PASSWORD is required}"
       SPRING_REDIS_HOST: redis
       SPRING_REDIS_PORT: 6379
-      SCANNER_BASE_URL: http://api:8000/api/internal/scanner
+      SCANNER_BASE_URL: http://opensca-go:8000/api/internal/scanner
       # 扫描服务业务接口根地址（单一前门：浏览器只经 Java，Java 持内部凭据调用它）
-      SCANNER_BUSINESS_URL: http://api:8000/api
+      SCANNER_BUSINESS_URL: http://opensca-go:8000/api
       OPENSCA_JWT_SECRET: "${OPENSCA_JWT_SECRET:?OPENSCA_JWT_SECRET is required (>=32 bytes random)}"
       OPENSCA_INTERNAL_TOKEN: "${OPENSCA_INTERNAL_TOKEN:?OPENSCA_INTERNAL_TOKEN is required}"
       SCANNER_TRIVY_PATH: ${SCANNER_TRIVY_PATH:-}
@@ -301,7 +182,7 @@ services:
       # R-07：ScanCode 许可证深度（独立 venv，镜像内已安装；为空则禁用）
       SCANNER_SCANCODE_PATH: ${SCANNER_SCANCODE_PATH:-}
       # 供应链拓扑计算端点（扫描服务内部图接口）：算法在扫描服务侧，本服务只取数并转发
-      SCANNER_GRAPH_URL: ${SCANNER_GRAPH_URL:-http://api:8000/api/internal/graph/supply-chain}
+      SCANNER_GRAPH_URL: ${SCANNER_GRAPH_URL:-http://opensca-go:8000/api/internal/graph/supply-chain}
       # 离线库包信息（只读挂载 + 运行模式），供「规则库与特征库」页面展示
       OPENSCA_NETWORK_MODE: ${OPENSCA_NETWORK_MODE:-online}
       OPENSCA_LIBPACK_ROOT: ${OPENSCA_LIBPACK_ROOT:-/opt/opensca/libpack/current}
@@ -343,93 +224,6 @@ services:
       timeout: 10s
       retries: 5
       start_period: 40s
-
-  worker:
-    image: opensca-scanner:${SCANNER_TAG:-latest}
-    container_name: opensca-worker
-    restart: unless-stopped
-    networks:
-      - opensca-net
-    depends_on:
-      api:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      minio:
-        condition: service_healthy
-      # RuleHub 规则库中心：当前以宿主机进程运行（OPENSCA_RULEHUB_URL 指向
-      # host.docker.internal:8300），不做容器强依赖；容器化部署时可恢复
-      # depends_on rulehub 并把 URL 改回 http://rulehub:8300
-    volumes:
-      - opensca-data:/app/data
-      # 引擎离线库缓存 + 离线升级包根目录（断网时可整目录替换）
-      - trivy-cache:/app/.cache/trivy
-      - osv-cache:/app/.cache/osv-scanner
-      # DepReach/AppThreat vdb 漏洞数据（user_data_dir=/app/.local/share，重建不丢）
-      - appthreat-data:/app/.local/share
-      # 规则应用目标：worker 可写（rulehub_update_task 在此执行原子替换）
-      - libpack:/opt/opensca/libpack
-      - opensca-output:/app/output
-      - ./opensca_scanner/opensca_scanner:/app/opensca_scanner:ro
-      # RuleHub 规则库中心客户端代码（rulehub_update_task 子进程调用；只读挂载）
-      - ./rulehub:/opt/rulehub:ro
-      - ./config.json:/app/config.json:ro
-      - ./VERSION:/app/VERSION:ro
-      - ${OPENSCA_LINUX_CLI_PATH:-./docker/cli/opensca-cli}:/opt/opensca/bin/opensca-cli:ro
-      - ./opensca-cli:/opt/opensca/windows/opensca-cli:ro
-      - ${OPENSCA_MODEL_DIR:-D:/Thinkpad/Desktop/新的/供应链/chinese-roberta-wwm-ext}:/models/chinese-roberta-wwm-ext:ro
-      - ${OPENSCA_FINE_TUNED_DIR:-D:/Thinkpad/Desktop/新的/供应链/models/fine-tuned}:/models/fine-tuned:ro
-    environment:
-      DATABASE_URL: ""
-      OPENSCA_SCAN_RESULTS_PATH: /app/data/scan_results.json
-      # online=按原行为联网自更新；offline=只用 libpack 内的库（断网）
-      OPENSCA_NETWORK_MODE: ${OPENSCA_NETWORK_MODE:-online}
-      OPENSCA_LIBPACK_ROOT: ${OPENSCA_LIBPACK_ROOT:-/opt/opensca/libpack/current}
-      # 规则目录覆盖：libpack 是只读挂载（/proc/mounts 显示 ro），情报刷新写不进去。
-      # 指向可写的 /app/data/libpack/platform（由 refresh 脚本产出），未产出时该路径为空，
-      # rules_dir() 会因为找不到文件回落到包内默认规则——注意这是"静默回落"，
-      # 部署后务必确认规则确实来自这里（见 docs/platform-defect-audit-20261208.md）。
-      OPENSCA_RULES_DIR: ${OPENSCA_RULES_DIR:-/app/data/libpack/platform}
-      # CN 漏洞库 SQLite（2026-12-16）：cnVuln 引擎默认库；未显式配置时扫描器按
-      # OPENSCA_CN_VULN_DB → rules_dir()/vulndb.sqlite 解析，留空即用默认位置。
-      OPENSCA_CN_VULN_DB: ${OPENSCA_CN_VULN_DB:-}
-      # 规则库/特征库中心（RuleHub）：开启后各通道规则更新统一从规则中心拉取应用
-      OPENSCA_RULEHUB_ENABLED: ${OPENSCA_RULEHUB_ENABLED:-true}
-      OPENSCA_RULEHUB_URL: ${OPENSCA_RULEHUB_URL:-http://rulehub:8300}
-      OPENSCA_RULEHUB_TOKEN: ${OPENSCA_RULEHUB_TOKEN:-}
-      # 私有仓库 clone 凭据（可选）；内网仓库需同时在 OPENSCA_ALLOWED_OUTBOUND_HOSTS 里放行
-      # （api 的白名单声明见下方「服务间回调地址白名单」处；worker/beat 由本段透传）
-      OPENSCA_SCM_TOKEN: ${OPENSCA_SCM_TOKEN:-}
-      OPENSCA_SCM_USERNAME: ${OPENSCA_SCM_USERNAME:-}
-      # Chromium 浏览器缓存：构建期以 root 装到 /root/.cache/ms-playwright，
-      # 运行时 HOME=/app 会让 Playwright 找错路径——显式钉住（实测缺失时 PDF 报 launch 错误）
-      PLAYWRIGHT_BROWSERS_PATH: /opt/ms-playwright
-      # 容器内 HOME 必须固定：宿主机 HOME 会渗进来（实测为 Windows 路径），导致引擎缓存路径错乱
-      HOME: /app
-      # 让挂载的源码优先于镜像内安装副本（否则 console script 会导入旧代码）
-      PYTHONPATH: /app
-      # 离线环境：关闭 semgrep 的联网版本检查与遥测，避免被误判为不可用
-      SEMGREP_ENABLE_VERSION_CHECK: "0"
-      REDIS_URL: "redis://redis:6379/0"
-      MINIO_ENDPOINT: "minio:9000"
-      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-opensca}
-      MINIO_SECRET_KEY: "${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}"
-      MINIO_BUCKET: "opensca-artifacts"
-      OPEN_SCA_CLI_PATH: ${OPEN_SCA_CLI_PATH:-}
-      OUTPUT_DIR: /app/output
-      DATA_DIR: /app/data
-      LOG_LEVEL: INFO
-      # R-07：ScanCode 许可证深度引擎（扫描实际执行面在 worker；独立 venv 已入镜像）
-      SCANNER_SCANCODE_PATH: ${SCANNER_SCANCODE_PATH:-}
-    command: python -m celery -A opensca_scanner.service.celery_app worker --loglevel=info --concurrency=2
-    healthcheck:
-      test: ["CMD-SHELL", "python -m celery -A opensca_scanner.service.celery_app inspect ping -d celery@$$(hostname) | grep -q pong"]
-      interval: 30s
-      timeout: 15s
-      retries: 3
-      start_period: 30s
-
-  # 训练 worker：只消费 training 队列，与扫描 worker 隔离（训练吃 CPU/内存且耗时长）
   training-worker:
     image: opensca-scanner:${SCANNER_TAG:-latest}
     container_name: opensca-training-worker
@@ -463,42 +257,6 @@ services:
       timeout: 15s
       retries: 3
       start_period: 30s
-
-  beat:
-    image: opensca-scanner:${SCANNER_TAG:-latest}
-    container_name: opensca-beat
-    restart: unless-stopped
-    networks:
-      - opensca-net
-    depends_on:
-      redis:
-        condition: service_healthy
-    volumes:
-      - opensca-data:/app/data
-      # 引擎离线库缓存 + 离线升级包根目录（断网时可整目录替换）
-      - trivy-cache:/app/.cache/trivy
-      - osv-cache:/app/.cache/osv-scanner
-      # DepReach/AppThreat vdb 漏洞数据（user_data_dir=/app/.local/share，重建不丢）
-      - appthreat-data:/app/.local/share
-      - libpack:/opt/opensca/libpack
-      - opensca-output:/app/output
-      - ./opensca_scanner/opensca_scanner:/app/opensca_scanner:ro
-    environment:
-      REDIS_URL: "redis://redis:6379/0"
-      DATABASE_URL: ""
-      LOG_LEVEL: INFO
-      # 规则库/特征库中心（RuleHub）：开启后 beat 用 rulehub-update 调度替代旧 libpack-refresh
-      # （beat 只决定调度，实际拉取在 worker 执行；TOKEN 仅 worker 需要）
-      OPENSCA_RULEHUB_ENABLED: ${OPENSCA_RULEHUB_ENABLED:-true}
-      OPENSCA_RULEHUB_URL: ${OPENSCA_RULEHUB_URL:-http://rulehub:8300}
-    command: python -m celery -A opensca_scanner.service.celery_app beat --loglevel=info
-    healthcheck:
-      test: ["CMD-SHELL", "python -c \"import pathlib, sys; cmd = pathlib.Path('/proc/1/cmdline').read_bytes().replace(b'\\0', b' '); sys.exit(0 if b'celery' in cmd and b'beat' in cmd else 1)\""]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 20s
-
   web:
     image: public.ecr.aws/docker/library/nginx:1.27-alpine
     container_name: opensca-web
@@ -506,8 +264,6 @@ services:
     networks:
       - opensca-net
     depends_on:
-      api:
-        condition: service_healthy
       spring-api:
         condition: service_healthy
     volumes:
