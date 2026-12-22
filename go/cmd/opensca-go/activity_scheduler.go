@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"opensca/go/internal/config"
+	"opensca/go/internal/leader"
 	"opensca/go/internal/scan"
 )
 
@@ -28,7 +29,7 @@ func effectiveActivityMaxRepos(token string, configured int) int {
 	return configured
 }
 
-func startActivityRefresher(ctx context.Context, cfg config.Config) {
+func startActivityRefresher(ctx context.Context, cfg config.Config, lease *leader.Lease) {
 	interval := cfg.ActivityRefreshInterval
 	if interval <= 0 {
 		return
@@ -55,6 +56,9 @@ func startActivityRefresher(ctx context.Context, cfg config.Config) {
 	}
 	go func() {
 		run := func() {
+			if !acquireSchedulerLease(ctx, lease, "activity-refresh", interval) {
+				return
+			}
 			runCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 			defer cancel()
 			changed, err := scan.EnsureActivitySnapshot(runCtx, outPath, token, maxRepos, interval, nil, time.Now())

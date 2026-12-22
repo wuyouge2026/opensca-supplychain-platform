@@ -689,9 +689,10 @@ func (s *Scanner) runStages(ctx context.Context, st *scanState) []StageSummary {
 		active = append(active, stage)
 	}
 	type stageResult struct {
-		result any
-		skip   string
-		err    string
+		result   any
+		skip     string
+		err      string
+		degraded bool
 	}
 	results := map[string]stageResult{}
 	total := len(active)
@@ -700,8 +701,9 @@ func (s *Scanner) runStages(ctx context.Context, st *scanState) []StageSummary {
 	}
 	done := 0
 	for _, stage := range active {
+		degradationsBefore := len(st.degradations)
 		res, skip := stage.scan(ctx, st)
-		results[stage.name] = stageResult{result: res, skip: skip}
+		results[stage.name] = stageResult{result: res, skip: skip, degraded: len(st.degradations) > degradationsBefore}
 		done++
 		// 与 Python 一致：40 + floor(40 * done / total)
 		s.reportProgress(40+(40*done)/total, stage.name+" 完成")
@@ -709,13 +711,13 @@ func (s *Scanner) runStages(ctx context.Context, st *scanState) []StageSummary {
 	for _, stage := range active {
 		r := results[stage.name]
 		if r.skip != "" {
-			summary = append(summary, StageSummary{Stage: stage.name, Ran: false, Findings: 0, Error: r.skip})
+			summary = append(summary, StageSummary{Stage: stage.name, Ran: false, Degraded: true, Findings: 0, Error: r.skip})
 			continue
 		}
 		before := len(st.allFindings)
 		if stage.merge != nil {
 			if err := stage.merge(st, r.result); err != nil {
-				summary = append(summary, StageSummary{Stage: stage.name, Ran: false, Findings: 0, Error: "合并异常: " + err.Error()})
+				summary = append(summary, StageSummary{Stage: stage.name, Ran: false, Degraded: true, Findings: 0, Error: "合并异常: " + err.Error()})
 				continue
 			}
 		}
@@ -725,9 +727,12 @@ func (s *Scanner) runStages(ctx context.Context, st *scanState) []StageSummary {
 				added = counted
 			}
 		}
-		entry := StageSummary{Stage: stage.name, Ran: true, Findings: added, Error: ""}
+		entry := StageSummary{Stage: stage.name, Ran: true, Degraded: r.degraded, Findings: added, Error: ""}
 		if stage.coverageNote != nil {
 			entry.Note = stage.coverageNote(st, r.result)
+		}
+		if entry.Degraded && entry.Note == "" {
+			entry.Note = "存在降级，详见 detector_status.degradations"
 		}
 		summary = append(summary, entry)
 	}
@@ -761,6 +766,15 @@ func (s *Scanner) buildStages() []*engineStage {
 					return nil, "Trivy CLI 不可用: " + cfg.TrivyBin
 				}
 				items, err := RunTrivy(ctx, cfg.TrivyBin, cfg.ProjectPath, cfg.Trivy)
+				if err != nil && !cfg.Trivy.Offline {
+					// 联网更新 DB 失败（内网/镜像源不可达）时回退本地缓存离线扫描，并在降级记录中明示。
+					offlineOpts := cfg.Trivy
+					offlineOpts.Offline = true
+					if offlineItems, offlineErr := RunTrivy(ctx, cfg.TrivyBin, cfg.ProjectPath, offlineOpts); offlineErr == nil {
+						st.recordDegradation("trivy", "Trivy 联网更新失败，已使用本地缓存离线扫描", err.Error(), "warning")
+						return offlineItems, ""
+					}
+				}
 				if err != nil {
 					return nil, "Trivy 扫描失败: " + err.Error()
 				}

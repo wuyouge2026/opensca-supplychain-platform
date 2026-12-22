@@ -27,11 +27,13 @@ import (
 	"opensca/go/internal/guard"
 	"opensca/go/internal/intelfeed"
 	"opensca/go/internal/scan"
+
+	"github.com/bodgit/sevenzip"
 )
 
 // ScanRunner 是 Go 版扫描任务执行器（对应 Python service/scanner_runtime.py::ScannerRuntime）：
 //   - 输入：repo_url（git clone，含 SSRF 护栏与凭据注入）或 input_object_key（对象存储下载 +
-//     安全解包 zip/jar/war/tar.gz/tgz/tar；.7z 未迁入时如实报错）；
+//     安全解包 zip/jar/war/tar.gz/tgz/tar/.7z）；
 //   - 扫描：调用 internal/scan 的 Scanner（trivy/semgrep/osv-scanner/zizmor/opensca-cli + 默认规则）；
 //   - 输出：写出 result.json（摘要）与 report.json（完整报告）；若请求 formats 含 html/pdf，
 //     调用 opensca-doc sidecar（POST /api/internal/reports/render）渲染自包含 HTML/PDF 后
@@ -288,17 +290,18 @@ func (r *ScanRunner) buildScanConfig(request map[string]any, projectPath, output
 		// 部署方可在镜像内预置 nuclei 并通过 OPENSCA_DAST_PATH 提供默认工具路径
 		dastPath = strings.TrimSpace(os.Getenv("OPENSCA_DAST_PATH"))
 	}
+	offlineNetwork := scan.NetworkModeOffline()
 	cfg := scan.Config{
 		ProjectPath:           projectPath,
 		OutputDir:             outputDir,
 		Formats:               formats,
 		OpenSCABin:            strings.TrimSpace(os.Getenv("OPEN_SCA_CLI_PATH")),
 		TrivyBin:              reqString(request, "trivy_path", ""),
-		Trivy:                 scan.TrivyOptions{ScanType: reqString(request, "trivy_scan_type", "fs"), Timeout: scanTimeout},
+		Trivy:                 scan.TrivyOptions{ScanType: reqString(request, "trivy_scan_type", "fs"), Offline: offlineNetwork, Timeout: scanTimeout},
 		SemgrepBin:            reqString(request, "semgrep_path", ""),
 		Semgrep:               scan.SemgrepOptions{Config: reqString(request, "semgrep_config", "auto"), Timeout: scanTimeout},
 		OSVBin:                reqString(request, "osvscanner_path", ""),
-		OSV:                   scan.OSVOptions{Timeout: scanTimeout},
+		OSV:                   scan.OSVOptions{Offline: offlineNetwork, Timeout: scanTimeout},
 		DepreachPath:          reqString(request, "depreach_path", ""),
 		JellyBin:              reqString(request, "jelly_path", ""),
 		DastURL:               reqString(request, "dast_url", ""),
@@ -551,7 +554,7 @@ func safeJoin(destDir, memberName, kind string) (string, error) {
 
 var errNotTar = errors.New("not a tar archive")
 
-// extractArchive 解包 zip/jar/war/tar(.gz/.tgz)；.7z 未迁入时如实报错。
+// extractArchive 解包 zip/jar/war/tar(.gz/.tgz)/7z（统一做路径穿越与符号链接校验）。
 // 解包后目录为空 → 报错（防止 0 发现被误读成"很干净"）；单顶层目录 → 返回该目录。
 func extractArchive(archivePath, destDir string) (string, error) {
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
@@ -560,7 +563,9 @@ func extractArchive(archivePath, destDir string) (string, error) {
 	name := strings.ToLower(archivePath)
 	switch {
 	case strings.HasSuffix(name, ".7z"):
-		return "", fmt.Errorf("制品 %s 为 7z 格式：7z 解包尚未迁入 Go 主服务（Phase 2b），请转换为 zip/tar.gz 后重传", filepath.Base(archivePath))
+		if err := extract7z(archivePath, destDir); err != nil {
+			return "", err
+		}
 	case strings.HasSuffix(name, ".zip") || strings.HasSuffix(name, ".jar") || strings.HasSuffix(name, ".war"):
 		if err := extractZip(archivePath, destDir); err != nil {
 			return "", err
@@ -612,6 +617,53 @@ func extractZip(archivePath, destDir string) error {
 		}
 		if f.Mode()&os.ModeSymlink != 0 {
 			return fmt.Errorf("Unsafe zip member path: %s（拒绝符号链接成员）", f.Name)
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return err
+		}
+		dst, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+		if err != nil {
+			rc.Close()
+			return err
+		}
+		_, copyErr := io.Copy(dst, rc)
+		closeErr := dst.Close()
+		rc.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+	}
+	return nil
+}
+
+// extract7z 用纯 Go 7z 读取器解包（LZMA/LZMA2/Deflate/BZip2/PPMd 等），
+// 与 zip/tar 同口径拒绝路径穿越和符号链接成员。
+func extract7z(archivePath, destDir string) error {
+	zr, err := sevenzip.OpenReader(archivePath)
+	if err != nil {
+		return fmt.Errorf("制品不是有效的 7z 包: %s（%v）", filepath.Base(archivePath), err)
+	}
+	defer zr.Close()
+	for _, f := range zr.File {
+		target, err := safeJoin(destDir, f.Name, "7z")
+		if err != nil {
+			return err
+		}
+		if f.FileInfo().IsDir() {
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return err
+			}
+			continue
+		}
+		if f.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("Unsafe 7z member path: %s（拒绝符号链接成员）", f.Name)
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err

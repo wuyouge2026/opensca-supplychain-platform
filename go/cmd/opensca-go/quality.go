@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"opensca/go/internal/leader"
 	"opensca/go/internal/quality"
 )
 
@@ -52,7 +53,7 @@ func runQuality(dataset, libpack, outDir string) (map[string]any, string, string
 
 // startQualityChecker 按 OPENSCA_GO_QUALITY_CHECK_INTERVAL（默认 168h=每周）运行检测质量自检；
 // <=0 关闭。旧 beat 的 detection_quality_task 通过 OPENSCA_GO_OWNS_DETECTION_QUALITY=1 跳过。
-func startQualityChecker(ctx context.Context) {
+func startQualityChecker(ctx context.Context, lease *leader.Lease) {
 	interval := 168 * time.Hour
 	if raw := strings.TrimSpace(os.Getenv("OPENSCA_GO_QUALITY_CHECK_INTERVAL")); raw != "" {
 		d, err := time.ParseDuration(raw)
@@ -71,6 +72,9 @@ func startQualityChecker(ctx context.Context) {
 	libpack := strings.TrimSpace(os.Getenv("OPENSCA_LIBPACK_ROOT"))
 	go func() {
 		run := func() {
+			if !acquireSchedulerLease(ctx, lease, "quality-check", interval) {
+				return
+			}
 			report, jsonPath, mdPath, err := runQuality("", libpack, outDir)
 			if err != nil {
 				log.Printf("检测质量自检失败: %v", err)

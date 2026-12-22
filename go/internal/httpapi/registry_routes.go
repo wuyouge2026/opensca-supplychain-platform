@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"strings"
@@ -208,6 +209,24 @@ func (s *Server) handleScanRegistry(w http.ResponseWriter, r *http.Request) {
 	}
 	scanCfg := registryscan.ConfigFromEnv()
 	scanCfg.ConfigID = id
+	if s.leader != nil {
+		lockName := "registry-scan-config:" + id
+		locked, err := s.leader.TryAcquire(r.Context(), lockName, scanCfg.Timeout+30*time.Second)
+		if err != nil {
+			log.Printf("tasks: 获取私有仓库扫描锁失败 config=%s: %v", id, err)
+			writeError(w, http.StatusServiceUnavailable, "扫描锁服务不可用，请稍后重试")
+			return
+		}
+		if !locked {
+			writeError(w, http.StatusConflict, "该私有仓库正在被其他副本扫描，请稍后重试")
+			return
+		}
+		defer func() {
+			relCtx, relCancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer relCancel()
+			s.leader.Release(relCtx, lockName)
+		}()
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), scanCfg.Timeout+10*time.Second)
 	defer cancel()
 	results, err := registryscan.Run(ctx, scanCfg)

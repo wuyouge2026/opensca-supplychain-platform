@@ -9,12 +9,13 @@ import (
 	"time"
 
 	"opensca/go/internal/intelcollect"
+	"opensca/go/internal/leader"
 )
 
 // startIntelCollector 承接旧 Celery beat 的 intel-collect-every-6-hours：
 // 默认 6h（OPENSCA_GO_INTEL_COLLECT_INTERVAL，<=0 关闭）；旧 worker/beat 设
 // OPENSCA_GO_OWNS_INTEL_COLLECT=1 让 intel_collect_task 跳过，避免重复采集。
-func startIntelCollector(ctx context.Context) {
+func startIntelCollector(ctx context.Context, lease *leader.Lease) {
 	interval := 6 * time.Hour
 	if raw := strings.TrimSpace(os.Getenv("OPENSCA_GO_INTEL_COLLECT_INTERVAL")); raw != "" {
 		d, err := time.ParseDuration(raw)
@@ -34,6 +35,9 @@ func startIntelCollector(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				if !acquireSchedulerLease(ctx, lease, "intel-collect", interval) {
+					continue
+				}
 				res, err := intelcollect.Run(ctx, intelcollect.ConfigFromEnv())
 				if errors.Is(err, intelcollect.ErrAlreadyRunning) {
 					continue

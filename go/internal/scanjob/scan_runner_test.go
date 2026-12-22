@@ -491,6 +491,39 @@ func TestScanRunner_ZipSlipRejected(t *testing.T) {
 	}
 }
 
+func TestExtractArchive_7zAndTraversal(t *testing.T) {
+	const normal7z = `N3q8ryccAAQX596aZwAAAAAAAAAUAAAAAAAAAC6SHucBAAhoZWxsbyA3egoA4ABYAFJdAACBMweuD86xsaEJCpAPXnG54Cm1ZB28oOI/wxbOHGD8RDh3MrkPGKZSYqwZisrdwoynwII3fwj9XiCQq1fyaywYQXcJ+aTZEq9/Wt0V8LwAAAAAFwYNAQlaAAcLAQABISEBGAxZAAA=`
+	const traversal7z = `N3q8ryccAASbLSJlZQAAAAAAAAAUAAAAAAAAAAY5RckBAARldmlsCgDgAFwAVF0AAIEzB64P4OxyY2JL5uxbXUyoi6d6oQAlIo8pjQtCjK7l824M92Aklq3EW3E25gBCmFBAWEmlM8SFiam21Oa32Ea93IZ30M6geQQ2jmXe8Tcch4AAABcGCQEJXAAHCwEAASEhARgMXQAA`
+
+	normalRaw, _ := base64.StdEncoding.DecodeString(normal7z)
+	dir := t.TempDir()
+	normalPath := filepath.Join(dir, "normal.7z")
+	if err := os.WriteFile(normalPath, normalRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	project, err := extractArchive(normalPath, filepath.Join(dir, "unpacked"))
+	if err != nil {
+		t.Fatalf("7z extract: %v", err)
+	}
+	body, err := os.ReadFile(filepath.Join(project, "hello.txt"))
+	if err != nil || string(body) != "hello 7z\n" {
+		t.Fatalf("7z content = %q, err=%v", body, err)
+	}
+
+	badRaw, _ := base64.StdEncoding.DecodeString(traversal7z)
+	badPath := filepath.Join(dir, "traversal.7z")
+	if err := os.WriteFile(badPath, badRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = extractArchive(badPath, filepath.Join(dir, "evil"))
+	if err == nil || !strings.Contains(err.Error(), "Unsafe 7z member path") {
+		t.Fatalf("7z-slip should be rejected, got: %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "evil.txt")); statErr == nil {
+		t.Fatal("7z traversal wrote outside destination")
+	}
+}
+
 func TestScanRunner_Rejects7zAndMissingInput(t *testing.T) {
 	artifactsRoot := t.TempDir()
 	store, _ := artifacts.NewLocalStore(artifactsRoot)

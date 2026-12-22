@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"opensca/go/internal/leader"
 	"opensca/go/internal/registryscan"
 )
 
@@ -37,7 +38,7 @@ func runRegistryScan(args []string) int {
 // startRegistryScanner 承接旧 Celery beat 的 registry-scan-every-24-hours：
 // 默认 24h（OPENSCA_GO_REGISTRY_SCAN_INTERVAL，<=0 关闭）；旧 worker/beat 设
 // OPENSCA_GO_OWNS_SCAN_REGISTRIES=1 让 scan_registries_task 跳过，避免重复扫描。
-func startRegistryScanner(ctx context.Context) {
+func startRegistryScanner(ctx context.Context, lease *leader.Lease) {
 	interval := 24 * time.Hour
 	if raw := strings.TrimSpace(os.Getenv("OPENSCA_GO_REGISTRY_SCAN_INTERVAL")); raw != "" {
 		d, err := time.ParseDuration(raw)
@@ -57,6 +58,9 @@ func startRegistryScanner(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				if !acquireSchedulerLease(ctx, lease, "registry-scan", interval) {
+					continue
+				}
 				res, err := registryscan.Run(ctx, registryscan.ConfigFromEnv())
 				if errors.Is(err, registryscan.ErrAlreadyRunning) {
 					continue

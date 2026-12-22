@@ -154,8 +154,8 @@ func TestSystemConfigGetPutAndPersistence(t *testing.T) {
 	ts := newTestServer(t, &fakeRunner{}, func(cfg *config.Config) { cfg.ConfigFile = configFile })
 
 	code, body := doJSON(t, http.MethodGet, ts.URL+"/api/internal/system/config", testToken, nil, nil)
-	if code != http.StatusOK || len(body) != 0 {
-		t.Fatalf("initial config = %d %#v", code, body)
+	if code != http.StatusOK || body["ai_enabled"] != true || body["llm_enabled"] != true {
+		t.Fatalf("initial config = %d %#v, want ai/llm default true", code, body)
 	}
 	// 非管理员角色不能改系统配置
 	code, body = doJSON(t, http.MethodPut, ts.URL+"/api/system/config", testToken,

@@ -65,3 +65,35 @@ func TestWriteToDir_RejectsEmptyTaskID(t *testing.T) {
 		t.Fatal("expected error for empty businessTaskID")
 	}
 }
+
+func TestPruneDir_RetentionAndMaxFiles(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	for i := 0; i < 5; i++ {
+		name := filepath.Join(dir, "scan-"+string(rune('a'+i))+".json")
+		if err := os.WriteFile(name, []byte(`{}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		mod := now.Add(-time.Duration(5-i) * time.Hour)
+		if i == 0 {
+			mod = now.Add(-40 * 24 * time.Hour) // 超过保留期
+		}
+		if err := os.Chtimes(name, mod, mod); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 保留最多 2 个、最长 30 天：a 过期删除，剩 b/c/d/e -> 保留最新 d/e。
+	PruneDir(dir, now, 2, 30*24*time.Hour)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("remaining files = %d, want 2", len(entries))
+	}
+	for _, e := range entries {
+		if e.Name() != "scan-d.json" && e.Name() != "scan-e.json" {
+			t.Fatalf("unexpected remaining file %s", e.Name())
+		}
+	}
+}

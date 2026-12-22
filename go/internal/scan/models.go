@@ -97,6 +97,7 @@ type DimensionScores struct {
 type StageSummary struct {
 	Stage    string `json:"stage"`
 	Ran      bool   `json:"ran"`
+	Degraded bool   `json:"degraded,omitempty"`
 	Findings int    `json:"findings"`
 	Error    string `json:"error"`
 	Note     string `json:"note,omitempty"`

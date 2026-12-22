@@ -28,6 +28,7 @@ import (
 	"opensca/go/internal/configstore"
 	"opensca/go/internal/engine"
 	"opensca/go/internal/guard"
+	leaderpkg "opensca/go/internal/leader"
 	"opensca/go/internal/registrycfg"
 	"opensca/go/internal/scanjob"
 	"opensca/go/internal/tasks"
@@ -46,6 +47,7 @@ type Server struct {
 	bgCancel        context.CancelFunc
 	store           *configstore.Store
 	registryConfigs *registrycfg.Store
+	leader          *leaderpkg.Lease
 	runner          scanjob.Runner
 	client          *http.Client
 	mux             *http.ServeMux
@@ -62,6 +64,10 @@ func New(cfg config.Config, runner scanjob.Runner) (*Server, error) {
 		return nil, fmt.Errorf("加载系统配置失败: %w", err)
 	}
 	registryConfigs, err := registrycfg.New("")
+	if err != nil {
+		return nil, err
+	}
+	schedulerLease, err := leaderpkg.New(cfg.RedisURL)
 	if err != nil {
 		return nil, err
 	}
@@ -112,6 +118,7 @@ func New(cfg config.Config, runner scanjob.Runner) (*Server, error) {
 		redisTasks:      redisTasks,
 		store:           store,
 		registryConfigs: registryConfigs,
+		leader:          schedulerLease,
 		runner:          runner,
 		client:          &http.Client{Timeout: cfg.CallbackTimeout},
 		mux:             http.NewServeMux(),
@@ -147,6 +154,9 @@ func (s *Server) Registry() tasks.Backend { return s.registry }
 func (s *Server) Close() error {
 	if s.bgCancel != nil {
 		s.bgCancel()
+	}
+	if s.leader != nil {
+		_ = s.leader.Close()
 	}
 	return s.registry.Close()
 }

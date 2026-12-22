@@ -21,6 +21,7 @@ import (
 	"opensca/go/internal/config"
 	"opensca/go/internal/configstore"
 	"opensca/go/internal/httpapi"
+	"opensca/go/internal/leader"
 	"opensca/go/internal/scanjob"
 )
 
@@ -96,11 +97,18 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	startActivityRefresher(ctx, cfg)
-	startRulehubUpdater(ctx)
-	startQualityChecker(ctx)
-	startIntelCollector(ctx)
-	startRegistryScanner(ctx)
+	schedulerLease, err := leader.New(cfg.RedisURL)
+	if err != nil {
+		log.Fatalf("初始化调度租约客户端失败: %v", err)
+	}
+	if schedulerLease != nil {
+		defer func() { _ = schedulerLease.Close() }()
+	}
+	startActivityRefresher(ctx, cfg, schedulerLease)
+	startRulehubUpdater(ctx, schedulerLease)
+	startQualityChecker(ctx, schedulerLease)
+	startIntelCollector(ctx, schedulerLease)
+	startRegistryScanner(ctx, schedulerLease)
 	go func() {
 		log.Printf("opensca-go listening on %s (version=%s)", cfg.Addr, cfg.Version)
 		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

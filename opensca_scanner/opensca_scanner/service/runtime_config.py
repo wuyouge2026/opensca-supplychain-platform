@@ -34,6 +34,10 @@ DEFAULT_SYSTEM_CONFIG: dict[str, Any] = {
     "autoSbom": True,
     "logLevel": "INFO",
     "maxConcurrentScans": 3,
+    # 产品默认开启全局 AI/LLM；system_config.json 显式 false 时仍可关闭
+    "ai_enabled": True,
+    "llm_enabled": True,
+    "llm_anonymize_paths": True,
 }
 
 

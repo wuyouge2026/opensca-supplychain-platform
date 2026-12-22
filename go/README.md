@@ -392,3 +392,26 @@ docker build -t opensca-go:local .
 - 通过 Go `PUT /api/system/config` 将全局配置更新为 `ai_enabled=true`、`llm_enabled=true`（其余配置保留：`ai_model_path=/app/data/models/ft_20260924075454`、`ai_threshold=0.5`、`llm_endpoint=https://aip.b.qianxin-inc.cn/v1`、`llm_model=Qwen4-35B-A3B`，`llm_api_key` 已配置不回显）。
 - 已验证 `system_config.json` 两个开关均为 true；Spring 扫描会按 `enableAi || ai_enabled` / `llm_enabled` 透传给 Go，AI 恶意包模型使用已验证可用的微调 ONNX 产物。
 - 回退方式：系统设置或 `PUT /api/system/config` 将两者改回 false。
+
+### Phase 4a：多副本一致性、调度选主、引擎降级与情报 feed 治理（2026-12-22）
+
+- **系统配置多副本同步**：`configstore.Store` 文件模式读取前从磁盘重新加载（副本 A PUT 后副本 B 立即读到新值）；`Merge` 使用跨进程 `<config>.lock` 目录锁（含 15s 陈旧锁回收）+ 锁内重读最新配置后合并，避免并发覆盖；文件缺失/未设置字段时默认 `ai_enabled=true`/`llm_enabled=true`（显式 false 仍生效）。
+- **定时任务跨副本选主**：新增 `internal/leader`（Redis SET NX 租约）与 `acquireSchedulerLease`；`activity-refresh`、`rulehub-update`、`quality-check`、`intel-collect`、`registry-scan` 每轮只有一个副本执行；私有仓库手动扫描通过 `registry-scan-config:<id>` 租约跨副本互斥（冲突返回 409），结束后释放。实测启动后 Redis 存在 `activity-refresh`/`quality-check` 锁且仅副本 1 执行质量自检。
+- **Trivy/OSV 离线策略与降级展示**：`OPENSCA_NETWORK_MODE=offline`（含 air-gapped 等别名）时 Trivy/OSV 自动 `--skip-db-update`/`--offline`；联网 Trivy 失败时自动回退本地缓存离线重试并记录 `degradations`；`StageSummary` 新增 `degraded` 字段，失败/跳过阶段明确标记。
+- **情报 feed 治理**：Go 扫描写 feed 后按 `OPENSCA_INTEL_FEED_RETENTION_DAYS`（默认 30 天）与 `OPENSCA_INTEL_FEED_MAX_FILES`（默认 2000）裁剪；Python `intel_bridge` 新增 `intel-feed-cache.json`（按 mtime/size 缓存解析结果），未变 feed 不重复解析。
+- **AI/LLM 默认与隐私**：Python `runtime_config` 默认 AI/LLM/匿名化开启；运行配置已设 `llm_anonymize_paths=true`；LLM 真实调用冒烟通过：`/api/internal/copilot/status` `available=true`，`/api/internal/copilot/chat` 返回 `pong`（Qwen4-35B-A3B）。
+- **测试与部署**：新增 configstore 跨实例 reload/并发 Merge、intelfeed 保留策略、Redis leader 租约集成测试；重建 Go 镜像并部署双副本 healthy；`/tmp` 下 leader 集成测试 PASS；.env 增加 `GITHUB_TOKEN=`/`NVD_API_KEY=` 待填项（仅空占位，不伪造密钥）。
+
+### Phase 4b：支持 `.7z` 制品解包（2026-12-22）
+
+- Go 扫描解包新增 `extract7z`（`github.com/bodgit/sevenzip` 纯 Go 7z 读取器），支持 zip/jar/war/tar.gz/tgz/tar/7z 统一入口；与 zip/tar 同口径做路径穿越（`safeJoin`）与符号链接成员拒绝。
+- 无效 7z 保留可读错误“制品不是有效的 7z 包”；解压为空仍拒绝扫描（避免 0 发现假成功）；单顶层目录仍自动返回该目录。
+- 新增测试：有效 7z 解包内容校验、7z-slip `../evil.txt` 拒绝且不写出目标目录、无效 7z 错误；`go test ./internal/scanjob ./...` 通过；`go mod tidy` 补齐 sevenzip 及其纯 Go 依赖。
+- 说明：IAST/Fuzzing 仍保持“外部报告接入 + 内置启发式”边界，未改为完整动态引擎。
+
+### Phase 4c：Trivy 离线运行模式配置（2026-12-22）
+
+- `.env` 已显式设置 `OPENSCA_NETWORK_MODE=offline`；Go 副本重建后容器环境确认 `OPENSCA_NETWORK_MODE=offline`。
+- 预置离线 DB 已存在于共享卷：`/app/.cache/trivy/db/trivy.db` + `metadata.json`（约 1.9GB）。
+- 实测扫描 #158（Spring→Go）：`status=COMPLETED`、`findings=10`、`trivy_ran=True`、`trivy_findings=4`、`trivy_error=`（离线跳过 DB 更新，无网络失败/降级）。
+- `.env.example` 增补 `OPENSCA_NETWORK_MODE=offline` 说明；离线 DB 需更新时，可在联网窗口临时切回 `online` 执行一次 Trivy 扫描或 `docker exec opensca-opensca-go-1 trivy image --download-db-only --cache-dir /app/.cache/trivy` 后切回 `offline`。

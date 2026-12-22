@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -87,10 +89,68 @@ func Build(report *scan.Report, businessTaskID, projectID, projectName string, n
 	return feed
 }
 
-// Write 原子写入 feed 文件（0600）；返回文件路径。
+// Write 原子写入 feed 文件（0600），并按保留策略裁剪旧文件；返回文件路径。
 func Write(report *scan.Report, businessTaskID, projectID, projectName string) (string, error) {
 	dir := DirFromEnv()
-	return WriteToDir(dir, report, businessTaskID, projectID, projectName, time.Now())
+	now := time.Now()
+	path, err := WriteToDir(dir, report, businessTaskID, projectID, projectName, now)
+	if err != nil {
+		return "", err
+	}
+	PruneDir(dir, now, feedMaxFiles(), feedRetention())
+	return path, nil
+}
+
+func feedMaxFiles() int {
+	if raw := strings.TrimSpace(os.Getenv("OPENSCA_INTEL_FEED_MAX_FILES")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			return n
+		}
+	}
+	return 2000
+}
+
+func feedRetention() time.Duration {
+	if raw := strings.TrimSpace(os.Getenv("OPENSCA_INTEL_FEED_RETENTION_DAYS")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			return time.Duration(n) * 24 * time.Hour
+		}
+	}
+	return 30 * 24 * time.Hour
+}
+
+// PruneDir 清理超过 maxAge 的 feed，并仅保留最新的 maxFiles 个。
+func PruneDir(dir string, now time.Time, maxFiles int, maxAge time.Duration) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type item struct {
+		path string
+		mod  time.Time
+	}
+	items := make([]item, 0, len(entries))
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		p := filepath.Join(dir, e.Name())
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		if maxAge > 0 && now.Sub(info.ModTime()) > maxAge {
+			_ = os.Remove(p)
+			continue
+		}
+		items = append(items, item{path: p, mod: info.ModTime()})
+	}
+	if maxFiles > 0 && len(items) > maxFiles {
+		sort.Slice(items, func(i, j int) bool { return items[i].mod.After(items[j].mod) })
+		for _, it := range items[maxFiles:] {
+			_ = os.Remove(it.path)
+		}
+	}
 }
 
 // WriteToDir 写入指定目录（测试/复用）。
