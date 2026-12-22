@@ -32,6 +32,8 @@ LABEL org.opencontainers.image.version="1.0.0"
 ARG APT_MIRROR=""
 ARG PIP_INDEX_URL=""
 ARG PIP_CONSTRAINTS="/app/constraints.txt"
+# PyTorch CPU wheel 索引（默认官方 CPU 源；内网可传镜像源）
+ARG TORCH_INDEX_URL="https://download.pytorch.org/whl/cpu"
 
 # ── 安全：创建非 root 用户 ──
 RUN groupadd -r opensca && useradd -r -g opensca -d /app -s /sbin/nologin opensca \
@@ -41,6 +43,10 @@ RUN groupadd -r opensca && useradd -r -g opensca -d /app -s /sbin/nologin opensc
 RUN set -eux; \
     if [ -n "${APT_MIRROR}" ]; then \
       sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR}|g" \
+        /etc/apt/sources.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true; \
+    else \
+      # 容器访问 http://deb.debian.org 可能被网络阻断；未配置镜像源时改走 HTTPS
+      sed -i 's|http://deb.debian.org|https://deb.debian.org|g; s|http://security.debian.org|https://security.debian.org|g' \
         /etc/apt/sources.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true; \
     fi; \
     apt-get update && apt-get install -y --no-install-recommends \
@@ -57,7 +63,10 @@ RUN --mount=type=cache,target=/root/.cache/pip \
       fastapi uvicorn pydantic pydantic-settings python-multipart PyYAML \
       httpx celery redis numpy rich requests \
       onnxruntime==1.32.0 transformers==5.27.1 tokenizers==0.23.3 \
-      depreach==0.2.0
+      onnx depreach==0.2.0
+# 恶意包 AI 模型 PyTorch 推理（CPU wheel，约 223MB；ONNX 推理仍优先，PyTorch 作为回退/微调）
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --no-cache-dir --index-url "${TORCH_INDEX_URL}" torch==2.16.0+cpu
 
 # ── 应用代码 ──
 COPY opensca_scanner/opensca_scanner/ /app/opensca_scanner/

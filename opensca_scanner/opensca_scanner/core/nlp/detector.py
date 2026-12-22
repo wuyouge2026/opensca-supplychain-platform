@@ -97,11 +97,46 @@ class MaliciousDetector:
         if self._model is None:
             auto_model, _ = _load_transformers()
             logger.info(f"正在加载 AI 模型: {self.model_path}")
-            self._model = auto_model.from_pretrained(self.model_path, num_labels=2)
-            self._model.eval()
-            self._model.to(self.device)
+            try:
+                model = auto_model.from_pretrained(self.model_path, num_labels=2)
+            except Exception as exc:
+                model = self._load_legacy_pytorch_model(auto_model, exc)
+            model.eval()
+            model.to(self.device)
+            self._model = model
             logger.info("AI 模型加载完成")
         return self._model
+
+    def _load_legacy_pytorch_model(self, auto_model, original_error: Exception):
+        """兼容旧非 zip 格式 pytorch_model.bin。
+
+        torch>=2.6 默认 weights_only=True，transformers 5.x 直接加载旧权重会抛
+        UnpicklingError；部分开源中文模型（如 chinese-roberta-wwm-ext）的权重就是
+        旧序列化格式。仅在模型目录为运维显式配置的可信本地目录时回退
+        weights_only=False，并忽略 base 模型缺失的随机分类头（strict=False）。
+        """
+        msg = str(original_error)
+        if "weights_only" not in msg:
+            raise original_error
+        bin_path = os.path.join(self.model_path, "pytorch_model.bin")
+        if not os.path.isfile(bin_path):
+            raise original_error
+        import torch
+        from transformers import AutoConfig
+
+        config = AutoConfig.from_pretrained(self.model_path, num_labels=2)
+        model = auto_model.from_config(config)
+        state = torch.load(bin_path, map_location="cpu", weights_only=False)
+        if isinstance(state, dict) and "state_dict" in state and isinstance(state["state_dict"], dict):
+            state = state["state_dict"]
+        missing, unexpected = model.load_state_dict(state, strict=False)
+        logger.warning(
+            "旧格式 PyTorch 权重已按 weights_only=False 加载: path=%s missing=%d unexpected=%d",
+            bin_path,
+            len(missing),
+            len(unexpected),
+        )
+        return model
 
     @property
     def onnx_session(self):

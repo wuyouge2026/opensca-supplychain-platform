@@ -371,3 +371,24 @@ docker build -t opensca-go:local .
 - **验证**：`go build ./...`、`go test ./internal/httpapi ./internal/config` 通过；Go 镜像重建并部署双副本 healthy；`/api/rulehub/status` 200、`/api/vex/parse` 404、`/api/ai/findings/1/suggestion` 403；compose 配置校验通过。
 - **镜像清理**：已执行 `docker image prune -f`（无悬挂镜像可回收）；旧栈没有独立镜像标签（旧 api/worker/beat 与 `training-worker`/sidecar 构建共用 `opensca-scanner:latest` 基础镜像），该基础镜像仍被 `opensca-go` 预编译构建、`opensca-doc` 构建和 `training-worker` 使用，故保留。
 - **共享 Python 代码保留**：`fastapi_app.py`、`celery_app.py` 及相关 service/routers 被 sidecar、训练 worker、迁移桥与既有测试引用，不是旧栈独占；旧栈部署入口（`api/worker/beat` 服务）已删除，共享模块保留以避免破坏 sidecar/training/bridge。
+
+### Phase 3x：AI 恶意包模型推理可用性修复（2026-12-22）
+
+- `opensca-ai` 镜像持久化安装 `torch==2.16.0+cpu`（`TORCH_INDEX_URL` 可覆盖）、`onnx`；保留 `onnxruntime`/`transformers`。`Dockerfile.ai` apt 步骤在未配置 `APT_MIRROR` 时默认改走 HTTPS，避免 http 源被网络阻断；镜像重建后 size≈2.45GB。
+- 兼容旧格式 PyTorch 权重：`core/nlp/detector.py` 在 transformers 5.x + torch>=2.6 默认 `weights_only=True` 加载 `pytorch_model.bin` 报错时，回退仅在受信本地模型目录使用 `torch.load(..., weights_only=False)` + `load_state_dict(strict=False)`（基础模型缺分类头）。
+- 推理验证：侧车 `POST /api/internal/ai/malicious` 使用系统配置模型 `/app/data/models/ft_20260924075454`（含 `model.safetensors` + `onnx/model.onnx`）返回 `detector_status.state=ready`、`probe.available=true`、`findings=1`（`crossenv` 恶意概率 0.9187）；PyTorch 回退路径对基础/微调模型均可加载（基础 `chinese-roberta-wwm-ext` 未微调，探针提示无判别力，属预期）。
+- `check-external-prerequisites.ps1` 更新：优先校验共享卷当前配置模型 ONNX，并要求 `onnxruntime/onnx/torch/transformers` 齐全；实测 `ai-model`/`ai-sidecar-deps` 均 OK，剩余 WARN 为 `GITHUB_TOKEN`、`NVD_API_KEY`、training 依赖。
+- 全局 `ai_enabled`/`llm_enabled` 仍按既有决策保持 false（推理已可用；需要时在系统配置或扫描请求中启用 AI）。
+
+### Phase 3y：training-worker 安装 torch / datasets（2026-12-22）
+
+- 新增 `Dockerfile.training`：以 `opensca-scanner:latest` 为基础叠加 CPU 训练依赖（`torch==2.16.0+cpu`、`datasets`、`accelerate`、`scikit-learn`、`onnxscript`），默认走清华 PyPI 镜像并预装 torch 纯 Python 依赖后用 `--no-deps` 精确安装 torch，规避 files.pythonhosted 超时；构建期自检 `import torch, datasets`。
+- `docker-compose.yml` 的 `training-worker` 改为构建/使用 `opensca-scanner:${TRAINING_TAG:-training}`；主 scanner 基础镜像保持精简（4.39GB），训练覆盖镜像约 6.39GB。
+- 已重建并部署 `opensca-training-worker`（healthy）：容器内 `torch=2.16.0+cpu`、`datasets=5.2.0`、`accelerate=True`、`sklearn=True`、`onnxscript=True`；`missing_training_deps() == []`。
+- `check-external-prerequisites.ps1` 结果：`training-deps` 为 OK；总 warnings 降为 2（仅 `GITHUB_TOKEN`、`NVD_API_KEY`）。
+
+### Phase 3z：全局 AI/LLM 开关开启（2026-12-22）
+
+- 通过 Go `PUT /api/system/config` 将全局配置更新为 `ai_enabled=true`、`llm_enabled=true`（其余配置保留：`ai_model_path=/app/data/models/ft_20260924075454`、`ai_threshold=0.5`、`llm_endpoint=https://aip.b.qianxin-inc.cn/v1`、`llm_model=Qwen4-35B-A3B`，`llm_api_key` 已配置不回显）。
+- 已验证 `system_config.json` 两个开关均为 true；Spring 扫描会按 `enableAi || ai_enabled` / `llm_enabled` 透传给 Go，AI 恶意包模型使用已验证可用的微调 ONNX 产物。
+- 回退方式：系统设置或 `PUT /api/system/config` 将两者改回 false。

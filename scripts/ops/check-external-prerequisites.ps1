@@ -75,15 +75,29 @@ if ($envMap['NVD_API_KEY']) {
     Add-Check 'NVD_API_KEY' 'WARN' '未配置：NVD 匿名限速 5 次/30 秒（不阻断扫描）'
 }
 
-# 3) 模型目录与 ONNX 可用性（宿主机路径）
+# 3) 模型目录与 ONNX 可用性（优先检查共享卷微调产物 onnx/model.onnx）
 $modelDir = $envMap['OPENSCA_MODEL_DIR']
 if (-not $modelDir) { $modelDir = 'D:/Thinkpad/Desktop/新的/供应链/chinese-roberta-wwm-ext' }
-if (Test-Path $modelDir) {
+$ftOnnx = ''
+$configuredModel = ''
+try { $configuredModel = ((docker exec opensca-opensca-go-1 python3 -c "import json; print(json.load(open('/app/data/system_config.json')).get('ai_model_path','') or '')" 2>$null) | Out-String).Trim() } catch { }
+if ($configuredModel) {
+    try {
+        $exists = ((docker exec opensca-ai sh -c "test -f '$configuredModel/onnx/model.onnx' && echo yes" 2>$null) | Out-String).Trim()
+        if ($exists -eq 'yes') { $ftOnnx = "$configuredModel/onnx/model.onnx" }
+    } catch { }
+}
+if (-not $ftOnnx) {
+    try { $ftOnnx = ((docker exec opensca-ai sh -c 'find /app/data/models -maxdepth 4 -path "*/onnx/model.onnx" 2>/dev/null | head -1' 2>$null) | Out-String).Trim() } catch { }
+}
+if ($ftOnnx) {
+    Add-Check 'ai-model' 'OK' "已发现共享卷模型 ONNX: $ftOnnx"
+} elseif (Test-Path $modelDir) {
     $onnx = @(Get-ChildItem -Path $modelDir -Recurse -Depth 2 -Filter '*.onnx' -ErrorAction SilentlyContinue | Select-Object -First 1)
     if ($onnx.Count -gt 0) {
         Add-Check 'ai-model' 'OK' ("模型目录存在且含 ONNX: " + $onnx[0].FullName)
     } else {
-        Add-Check 'ai-model' 'WARN' '模型目录仅含 PyTorch/TF 权重、无 ONNX；需 torch 或先导出 ONNX（全局 AI 当前关闭，不阻断扫描）'
+        Add-Check 'ai-model' 'WARN' "$modelDir 仅含 PyTorch/TF/Flax 权重、无 ONNX；需 torch 或导出 ONNX（全局 AI 当前关闭，不阻断扫描）"
     }
 } else {
     Add-Check 'ai-model' 'WARN' "模型目录不存在: $modelDir"
@@ -91,9 +105,9 @@ if (Test-Path $modelDir) {
 
 # 4) sidecar 推理依赖与训练依赖
 try {
-    $aiDeps = docker exec opensca-ai python3 -c "import importlib.util; print('onnxruntime=' + str(bool(importlib.util.find_spec('onnxruntime'))), 'torch=' + str(bool(importlib.util.find_spec('torch'))), 'transformers=' + str(bool(importlib.util.find_spec('transformers'))))" 2>&1
+    $aiDeps = docker exec opensca-ai python3 -c "import importlib.util; print('onnxruntime=' + str(bool(importlib.util.find_spec('onnxruntime'))), 'onnx=' + str(bool(importlib.util.find_spec('onnx'))), 'torch=' + str(bool(importlib.util.find_spec('torch'))), 'transformers=' + str(bool(importlib.util.find_spec('transformers'))))" 2>&1
     if ($LASTEXITCODE -eq 0) {
-        if ("$aiDeps" -match 'onnxruntime=True') { Add-Check 'ai-sidecar-deps' 'OK' "$aiDeps" }
+        if ("$aiDeps" -match 'onnxruntime=True' -and "$aiDeps" -match 'torch=True' -and "$aiDeps" -match 'transformers=True') { Add-Check 'ai-sidecar-deps' 'OK' "$aiDeps" }
         else { Add-Check 'ai-sidecar-deps' 'WARN' "$aiDeps" }
     } else {
         Add-Check 'ai-sidecar-deps' 'WARN' "检查失败: $aiDeps"

@@ -1,0 +1,40 @@
+# ═══════════════════════════════════════════════════════════
+# OpenSCA Training Worker 镜像 — 在 scanner 运行时上叠加训练依赖
+# ═══════════════════════════════════════════════════════════
+# 为什么单独一份轻量覆盖镜像：
+#   - 主 scanner 镜像保持精简（仅 ONNX AI 推理，不拉 torch/datasets）；
+#   - training-worker 是长期 Python 边界（Celery queue=training），需要 CPU torch +
+#     datasets/accelerate 等微调依赖；
+#   - 以现有 opensca-scanner:latest 为基础叠加，避免每次为训练重建整套扫描镜像。
+#
+# 构建（在 opensca/ 目录，compose 自动解析）：
+#   docker compose -f docker-compose.yml -f docker-compose.go.yml build training-worker
+# 或独立构建：
+#   docker build -f Dockerfile.training -t opensca-scanner:training .
+# ═══════════════════════════════════════════════════════════
+
+ARG SCANNER_TAG=latest
+FROM opensca-scanner:${SCANNER_TAG}
+
+USER root
+
+# CPU 版 PyTorch（约 223MB）单独从 PyTorch CPU 索引安装，避免拉取 CUDA 版
+ARG TORCH_INDEX_URL="https://download.pytorch.org/whl/cpu"
+# 默认使用清华 PyPI 镜像获取依赖（可用 --build-arg PIP_INDEX_URL=... 覆盖）
+ARG PIP_INDEX_URL="https://pypi.tuna.tsinghua.edu.cn/simple"
+# 先装 torch 的纯 Python 依赖（走镜像，避开 files.pythonhosted 超时）
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --no-cache-dir -i "${PIP_INDEX_URL}" setuptools sympy networkx mpmath
+# 再从 PyTorch CPU 索引只装 torch 本身（--no-deps 避免回源 files.pythonhosted）
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --no-cache-dir --no-deps -i "${PIP_INDEX_URL}" --extra-index-url "${TORCH_INDEX_URL}" torch==2.16.0+cpu
+
+# 训练/数据处理/ONNX 导出依赖（torch/transformers/onnxruntime 已在上一层满足时会复用）
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --no-cache-dir -i "${PIP_INDEX_URL}" \
+      datasets accelerate scikit-learn onnxscript
+
+USER opensca
+
+# 构建期自检：训练入口依赖可导入
+RUN python -c "import torch, datasets; print('training deps:', torch.__version__, datasets.__version__)"
