@@ -5,6 +5,7 @@ import com.opensca.api.audit.AuditService;
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.config.AppProperties;
 import com.opensca.api.scanner.ScannerBusinessClient;
+import com.opensca.api.security.TenantContext;
 import com.opensca.api.security.TenantScope;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -102,7 +103,7 @@ public class BinaryService {
     if (ownedProjectId != null) {
       auditDetail.put("projectId", String.valueOf(ownedProjectId));
     }
-    persistBinary(ownedProjectId, filename, file.getSize(), result);
+    persistBinary(ownedProjectId, resolveBinaryCustomerId(ownedProjectId), filename, file.getSize(), result);
     auditService.record(currentActor(), "UPLOAD_BINARY", "binary",
         String.valueOf(result.get("binary_id")), auditDetail);
     log.info("二进制上传转发完成: {} ({} bytes) -> {}", filename, file.getSize(), result.get("binary_id"));
@@ -110,7 +111,8 @@ public class BinaryService {
     return result;
   }
 
-  private void persistBinary(Long projectId, String filename, long size, Map<String, Object> result) {
+  private void persistBinary(Long projectId, Long customerId, String filename, long size,
+      Map<String, Object> result) {
     try {
       Long tenantId = tenantScope.requireTenantId();
       if (tenantId == null) {
@@ -122,12 +124,13 @@ public class BinaryService {
       }
       jdbcTemplate.update(
           """
-          INSERT INTO binary_asset (tenant_id, project_id, binary_id, filename, file_type, size_bytes, result_json, created_by)
-          VALUES (?, ?, ?, ?, ?, ?, CAST(? AS JSON), ?)
-          ON DUPLICATE KEY UPDATE filename = VALUES(filename), file_type = VALUES(file_type),
+          INSERT INTO binary_asset (tenant_id, customer_id, project_id, binary_id, filename, file_type, size_bytes, result_json, created_by)
+          VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS JSON), ?)
+          ON DUPLICATE KEY UPDATE customer_id = VALUES(customer_id), project_id = VALUES(project_id),
+            filename = VALUES(filename), file_type = VALUES(file_type),
             size_bytes = VALUES(size_bytes), result_json = VALUES(result_json), created_by = VALUES(created_by)
           """,
-          tenantId, projectId, binaryId, filename, String.valueOf(result.getOrDefault("type", "")), size,
+          tenantId, customerId, projectId, binaryId, filename, String.valueOf(result.getOrDefault("type", "")), size,
           objectMapper.writeValueAsString(result), currentActor());
     } catch (Exception ex) {
       // 分析结果已成功返回；历史持久化失败只记警告，不把一次成功上传变成 500。
@@ -135,30 +138,40 @@ public class BinaryService {
     }
   }
 
-  /** 当前租户的二进制分析历史（按上传时间倒序）。 */
+  /** 当前租户/当前会话客户的二进制分析历史（按上传时间倒序）。 */
   public List<Map<String, Object>> list(int limit) {
     Long tenantId = tenantScope.requireTenantId();
+    Long sessionCustomerId = TenantContext.customerId();
     int safeLimit = limit <= 0 ? 50 : Math.min(limit, 200);
     List<Map<String, Object>> rows = new ArrayList<>();
-    jdbcTemplate.query(
-        "SELECT id, project_id, binary_id, filename, file_type, size_bytes, result_json, created_by, created_at "
-            + "FROM binary_asset WHERE tenant_id = ? ORDER BY id DESC LIMIT ?",
-        rs -> {
-          rows.add(binaryRow(rs));
-        }, tenantId, safeLimit);
+    String sql = "SELECT id, project_id, binary_id, filename, file_type, size_bytes, result_json, created_by, created_at "
+        + "FROM binary_asset WHERE tenant_id = ?"
+        + (sessionCustomerId == null ? "" : " AND customer_id = ?")
+        + " ORDER BY id DESC LIMIT ?";
+    Object[] params = sessionCustomerId == null
+        ? new Object[] {tenantId, safeLimit}
+        : new Object[] {tenantId, sessionCustomerId, safeLimit};
+    jdbcTemplate.query(sql, rs -> {
+      rows.add(binaryRow(rs));
+    }, params);
     return rows;
   }
 
-  /** 按 binary_id 读取历史记录（租户隔离）。 */
+  /** 按 binary_id 读取历史记录（租户 + 会话客户隔离）。 */
   public Map<String, Object> get(String binaryId) {
     Long tenantId = tenantScope.requireTenantId();
+    Long sessionCustomerId = TenantContext.customerId();
     List<Map<String, Object>> rows = new ArrayList<>();
-    jdbcTemplate.query(
-        "SELECT id, project_id, binary_id, filename, file_type, size_bytes, result_json, created_by, created_at "
-            + "FROM binary_asset WHERE tenant_id = ? AND binary_id = ? LIMIT 1",
-        rs -> {
-          rows.add(binaryRow(rs));
-        }, tenantId, binaryId);
+    String sql = "SELECT id, project_id, binary_id, filename, file_type, size_bytes, result_json, created_by, created_at "
+        + "FROM binary_asset WHERE tenant_id = ? AND binary_id = ?"
+        + (sessionCustomerId == null ? "" : " AND customer_id = ?")
+        + " LIMIT 1";
+    Object[] params = sessionCustomerId == null
+        ? new Object[] {tenantId, binaryId}
+        : new Object[] {tenantId, binaryId, sessionCustomerId};
+    jdbcTemplate.query(sql, rs -> {
+      rows.add(binaryRow(rs));
+    }, params);
     if (rows.isEmpty()) {
       throw new NotFoundException("二进制制品不存在: " + binaryId);
     }
@@ -192,13 +205,36 @@ public class BinaryService {
     return row;
   }
 
-  /** 删除租户内的二进制历史记录（仅删记录，不追对象存储）。 */
+  /** 删除租户/会话客户内的二进制历史记录（仅删记录，不追对象存储）。 */
   public void delete(String binaryId) {
     Long tenantId = tenantScope.requireTenantId();
-    int affected = jdbcTemplate.update(
-        "DELETE FROM binary_asset WHERE tenant_id = ? AND binary_id = ?", tenantId, binaryId);
+    Long sessionCustomerId = TenantContext.customerId();
+    int affected = sessionCustomerId == null
+        ? jdbcTemplate.update(
+            "DELETE FROM binary_asset WHERE tenant_id = ? AND binary_id = ?", tenantId, binaryId)
+        : jdbcTemplate.update(
+            "DELETE FROM binary_asset WHERE tenant_id = ? AND binary_id = ? AND customer_id = ?",
+            tenantId, binaryId, sessionCustomerId);
     if (affected == 0) {
       throw new NotFoundException("二进制制品不存在: " + binaryId);
+    }
+  }
+
+  /** 当前会话客户优先；ADMIN 全客户视角从所属项目推导。 */
+  private Long resolveBinaryCustomerId(Long projectId) {
+    Long sessionCustomerId = TenantContext.customerId();
+    if (sessionCustomerId != null) {
+      return sessionCustomerId;
+    }
+    if (projectId == null) {
+      return null;
+    }
+    try {
+      Long projectCustomerId = jdbcTemplate.queryForObject(
+          "SELECT customer_id FROM project WHERE id = ?", Long.class, projectId);
+      return projectCustomerId != null && projectCustomerId > 0 ? projectCustomerId : null;
+    } catch (EmptyResultDataAccessException ex) {
+      return null;
     }
   }
 
@@ -214,9 +250,15 @@ public class BinaryService {
       throw new IllegalArgumentException("project_id 不是合法的数字 id");
     }
     Long tenantId = tenantScope.requireTenantId();
+    Long sessionCustomerId = TenantContext.customerId();
     try {
+      if (sessionCustomerId == null) {
+        return jdbcTemplate.queryForObject(
+            "SELECT id FROM project WHERE id = ? AND tenant_id = ?", Long.class, id, tenantId);
+      }
       return jdbcTemplate.queryForObject(
-          "SELECT id FROM project WHERE id = ? AND tenant_id = ?", Long.class, id, tenantId);
+          "SELECT id FROM project WHERE id = ? AND tenant_id = ? AND customer_id = ?",
+          Long.class, id, tenantId, sessionCustomerId);
     } catch (EmptyResultDataAccessException ex) {
       throw new NotFoundException("项目不存在: " + projectId);
     }

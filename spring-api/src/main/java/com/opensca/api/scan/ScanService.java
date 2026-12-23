@@ -153,15 +153,21 @@ public class ScanService {
    */
   public List<ScanTaskDto> listTasks(Integer limit, Integer offset) {
     Long tenantId = tenantScope.requireTenantId();
+    Long sessionCustomerId = TenantContext.customerId();
     StringBuilder sql = new StringBuilder("""
         SELECT id, business_task_id, project_id, project_name, scanner_task_id, input_object_key,
                output_prefix, source_object_name, formats_json, status, progress, summary_json,
                result_object_key, report_object_keys_json, error_message, created_at, updated_at
         FROM scan_task
         WHERE tenant_id = ?
-        ORDER BY id DESC
         """);
-    List<Object> params = new ArrayList<>(List.of(tenantId));
+    List<Object> params = new ArrayList<>();
+    params.add(tenantId);
+    if (sessionCustomerId != null) {
+      sql.append(" AND customer_id = ?");
+      params.add(sessionCustomerId);
+    }
+    sql.append(" ORDER BY id DESC");
     if (limit != null && limit > 0) {
       sql.append(" LIMIT ? OFFSET ?");
       params.add(Math.min(limit, 500));
@@ -172,18 +178,20 @@ public class ScanService {
 
   public ScanTaskDto getTask(long id) {
     Long tenantId = tenantScope.requireTenantId();
+    Long sessionCustomerId = TenantContext.customerId();
+    String sql = """
+        SELECT id, business_task_id, project_id, project_name, scanner_task_id, input_object_key,
+               output_prefix, source_object_name, formats_json, status, progress, summary_json,
+               result_object_key, report_object_keys_json, error_message, created_at, updated_at
+        FROM scan_task
+        WHERE id = ? AND tenant_id = ?
+        """ + (sessionCustomerId == null ? "" : " AND customer_id = ?");
+    List<Object> params = new ArrayList<>(List.of(id, tenantId));
+    if (sessionCustomerId != null) {
+      params.add(sessionCustomerId);
+    }
     try {
-      return jdbcTemplate.queryForObject(
-          """
-          SELECT id, business_task_id, project_id, project_name, scanner_task_id, input_object_key,
-                 output_prefix, source_object_name, formats_json, status, progress, summary_json,
-                 result_object_key, report_object_keys_json, error_message, created_at, updated_at
-          FROM scan_task
-          WHERE id = ? AND tenant_id = ?
-          """,
-          mapper(),
-          id,
-          tenantId);
+      return jdbcTemplate.queryForObject(sql, mapper(), params.toArray());
     } catch (EmptyResultDataAccessException ex) {
       throw new NotFoundException("扫描任务不存在: " + id);
     }
@@ -1026,7 +1034,8 @@ public class ScanService {
         outputPrefix,
         blankToEmpty(sourceObjectName),
         formats,
-        artifactSha256Local);
+        artifactSha256Local,
+        TenantContext.customerId());
 
     // 引擎开关与报告模板落库：复测据此复用原任务的引擎配置（见 persistDispatchConfig）
     persistDispatchConfig(
@@ -1313,14 +1322,20 @@ public class ScanService {
   }
 
   private RetestSource loadRetestSource(long sourceTaskId) {
+    Long tenantId = tenantScope.requireTenantId();
+    Long sessionCustomerId = TenantContext.customerId();
+    String sql = """
+        SELECT project_id, project_name, input_object_key, source_object_name, formats_json,
+               dispatch_json, status
+        FROM scan_task
+        WHERE id = ? AND tenant_id = ?
+        """ + (sessionCustomerId == null ? "" : " AND customer_id = ?");
+    List<Object> params = new ArrayList<>(List.of(sourceTaskId, tenantId));
+    if (sessionCustomerId != null) {
+      params.add(sessionCustomerId);
+    }
     try {
-      return jdbcTemplate.queryForObject(
-          """
-          SELECT project_id, project_name, input_object_key, source_object_name, formats_json,
-                 dispatch_json, status
-          FROM scan_task
-          WHERE id = ? AND tenant_id = ?
-          """,
+      return jdbcTemplate.queryForObject(sql,
           (rs, rowNum) -> new RetestSource(
               nullableLong(rs, "project_id"),
               rs.getString("project_name"),
@@ -1329,8 +1344,7 @@ public class ScanService {
               json.readStringList(rs.getString("formats_json")),
               rs.getString("dispatch_json"),
               rs.getString("status")),
-          sourceTaskId,
-          tenantScope.requireTenantId());
+          params.toArray());
     } catch (EmptyResultDataAccessException ex) {
       throw new NotFoundException("扫描任务不存在: " + sourceTaskId);
     }
@@ -1517,16 +1531,18 @@ public class ScanService {
       String outputPrefix,
       String sourceObjectName,
       List<String> formats,
-      String artifactSha256) {
+      String artifactSha256,
+      Long customerId) {
     KeyHolder keyHolder = new GeneratedKeyHolder();
     jdbcTemplate.update(con -> {
       var ps = con.prepareStatement(
           """
           INSERT INTO scan_task (
             business_task_id, project_id, project_name, input_object_key, output_prefix,
-            source_object_name, formats_json, status, progress, tenant_id, artifact_sha256
+            source_object_name, formats_json, status, progress, tenant_id, artifact_sha256, customer_id
           )
-          VALUES (?, ?, ?, ?, ?, ?, CAST(? AS JSON), 'CREATED', 0, ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, CAST(? AS JSON), 'CREATED', 0, ?, ?,
+                  COALESCE(?, (SELECT customer_id FROM project WHERE id = ?)))
           """,
           new String[] {"id"});
       ps.setString(1, businessTaskId);
@@ -1540,6 +1556,8 @@ public class ScanService {
       ps.setObject(8, tenantScope.requireTenantId());
       // 制品 SHA-256 留档（V38）：上传/登记时点计算；repo 扫描与算失败的路径为 null
       ps.setString(9, artifactSha256);
+      ps.setObject(10, customerId);
+      ps.setObject(11, projectId);
       return ps;
     }, keyHolder);
     return keyHolder.getKey().longValue();
@@ -1768,6 +1786,11 @@ public class ScanService {
         WHERE s.input_object_key LIKE 'uploads/%' AND s.tenant_id = ?
         """);
     List<Object> params = new ArrayList<>(List.of(tenantId));
+    Long sessionCustomerId = TenantContext.customerId();
+    if (sessionCustomerId != null) {
+      sql.append(" AND s.customer_id = ?");
+      params.add(sessionCustomerId);
+    }
     if (projectId != null) {
       sql.append(" AND s.project_id = ?");
       params.add(projectId);
@@ -1931,8 +1954,7 @@ public class ScanService {
     }
     Object customerValue = project.get("customer_id");
     Long projectCustomerId = customerValue instanceof Number number ? ((Number) number).longValue() : null;
-    if (sessionCustomerId != null && projectCustomerId != null
-        && !sessionCustomerId.equals(projectCustomerId)) {
+    if (sessionCustomerId != null && !sessionCustomerId.equals(projectCustomerId)) {
       throw new com.opensca.api.common.CustomerMismatchException(
           "当前客户视角与项目归属不一致，请切换客户视角或另选项目");
     }

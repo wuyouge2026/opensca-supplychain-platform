@@ -3,6 +3,7 @@ package com.opensca.api.supplier;
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.customer.CustomerScope;
+import com.opensca.api.security.TenantContext;
 import com.opensca.api.security.TenantScope;
 import java.sql.ResultSet;
 import java.sql.Timestamp;
@@ -66,8 +67,13 @@ public class SupplierService {
 
   public SupplierDto getSupplier(long id) {
     Long tenantId = tenantScope.requireTenantId();
-    try {
-      return jdbcTemplate.queryForObject("""
+    Long sessionCustomerId = TenantContext.customerId();
+    String customerClause = sessionCustomerId == null ? ""
+        : " AND (s.name IN (SELECT p.supplier_name FROM project p"
+            + " WHERE p.tenant_id = ? AND p.customer_id = ? AND p.supplier_name IS NOT NULL)"
+            + " OR NOT EXISTS (SELECT 1 FROM project p"
+            + " WHERE p.tenant_id = s.tenant_id AND p.supplier_name = s.name))";
+    String sql = """
           SELECT s.id, s.name, s.code, s.contact, s.status,
                  (SELECT COUNT(*) FROM asset a
                   JOIN project p ON p.id = a.project_id
@@ -81,7 +87,14 @@ public class SupplierService {
                  s.created_at, s.updated_at
           FROM supplier s
           WHERE s.id = ? AND s.tenant_id = ?
-          """, supplierMapper(), id, tenantId);
+          """ + customerClause;
+    List<Object> params = new java.util.ArrayList<>(List.of(id, tenantId));
+    if (sessionCustomerId != null) {
+      params.add(tenantId);
+      params.add(sessionCustomerId);
+    }
+    try {
+      return jdbcTemplate.queryForObject(sql, supplierMapper(), params.toArray());
     } catch (EmptyResultDataAccessException ex) {
       throw new NotFoundException("供应商不存在: " + id);
     }

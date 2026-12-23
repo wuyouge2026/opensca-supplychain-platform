@@ -69,6 +69,8 @@ describe('requireAttachmentSizeWithinLimit', () => {
 describe('streamCopilotChatUpload', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+    window.localStorage.removeItem('token')
+    window.localStorage.removeItem('activeCustomerId')
   })
 
   it('以multipart POST /chat/upload发送file与meta并解析SSE', async () => {
@@ -78,6 +80,7 @@ describe('streamCopilotChatUpload', () => {
       return sseResponse(['data: {"kind":"done","conversationId":3,"attachment":{"fileName":"app.zip","size":2,"objectKey":"uploads/x/app.zip"}}\n\n'])
     })
     window.localStorage.setItem('token', 'tok-9')
+    window.localStorage.setItem('activeCustomerId', '7')
 
     const events = []
     const file = makeFile(2, 'app.zip')
@@ -92,6 +95,7 @@ describe('streamCopilotChatUpload', () => {
     expect(calls[0].url).toBe('/api/ai/copilot/chat/upload')
     expect(calls[0].init.method).toBe('POST')
     expect(calls[0].init.headers.Authorization).toBe('Bearer tok-9')
+    expect(calls[0].init.headers['X-OpenSCA-Customer-Id']).toBe('7')
     expect(calls[0].init.body).toBeInstanceOf(FormData)
     const form = calls[0].init.body
     expect(form.get('file')).toBe(file)

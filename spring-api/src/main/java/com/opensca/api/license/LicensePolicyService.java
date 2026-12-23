@@ -3,6 +3,7 @@ package com.opensca.api.license;
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.common.ForbiddenException;
 import com.opensca.api.security.AdminGuard;
+import com.opensca.api.security.TenantContext;
 import com.opensca.api.security.TenantScope;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -260,20 +261,31 @@ public class LicensePolicyService {
     }
     PolicyRow fallback = byId.get(LicenseExpression.FALLBACK_LICENSE_ID);
 
-    List<Map<String, Object>> assets =
-        jdbcTemplate.queryForList(
-            projectId == null
-                ? """
-                SELECT a.id, a.name, a.version, a.ecosystem, a.purl, a.license
-                FROM asset a WHERE a.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
-                ORDER BY a.name ASC
-                """
-                : """
-                SELECT a.id, a.name, a.version, a.ecosystem, a.purl, a.license
-                FROM asset a WHERE a.project_id = ? AND a.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
-                ORDER BY a.name ASC
-                """,
-            projectId == null ? new Object[] {tenantId} : new Object[] {projectId, tenantId});
+    Long sessionCustomerId = TenantContext.customerId();
+    String projectFilter = sessionCustomerId == null
+        ? "tenant_id = ?"
+        : "tenant_id = ? AND customer_id = ?";
+    List<Object> assetParams = new ArrayList<>();
+    String assetSql;
+    if (projectId == null) {
+      assetSql = "SELECT a.id, a.name, a.version, a.ecosystem, a.purl, a.license "
+          + "FROM asset a WHERE a.project_id IN (SELECT id FROM project WHERE " + projectFilter + ") "
+          + "ORDER BY a.name ASC";
+      assetParams.add(tenantId);
+      if (sessionCustomerId != null) {
+        assetParams.add(sessionCustomerId);
+      }
+    } else {
+      assetSql = "SELECT a.id, a.name, a.version, a.ecosystem, a.purl, a.license "
+          + "FROM asset a WHERE a.project_id = ? AND a.project_id IN "
+          + "(SELECT id FROM project WHERE " + projectFilter + ") ORDER BY a.name ASC";
+      assetParams.add(projectId);
+      assetParams.add(tenantId);
+      if (sessionCustomerId != null) {
+        assetParams.add(sessionCustomerId);
+      }
+    }
+    List<Map<String, Object>> assets = jdbcTemplate.queryForList(assetSql, assetParams.toArray());
 
     List<EvaluationRow> rows = new ArrayList<>();
     int undeclared = 0;
@@ -450,14 +462,16 @@ public class LicensePolicyService {
   }
 
   private void assertProjectInTenant(Long projectId, Long tenantId) {
-    Integer count =
-        jdbcTemplate.queryForObject(
+    Long sessionCustomerId = TenantContext.customerId();
+    Integer count = sessionCustomerId == null
+        ? jdbcTemplate.queryForObject(
             "SELECT COUNT(*) FROM project WHERE id = ? AND tenant_id = ?",
-            Integer.class,
-            projectId,
-            tenantId);
+            Integer.class, projectId, tenantId)
+        : jdbcTemplate.queryForObject(
+            "SELECT COUNT(*) FROM project WHERE id = ? AND tenant_id = ? AND customer_id = ?",
+            Integer.class, projectId, tenantId, sessionCustomerId);
     if (count == null || count == 0) {
-      throw new ForbiddenException("项目不属于当前租户，拒绝访问: " + projectId);
+      throw new ForbiddenException("项目不属于当前租户/客户，拒绝访问: " + projectId);
     }
   }
 

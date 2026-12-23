@@ -4,6 +4,7 @@ import com.opensca.api.audit.AuditService;
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.common.ForbiddenException;
 import com.opensca.api.customer.CustomerScope;
+import com.opensca.api.security.TenantContext;
 import com.opensca.api.security.TenantScope;
 import java.sql.ResultSet;
 import java.sql.Timestamp;
@@ -90,6 +91,18 @@ public class AssetService {
 
   public AssetDto getAsset(long id) {
     Long tenantId = tenantScope.requireTenantId();
+    Long sessionCustomerId = TenantContext.customerId();
+    String ownership = sessionCustomerId == null
+        ? "a.project_id IN (SELECT id FROM project WHERE tenant_id = ?)"
+        : "a.project_id IN (SELECT id FROM project WHERE tenant_id = ? AND customer_id = ?)";
+    var params = new ArrayList<Object>();
+    params.add(tenantId);
+    params.add(tenantId);
+    params.add(id);
+    params.add(tenantId);
+    if (sessionCustomerId != null) {
+      params.add(sessionCustomerId);
+    }
     try {
       return jdbcTemplate.queryForObject("""
           SELECT a.id, a.project_id, a.name, a.version, a.ecosystem, a.purl, a.license,
@@ -109,8 +122,8 @@ public class AssetService {
                      AND f.project_id IN (SELECT id FROM project WHERE tenant_id = ?)) AS critical,
                  a.created_at, a.updated_at
           FROM asset a
-          WHERE a.id = ? AND a.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
-          """, assetMapper(), tenantId, tenantId, id, tenantId);
+          WHERE a.id = ? AND %s
+          """.formatted(ownership), assetMapper(), params.toArray());
     } catch (EmptyResultDataAccessException ex) {
       throw new NotFoundException("资产不存在: " + id);
     }
@@ -122,14 +135,25 @@ public class AssetService {
    * @throws ForbiddenException 项目不属于当前租户
    */
   private void assertProjectInTenant(Long projectId) {
+    Long sessionCustomerId = TenantContext.customerId();
     if (projectId == null) {
+      if (sessionCustomerId != null) {
+        throw new ForbiddenException("当前客户视角下资产必须归属项目");
+      }
       return;
     }
     Long tenantId = tenantScope.requireTenantId();
-    Integer count = jdbcTemplate.queryForObject(
-        "SELECT COUNT(*) FROM project WHERE id = ? AND tenant_id = ?", Integer.class, projectId, tenantId);
+    Integer count;
+    if (sessionCustomerId == null) {
+      count = jdbcTemplate.queryForObject(
+          "SELECT COUNT(*) FROM project WHERE id = ? AND tenant_id = ?", Integer.class, projectId, tenantId);
+    } else {
+      count = jdbcTemplate.queryForObject(
+          "SELECT COUNT(*) FROM project WHERE id = ? AND tenant_id = ? AND customer_id = ?",
+          Integer.class, projectId, tenantId, sessionCustomerId);
+    }
     if (count == null || count == 0) {
-      throw new ForbiddenException("项目不属于当前租户，拒绝操作: " + projectId);
+      throw new ForbiddenException("项目不属于当前租户/客户，拒绝操作: " + projectId);
     }
   }
 

@@ -2,6 +2,7 @@ package com.opensca.api.graph;
 
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.scanner.ScannerClient;
+import com.opensca.api.security.TenantContext;
 import com.opensca.api.security.TenantScope;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -54,9 +55,7 @@ public class GraphService {
   @Transactional(readOnly = true)
   public Map<String, Object> projectGraph(long projectId, Long scanTaskId) {
     Long tenantId = tenantScope.requireTenantId();
-    List<Map<String, Object>> projects =
-        jdbcTemplate.queryForList(
-            "SELECT id, name FROM project WHERE id = ? AND tenant_id = ?", projectId, tenantId);
+    List<Map<String, Object>> projects = visibleProject(projectId, tenantId);
     if (projects.isEmpty()) {
       // 越权与不存在返回同样的 404，避免被用来探测其它租户的项目
       throw new NotFoundException("项目不存在: " + projectId);
@@ -95,6 +94,16 @@ public class GraphService {
   }
 
   /** 最近一次"有图数据"的扫描任务（没有则 null）。 */
+  private List<Map<String, Object>> visibleProject(long projectId, Long tenantId) {
+    Long sessionCustomerId = TenantContext.customerId();
+    return sessionCustomerId == null
+        ? jdbcTemplate.queryForList(
+            "SELECT id, name FROM project WHERE id = ? AND tenant_id = ?", projectId, tenantId)
+        : jdbcTemplate.queryForList(
+            "SELECT id, name FROM project WHERE id = ? AND tenant_id = ? AND customer_id = ?",
+            projectId, tenantId, sessionCustomerId);
+  }
+
   private Long latestScanWithGraph(long projectId, Long tenantId) {
     List<Long> ids =
         jdbcTemplate.queryForList(
@@ -176,8 +185,7 @@ public class GraphService {
    */
   public Map<String, Object> componentDependencies(long projectId, String componentName, int depth) {
     Long tenantId = tenantScope.requireTenantId();
-    List<Map<String, Object>> projects = jdbcTemplate.queryForList(
-        "SELECT id, name FROM project WHERE id = ? AND tenant_id = ?", projectId, tenantId);
+    List<Map<String, Object>> projects = visibleProject(projectId, tenantId);
     if (projects.isEmpty()) {
       // 越权与不存在返回同样结果，避免被用来探测其它租户的项目
       throw new NotFoundException("项目不存在: " + projectId);

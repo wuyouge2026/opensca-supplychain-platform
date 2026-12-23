@@ -3,6 +3,7 @@ package com.opensca.api.evidence;
 import com.opensca.api.config.JsonSupport;
 import com.opensca.api.report.ReportService;
 import com.opensca.api.sbom.SbomService;
+import com.opensca.api.security.TenantContext;
 import com.opensca.api.security.TenantScope;
 import java.io.IOException;
 import java.io.InputStream;
@@ -59,10 +60,13 @@ public class EvidenceService {
    */
   public List<Map<String, Object>> summary() {
     Long tenantId = tenantScope.requireTenantId();
+    Long sessionCustomerId = TenantContext.customerId();
 
     Map<Long, Map<String, Object>> byProject = new LinkedHashMap<>();
     jdbcTemplate.query(
-        "SELECT id, name FROM project WHERE tenant_id = ? ORDER BY id ASC",
+        "SELECT id, name FROM project WHERE tenant_id = ?"
+            + (sessionCustomerId == null ? "" : " AND customer_id = ?")
+            + " ORDER BY id ASC",
         (rs) -> {
           Map<String, Object> item = new LinkedHashMap<>();
           item.put("projectId", rs.getLong("id"));
@@ -70,7 +74,7 @@ public class EvidenceService {
           item.put("reports", new ArrayList<Map<String, Object>>());
           item.put("sboms", new ArrayList<Map<String, Object>>());
           byProject.put(rs.getLong("id"), item);
-        }, tenantId);
+        }, sessionCustomerId == null ? new Object[] {tenantId} : new Object[] {tenantId, sessionCustomerId});
 
     jdbcTemplate.query("""
         SELECT r.id, r.name, r.format, r.created_at,
@@ -80,8 +84,8 @@ public class EvidenceService {
         LEFT JOIN checklist_assessment ca ON ca.id = r.assessment_id
         JOIN project p ON p.id = COALESCE(st.project_id, ca.project_id)
         WHERE p.tenant_id = ?
-        ORDER BY r.id DESC
-        """, (rs) -> {
+        """ + (sessionCustomerId == null ? "" : " AND p.customer_id = ?")
+        + "\n        ORDER BY r.id DESC\n        ", (rs) -> {
       Map<String, Object> project = byProject.get(rs.getLong("project_id"));
       if (project == null) {
         return;
@@ -94,15 +98,15 @@ public class EvidenceService {
       report.put("format", rs.getString("format"));
       report.put("createdAt", instant(rs.getTimestamp("created_at")));
       reports.add(report);
-    }, tenantId);
+    }, sessionCustomerId == null ? new Object[] {tenantId} : new Object[] {tenantId, sessionCustomerId});
 
     jdbcTemplate.query("""
         SELECT s.id, s.format, s.object_key, s.created_at, s.project_id AS project_id
         FROM sbom_record s
         JOIN project p ON p.id = s.project_id
         WHERE p.tenant_id = ?
-        ORDER BY s.id DESC
-        """, (rs) -> {
+        """ + (sessionCustomerId == null ? "" : " AND p.customer_id = ?")
+        + "\n        ORDER BY s.id DESC\n        ", (rs) -> {
       Map<String, Object> project = byProject.get(rs.getLong("project_id"));
       if (project == null) {
         return;
@@ -115,7 +119,7 @@ public class EvidenceService {
       sbom.put("objectKey", rs.getString("object_key"));
       sbom.put("createdAt", instant(rs.getTimestamp("created_at")));
       sboms.add(sbom);
-    }, tenantId);
+    }, sessionCustomerId == null ? new Object[] {tenantId} : new Object[] {tenantId, sessionCustomerId});
 
     List<Map<String, Object>> result = new ArrayList<>();
     for (Map<String, Object> project : byProject.values()) {
@@ -188,14 +192,18 @@ public class EvidenceService {
   }
 
   private Map<String, Object> requireProject(long projectId, Long tenantId) {
+    Long sessionCustomerId = TenantContext.customerId();
     List<Map<String, Object>> found = jdbcTemplate.query(
-        "SELECT id, name FROM project WHERE id = ? AND tenant_id = ?",
+        "SELECT id, name FROM project WHERE id = ? AND tenant_id = ?"
+            + (sessionCustomerId == null ? "" : " AND customer_id = ?"),
         (rs, rowNum) -> {
           Map<String, Object> item = new LinkedHashMap<>();
           item.put("id", rs.getLong("id"));
           item.put("name", rs.getString("name"));
           return item;
-        }, projectId, tenantId);
+        }, sessionCustomerId == null
+            ? new Object[] {projectId, tenantId}
+            : new Object[] {projectId, tenantId, sessionCustomerId});
     if (found.isEmpty()) {
       // 越权与不存在都返回同一句话，避免通过错误信息探测他人项目 id
       throw new com.opensca.api.common.NotFoundException("项目不存在或不属于当前租户: " + projectId);

@@ -1,11 +1,13 @@
 package com.opensca.api.finding;
 
+import com.opensca.api.common.ForbiddenException;
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.config.JsonSupport;
 import com.opensca.api.customer.CustomerScope;
 import com.opensca.api.scan.ScanService;
 import com.opensca.api.security.AdminGuard;
+import com.opensca.api.security.TenantContext;
 import com.opensca.api.security.TenantScope;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -98,6 +100,13 @@ public class FindingService {
   private FindingWhere buildFindingWhere(Long projectId, Long scanTaskId, Long customerId,
       Long assetId, String severity, String status, String keyword) {
     customerId = customerScope.requireOwnedCustomer(customerId);
+    Long sessionCustomerId = TenantContext.customerId();
+    if (sessionCustomerId != null) {
+      if (customerId != null && !sessionCustomerId.equals(customerId)) {
+        throw new ForbiddenException("请求客户与当前会话客户上下文不一致");
+      }
+      customerId = sessionCustomerId;
+    }
     // 鉴权锚点二选一：
     //   按任务查（扫描详情页）→ 以 scan_task.tenant_id 鉴权。此时不能再叠加
     //   "project_id IN (SELECT id FROM project ...)"：临时扫描没有项目归属，
@@ -299,19 +308,26 @@ public class FindingService {
 
   public FindingDto getFinding(long id) {
     Long tenantId = tenantScope.requireTenantId();
+    Long sessionCustomerId = TenantContext.customerId();
+    String sql = """
+        SELECT f.id, f.scan_task_id, f.project_id, f.asset_id, f.title, f.severity, f.component_name,
+               f.component_version, f.status,
+               f.vex_status, f.vex_justification, f.vex_source, f.vex_updated_by, f.vex_updated_at,
+               f.raw_json, f.created_at, f.updated_at
+        FROM finding f
+        WHERE f.id = ? AND f.tenant_id = ?
+        """ + (sessionCustomerId == null ? ""
+            : " AND (f.project_id IN (SELECT id FROM project WHERE tenant_id = ? AND customer_id = ?)"
+                + " OR f.scan_task_id IN (SELECT id FROM scan_task WHERE tenant_id = ? AND customer_id = ?))");
+    List<Object> params = new ArrayList<>(List.of(id, tenantId));
+    if (sessionCustomerId != null) {
+      params.add(tenantId);
+      params.add(sessionCustomerId);
+      params.add(tenantId);
+      params.add(sessionCustomerId);
+    }
     try {
-      FindingDto finding = jdbcTemplate.queryForObject(
-          """
-          SELECT f.id, f.scan_task_id, f.project_id, f.asset_id, f.title, f.severity, f.component_name,
-                 f.component_version, f.status,
-                 f.vex_status, f.vex_justification, f.vex_source, f.vex_updated_by, f.vex_updated_at,
-                 f.raw_json, f.created_at, f.updated_at
-          FROM finding f
-          WHERE f.id = ? AND f.tenant_id = ?
-          """,
-          findingMapper(),
-          id,
-          tenantId);
+      FindingDto finding = jdbcTemplate.queryForObject(sql, findingMapper(), params.toArray());
       return attachReviewsAndRetests(finding);
     } catch (EmptyResultDataAccessException ex) {
       throw new NotFoundException("风险发现不存在: " + id);
@@ -1217,8 +1233,13 @@ public class FindingService {
    */
   private void assertTaskInTenant(long scanTaskId) {
     Long tenantId = tenantScope.requireTenantId();
-    List<Long> ids = jdbcTemplate.queryForList(
-        "SELECT id FROM scan_task WHERE id = ? AND tenant_id = ?", Long.class, scanTaskId, tenantId);
+    Long sessionCustomerId = TenantContext.customerId();
+    List<Long> ids = sessionCustomerId == null
+        ? jdbcTemplate.queryForList(
+            "SELECT id FROM scan_task WHERE id = ? AND tenant_id = ?", Long.class, scanTaskId, tenantId)
+        : jdbcTemplate.queryForList(
+            "SELECT id FROM scan_task WHERE id = ? AND tenant_id = ? AND customer_id = ?",
+            Long.class, scanTaskId, tenantId, sessionCustomerId);
     if (ids.isEmpty()) {
       throw new NotFoundException("扫描任务不存在: " + scanTaskId);
     }

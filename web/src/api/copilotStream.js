@@ -11,6 +11,8 @@
  * 非 JSON 的 data 行（如网关注释）静默跳过，绝不让一段坏帧炸掉整条流。
  */
 
+import { getAuthHeaders } from './authHeaders'
+
 /** SSE 事件载荷的解析规则：只接受 data 行，逐行缓冲拼接。 */
 export async function parseSseStream(response, onEvent) {
   if (!response.ok || !response.body) {
@@ -79,15 +81,12 @@ function parseFrame(frame) {
  * @returns {Promise<Response>} 原始响应（流被完整消费后返回；调用方主要用它判断成败）
  */
 export async function streamCopilotChat(payload, onEvent) {
-  const token =
-    typeof window !== 'undefined' ? window.localStorage.getItem('token') || '' : ''
   const response = await fetch('/api/ai/copilot/chat/stream', {
     method: 'POST',
-    headers: {
+    headers: getAuthHeaders({
       'Content-Type': 'application/json',
       Accept: 'text/event-stream',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
+    }),
     body: JSON.stringify(payload),
   })
   await parseSseStream(response, onEvent)
@@ -130,18 +129,13 @@ export function requireAttachmentSizeWithinLimit(file) {
  * @returns {Promise<Response>} 原始响应
  */
 export async function streamCopilotChatUpload(file, payload, onEvent) {
-  const token =
-    typeof window !== 'undefined' ? window.localStorage.getItem('token') || '' : ''
   const meta = { ...payload, attachmentExpected: true }
   const form = new FormData()
   form.append('file', file)
   form.append('meta', JSON.stringify(meta))
   const response = await fetch('/api/ai/copilot/chat/upload', {
     method: 'POST',
-    headers: {
-      Accept: 'text/event-stream',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
+    headers: getAuthHeaders({ Accept: 'text/event-stream' }),
     body: form,
   })
   await parseSseStream(response, onEvent)

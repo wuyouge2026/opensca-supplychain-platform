@@ -5,6 +5,7 @@ import com.opensca.api.config.JsonSupport;
 import com.opensca.api.score.ProjectRiskScoreDto.Management;
 import com.opensca.api.score.ProjectRiskScoreDto.SeverityCounts;
 import com.opensca.api.score.ProjectRiskScoreDto.Technical;
+import com.opensca.api.security.TenantContext;
 import com.opensca.api.security.TenantScope;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
@@ -161,6 +162,17 @@ public class ProjectRiskScoreService {
     this.json = json;
   }
 
+  /** 当前会话客户可见的项目（ADMIN 全客户视角 session=null 时仅租户过滤）。 */
+  private List<Long> findVisibleProject(long projectId, Long tenantId) {
+    Long sessionCustomerId = TenantContext.customerId();
+    String sql = "SELECT id FROM project WHERE id = ? AND tenant_id = ?"
+        + (sessionCustomerId == null ? "" : " AND customer_id = ?");
+    Object[] args = sessionCustomerId == null
+        ? new Object[] {projectId, tenantId}
+        : new Object[] {projectId, tenantId, sessionCustomerId};
+    return jdbcTemplate.query(sql, (rs, rowNum) -> rs.getLong(1), args);
+  }
+
   /**
    * 计算项目的统一风险评分。
    *
@@ -172,8 +184,7 @@ public class ProjectRiskScoreService {
     Long tenantId = tenantScope.requireTenantId();
 
     // 归属校验与项目读取同口径：查不到（含跨租户）一律 NotFound，不泄露存在性。
-    List<Long> projectIds = jdbcTemplate.query(
-        PROJECT_EXISTS_SQL, (rs, rowNum) -> rs.getLong(1), projectId, tenantId);
+    List<Long> projectIds = findVisibleProject(projectId, tenantId);
     if (projectIds.isEmpty()) {
       throw new NotFoundException("项目不存在: " + projectId);
     }
@@ -269,8 +280,7 @@ public class ProjectRiskScoreService {
    */
   public ProjectRiskScoreHistoryDto getProjectRiskScoreHistory(long projectId, Integer limit) {
     Long tenantId = tenantScope.requireTenantId();
-    List<Long> projectIds = jdbcTemplate.query(
-        PROJECT_EXISTS_SQL, (rs, rowNum) -> rs.getLong(1), projectId, tenantId);
+    List<Long> projectIds = findVisibleProject(projectId, tenantId);
     if (projectIds.isEmpty()) {
       throw new NotFoundException("项目不存在: " + projectId);
     }

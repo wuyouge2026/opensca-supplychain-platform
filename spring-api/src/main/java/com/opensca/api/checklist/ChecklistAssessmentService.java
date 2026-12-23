@@ -1,10 +1,12 @@
 package com.opensca.api.checklist;
 
 import com.opensca.api.audit.AuditService;
+import com.opensca.api.common.ForbiddenException;
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.common.StateConflictException;
 import com.opensca.api.config.AppProperties;
 import com.opensca.api.config.JsonSupport;
+import com.opensca.api.security.TenantContext;
 import com.opensca.api.security.TenantScope;
 import io.minio.BucketExistsArgs;
 import io.minio.GetObjectArgs;
@@ -162,6 +164,11 @@ public class ChecklistAssessmentService {
       }
     }
     Long tenantId = tenantScope.requireTenantId();
+    Long sessionCustomerId = TenantContext.customerId();
+    if (sessionCustomerId != null && "CUSTOMER".equals(resolvedScope)
+        && !sessionCustomerId.equals(customerId)) {
+      throw new ForbiddenException("请求客户与当前会话客户上下文不一致");
+    }
     if ("CUSTOMER".equals(resolvedScope)) {
       Integer customerFound = jdbcTemplate.queryForObject(
           "SELECT COUNT(*) FROM customer WHERE id = ? AND tenant_id = ?",
@@ -243,8 +250,10 @@ public class ChecklistAssessmentService {
    */
   public List<Map<String, Object>> list(Long projectId) {
     Long tenantId = tenantScope.requireTenantId();
-    return jdbcTemplate.query(
-        """
+    Long sessionCustomerId = TenantContext.customerId();
+    String customerClause = sessionCustomerId == null ? ""
+        : " AND (a.customer_id = ? OR a.project_id IN (SELECT id FROM project WHERE tenant_id = ? AND customer_id = ?))";
+    String sql = """
         SELECT a.id, a.project_id, p.name AS project_name, a.template_version_id,
                v.version_no AS template_version_no, a.name,
                a.assessor_org, a.status, a.created_at,
@@ -258,8 +267,17 @@ public class ChecklistAssessmentService {
         LEFT JOIN project p ON p.id = a.project_id
         LEFT JOIN checklist_template_version v ON v.id = a.template_version_id
         WHERE a.tenant_id = ? AND (? IS NULL OR a.project_id = ?)
-        ORDER BY a.id DESC
-        """,
+        """ + customerClause + "\n ORDER BY a.id DESC";
+    List<Object> params = new ArrayList<>();
+    params.add(tenantId);
+    params.add(projectId);
+    params.add(projectId);
+    if (sessionCustomerId != null) {
+      params.add(sessionCustomerId);
+      params.add(tenantId);
+      params.add(sessionCustomerId);
+    }
+    return jdbcTemplate.query(sql,
         (rs, rowNum) -> {
           Map<String, Object> row = new LinkedHashMap<>();
           row.put("assessmentId", rs.getLong("id"));
@@ -276,7 +294,7 @@ public class ChecklistAssessmentService {
           row.put("conflictCount", rs.getInt("conflict_count"));
           return row;
         },
-        tenantId, projectId, projectId);
+        params.toArray());
   }
 
   /**
@@ -2846,15 +2864,24 @@ public class ChecklistAssessmentService {
                                String scope, Long customerId, int rowVersion, String signerJson) {}
 
   private AssessmentRow requireAssessment(long tenantId, long assessmentId) {
-    List<AssessmentRow> rows = jdbcTemplate.query(
-        """
+    Long sessionCustomerId = TenantContext.customerId();
+    String customerClause = sessionCustomerId == null ? ""
+        : " AND (a.customer_id = ? OR a.project_id IN (SELECT id FROM project WHERE tenant_id = ? AND customer_id = ?))";
+    String sql = """
          SELECT a.id, a.project_id, a.template_version_id, v.version_no AS template_version_no,
                 a.name, a.assessor_org, a.status, a.scope, a.customer_id,
                 a.row_version, a.signer_json
          FROM checklist_assessment a
          LEFT JOIN checklist_template_version v ON v.id = a.template_version_id
          WHERE a.id = ? AND a.tenant_id = ?
-         """,
+         """ + customerClause;
+    List<Object> params = new ArrayList<>(List.of(assessmentId, tenantId));
+    if (sessionCustomerId != null) {
+      params.add(sessionCustomerId);
+      params.add(tenantId);
+      params.add(sessionCustomerId);
+    }
+    List<AssessmentRow> rows = jdbcTemplate.query(sql,
          (rs, rowNum) -> new AssessmentRow(rs.getLong("id"),
              rs.getObject("project_id") == null ? null : rs.getLong("project_id"),
              rs.getLong("template_version_id"), rs.getInt("template_version_no"),
@@ -2864,7 +2891,7 @@ public class ChecklistAssessmentService {
              rs.getObject("customer_id") == null ? null : rs.getLong("customer_id"),
              rs.getInt("row_version"),
              rs.getString("signer_json")),
-         assessmentId, tenantId);
+         params.toArray());
     if (rows.isEmpty()) {
       throw new NotFoundException("作业不存在");
     }
@@ -2898,9 +2925,14 @@ public class ChecklistAssessmentService {
   }
 
   private void requireProject(long tenantId, long projectId) {
-    Integer found = jdbcTemplate.queryForObject(
-        "SELECT COUNT(*) FROM project WHERE id = ? AND tenant_id = ?",
-        Integer.class, projectId, tenantId);
+    Long sessionCustomerId = TenantContext.customerId();
+    Integer found = sessionCustomerId == null
+        ? jdbcTemplate.queryForObject(
+            "SELECT COUNT(*) FROM project WHERE id = ? AND tenant_id = ?",
+            Integer.class, projectId, tenantId)
+        : jdbcTemplate.queryForObject(
+            "SELECT COUNT(*) FROM project WHERE id = ? AND tenant_id = ? AND customer_id = ?",
+            Integer.class, projectId, tenantId, sessionCustomerId);
     if (found == null || found == 0) {
       throw new NotFoundException("项目不存在");
     }

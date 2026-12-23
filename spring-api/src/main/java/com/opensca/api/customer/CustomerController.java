@@ -1,11 +1,13 @@
 package com.opensca.api.customer;
 
+import com.opensca.api.common.NotFoundException;
 import com.opensca.api.customer.CustomerReportService;
 import com.opensca.api.permission.NoPermissionRequired;
 import com.opensca.api.permission.RequirePermission;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import com.opensca.api.security.TenantContext;
 import java.util.List;
 import java.util.Map;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -48,6 +50,7 @@ public class CustomerController {
 
   @GetMapping("/{id}")
   public Map<String, Object> get(@PathVariable long id) {
+    requireActiveCustomer(id);
     return customerService.get(id);
   }
 
@@ -65,6 +68,7 @@ public class CustomerController {
   @RequirePermission("report:export")
   public Map<String, Object> generateReport(@PathVariable long id,
                                             @RequestBody(required = false) GenerateReportRequest request) {
+    requireActiveCustomer(id);
     Long assessmentId = request == null ? null : request.assessmentId();
     Map<String, Object> params = request == null ? null : request.params();
     return customerReportService.generate(id, assessmentId, params);
@@ -75,6 +79,7 @@ public class CustomerController {
   @RequirePermission("project:edit")
   public Map<String, Object> linkSoftware(@PathVariable long id,
                                           @Valid @RequestBody LinkSoftwareRequest request) {
+    requireActiveCustomer(id);
     return customerService.linkSoftware(id, request.projectId());
   }
 
@@ -82,6 +87,7 @@ public class CustomerController {
   @RequirePermission("project:edit")
   public Map<String, Object> update(@PathVariable long id,
                                     @RequestBody Map<String, Object> patch) {
+    requireActiveCustomer(id);
     return customerService.update(id, patch);
   }
 
@@ -99,7 +105,16 @@ public class CustomerController {
   @NoPermissionRequired
   public Map<String, Object> delete(@PathVariable long id,
                                     @RequestParam(name = "cascade", defaultValue = "false") boolean cascade) {
+    requireActiveCustomer(id);
     return customerService.delete(id, cascade);
+  }
+
+  /** 当前会话已选客户时，按客户 id 的读写只能落在该客户上（跨客户按不存在 404）。 */
+  private void requireActiveCustomer(long id) {
+    Long activeCustomerId = TenantContext.customerId();
+    if (activeCustomerId != null && activeCustomerId != id) {
+      throw new NotFoundException("客户不存在: " + id);
+    }
   }
 
   public record CreateCustomerRequest(

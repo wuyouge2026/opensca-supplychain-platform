@@ -1,9 +1,11 @@
 package com.opensca.api.project;
 
+import com.opensca.api.common.ForbiddenException;
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.common.StateConflictException;
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.customer.CustomerScope;
+import com.opensca.api.security.TenantContext;
 import com.opensca.api.security.TenantScope;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -92,6 +94,13 @@ public class ProjectService {
       return List.of();
     }
     Long tenantId = tenantScope.requireTenantId();
+    Long sessionCustomerId = TenantContext.customerId();
+    if (sessionCustomerId != null) {
+      if (customerId != null && !sessionCustomerId.equals(customerId)) {
+        throw new ForbiddenException("请求客户与当前会话客户上下文不一致");
+      }
+      customerId = sessionCustomerId;
+    }
     var sql = new StringBuilder("""
         SELECT p.id, p.name, p.code, p.supplier_name, p.owner, p.status, p.description,
                p.created_at, p.updated_at, p.customer_id, c.name AS customer_name
@@ -115,18 +124,20 @@ public class ProjectService {
 
   public ProjectDto getProject(long id) {
     Long tenantId = tenantScope.requireTenantId();
+    Long sessionCustomerId = TenantContext.customerId();
+    String sql = """
+        SELECT p.id, p.name, p.code, p.supplier_name, p.owner, p.status, p.description,
+               p.created_at, p.updated_at, p.customer_id, c.name AS customer_name
+        FROM project p
+        LEFT JOIN customer c ON c.id = p.customer_id
+        WHERE p.id = ? AND p.tenant_id = ?
+        """ + (sessionCustomerId == null ? "" : " AND p.customer_id = ?");
+    List<Object> params = new ArrayList<>(List.of(id, tenantId));
+    if (sessionCustomerId != null) {
+      params.add(sessionCustomerId);
+    }
     try {
-      return jdbcTemplate.queryForObject(
-          """
-          SELECT p.id, p.name, p.code, p.supplier_name, p.owner, p.status, p.description,
-                 p.created_at, p.updated_at, p.customer_id, c.name AS customer_name
-          FROM project p
-          LEFT JOIN customer c ON c.id = p.customer_id
-          WHERE p.id = ? AND p.tenant_id = ?
-          """,
-          mapper(),
-          id,
-          tenantId);
+      return jdbcTemplate.queryForObject(sql, mapper(), params.toArray());
     } catch (EmptyResultDataAccessException ex) {
       throw new NotFoundException("项目不存在: " + id);
     }
@@ -242,11 +253,16 @@ public class ProjectService {
       ProjectController.ProjectStatusChangeRequest request) {
     String target = normalizeProjectStatus(request.status());
     Long tenantId = tenantScope.requireTenantId();
+    Long sessionCustomerId = TenantContext.customerId();
 
-    // 归属校验 + 当前状态读取：一条查询，跨租户按不存在 404
+    // 归属校验 + 当前状态读取：一条查询，跨租户/跨客户按不存在 404
     List<String> currentRows = jdbcTemplate.query(
-        "SELECT status FROM project WHERE id = ? AND tenant_id = ?",
-        (rs, rowNum) -> rs.getString("status"), projectId, tenantId);
+        "SELECT status FROM project WHERE id = ? AND tenant_id = ?"
+            + (sessionCustomerId == null ? "" : " AND customer_id = ?"),
+        (rs, rowNum) -> rs.getString("status"),
+        sessionCustomerId == null
+            ? new Object[] {projectId, tenantId}
+            : new Object[] {projectId, tenantId, sessionCustomerId});
     if (currentRows.isEmpty()) {
       throw new NotFoundException("项目不存在或不属于当前租户: " + projectId);
     }

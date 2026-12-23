@@ -2,6 +2,7 @@ package com.opensca.api.compliance;
 
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.config.JsonSupport;
+import com.opensca.api.security.TenantContext;
 import com.opensca.api.security.TenantScope;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -107,8 +108,17 @@ public class ComplianceService {
    */
   private Map<String, Object> tenantTaskRow(long scanTaskId) {
     Long tenantId = tenantScope.requireTenantId();
+    Long sessionCustomerId = TenantContext.customerId();
     try {
-      return jdbcTemplate.queryForMap(SCOPED_TASK_SQL, scanTaskId, tenantId);
+      if (sessionCustomerId == null) {
+        return jdbcTemplate.queryForMap(SCOPED_TASK_SQL, scanTaskId, tenantId);
+      }
+      return jdbcTemplate.queryForMap("""
+          SELECT st.scanner_task_id, st.project_name
+          FROM scan_task st
+          WHERE st.id = ?
+            AND st.project_id IN (SELECT id FROM project WHERE tenant_id = ? AND customer_id = ?)
+          """, scanTaskId, tenantId, sessionCustomerId);
     } catch (EmptyResultDataAccessException ex) {
       throw new NotFoundException("扫描任务不存在: " + scanTaskId);
     }

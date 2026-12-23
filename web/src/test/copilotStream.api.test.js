@@ -102,18 +102,20 @@ describe('parseSseStream', () => {
 describe('streamCopilotChat', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
+    window.localStorage.setItem('token', 'tok-1')
+    window.localStorage.setItem('activeCustomerId', '7')
   })
 
   afterEach(() => {
     vi.unstubAllGlobals()
+    window.localStorage.removeItem('token')
+    window.localStorage.removeItem('activeCustomerId')
   })
 
   it('fetch POST /stream 并携带同一payload与Bearer令牌', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       sseResponse(['data: {"kind":"done","conversationId":1}\n\n']),
     )
-    window.localStorage.setItem('token', 'tok-1')
-
     await streamCopilotChat({ question: '你好' }, () => {})
 
     expect(fetchSpy).toHaveBeenCalledTimes(1)
@@ -121,6 +123,7 @@ describe('streamCopilotChat', () => {
     expect(url).toBe('/api/ai/copilot/chat/stream')
     expect(init.method).toBe('POST')
     expect(init.headers.Authorization).toBe('Bearer tok-1')
+    expect(init.headers['X-OpenSCA-Customer-Id']).toBe('7')
     expect(JSON.parse(init.body).question).toBe('你好')
   })
 

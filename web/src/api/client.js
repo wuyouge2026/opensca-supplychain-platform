@@ -1,4 +1,5 @@
 import sdkRequest from '../sdk/request'
+import { getAuthHeaders } from './authHeaders'
 
 const API_BASE = '/api'
 export const TOKEN_KEY = 'token'
@@ -403,8 +404,7 @@ function filenameFromContentDisposition(disposition) {
 }
 
 export async function downloadWithAuth(url, filename) {
-  const token = getAuthToken()
-  const res = await fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+  const res = await fetch(url, { headers: getAuthHeaders() })
   if (!res.ok) throw new Error(`下载失败: HTTP ${res.status}`)
   const blob = await res.blob()
   const objectUrl = URL.createObjectURL(blob)

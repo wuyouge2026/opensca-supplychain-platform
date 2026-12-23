@@ -3,6 +3,7 @@ package com.opensca.api.remediation;
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.common.StateConflictException;
+import com.opensca.api.security.TenantContext;
 import com.opensca.api.security.TenantScope;
 import java.sql.Date;
 import java.sql.ResultSet;
@@ -122,6 +123,12 @@ public class RemediationPlanService {
     StringBuilder baseWhere = new StringBuilder("tenant_id = ?");
     List<Object> baseParams = new ArrayList<>();
     baseParams.add(tenantId);
+    Long sessionCustomerId = TenantContext.customerId();
+    if (sessionCustomerId != null) {
+      baseWhere.append(" AND project_id IN (SELECT id FROM project WHERE tenant_id = ? AND customer_id = ?)");
+      baseParams.add(tenantId);
+      baseParams.add(sessionCustomerId);
+    }
     if (projectId != null) {
       baseWhere.append(" AND project_id = ?");
       baseParams.add(projectId);
@@ -178,12 +185,21 @@ public class RemediationPlanService {
   /** 读取当前租户下的单条整改计划；跨租户/不存在统一 404。 */
   private RemediationPlanDto getPlan(long id) {
     Long tenantId = tenantScope.requireTenantId();
+    Long sessionCustomerId = TenantContext.customerId();
     try {
+      if (sessionCustomerId == null) {
+        return jdbcTemplate.queryForObject(
+            "SELECT " + PLAN_COLUMNS + ", CASE WHEN " + OVERDUE_CONDITION
+                + " THEN 1 ELSE 0 END AS overdue"
+                + " FROM remediation_plan WHERE id = ? AND tenant_id = ?",
+            planMapper(), id, tenantId);
+      }
       return jdbcTemplate.queryForObject(
           "SELECT " + PLAN_COLUMNS + ", CASE WHEN " + OVERDUE_CONDITION
               + " THEN 1 ELSE 0 END AS overdue"
-              + " FROM remediation_plan WHERE id = ? AND tenant_id = ?",
-          planMapper(), id, tenantId);
+              + " FROM remediation_plan WHERE id = ? AND tenant_id = ?"
+              + " AND project_id IN (SELECT id FROM project WHERE tenant_id = ? AND customer_id = ?)",
+          planMapper(), id, tenantId, tenantId, sessionCustomerId);
     } catch (EmptyResultDataAccessException ex) {
       throw new NotFoundException("整改计划不存在: " + id);
     }
@@ -407,11 +423,16 @@ public class RemediationPlanService {
   // ── 归属校验 ─────────────────────────────────────────────
 
   private void assertProjectOwned(Long projectId, Long tenantId) {
-    Integer count = jdbcTemplate.queryForObject(
-        "SELECT COUNT(*) FROM project WHERE id = ? AND tenant_id = ?",
-        Integer.class, projectId, tenantId);
+    Long sessionCustomerId = TenantContext.customerId();
+    Integer count = sessionCustomerId == null
+        ? jdbcTemplate.queryForObject(
+            "SELECT COUNT(*) FROM project WHERE id = ? AND tenant_id = ?",
+            Integer.class, projectId, tenantId)
+        : jdbcTemplate.queryForObject(
+            "SELECT COUNT(*) FROM project WHERE id = ? AND tenant_id = ? AND customer_id = ?",
+            Integer.class, projectId, tenantId, sessionCustomerId);
     if (count == null || count == 0) {
-      throw new NotFoundException("项目不存在或不属于当前租户: " + projectId);
+      throw new NotFoundException("项目不存在或不属于当前租户/客户: " + projectId);
     }
   }
 

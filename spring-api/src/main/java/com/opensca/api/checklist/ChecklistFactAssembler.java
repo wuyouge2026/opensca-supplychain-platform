@@ -2,6 +2,7 @@ package com.opensca.api.checklist;
 
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.license.LicensePolicyService;
+import com.opensca.api.security.TenantContext;
 import com.opensca.api.security.TenantScope;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -139,6 +140,10 @@ public class ChecklistFactAssembler {
    */
   public ChecklistFacts assembleForCustomer(long tenantId, long customerId,
                                             Map<String, Object> manualFacts) {
+    Long sessionCustomerId = TenantContext.customerId();
+    if (sessionCustomerId != null && !sessionCustomerId.equals(customerId)) {
+      throw new NotFoundException("客户不存在: " + customerId);
+    }
     requireCustomerInTenant(tenantId, customerId);
     List<Long> projectIds = jdbcTemplate.queryForList(
         "SELECT id FROM project WHERE customer_id = ? AND tenant_id = ?",
@@ -274,9 +279,14 @@ public class ChecklistFactAssembler {
 
   /** 校验项目归属；越权与不存在返回同一错误，不给探测留口子。 */
   private void requireProjectInTenant(long tenantId, long projectId) {
-    Integer found = jdbcTemplate.queryForObject(
-        "SELECT COUNT(*) FROM project WHERE id = ? AND tenant_id = ?",
-        Integer.class, projectId, tenantId);
+    Long sessionCustomerId = TenantContext.customerId();
+    Integer found = sessionCustomerId == null
+        ? jdbcTemplate.queryForObject(
+            "SELECT COUNT(*) FROM project WHERE id = ? AND tenant_id = ?",
+            Integer.class, projectId, tenantId)
+        : jdbcTemplate.queryForObject(
+            "SELECT COUNT(*) FROM project WHERE id = ? AND tenant_id = ? AND customer_id = ?",
+            Integer.class, projectId, tenantId, sessionCustomerId);
     if (found == null || found == 0) {
       throw new NotFoundException("项目不存在");
     }

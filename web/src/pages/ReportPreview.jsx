@@ -12,7 +12,8 @@ import Alert from '@mui/material/Alert'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import FileDownloadIcon from '@mui/icons-material/FileDownload'
 import VisibilityIcon from '@mui/icons-material/Visibility'
-import { fetchReport, getReportDownloadUrl, downloadWithAuth, getStoredToken } from '../api/client'
+import { fetchReport, getReportDownloadUrl, downloadWithAuth } from '../api/client'
+import { authFetch } from '../api/authHeaders'
 import { formatDateTime } from '../utils'
 
 export default function ReportPreview() {
@@ -30,10 +31,7 @@ export default function ReportPreview() {
    */
   const openRawInNewTab = async () => {
     try {
-      const token = getStoredToken()
-      const res = await fetch(getReportDownloadUrl(reportId), {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      })
+      const res = await authFetch(getReportDownloadUrl(reportId))
       if (!res.ok) throw new Error(`预览失败: HTTP ${res.status}`)
       const blob = await res.blob()
       const url = URL.createObjectURL(blob)

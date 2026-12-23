@@ -5,6 +5,7 @@ import com.opensca.api.common.ForbiddenException;
 import com.opensca.api.config.AppProperties;
 import com.opensca.api.config.JsonSupport;
 import com.opensca.api.customer.CustomerScope;
+import com.opensca.api.security.TenantContext;
 import com.opensca.api.security.TenantScope;
 import io.minio.BucketExistsArgs;
 import io.minio.GetObjectArgs;
@@ -97,21 +98,26 @@ public class SbomService {
 
   public SbomDto getSbom(long id) {
     Long tenantId = tenantScope.requireTenantId();
+    Long sessionCustomerId = TenantContext.customerId();
+    String ownership = sessionCustomerId == null
+        ? "s.project_id IN (SELECT id FROM project WHERE tenant_id = ?)"
+        : "s.project_id IN (SELECT id FROM project WHERE tenant_id = ? AND customer_id = ?)";
+    String sql = """
+        SELECT s.id, s.scan_task_id, s.project_id, p.name AS project_name,
+               st.project_name AS scan_project_name, st.summary_json,
+               s.format, s.object_key, s.created_at
+        FROM sbom_record s
+        LEFT JOIN project p ON p.id = s.project_id
+        LEFT JOIN scan_task st ON st.id = s.scan_task_id
+          AND st.tenant_id = (SELECT tenant_id FROM project WHERE id = s.project_id)
+        WHERE s.id = ? AND %s
+        """.formatted(ownership);
+    List<Object> params = new ArrayList<>(List.of(id, tenantId));
+    if (sessionCustomerId != null) {
+      params.add(sessionCustomerId);
+    }
     try {
-      return jdbcTemplate.queryForObject(
-          """
-          SELECT s.id, s.scan_task_id, s.project_id, p.name AS project_name,
-                 st.project_name AS scan_project_name, st.summary_json,
-                 s.format, s.object_key, s.created_at
-          FROM sbom_record s
-          LEFT JOIN project p ON p.id = s.project_id
-          LEFT JOIN scan_task st ON st.id = s.scan_task_id
-            AND st.tenant_id = (SELECT tenant_id FROM project WHERE id = s.project_id)
-          WHERE s.id = ? AND s.project_id IN (SELECT id FROM project WHERE tenant_id = ?)
-          """,
-          mapper(),
-          id,
-          tenantId);
+      return jdbcTemplate.queryForObject(sql, mapper(), params.toArray());
     } catch (EmptyResultDataAccessException ex) {
       throw new NotFoundException("SBOM 记录不存在: " + id);
     }
@@ -126,29 +132,33 @@ public class SbomService {
     if (projectId <= 0) {
       throw new IllegalArgumentException("必须指定关联项目（SBOM 属于项目资产）");
     }
-    // 归属校验：不允许把 SBOM 记录挂到其他租户的项目下
+    // 归属校验：不允许把 SBOM 记录挂到其他租户/客户的项目下
+    Long sessionCustomerId = TenantContext.customerId();
     if (projectId > 0) {
-      Integer owned = jdbcTemplate.queryForObject(
-          "SELECT COUNT(*) FROM project WHERE id = ? AND tenant_id = ?",
-          Integer.class,
-          projectId,
-          tenantScope.requireTenantId());
+      Integer owned = sessionCustomerId == null
+          ? jdbcTemplate.queryForObject(
+              "SELECT COUNT(*) FROM project WHERE id = ? AND tenant_id = ?",
+              Integer.class, projectId, tenantScope.requireTenantId())
+          : jdbcTemplate.queryForObject(
+              "SELECT COUNT(*) FROM project WHERE id = ? AND tenant_id = ? AND customer_id = ?",
+              Integer.class, projectId, tenantScope.requireTenantId(), sessionCustomerId);
       if (owned == null || owned == 0) {
-        throw new ForbiddenException("项目不属于当前租户，拒绝上传 SBOM: " + projectId);
+        throw new ForbiddenException("项目不属于当前租户/客户，拒绝上传 SBOM: " + projectId);
       }
     }
     long scanTaskId = longValue(request.get("scanTaskId"), request.get("scan_task_id"), 0);
     // 归属校验：scanTaskId 必须属于当前租户且属于同一个项目（否则可通过 LEFT JOIN
     // 读到其他租户扫描任务的 summary 统计，或将 SBOM 挂到其他租户外键下）。
     if (scanTaskId > 0) {
-      Integer ownedTask = jdbcTemplate.queryForObject(
-          "SELECT COUNT(*) FROM scan_task WHERE id = ? AND tenant_id = ? AND project_id = ?",
-          Integer.class,
-          scanTaskId,
-          tenantScope.requireTenantId(),
-          projectId);
+      Integer ownedTask = sessionCustomerId == null
+          ? jdbcTemplate.queryForObject(
+              "SELECT COUNT(*) FROM scan_task WHERE id = ? AND tenant_id = ? AND project_id = ?",
+              Integer.class, scanTaskId, tenantScope.requireTenantId(), projectId)
+          : jdbcTemplate.queryForObject(
+              "SELECT COUNT(*) FROM scan_task WHERE id = ? AND tenant_id = ? AND project_id = ? AND customer_id = ?",
+              Integer.class, scanTaskId, tenantScope.requireTenantId(), projectId, sessionCustomerId);
       if (ownedTask == null || ownedTask == 0) {
-        throw new ForbiddenException("扫描任务不属于当前租户/项目，拒绍登记 SBOM: " + scanTaskId);
+        throw new ForbiddenException("扫描任务不属于当前租户/项目/客户，拒绝登记 SBOM: " + scanTaskId);
       }
     }
     String format = stringOr(request.get("format"), document.get("bomFormat"), "cyclonedx").toLowerCase(Locale.ROOT);

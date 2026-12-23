@@ -1,8 +1,10 @@
 package com.opensca.api.report;
 
 import com.opensca.api.audit.AuditService;
+import com.opensca.api.common.ForbiddenException;
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.config.AppProperties;
+import com.opensca.api.security.TenantContext;
 import com.opensca.api.security.TenantScope;
 import io.minio.GetObjectArgs;
 import io.minio.MinioClient;
@@ -104,6 +106,7 @@ public class ReportService {
    */
   public List<ReportDto> listReports(Long scanTaskId, Long customerId, Long projectId) {
     Long tenantId = tenantScope.requireTenantId();
+    customerId = effectiveCustomerId(customerId);
     StringBuilder sql = new StringBuilder(REPORT_SELECT);
     List<Object> params = new ArrayList<>();
     params.add(tenantId);
@@ -129,6 +132,10 @@ public class ReportService {
   }
 
   public ReportDto getReport(long id) {
+    Long sessionCustomerId = TenantContext.customerId();
+    if (sessionCustomerId != null) {
+      return getReportForCustomer(id, sessionCustomerId);
+    }
     Long tenantId = tenantScope.requireTenantId();
     try {
       // getReport 与列表共用同一 SELECT（含客户归属列），保证 mapper 列一致
@@ -156,6 +163,10 @@ public class ReportService {
    * @throws NotFoundException 报告不存在或不归该客户所有
    */
   public ReportDto getReportForCustomer(long id, long customerId) {
+    Long sessionCustomerId = TenantContext.customerId();
+    if (sessionCustomerId != null && sessionCustomerId != customerId) {
+      throw new ForbiddenException("请求客户与当前会话客户上下文不一致");
+    }
     Long tenantId = tenantScope.requireTenantId();
     try {
       return jdbcTemplate.queryForObject(
@@ -176,6 +187,18 @@ public class ReportService {
 
   public ReportDownload openDownload(long id) {
     return openDownload(getReport(id));
+  }
+
+  /** 会话选定客户时以会话为准；显式传入其他客户直接拒绝，防止 query 参数绕过。 */
+  private Long effectiveCustomerId(Long requestedCustomerId) {
+    Long sessionCustomerId = TenantContext.customerId();
+    if (sessionCustomerId == null) {
+      return requestedCustomerId;
+    }
+    if (requestedCustomerId != null && !sessionCustomerId.equals(requestedCustomerId)) {
+      throw new ForbiddenException("请求客户与当前会话客户上下文不一致");
+    }
+    return sessionCustomerId;
   }
 
   /** 客户门户下载：先按绑定客户校验归属，再读取文件对象。 */

@@ -4,6 +4,7 @@ import com.opensca.api.audit.AuditService;
 import com.opensca.api.common.ForbiddenException;
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.config.AppProperties;
+import com.opensca.api.security.TenantContext;
 import com.opensca.api.security.TenantScope;
 import io.minio.BucketExistsArgs;
 import io.minio.GetObjectArgs;
@@ -868,11 +869,16 @@ public class ProjectStageEvidenceService {
 
   /** 项目租户归属校验：跨租户按不存在 404（与 ProjectStageService 同口径）。 */
   private String requireProjectName(Long tenantId, long projectId) {
-    List<String> names = jdbcTemplate.query(
-        "SELECT name FROM project WHERE id = ? AND tenant_id = ?",
-        (rs, rowNum) -> rs.getString(1), projectId, tenantId);
+    Long sessionCustomerId = TenantContext.customerId();
+    List<String> names = sessionCustomerId == null
+        ? jdbcTemplate.query(
+            "SELECT name FROM project WHERE id = ? AND tenant_id = ?",
+            (rs, rowNum) -> rs.getString(1), projectId, tenantId)
+        : jdbcTemplate.query(
+            "SELECT name FROM project WHERE id = ? AND tenant_id = ? AND customer_id = ?",
+            (rs, rowNum) -> rs.getString(1), projectId, tenantId, sessionCustomerId);
     if (names.isEmpty()) {
-      throw new NotFoundException("项目不存在或不属于当前租户: " + projectId);
+      throw new NotFoundException("项目不存在或不属于当前租户/客户: " + projectId);
     }
     return names.get(0);
   }
