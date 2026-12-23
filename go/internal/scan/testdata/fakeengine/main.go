@@ -34,6 +34,21 @@ func main() {
 		return data
 	}
 	switch name {
+	case "opensca-cli":
+		outPath := ""
+		for i, a := range args {
+			if a == "-out" && i+1 < len(args) {
+				outPath = args[i+1]
+			}
+		}
+		if outPath == "" {
+			os.Stdout.Write(readInput("opensca.json"))
+			return
+		}
+		if err := os.WriteFile(outPath, readInput("opensca.json"), 0o644); err != nil {
+			fmt.Fprintf(os.Stderr, "write opensca output: %v\n", err)
+			os.Exit(6)
+		}
 	case "trivy":
 		if hasArg("--version") {
 			fmt.Println("0.76.0-fake")

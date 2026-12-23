@@ -25,9 +25,11 @@ type Scanner struct {
 
 // Config 是扫描配置（对应 Python ScanEngine.__init__ 的常用参数子集）。
 type Config struct {
-	ProjectPath string
-	ProjectName string // 可选：覆盖报告 project_name（默认与 Python 一致取 "project" 或 raw project_path 的 stem）
-	OutputDir   string
+	ProjectPath    string
+	ProjectName    string // 可选：覆盖报告 project_name（默认与 Python 一致取 "project" 或 raw project_path 的 stem）
+	ScanScope      string // all | direct_only（direct_only 依据 Trivy CycloneDX 依赖图裁剪）
+	ReportTemplate string // default | evaluation（传给 opensca-doc HTML/PDF 渲染器）
+	OutputDir      string
 	Formats     []string // 支持 "json"（默认）与 "cyclonedx"
 
 	OpenSCABin     string
@@ -112,6 +114,66 @@ type degradation struct {
 	Severity string
 }
 
+func (s *Scanner) applyScanScope(st *scanState, result *OpenSCAResult, dependencyDoc map[string]any) {
+	if strings.ToLower(strings.TrimSpace(s.Config.ScanScope)) != "direct_only" {
+		return
+	}
+	direct := DirectDependencyRefs(dependencyDoc)
+	if len(direct) == 0 {
+		st.recordDegradation("scan_scope", "无法确定直接依赖，已回退全量扫描",
+			"direct_only 需要 Trivy CycloneDX 依赖图的根节点与 dependencies", "warning")
+		return
+	}
+	keep := make(map[string]bool, len(direct))
+	for key := range direct {
+		keep[strings.ToLower(strings.TrimSpace(key))] = true
+	}
+	filtered := make([]Component, 0, len(result.Components))
+	for _, comp := range result.Components {
+		key := strings.ToLower(strings.TrimSpace(comp.Name + "@" + comp.Version))
+		if keep[key] {
+			filtered = append(filtered, comp)
+		}
+	}
+	if len(filtered) == 0 || len(filtered) == len(result.Components) && len(result.Components) > 0 && len(direct) > 0 && !anyComponentMatched(result.Components, keep) {
+		st.recordDegradation("scan_scope", "未匹配到直接依赖，已回退全量扫描",
+			"direct_only 依赖图键与组件名称未对齐", "warning")
+		return
+	}
+	excluded := make(map[string]bool)
+	for _, comp := range result.Components {
+		key := strings.ToLower(strings.TrimSpace(comp.Name + "@" + comp.Version))
+		if !keep[key] {
+			excluded[strings.ToLower(strings.TrimSpace(comp.Name))] = true
+		}
+	}
+	st.directOnlyExcluded = excluded
+	result.Components = filtered
+}
+
+func filterFindingsForDirectOnly(findings []Finding, excluded map[string]bool) []Finding {
+	if len(excluded) == 0 {
+		return findings
+	}
+	out := make([]Finding, 0, len(findings))
+	for _, f := range findings {
+		if excluded[strings.ToLower(strings.TrimSpace(f.ComponentName))] {
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+func anyComponentMatched(components []Component, keep map[string]bool) bool {
+	for _, comp := range components {
+		if keep[strings.ToLower(strings.TrimSpace(comp.Name+"@"+comp.Version))] {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Scanner) reportProgress(percent int, msg string) {
 	if s.Config.Progress == nil {
 		return
@@ -136,6 +198,9 @@ type scanState struct {
 	licenseStats     LicenseResolveStats
 	now              time.Time
 	aiDetectorStatus map[string]any
+	// direct_only 扫描时被裁掉的组件（小写名称）；外部引擎产生的同名组件 finding 也需过滤，
+	// 否则 BackfillComponentsFromFindings 会把删掉的组件重新加回来。
+	directOnlyExcluded map[string]bool
 }
 
 func (st *scanState) recordDegradation(engine, reason, detail, severity string) {
@@ -299,6 +364,10 @@ func (s *Scanner) Run(ctx context.Context) (*Report, error) {
 		}
 	}
 
+	// 2a. 扫描范围：direct_only 以 Trivy CycloneDX 依赖图的根直接依赖裁剪；
+	// 无法确定直接依赖时回退全量并登记降级，绝不静默改变口径。
+	s.applyScanScope(st, &openscaResult, dependencyDoc)
+
 	// 2b. 许可证前置补全（离线快照 → 本地 LICENSE → 注册表；规则前生效，与 Python 一致）。
 	// 离线且未配置内网镜像时跳过注册表并登记降级，避免“未声明许可证”被读成“没风险”。
 	licenseResolver := NewLicenseResolverFromEnv()
@@ -352,9 +421,15 @@ func (s *Scanner) Run(ctx context.Context) (*Report, error) {
 		}
 	}
 	for _, component := range openscaResult.Components {
-		compFindings := ruleData.AnalyzeComponent(component, openscaResult.Components, flags)
+		ruleFindings := ruleData.AnalyzeComponent(component, openscaResult.Components, flags)
+		openSCAFindings := FindingsFromOpenSCAVulnerabilities(componentVulns[component.Name])
+		compFindings := make([]Finding, 0, len(ruleFindings)+len(openSCAFindings))
+		compFindings = append(compFindings, ruleFindings...)
+		compFindings = append(compFindings, openSCAFindings...)
 		vulns := append([]Vulnerability{}, componentVulns[component.Name]...)
-		for _, f := range compFindings {
+		// 规则类漏洞（CN_VULN 等）补入 MatchedVulnerabilities；OpenSCA 原始漏洞已在
+		// componentVulns 中，不重复转换。
+		for _, f := range ruleFindings {
 			if f.Category == "vulnerability" {
 				vulns = append(vulns, vulnerabilityFromFinding(f))
 			}
@@ -385,6 +460,10 @@ func (s *Scanner) Run(ctx context.Context) (*Report, error) {
 
 	// 4. 外部引擎阶段（按 Python build_default_stages 的注册顺序）。
 	engineSummary := s.runStages(ctx, st)
+
+	if len(st.directOnlyExcluded) > 0 {
+		st.allFindings = filterFindingsForDirectOnly(st.allFindings, st.directOnlyExcluded)
+	}
 
 	// 4a. Finding 去重（受 DedupStrategy 控制，默认 standard）。
 	strategy := cfg.DedupStrategy

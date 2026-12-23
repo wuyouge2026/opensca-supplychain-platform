@@ -136,6 +136,7 @@ func TestScanRunner_HTMLRenderedViaSidecar(t *testing.T) {
 		"business_task_id": "biz-1", "project_id": "42", "project_name": "demo",
 		"input_object_key": "inputs/demo.zip", "output_prefix": "scans/42/biz-1",
 		"formats":           []any{"json", "html", "cyclonedx"},
+		"report_template":    "evaluation",
 		"trivy_path":        filepath.Join(binDir, "trivy"+exe),
 		"semgrep_path":      filepath.Join(binDir, "semgrep"+exe),
 		"osvscanner_path":   filepath.Join(binDir, "osv-scanner"+exe),
@@ -158,6 +159,9 @@ func TestScanRunner_HTMLRenderedViaSidecar(t *testing.T) {
 	if len(formats) != 1 || formats[0] != "html" {
 		t.Errorf("渲染 formats = %v, want [html]（cyclonedx 由 Go 自己渲染）", formats)
 	}
+	if gotPayload["report_template"] != "evaluation" {
+		t.Errorf("渲染 report_template = %v, want evaluation", gotPayload["report_template"])
+	}
 	reportPayload, _ := gotPayload["report"].(map[string]any)
 	if reportPayload == nil {
 		t.Fatal("渲染请求缺少 report 对象")
@@ -168,7 +172,7 @@ func TestScanRunner_HTMLRenderedViaSidecar(t *testing.T) {
 	if findings, _ := reportPayload["all_findings"].([]any); len(findings) != 29 {
 		t.Errorf("report.all_findings = %d, want 29", len(findings))
 	}
-	if reportPayload["project_name"] != "project" {
+	if reportPayload["project_name"] != "demo" {
 		t.Errorf("report.project_name = %v", reportPayload["project_name"])
 	}
 	if _, hasRendererShape := reportPayload["components"]; hasRendererShape {

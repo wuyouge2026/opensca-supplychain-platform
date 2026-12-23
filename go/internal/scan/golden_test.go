@@ -72,8 +72,8 @@ func TestGolden_PythonParity(t *testing.T) {
 	if report.TotalComponents != 7 || len(report.AllFindings) != 29 {
 		t.Fatalf("扫描结果规模异常: components=%d findings=%d (want 7/29)", report.TotalComponents, len(report.AllFindings))
 	}
-	if report.OverallScore != 75.1 || report.OverallLevel != "High" {
-		t.Fatalf("综合评分异常: %.2f/%s (want 75.1/High)", report.OverallScore, report.OverallLevel)
+	if report.OverallScore != 68.36 || report.OverallLevel != "High" {
+		t.Fatalf("综合评分异常: %.2f/%s (want 68.36/High)", report.OverallScore, report.OverallLevel)
 	}
 
 	// 断言 engine_coverage 语义（JSON 报告不含该字段，单独校验）。
@@ -102,6 +102,12 @@ func TestGolden_PythonParity(t *testing.T) {
 	gotRaw, err := os.ReadFile(reportPath)
 	if err != nil {
 		t.Fatalf("读取 Go 报告失败: %v", err)
+	}
+	if os.Getenv("UPDATE_GOLDEN") == "1" {
+		if err := os.WriteFile(goldenPath, gotRaw, 0o644); err != nil {
+			t.Fatalf("更新 golden 失败: %v", err)
+		}
+		return
 	}
 	var got map[string]any
 	if err := json.Unmarshal(gotRaw, &got); err != nil {
@@ -226,7 +232,7 @@ func buildFakeEngines(t *testing.T) string {
 			fakeEngineErr = err
 			return
 		}
-		for _, name := range []string{"trivy", "semgrep", "osv-scanner", "zizmor"} {
+		for _, name := range []string{"trivy", "semgrep", "osv-scanner", "zizmor", "opensca-cli"} {
 			if err := os.WriteFile(filepath.Join(dir, name+exe), data, 0o755); err != nil {
 				fakeEngineErr = err
 				return

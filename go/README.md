@@ -444,3 +444,11 @@ docker build -t opensca-go:local .
 - **测试清理与回归**：删除 83 个仅覆盖已删除模块的 pytest 文件，并清理剩余引用旧入口/旧类的 47 个失败用例；新增 `runtime_config` 配置合并断言与真实 `GetObjectResponse` 流测试替身。Python 全量：`979 passed, 1 skipped`；Java/Spring Maven 全量：`Tests run: 1428, Failures: 0, Errors: 0, Skipped: 8`（`BUILD SUCCESS`）。
 - **Maven 测试稳定性修复**：`ScanServiceArtifactHashTest` 修复 Mockito 对 `FilterInputStream.read` 拦截导致的 JDK21 无限栈定位卡死（改用真实 `GetObjectResponse` + `ByteArrayInputStream`）；`putObject` mock 消费 `DigestInputStream`，确保流式摘要断言有效。
 - **运行验证**：`ai_sidecar_app`（11 routes）、`doc_sidecar_app`（9 routes）、`celery_app`、5 个 bridge 导入通过；`opensca-ai`/`opensca-doc`/`training-worker` 容器 healthy，`/api/internal/copilot/status` 返回 `available=true`。共享 Python 模块边界与删除范围见 `.project/specs/go-migration/capability-boundaries.md`。
+
+### Phase 4g：核心漏报与扫描链路修复（2026-12-23）
+
+- **OpenSCA 主引擎漏洞入库**：`FindingsFromOpenSCAVulnerabilities` 把 OpenSCA CLI 漏洞转换为标准 Finding（组件、CVE、严重度、extra_data），进入 `allFindings`、组件/项目评分、`report.json` 与 Spring `finding` 入库；修复 scoped npm PURL 规范化后漏洞组件名不匹配、同漏洞 ID 跨组件被全局去重问题。
+- **扫描参数与报告契约**：前端扫描表单恢复 CycloneDX 默认格式，并透传扫描范围/DAST/IAST/Fuzzing 字段；删除无效的扫描页 AI/LLM 本地副本输入（统一由全局 AI 配置页维护）；`scan_scope=direct_only` 按 Trivy CycloneDX 直接依赖裁剪（无法确定时显式降级回全量）；`report_template` 透传到 `opensca-doc` 的 `report.html` / `evaluation/index.html` 模板；Go 报告使用真实项目名。
+- **任务状态机**：复扫命中旧 finding 时重新打开并刷新 rule_id/severity/raw_json；回调 UPDATE 增加终态条件并检查影响行数；ScanTaskReaper 默认 70 分钟（高于 Go 60 分钟超时）；Go 任务注册表按 `business_task_id` 幂等，容量淘汰仅删除终态任务，Redis 续租失败取消本地执行避免双跑；手工/定时任务租约统一。
+- **评分与引擎语义**：外部 finding 的 base_score 按 CVSS/严重度映射到 0-100 分档；去重合并保留 reachability/is_called/purl，source 多值匹配；VEX 带 products 时要求 finding 具备匹配 purl；OSV 默认递归；OSV/Semgrep/Zizmor/Nuclei 非零退出或坏 JSON 记录错误/降级；解压限制文件数与总大小上限。
+- **部署与验证**：`Dockerfile` 默认 `INSTALL_SCANNER_TOOLS=true` 并内置真实 `prebuilt/opensca-cli`；`opensca-scanner:latest`、`opensca-go:cutover`、`opensca/spring-api:local` 已重建并替换运行容器（Go 双副本健康、Spring healthy）。Go 全量测试、Maven 1428 测试、Python 981 测试、前端 793 测试通过。

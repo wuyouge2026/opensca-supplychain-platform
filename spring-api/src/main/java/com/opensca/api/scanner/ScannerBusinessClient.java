@@ -150,6 +150,15 @@ public class ScannerBusinessClient {
         .body(MAP_TYPE));
   }
 
+  /** DELETE 业务接口（JSON 响应），用于私有仓库配置删除等管理动作。 */
+  public Map<String, Object> deleteMap(String path) {
+    return execute(() -> restClient.delete()
+        .uri(url(path))
+        .headers(actorHeaders())
+        .retrieve()
+        .body(MAP_TYPE));
+  }
+
   /** 组装操作者声明头：当前请求的登录用户（未认证时退化为匿名普通用户）。 */
   private Consumer<HttpHeaders> actorHeaders() {
     AuthService.SessionUser actor = TenantContext.get();

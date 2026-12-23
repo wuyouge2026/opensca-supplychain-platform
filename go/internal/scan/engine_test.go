@@ -288,8 +288,8 @@ func TestScoreCalculator_ReportJSONFields(t *testing.T) {
 	if data.Findings[0].SchemaVersion != 1 {
 		t.Error("findings 缺少 schemaVersion=1")
 	}
-	if data.RiskLevelDistribution["Medium"] != 2 || data.RiskLevelDistribution["Critical"] != 1 {
-		t.Errorf("risk_level_distribution 未复刻 Python 行为: %v", data.RiskLevelDistribution)
+	if data.RiskLevelDistribution["High"] != 3 || data.RiskLevelDistribution["Medium"] != 2 || data.RiskLevelDistribution["Critical"] != 0 {
+		t.Errorf("risk_level_distribution 不符: %v", data.RiskLevelDistribution)
 	}
 	if data.ExecutiveSummary != nil || data.ComplianceResults != nil {
 		t.Error("未启用摘要/合规时应输出 null")

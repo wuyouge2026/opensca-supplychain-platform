@@ -197,7 +197,9 @@ func ApplyVEXToFindings(findings []Finding, index VEXIndex) map[string]int {
 		}
 		if len(entry.Products) > 0 {
 			compPurl := getStr(f.ExtraData, "purl", "")
-			if compPurl != "" && !containsString(entry.Products, compPurl) {
+			// products 明确限定了组件范围时，没有 purl 的 finding 不能默认命中；
+			// 否则同一 CVE 在其它组件上的发现会被误豁免、从评分中排除。
+			if compPurl == "" || !containsString(entry.Products, compPurl) {
 				continue
 			}
 		}

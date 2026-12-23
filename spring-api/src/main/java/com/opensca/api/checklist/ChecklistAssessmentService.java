@@ -255,7 +255,7 @@ public class ChecklistAssessmentService {
                (SELECT COUNT(*) FROM checklist_response r
                  WHERE r.assessment_id = a.id AND r.conflict_flag = 1) AS conflict_count
         FROM checklist_assessment a
-        JOIN project p ON p.id = a.project_id
+        LEFT JOIN project p ON p.id = a.project_id
         LEFT JOIN checklist_template_version v ON v.id = a.template_version_id
         WHERE a.tenant_id = ? AND (? IS NULL OR a.project_id = ?)
         ORDER BY a.id DESC
@@ -263,7 +263,8 @@ public class ChecklistAssessmentService {
         (rs, rowNum) -> {
           Map<String, Object> row = new LinkedHashMap<>();
           row.put("assessmentId", rs.getLong("id"));
-          row.put("projectId", rs.getLong("project_id"));
+          long pid = rs.getLong("project_id");
+          row.put("projectId", rs.wasNull() ? null : pid);
           row.put("projectName", rs.getString("project_name"));
           row.put("templateVersionId", rs.getLong("template_version_id"));
           row.put("templateVersionNo", rs.getInt("template_version_no"));

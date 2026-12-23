@@ -16,14 +16,15 @@ import (
 
 var toolPathFields = []string{
 	"trivy_path", "semgrep_path", "osvscanner_path", "jelly_path",
-	"dast_path", "iast_path", "fuzzing_path", "zizmor_path",
+	"dast_path", "iast_path", "zizmor_path",
 }
 
 var modulePathFields = []string{"depreach_path"}
 
 var inputPathFields = []string{
 	"custom_rules_path", "cn_vuln_db", "ai_model_path", "jelly_vulns_path",
-	"iast_report_path", "fuzzing_corpus_path", "fingerprint_db_path",
+	// fuzzing_path 是 JSON 崩溃报告路径（不是可执行工具），按只读输入文件校验。
+	"fuzzing_path", "iast_report_path", "fuzzing_corpus_path", "fingerprint_db_path",
 }
 
 var defaultToolRoots = []string{
@@ -214,6 +215,13 @@ func ValidateRequestPaths(request map[string]any) error {
 	}
 	for _, field := range inputPathFields {
 		if err := assertAllowedInputPath(reqString(request, field, ""), field); err != nil {
+			return err
+		}
+	}
+	// VEX 既可以是内联 JSON，也可以是文件路径；只有非 JSON 内联值才做输入根目录校验。
+	vexDoc := strings.TrimSpace(reqString(request, "vex_document", ""))
+	if vexDoc != "" && !strings.HasPrefix(vexDoc, "{") && !strings.HasPrefix(vexDoc, "[") {
+		if err := assertAllowedInputPath(vexDoc, "vex_document"); err != nil {
 			return err
 		}
 	}

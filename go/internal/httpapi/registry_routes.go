@@ -210,7 +210,7 @@ func (s *Server) handleScanRegistry(w http.ResponseWriter, r *http.Request) {
 	scanCfg := registryscan.ConfigFromEnv()
 	scanCfg.ConfigID = id
 	if s.leader != nil {
-		lockName := "registry-scan-config:" + id
+		lockName := "registry-scan"
 		locked, err := s.leader.TryAcquire(r.Context(), lockName, scanCfg.Timeout+30*time.Second)
 		if err != nil {
 			log.Printf("tasks: 获取私有仓库扫描锁失败 config=%s: %v", id, err)

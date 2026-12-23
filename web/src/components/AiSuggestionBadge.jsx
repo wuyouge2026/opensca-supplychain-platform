@@ -34,7 +34,9 @@ export default function AiSuggestionBadge({ findingId, onResult }) {
 
     try {
       const data = await api.post(`/ai/findings/${findingId}/suggestion`)
-      const result = data?.suggestion || data
+      const rawResult = data?.suggestion || data || {}
+      const degraded = Boolean(data?.degraded || data?.suggestion?.source === 'rule' || rawResult.source === 'rule')
+      const result = { ...rawResult, _degraded: degraded, _reason: data?.reason || rawResult.explanation || '' }
       setSuggestion(result)
       if (onResult) onResult(result)
     } catch (err) {
@@ -71,13 +73,19 @@ export default function AiSuggestionBadge({ findingId, onResult }) {
 
   if (suggestion) {
     const fpProbability = Number(suggestion.fp_probability)
+    const degraded = Boolean(suggestion._degraded)
     return (
       <Tooltip
         title={
           <Box>
             <Typography variant="caption" sx={{ fontWeight: 600, display: 'block', mb: 0.5 }}>
-              AI 误报分析结果（仅供参考，以人工复核为准）
+              {degraded ? '规则兜底结果（非 AI 模型判定，仅供辅助）' : 'AI 误报分析结果（仅供参考，以人工复核为准）'}
             </Typography>
+            {degraded && suggestion._reason ? (
+              <Typography variant="caption" sx={{ display: 'block', mb: 0.5 }}>
+                降级原因: {suggestion._reason}
+              </Typography>
+            ) : null}
             <Typography variant="caption" sx={{ display: 'block' }}>
               {suggestion.explanation || '基于规则综合判定'}
             </Typography>
@@ -93,7 +101,7 @@ export default function AiSuggestionBadge({ findingId, onResult }) {
       >
         <Chip
           icon={<PsychotherapyIcon sx={{ fontSize: 16 }} />}
-          label={suggestion.is_fp ? 'AI: 疑似误报' : 'AI: 确认有效'}
+          label={degraded ? (suggestion.is_fp ? '规则兜底：疑似误报' : '规则兜底：有效') : (suggestion.is_fp ? 'AI: 疑似误报' : 'AI: 确认有效')}
           size="small"
           variant="outlined"
           sx={{

@@ -247,7 +247,7 @@ func TestScanRunner_EndToEnd_ZipInput(t *testing.T) {
 	}
 
 	// summary
-	if res.Summary["overall_score"] != 75.1 || res.Summary["overall_level"] != "High" {
+	if res.Summary["overall_score"] != 68.36 || res.Summary["overall_level"] != "High" {
 		t.Errorf("summary 评分不符: %v / %v", res.Summary["overall_score"], res.Summary["overall_level"])
 	}
 	if res.Summary["total_components"] != 7 || res.Summary["total_findings"] != 29 {
@@ -332,7 +332,7 @@ func TestScanRunner_EndToEnd_ZipInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	if result["business_task_id"] != "biz-1" || result["project_id"] != "42" || result["project_name"] != "demo" ||
-		result["overall_score"].(float64) != 75.1 || result["overall_level"] != "High" ||
+		result["overall_score"].(float64) != 68.36 || result["overall_level"] != "High" ||
 		result["total_components"].(float64) != 7 || result["total_findings"].(float64) != 29 {
 		t.Errorf("result.json 内容不符: %v", result)
 	}

@@ -160,7 +160,7 @@ func (r *ScanRunner) Run(ctx context.Context, request map[string]any, progress P
 
 	if len(renderFormats) > 0 {
 		reportProgress(progress, 97, "正在渲染 "+strings.Join(renderFormats, "/")+" 报告…")
-		if err := r.renderReports(ctx, report, projectTarget, outputDir, renderFormats); err != nil {
+		if err := r.renderReports(ctx, report, projectTarget, outputDir, renderFormats, cfg.ReportTemplate); err != nil {
 			return Result{}, err
 		}
 	}
@@ -293,6 +293,9 @@ func (r *ScanRunner) buildScanConfig(request map[string]any, projectPath, output
 	offlineNetwork := scan.NetworkModeOffline()
 	cfg := scan.Config{
 		ProjectPath:           projectPath,
+		ProjectName:           strings.TrimSpace(reqString(request, "project_name", "")),
+		ScanScope:             strings.ToLower(strings.TrimSpace(reqString(request, "scan_scope", "all"))),
+		ReportTemplate:        strings.ToLower(strings.TrimSpace(reqString(request, "report_template", "default"))),
 		OutputDir:             outputDir,
 		Formats:               formats,
 		OpenSCABin:            strings.TrimSpace(os.Getenv("OPEN_SCA_CLI_PATH")),
@@ -301,7 +304,7 @@ func (r *ScanRunner) buildScanConfig(request map[string]any, projectPath, output
 		SemgrepBin:            reqString(request, "semgrep_path", ""),
 		Semgrep:               scan.SemgrepOptions{Config: reqString(request, "semgrep_config", "auto"), Timeout: scanTimeout},
 		OSVBin:                reqString(request, "osvscanner_path", ""),
-		OSV:                   scan.OSVOptions{Offline: offlineNetwork, Timeout: scanTimeout},
+		OSV:                   scan.OSVOptions{Offline: offlineNetwork, Recursive: true, Timeout: scanTimeout},
 		DepreachPath:          reqString(request, "depreach_path", ""),
 		JellyBin:              reqString(request, "jelly_path", ""),
 		DastURL:               reqString(request, "dast_url", ""),
@@ -374,19 +377,20 @@ func (r *ScanRunner) buildScanConfig(request map[string]any, projectPath, output
 // resolveRunnerRulesDir 解析规则数据目录（对齐 Python runtime_mode.rules_dir）：
 // 显式配置 → OPENSCA_RULES_DIR → libpack 的 platform/（存在时）→ 容器内默认路径。
 func resolveRunnerRulesDir(configured string) string {
-	if v := strings.TrimSpace(configured); v != "" {
-		return v
-	}
-	if v := strings.TrimSpace(os.Getenv("OPENSCA_RULES_DIR")); v != "" {
-		return v
-	}
+	candidates := []string{strings.TrimSpace(configured), strings.TrimSpace(os.Getenv("OPENSCA_RULES_DIR"))}
 	if root := strings.TrimSpace(os.Getenv("OPENSCA_LIBPACK_ROOT")); root != "" {
-		candidate := filepath.Join(root, "platform")
+		candidates = append(candidates, filepath.Join(root, "platform"))
+	}
+	candidates = append(candidates, "/app/opensca_scanner/rules", "/app/rules")
+	for _, candidate := range candidates {
+		if candidate == "" {
+			continue
+		}
 		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
 			return candidate
 		}
 	}
-	return "/app/opensca_scanner/rules"
+	return ""
 }
 
 // resolveInput 决定扫描目标：仓库 clone 优先，其次上传制品；都为空则明确报错。
@@ -598,12 +602,35 @@ func extractArchive(archivePath, destDir string) (string, error) {
 	return destDir, nil
 }
 
+const (
+	maxExtractFiles      = 100000
+	maxExtractTotalBytes = int64(2 << 30) // 2GB 解压后总大小上限，防压缩炸弹
+)
+
+func copyWithExtractLimit(dst io.Writer, src io.Reader, written *int64) error {
+	remaining := maxExtractTotalBytes - *written
+	if remaining < 0 {
+		return fmt.Errorf("解压后总大小超过上限（%d bytes）", maxExtractTotalBytes)
+	}
+	n, err := io.Copy(dst, io.LimitReader(src, remaining+1))
+	if err != nil {
+		return err
+	}
+	*written += n
+	if *written > maxExtractTotalBytes {
+		return fmt.Errorf("解压后总大小超过上限（%d bytes）", maxExtractTotalBytes)
+	}
+	return nil
+}
+
 func extractZip(archivePath, destDir string) error {
 	zr, err := zip.OpenReader(archivePath)
 	if err != nil {
 		return fmt.Errorf("制品不是有效的 zip 包: %s（%v）", filepath.Base(archivePath), err)
 	}
 	defer zr.Close()
+	var written int64
+	fileCount := 0
 	for _, f := range zr.File {
 		target, err := safeJoin(destDir, f.Name, "zip")
 		if err != nil {
@@ -618,6 +645,13 @@ func extractZip(archivePath, destDir string) error {
 		if f.Mode()&os.ModeSymlink != 0 {
 			return fmt.Errorf("Unsafe zip member path: %s（拒绝符号链接成员）", f.Name)
 		}
+		fileCount++
+		if fileCount > maxExtractFiles {
+			return fmt.Errorf("zip 文件数超过上限（%d）", maxExtractFiles)
+		}
+		if f.UncompressedSize64 > uint64(maxExtractTotalBytes-written) {
+			return fmt.Errorf("zip 解压后总大小超过上限（%d bytes）", maxExtractTotalBytes)
+		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}
@@ -630,7 +664,7 @@ func extractZip(archivePath, destDir string) error {
 			rc.Close()
 			return err
 		}
-		_, copyErr := io.Copy(dst, rc)
+		copyErr := copyWithExtractLimit(dst, rc, &written)
 		closeErr := dst.Close()
 		rc.Close()
 		if copyErr != nil {
@@ -651,6 +685,8 @@ func extract7z(archivePath, destDir string) error {
 		return fmt.Errorf("制品不是有效的 7z 包: %s（%v）", filepath.Base(archivePath), err)
 	}
 	defer zr.Close()
+	var written int64
+	fileCount := 0
 	for _, f := range zr.File {
 		target, err := safeJoin(destDir, f.Name, "7z")
 		if err != nil {
@@ -665,6 +701,10 @@ func extract7z(archivePath, destDir string) error {
 		if f.Mode()&os.ModeSymlink != 0 {
 			return fmt.Errorf("Unsafe 7z member path: %s（拒绝符号链接成员）", f.Name)
 		}
+		fileCount++
+		if fileCount > maxExtractFiles {
+			return fmt.Errorf("7z 文件数超过上限（%d）", maxExtractFiles)
+		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}
@@ -677,7 +717,7 @@ func extract7z(archivePath, destDir string) error {
 			rc.Close()
 			return err
 		}
-		_, copyErr := io.Copy(dst, rc)
+		copyErr := copyWithExtractLimit(dst, rc, &written)
 		closeErr := dst.Close()
 		rc.Close()
 		if copyErr != nil {
@@ -708,6 +748,8 @@ func extractTar(archivePath, destDir string) error {
 		reader = gz
 	}
 	tr := tar.NewReader(reader)
+	var written int64
+	fileCount := 0
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -726,6 +768,13 @@ func extractTar(archivePath, destDir string) error {
 				return err
 			}
 		case tar.TypeReg:
+			fileCount++
+			if fileCount > maxExtractFiles {
+				return fmt.Errorf("tar 文件数超过上限（%d）", maxExtractFiles)
+			}
+			if hdr.Size > maxExtractTotalBytes-written {
+				return fmt.Errorf("tar 解压后总大小超过上限（%d bytes）", maxExtractTotalBytes)
+			}
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 				return err
 			}
@@ -733,7 +782,7 @@ func extractTar(archivePath, destDir string) error {
 			if err != nil {
 				return err
 			}
-			_, copyErr := io.Copy(dst, tr)
+			copyErr := copyWithExtractLimit(dst, tr, &written)
 			closeErr := dst.Close()
 			if copyErr != nil {
 				return copyErr

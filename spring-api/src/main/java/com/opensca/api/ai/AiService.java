@@ -3,6 +3,7 @@ package com.opensca.api.ai;
 import com.opensca.api.finding.FindingDto;
 import com.opensca.api.finding.FindingService;
 import com.opensca.api.scanner.ScannerBusinessClient;
+import com.opensca.api.system.AiConfigService;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -29,10 +30,12 @@ public class AiService {
 
   private final FindingService findingService;
   private final ScannerBusinessClient scanner;
+  private final AiConfigService aiConfigService;
 
-  public AiService(FindingService findingService, ScannerBusinessClient scanner) {
+  public AiService(FindingService findingService, ScannerBusinessClient scanner, AiConfigService aiConfigService) {
     this.findingService = findingService;
     this.scanner = scanner;
+    this.aiConfigService = aiConfigService;
   }
 
   /**
@@ -43,7 +46,18 @@ public class AiService {
    */
   public Map<String, Object> suggestForFinding(long findingId) {
     FindingDto finding = findingService.getFinding(findingId);
-    return scanner.postMap("/internal/ai/suggestion", buildPayload(finding));
+    Map<String, Object> payload = buildPayload(finding);
+    // 误报检测器必须拿到平台当前 AI 配置（含 fp_model_path / 阈值）；否则 sidecar
+    // 永远走内置默认路径/规则兑底，管理员配置的模型不会生效。
+    Map<String, Object> cfg = aiConfigService.effectiveConfig();
+    Map<String, Object> aiConfig = new LinkedHashMap<>();
+    for (String key : List.of("ai_enabled", "ai_threshold", "fp_model_path")) {
+      if (cfg.get(key) != null) {
+        aiConfig.put(key, cfg.get(key));
+      }
+    }
+    payload.put("ai_config", aiConfig);
+    return scanner.postMap("/internal/ai/suggestion", payload);
   }
 
   /**

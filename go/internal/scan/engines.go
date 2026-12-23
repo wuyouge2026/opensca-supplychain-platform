@@ -254,14 +254,22 @@ func RunSemgrep(ctx context.Context, bin, target string, opts SemgrepOptions) ([
 	if strings.TrimSpace(bin) == "" {
 		return nil, fmt.Errorf("未配置 semgrep 路径")
 	}
-	// 与 Python 一致：非零退出仍尝试解析 stdout（有发现时 semgrep 也返回非 0）；
-	// 无输出时返回空列表。
-	stdout, _, _, err := execTool(ctx, opts.Timeout, bin, buildSemgrepArgs(target, opts))
+	// semgrep 退出码 0=无发现、1=有发现；其他退出码是执行/配置错误。
+	stdout, stderr, code, err := execTool(ctx, opts.Timeout, bin, buildSemgrepArgs(target, opts))
 	if err != nil {
 		return nil, fmt.Errorf("Semgrep 扫描失败: %w", err)
 	}
+	if code != 0 && code != 1 {
+		return nil, fmt.Errorf("Semgrep 扫描失败（exit=%d）: %s", code, strings.TrimSpace(truncateRunes(string(stderr), 300)))
+	}
 	if len(bytes.TrimSpace(stdout)) == 0 {
+		if code != 0 {
+			return nil, fmt.Errorf("Semgrep 未返回有效输出（exit=%d）: %s", code, strings.TrimSpace(truncateRunes(string(stderr), 300)))
+		}
 		return []map[string]any{}, nil
+	}
+	if !json.Valid(stdout) {
+		return nil, fmt.Errorf("Semgrep 输出不是合法 JSON（exit=%d）", code)
 	}
 	return ParseSemgrepOutput(stdout), nil
 }
@@ -392,14 +400,23 @@ func RunOSVScanner(ctx context.Context, bin, target string, opts OSVOptions) ([]
 	tmpFile.Close()
 	defer os.Remove(outputPath)
 
-	// 与 Python 一致：退出码 0/1 都读输出文件（1 = 发现漏洞）；其它退出码也尽量读取输出。
-	_, _, _, runErr := execTool(ctx, opts.Timeout, bin, buildOSVArgs(target, outputPath, opts))
+	// osv-scanner 退出码 0=无发现、1=有发现；其余为执行错误。
+	_, stderr, code, runErr := execTool(ctx, opts.Timeout, bin, buildOSVArgs(target, outputPath, opts))
 	if runErr != nil {
 		return nil, fmt.Errorf("OSV-Scanner 扫描失败: %w", runErr)
 	}
+	if code != 0 && code != 1 {
+		return nil, fmt.Errorf("OSV-Scanner 扫描失败（exit=%d）: %s", code, strings.TrimSpace(truncateRunes(string(stderr), 300)))
+	}
 	data, readErr := os.ReadFile(outputPath)
 	if readErr != nil || len(bytes.TrimSpace(data)) == 0 {
+		if code != 0 {
+			return nil, fmt.Errorf("OSV-Scanner 未返回有效输出（exit=%d）: %s", code, strings.TrimSpace(truncateRunes(string(stderr), 300)))
+		}
 		return []map[string]any{}, nil
+	}
+	if !json.Valid(data) {
+		return nil, fmt.Errorf("OSV-Scanner 输出不是合法 JSON（exit=%d）", code)
 	}
 	return ParseOSVOutput(data), nil
 }
@@ -604,17 +621,22 @@ func RunZizmor(ctx context.Context, bin, projectPath string, timeout time.Durati
 	}
 	findings := []map[string]any{}
 	for _, target := range targets {
-		stdout, _, _, err := execTool(ctx, timeout, bin, []string{"--offline", "--format", "sarif", target})
+		stdout, stderr, code, err := execTool(ctx, timeout, bin, []string{"--offline", "--format", "sarif", target})
 		if err != nil {
 			return findings, fmt.Errorf("zizmor 执行失败: %w", err)
 		}
+		if code != 0 && code != 1 {
+			return findings, fmt.Errorf("zizmor 执行失败（exit=%d）: %s", code, strings.TrimSpace(truncateRunes(string(stderr), 300)))
+		}
 		if len(bytes.TrimSpace(stdout)) == 0 {
-			// 与 Python 一致：非 0 且无输出视为失败（不阻断主扫描）
+			if code != 0 {
+				return findings, fmt.Errorf("zizmor 未返回有效 SARIF（exit=%d）: %s", code, strings.TrimSpace(truncateRunes(string(stderr), 300)))
+			}
 			continue
 		}
 		var sarif map[string]any
 		if json.Unmarshal(stdout, &sarif) != nil {
-			continue
+			return findings, fmt.Errorf("zizmor 输出不是合法 SARIF JSON（exit=%d）", code)
 		}
 		parsed := ParseSARIF(sarif, "zizmor", "cicd")
 		for _, item := range parsed {

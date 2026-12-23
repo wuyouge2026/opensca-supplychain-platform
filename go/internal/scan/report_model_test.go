@@ -17,7 +17,7 @@ func TestInternalReportJSON_Shape(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload := InternalReportJSON(report)
-	if payload["project_name"] != "project" || payload["overall_level"] != "High" || payload["overall_score"] != 75.1 {
+	if payload["project_name"] != "project" || payload["overall_level"] != "High" || payload["overall_score"] != 68.36 {
 		t.Errorf("顶层字段不符: project=%v level=%v score=%v", payload["project_name"], payload["overall_level"], payload["overall_score"])
 	}
 	if payload["total_components"] != 7 || payload["vulnerable_components"] != 3 {

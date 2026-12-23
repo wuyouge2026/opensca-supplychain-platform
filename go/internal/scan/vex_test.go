@@ -287,7 +287,7 @@ func TestScanner_InvalidVEXRecordsDegradation(t *testing.T) {
 	if !found {
 		t.Errorf("无效 VEX 应记录降级: %v", degs)
 	}
-	if report.OverallScore != 75.1 {
+	if report.OverallScore != 68.36 {
 		t.Errorf("VEX 未应用时评分应保持不变: %.2f", report.OverallScore)
 	}
 }

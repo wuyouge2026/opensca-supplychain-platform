@@ -280,7 +280,40 @@ func DeduplicateFindings(findings []Finding, strategy string) []Finding {
 		merged.Severity = finding.Severity
 		merged.Description = finding.Description
 		merged.Recommendation = finding.Recommendation
-		merged.ExtraData = cloneMap(finding.ExtraData)
+		// standard/aggressive 去重不能再丢掉先到 finding 的可达性/情报字段：
+		// Trivy/OSV 后到时不携带 DepReach reachability，若直接 clone finding.ExtraData
+		// 会把可达性折扣与摘要证据全部抹掉。这里先保留已有字段，再用新 finding 补齐。
+		merged.ExtraData = cloneMap(existing.ExtraData)
+		for k, v := range finding.ExtraData {
+			if k == "source" {
+				continue
+			}
+			if isReachabilityExtraKey(k) && extraValuePresent(existing.ExtraData[k]) {
+				continue
+			}
+			merged.ExtraData[k] = v
+		}
+		sourceSet := map[string]bool{}
+		for _, s := range strings.Split(getStr(existing.ExtraData, "source", ""), "+") {
+			if t := strings.TrimSpace(s); t != "" {
+				sourceSet[t] = true
+			}
+		}
+		for _, s := range strings.Split(getStr(finding.ExtraData, "source", ""), "+") {
+			if t := strings.TrimSpace(s); t != "" {
+				sourceSet[t] = true
+			}
+		}
+		if len(sourceSet) > 0 {
+			sources := make([]string, 0, len(sourceSet))
+			for s := range sourceSet {
+				sources = append(sources, s)
+			}
+			sort.Strings(sources)
+			merged.ExtraData["source"] = strings.Join(sources, "+")
+		} else {
+			delete(merged.ExtraData, "source")
+		}
 		merged.ComponentName = finding.ComponentName
 		merged.ComponentVersion = finding.ComponentVersion
 
@@ -303,25 +336,6 @@ func DeduplicateFindings(findings []Finding, strategy string) []Finding {
 				merged.ExtraData["cvss_score"] = oldCVSS
 			}
 		}
-		sourceSet := map[string]bool{}
-		for _, s := range strings.Split(getStr(existing.ExtraData, "source", ""), "+") {
-			if t := strings.TrimSpace(s); t != "" {
-				sourceSet[t] = true
-			}
-		}
-		for _, s := range strings.Split(getStr(merged.ExtraData, "source", ""), "+") {
-			if t := strings.TrimSpace(s); t != "" {
-				sourceSet[t] = true
-			}
-		}
-		if len(sourceSet) > 0 {
-			sources := make([]string, 0, len(sourceSet))
-			for s := range sourceSet {
-				sources = append(sources, s)
-			}
-			sort.Strings(sources)
-			merged.ExtraData["source"] = strings.Join(sources, "+")
-		}
 		deduped[key] = &merged
 	}
 	out := make([]Finding, 0, len(order))
@@ -329,6 +343,27 @@ func DeduplicateFindings(findings []Finding, strategy string) []Finding {
 		out = append(out, *deduped[key])
 	}
 	return out
+}
+
+func isReachabilityExtraKey(key string) bool {
+	switch key {
+	case "reachability", "is_reachable", "is_called", "purl", "source":
+		return true
+	}
+	return false
+}
+
+func extraValuePresent(v any) bool {
+	if v == nil {
+		return false
+	}
+	switch t := v.(type) {
+	case string:
+		return strings.TrimSpace(t) != ""
+	case map[string]any:
+		return len(t) > 0
+	}
+	return true
 }
 
 func cloneMap(src map[string]any) map[string]any {
@@ -342,6 +377,35 @@ func cloneMap(src map[string]any) map[string]any {
 func cloneFinding(f Finding) Finding {
 	f.ExtraData = cloneMap(f.ExtraData)
 	return f
+}
+
+// externalBaseScore 把外部引擎的 CVSS/严重度映射到风险基础分（0-100）。
+// 不能把所有外部发现固定为 70：CVSS 高分与 info 级发现必须体现差异。
+func externalBaseScore(calc *ScoreCalculator, severity string, cvss float64) float64 {
+	risk := func(key string) float64 {
+		if calc != nil {
+			if value, ok := calc.RiskBaseScores[key]; ok {
+				return value
+			}
+		}
+		return RiskBaseScores[key]
+	}
+	if cvss > 0 {
+		switch {
+		case cvss >= 9.0:
+			return risk("vulnerability.cvss_9_10")
+		case cvss >= 7.0:
+			return risk("vulnerability.cvss_7_9")
+		case cvss >= 4.0:
+			return risk("vulnerability.cvss_4_7")
+		default:
+			return risk("vulnerability.cvss_0_4")
+		}
+	}
+	if score, ok := SeverityBaseScores[NormalizeSeverity(severity)]; ok {
+		return score
+	}
+	return risk("vulnerability.cvss_7_9")
 }
 
 // MergeToFindingsTrivy 把 Trivy 标准化条目转为 Finding。
@@ -367,7 +431,7 @@ func MergeToFindingsTrivy(items []map[string]any, calc *ScoreCalculator) []Findi
 			"pkg_path":      getStr(item, "pkg_path", ""),
 			"pkg_type":      getStr(item, "pkg_type", ""),
 			"references":    getStrSlice(item, "references"),
-			"base_score":    calc.RiskBaseScores["vulnerability.cvss_7_9"],
+			"base_score":    externalBaseScore(calc, f.Severity, getFloat(item, "cvss_score", 0)),
 		}
 		f.ComponentName = pkg
 		f.ComponentVersion = pkgVersion
@@ -412,7 +476,7 @@ func MergeToFindingsSemgrep(items []map[string]any, calc *ScoreCalculator) []Fin
 			"fix":          fix,
 			"cve":          getStr(item, "cve", ""),
 			"references":   getStrSlice(item, "references"),
-			"base_score":   calc.RiskBaseScores["vulnerability.cvss_7_9"],
+			"base_score":   externalBaseScore(calc, f.Severity, getFloat(item, "cvss_score", 0)),
 		}
 		f.ComponentName = pyBasename(filePath)
 		f.ComponentVersion = ""
@@ -457,7 +521,7 @@ func MergeToFindingsDepreach(items []map[string]any, calc *ScoreCalculator) []Fi
 			"reachability":  reachVal,
 			"is_reachable":  isReachable,
 			"references":    getStrSlice(item, "references"),
-			"base_score":    calc.RiskBaseScores["vulnerability.cvss_7_9"],
+			"base_score":    externalBaseScore(calc, f.Severity, getFloat(item, "cvss_score", 0)),
 		}
 		f.ComponentName = pkg
 		f.ComponentVersion = pkgVersion
@@ -516,7 +580,7 @@ func MergeToFindingsOSV(items []map[string]any, calc *ScoreCalculator) []Finding
 			"osv_id":        getStr(item, "osv_id", ""),
 			"is_called":     isCalled,
 			"references":    getStrSlice(item, "references"),
-			"base_score":    calc.RiskBaseScores["vulnerability.cvss_7_9"],
+			"base_score":    externalBaseScore(calc, f.Severity, getFloat(item, "cvss_score", 0)),
 		}
 		f.ComponentName = pkg
 		f.ComponentVersion = pkgVersion
@@ -552,7 +616,7 @@ func MergeToFindingsJelly(items []map[string]any, calc *ScoreCalculator) []Findi
 			"locations":   locations,
 			"match_count": getInt(item, "match_count", 0),
 			"file_name":   fileName,
-			"base_score":  calc.RiskBaseScores["vulnerability.cvss_7_9"],
+			"base_score":  externalBaseScore(calc, f.Severity, getFloat(item, "cvss_score", 0)),
 		}
 		if fileName != "" {
 			parts := strings.Split(fileName, "/")
@@ -611,7 +675,8 @@ func MergeExternalFindings(items []map[string]any, source, category, defaultRule
 		}
 		extra["evidence"] = evidence
 		extra["target"] = getStr(item, "target", "")
-		extra["base_score"] = calc.RiskBaseScores["vulnerability.cvss_7_9"]
+		severity := getStr(item, "severity", "medium")
+		extra["base_score"] = externalBaseScore(calc, severity, getFloat(item, "cvss_score", 0))
 
 		cat := getStr(item, "category", category)
 		rec := externalRecommendation(source, item)
@@ -622,7 +687,7 @@ func MergeExternalFindings(items []map[string]any, source, category, defaultRule
 		f.RuleID = ruleID
 		f.RuleName = truncateRunes(source+": "+title, 120)
 		f.Category = cat
-		f.Severity = getStr(item, "severity", "medium")
+		f.Severity = severity
 		f.Description = description
 		f.Recommendation = rec
 		f.ExtraData = extra

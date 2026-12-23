@@ -64,6 +64,7 @@ class ScanServiceTest {
   @BeforeEach
   void setUp() {
     jdbcTemplate = mock(JdbcTemplate.class);
+    when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
     findingService = mock(FindingService.class);
     minioClient = mock(MinioClient.class);
     TenantScope tenantScope = mock(TenantScope.class);

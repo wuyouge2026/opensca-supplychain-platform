@@ -12,8 +12,9 @@ import (
 )
 
 const (
-	redisTaskPrefix   = "opensca:go:task:"
-	redisTaskIndexKey = "opensca:go:task:index"
+	redisTaskPrefix     = "opensca:go:task:"
+	redisBusinessPrefix = "opensca:go:biz:"
+	redisTaskIndexKey   = "opensca:go:task:index"
 	redisTaskStream   = "opensca:go:scan:tasks"
 	redisTaskGroup    = "opensca-go"
 	redisLeasePrefix  = "opensca:go:lease:"
@@ -141,6 +142,29 @@ func decodeRedisTask(raw []byte) (Task, error) {
 }
 
 func (r *RedisRegistry) taskKey(id string) string { return redisTaskPrefix + id }
+func (r *RedisRegistry) businessKey(businessTaskID string) string {
+	return redisBusinessPrefix + normalizeBusinessTaskID(businessTaskID)
+}
+
+// GetByBusinessTaskID 按幂等键查找已有任务（跨副本共享）。
+func (r *RedisRegistry) GetByBusinessTaskID(businessTaskID string) (Task, bool) {
+	key := normalizeBusinessTaskID(businessTaskID)
+	if key == "" {
+		return Task{}, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	id, err := r.client.Get(ctx, r.businessKey(key)).Result()
+	if err != nil || id == "" {
+		return Task{}, false
+	}
+	task, ok := r.Get(id)
+	if !ok {
+		_ = r.client.Del(ctx, r.businessKey(key)).Err()
+		return Task{}, false
+	}
+	return task, true
+}
 
 // Create 创建任务并写入共享状态（入队由调用方显式调用 Enqueue）。
 func (r *RedisRegistry) Create(businessTaskID string, request map[string]any) Task {
@@ -153,6 +177,9 @@ func (r *RedisRegistry) Create(businessTaskID string, request map[string]any) Ta
 
 // CreateChecked 与 Create 相同，但把 Redis 写入失败返回给调用方，供 HTTP 返回 503。
 func (r *RedisRegistry) CreateChecked(businessTaskID string, request map[string]any) (Task, error) {
+	if existing, ok := r.GetByBusinessTaskID(businessTaskID); ok {
+		return existing, nil
+	}
 	now := r.now()
 	id := newTaskID()
 	t := &Task{
@@ -175,6 +202,9 @@ func (r *RedisRegistry) CreateChecked(businessTaskID string, request map[string]
 	if err := r.client.Set(ctx, r.taskKey(id), raw, r.ttl).Err(); err != nil {
 		return Task{}, err
 	}
+	if key := normalizeBusinessTaskID(businessTaskID); key != "" {
+		_ = r.client.Set(ctx, r.businessKey(key), id, r.ttl).Err()
+	}
 	r.indexTask(ctx, t)
 	return cloneTask(t), nil
 }
@@ -193,6 +223,11 @@ func (r *RedisRegistry) indexTask(ctx context.Context, t *Task) {
 		return
 	}
 	for _, id := range oldest {
+		task, ok := r.Get(id)
+		if !ok || !IsTerminal(task.Status) {
+			// 只淘汰已完成/失败/取消的任务；queued/running 被删除会让 Spring 永久卡在排队/运行。
+			continue
+		}
 		r.client.Del(ctx, r.taskKey(id))
 		r.client.ZRem(ctx, redisTaskIndexKey, id)
 	}
@@ -213,6 +248,9 @@ return 1
 
 // CreateAndEnqueueChecked 原子创建任务并投递 Stream，失败时不留下半成品任务。
 func (r *RedisRegistry) CreateAndEnqueueChecked(businessTaskID string, request map[string]any) (Task, error) {
+	if existing, ok := r.GetByBusinessTaskID(businessTaskID); ok {
+		return existing, nil
+	}
 	now := r.now()
 	id := newTaskID()
 	t := &Task{
@@ -242,6 +280,9 @@ func (r *RedisRegistry) CreateAndEnqueueChecked(businessTaskID string, request m
 	).Result()
 	if err != nil {
 		return Task{}, err
+	}
+	if key := normalizeBusinessTaskID(businessTaskID); key != "" {
+		_ = r.client.Set(ctx, r.businessKey(key), id, r.ttl).Err()
 	}
 	// 索引裁剪/容量淘汰（失败不影响已原子完成的状态与入队，仅记录日志）。
 	r.indexTask(ctx, t)

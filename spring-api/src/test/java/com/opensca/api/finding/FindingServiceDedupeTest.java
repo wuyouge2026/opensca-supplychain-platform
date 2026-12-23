@@ -72,10 +72,13 @@ class FindingServiceDedupeTest {
 
     findingService.ingestFindings(5L, 7L, Map.of("findings", List.of(finding("lodash 原型污染", "lodash", "4.17.20"))));
 
-    // 唯一的一次 update 是"改挂"，不能被当成新增
+    // 唯一的一次 update 是"改挂 + 重新打开 + 刷新字段"，不能被当成新增
+    ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
     ArgumentCaptor<Object[]> args = ArgumentCaptor.forClass(Object[].class);
-    verify(jdbcTemplate, times(1)).update(anyString(), args.capture());
-    assertThat(args.getValue()).containsExactly(5L, 42L);
+    verify(jdbcTemplate, times(1)).update(sql.capture(), args.capture());
+    assertThat(sql.getValue()).contains("status = 'OPEN'").contains("rule_id = ?");
+    assertThat(args.getValue()[0]).isEqualTo(5L);
+    assertThat(args.getValue()[args.getValue().length - 1]).isEqualTo(42L);
   }
 
   @Test

@@ -1,0 +1,22 @@
+{
+  "info": {"tool": "opensca-cli", "version": "3.0.11"},
+  "depends": [
+    {
+      "name": "lodash",
+      "version": "4.17.15",
+      "language": "javascript",
+      "vendor": "lodash",
+      "vulnerabilities": [
+        {
+          "id": "V-OPENSCA-1",
+          "cve_id": "CVE-2099-0001",
+          "name": "OpenSCA fixture vulnerability",
+          "description": "fixture vulnerability must become a finding",
+          "suggestion": "upgrade lodash",
+          "security_level_id": 1,
+          "exploit_level_id": 1
+        }
+      ]
+    }
+  ]
+}

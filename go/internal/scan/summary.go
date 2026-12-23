@@ -18,7 +18,7 @@ const SummaryPromptVersion = "v2"
 // 返回 nil 表示无结论。
 func checkReachabilityFromExtra(f Finding) *bool {
 	source := getStr(f.ExtraData, "source", "")
-	if source == "depreach" {
+	if sourceContains(source, "depreach") {
 		reach, ok := f.ExtraData["reachability"].(map[string]any)
 		if ok {
 			for _, info := range reach {
@@ -34,7 +34,7 @@ func checkReachabilityFromExtra(f Finding) *bool {
 		}
 		return nil
 	}
-	if source == "osv-scanner" {
+	if sourceContains(source, "osv-scanner") {
 		if v, ok := f.ExtraData["is_called"].(bool); ok {
 			b := v
 			return &b

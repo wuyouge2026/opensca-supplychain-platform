@@ -46,6 +46,7 @@ class ScanServiceRetestCallbackTest {
   @BeforeEach
   void setUp() {
     jdbcTemplate = mock(JdbcTemplate.class);
+    when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
     findingService = mock(FindingService.class);
     TenantScope tenantScope = mock(TenantScope.class);
     when(tenantScope.requireTenantId()).thenReturn(1L);

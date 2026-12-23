@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -90,7 +91,8 @@ func TestRegistry_BoundedAndTTLEviction(t *testing.T) {
 	if r.Len() != 2 {
 		t.Fatalf("Len = %d, want 2", r.Len())
 	}
-	// 第三个任务触发最旧淘汰
+	// 只有已终态任务可被容量淘汰；先完成最旧任务，再创建第三个。
+	r.Complete(t1.ScannerTaskID, Result{})
 	r3 := r.Create("b3", nil)
 	if r.Len() != 2 {
 		t.Fatalf("Len after max = %d, want 2", r.Len())
@@ -121,17 +123,29 @@ func TestRegistry_ConcurrentAccess(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := 0; i < 20; i++ {
 		wg.Add(1)
-		go func() {
+		go func(i int) {
 			defer wg.Done()
-			task := r.Create("biz", nil)
+			task := r.Create(fmt.Sprintf("biz-%d", i), nil)
 			r.MarkRunning(task.ScannerTaskID, 10, "")
 			r.ReportProgress(task.ScannerTaskID, 50, "p")
 			r.Complete(task.ScannerTaskID, Result{})
-			r.Get(task.ScannerTaskID)
-		}()
+				r.Get(task.ScannerTaskID)
+		}(i)
 	}
 	wg.Wait()
 	if r.Len() != 20 {
 		t.Fatalf("Len = %d, want 20", r.Len())
+	}
+}
+
+func TestRegistry_CreateSameBusinessTaskIDIsIdempotent(t *testing.T) {
+	r := NewRegistry(time.Hour, 10)
+	first := r.Create("biz-same", nil)
+	second := r.Create("biz-same", nil)
+	if first.ScannerTaskID != second.ScannerTaskID || r.Len() != 1 {
+		t.Fatalf("duplicate business_task_id created new task: %q vs %q len=%d", first.ScannerTaskID, second.ScannerTaskID, r.Len())
+	}
+	if got, ok := r.GetByBusinessTaskID("biz-same"); !ok || got.ScannerTaskID != first.ScannerTaskID {
+		t.Fatalf("lookup by business id failed: %+v %v", got, ok)
 	}
 }

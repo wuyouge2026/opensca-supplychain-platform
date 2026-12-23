@@ -176,6 +176,12 @@ func RunNuclei(ctx context.Context, bin, targetURL, templatesDir string, timeout
 	}
 	raw, readErr := os.ReadFile(outPath)
 	if readErr == nil && len(bytes.TrimSpace(raw)) > 0 {
+		if parseErr := validateNucleiOutput(raw); parseErr != nil {
+			if runErr != nil {
+				return nil, fmt.Errorf("Nuclei 扫描失败: %v（输出损坏: %v）", runErr, parseErr)
+			}
+			return nil, fmt.Errorf("Nuclei 输出不是合法 JSON: %w", parseErr)
+		}
 		return ParseNucleiOutput(raw, "local"), nil
 	}
 	if runErr != nil {
@@ -186,6 +192,34 @@ func RunNuclei(ctx context.Context, bin, targetURL, templatesDir string, timeout
 		return nil, fmt.Errorf("Nuclei 扫描失败: %v%s", runErr, detailSuffix(detail))
 	}
 	return []map[string]any{}, nil
+}
+
+func validateNucleiOutput(raw []byte) error {
+	text := strings.TrimSpace(string(raw))
+	if strings.HasPrefix(text, "[") {
+		var items []json.RawMessage
+		if err := json.Unmarshal([]byte(text), &items); err != nil {
+			return err
+		}
+		for _, item := range items {
+			var obj map[string]any
+			if err := json.Unmarshal(item, &obj); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var obj map[string]any
+		if err := json.Unmarshal([]byte(line), &obj); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func detailSuffix(detail string) string {

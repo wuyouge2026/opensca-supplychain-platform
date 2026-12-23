@@ -24,6 +24,7 @@ import (
 type reportRenderClient struct {
 	DocURL        string
 	InternalToken string
+	Template      string
 	HTTPClient    *http.Client
 }
 
@@ -57,7 +58,11 @@ func (c *reportRenderClient) render(ctx context.Context, report map[string]any, 
 	if base == "" {
 		return nil, nil, fmt.Errorf("未配置 OPENSCA_DOC_URL，无法渲染 HTML/PDF 报告（由 opensca-doc sidecar 承接）")
 	}
-	payload, err := json.Marshal(map[string]any{"report": report, "formats": formats})
+	reqBody := map[string]any{"report": report, "formats": formats}
+	if strings.TrimSpace(c.Template) != "" {
+		reqBody["report_template"] = strings.TrimSpace(c.Template)
+	}
+	payload, err := json.Marshal(reqBody)
 	if err != nil {
 		return nil, nil, fmt.Errorf("序列化报告渲染请求失败: %w", err)
 	}
@@ -110,7 +115,7 @@ func extractRenderError(body []byte) string {
 // renderReports 把 Go 扫描得到的 Report 交给 opensca-doc sidecar 渲染 html/pdf，
 // 写入 outputDir（命名与 Python ScanEngine 一致：<stem>_<fmt>.<fmt>），随后随目录一并上传。
 // 任一所请求格式失败 → 返回错误（不静默缺格式，与 Python 渲染失败上抛语义一致）。
-func (r *ScanRunner) renderReports(ctx context.Context, report *scan.Report, projectTarget, outputDir string, formats []string) error {
+func (r *ScanRunner) renderReports(ctx context.Context, report *scan.Report, projectTarget, outputDir string, formats []string, template string) error {
 	docURL := strings.TrimSpace(r.DocURL)
 	if docURL == "" {
 		docURL = strings.TrimSpace(os.Getenv("OPENSCA_DOC_URL"))
@@ -122,7 +127,7 @@ func (r *ScanRunner) renderReports(ctx context.Context, report *scan.Report, pro
 	if token == "" {
 		token = strings.TrimSpace(os.Getenv("OPENSCA_INTERNAL_TOKEN"))
 	}
-	client := &reportRenderClient{DocURL: docURL, InternalToken: token, HTTPClient: r.RenderHTTPClient}
+	client := &reportRenderClient{DocURL: docURL, InternalToken: token, Template: template, HTTPClient: r.RenderHTTPClient}
 	files, failures, err := client.render(ctx, scan.InternalReportJSON(report), formats)
 	if err != nil {
 		return err

@@ -26,7 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <p>判定依据是「{@code updated_at} 早于阈值」。这依赖扫描器在运行期上报心跳（见 profile/progress 回调
  * 与 {@code progress} 字段）：有进展的任务 {@code updated_at} 会持续前移，因此不会误杀正常的长扫描。
- * 阈值默认 30 分钟，可用 {@code opensca.scan.stale-minutes} 调整。
+ * 阈值默认 70 分钟（高于 Go 扫描器 60 分钟任务超时），可用 {@code opensca.scan.stale-minutes} 调整。
  *
  * <p>回收动作（同一事务，保证不会只改一半）：
  *
@@ -44,8 +44,8 @@ public class ScanTaskReaper {
   private static final Logger log = LoggerFactory.getLogger(ScanTaskReaper.class);
 
   /** 非终态且超过该分钟数没有更新即判失败。 */
-  @Value("${opensca.scan.stale-minutes:30}")
-  private int staleMinutes = 30;
+  @Value("${opensca.scan.stale-minutes:70}")
+  private int staleMinutes = 70;
 
   @Value("${opensca.scan.reaper-enabled:true}")
   private boolean enabled = true;

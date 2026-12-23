@@ -365,6 +365,21 @@ func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// business_task_id 是 Spring 创建任务的幂等键：重复/超时重试必须返回已有任务，
+	// 不能重复执行扫描或重发入队。
+	if lookup, ok := s.registry.(businessTaskLookup); ok {
+		if existing, found := lookup.GetByBusinessTaskID(businessTaskID); found {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"business_task_id": existing.BusinessTaskID,
+				"scanner_task_id":  existing.ScannerTaskID,
+				"status":           existing.Status,
+				"message":          "任务已存在（幂等返回）",
+				"queue_position":   1,
+			})
+			return
+		}
+	}
+
 	var task tasks.Task
 	enqueued := false
 	if creator, ok := s.registry.(taskCreatorEnqueuer); ok {
@@ -480,6 +495,10 @@ func (s *Server) handleConfigPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "config": updated})
+}
+
+type businessTaskLookup interface {
+	GetByBusinessTaskID(businessTaskID string) (tasks.Task, bool)
 }
 
 type taskGetterWithError interface {

@@ -92,6 +92,7 @@ func InternalReportJSON(report *Report) map[string]any {
 		item := map[string]any{
 			"stage":    s.Stage,
 			"ran":      s.Ran,
+			"degraded": s.Degraded,
 			"findings": s.Findings,
 			"error":    s.Error,
 		}

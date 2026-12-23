@@ -469,12 +469,13 @@ public class ScanService {
     if (request.stageMessage() != null && !request.stageMessage().isBlank()) {
       summaryWithStage.put("stageMessage", request.stageMessage());
     }
-    jdbcTemplate.update(
+    int callbackUpdated = jdbcTemplate.update(
         """
         UPDATE scan_task
         SET status = ?, progress = ?, summary_json = ?, result_object_key = ?,
             report_object_keys_json = ?, error_message = ?, scanner_task_id = IF(? = '', scanner_task_id, ?)
         WHERE business_task_id = ?
+          AND status NOT IN ('COMPLETED', 'FAILED', 'CANCELLED')
         """,
         status,
         progress,
@@ -485,6 +486,10 @@ public class ScanService {
         blankToEmpty(request.scannerTaskId()),
         blankToEmpty(request.scannerTaskId()),
         request.businessTaskId());
+    if (callbackUpdated == 0) {
+      log.info("忽略并发到达的终态/重复回调: task={} incoming={}", task.id(), status);
+      return;
+    }
 
     upsertResult(task.id(), request.businessTaskId(), request.summary());
     insertReports(task.id(), request.businessTaskId(), request.reportObjectKeys());
@@ -1968,7 +1973,9 @@ public class ScanService {
   }
 
   private List<String> parseFormats(String formats) {
-    String raw = blankToDefault(formats, "json");
+    // 与 multipart 控制器默认一致：未显式指定格式时同时产出 JSON、HTML 与 CycloneDX SBOM，
+    // 避免新扫描（尤其快速扫描）静默缺失 SBOM/依赖拓扑数据。
+    String raw = blankToDefault(formats, "json,html,cyclonedx");
     return Arrays.stream(raw.split(","))
         .map(String::trim)
         .filter(value -> !value.isBlank())

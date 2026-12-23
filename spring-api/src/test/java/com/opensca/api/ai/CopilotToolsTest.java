@@ -376,7 +376,7 @@ class CopilotToolsTest {
   @Test
   void scanDiagnoseTimeoutHintsSplitInput() {
     when(scanService.getTask(7L)).thenReturn(failedScan(7L, "FAILED",
-        "扫描任务长时间无进展（超过 30 分钟），已自动标记失败；如为引擎中断，请重新发起扫描。",
+        "扫描任务长时间无进展（超过 70 分钟），已自动标记失败；如为引擎中断，请重新发起扫描。",
         List.of()));
     Map<String, Object> result = tools.execute("scan.diagnose", Map.of("scanTaskId", 7));
     assertEquals(Boolean.TRUE, result.get("ok"));

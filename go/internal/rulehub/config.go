@@ -8,7 +8,6 @@ package rulehub
 import (
 	"crypto/rand"
 	"encoding/base64"
-	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -107,7 +106,8 @@ func LoadTokens() (pairs []TokenPair, generated bool) {
 	}
 	buf := make([]byte, 24)
 	if _, err := rand.Read(buf); err != nil {
-		return []TokenPair{{Name: "admin", Token: "insecure-" + errors.New("random failed").Error()}}, true
+		// 随机源失败必须 fail-closed：返回空 token 集合（不生成可预测的管理员凭据）。
+		return nil, true
 	}
 	return []TokenPair{{Name: "admin", Token: base64.RawURLEncoding.EncodeToString(buf)}}, true
 }

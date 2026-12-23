@@ -28,6 +28,8 @@ func ParseOpenSCARaw(raw map[string]any) OpenSCAResult {
 		return result
 	}
 	seenComp := map[string]bool{}
+	// 同一漏洞 ID 可能命中多个组件（尤其同 CVE 多包），去重键必须带上组件身份，
+	// 不能按 vuln_id 全局去重，否则后续组件的漏洞会被静默丢弃。
 	seenVuln := map[string]bool{}
 	for _, depRaw := range depends {
 		entry, ok := depRaw.(map[string]any)
@@ -82,17 +84,18 @@ func ParseOpenSCARaw(raw map[string]any) OpenSCAResult {
 			})
 		}
 		// vulnerabilities（按 vuln_id 全局去重，与 Python 一致）
-		vulnList, _ := entry["vulnerabilities"].([]any)
-		for _, vRaw := range vulnList {
-			vEntry, ok := vRaw.(map[string]any)
-			if !ok {
-				continue
-			}
-			vulnID := getStr(vEntry, "id", "")
-			if vulnID == "" || seenVuln[vulnID] {
-				continue
-			}
-			seenVuln[vulnID] = true
+			vulnList, _ := entry["vulnerabilities"].([]any)
+			for _, vRaw := range vulnList {
+				vEntry, ok := vRaw.(map[string]any)
+				if !ok {
+					continue
+				}
+				vulnID := getStr(vEntry, "id", "")
+				vulnKey := vulnID + "\x00" + name + "\x00" + version
+				if vulnID == "" || seenVuln[vulnKey] {
+					continue
+				}
+				seenVuln[vulnKey] = true
 			result.Vulnerabilities = append(result.Vulnerabilities, Vulnerability{
 				ID:              vulnID,
 				CveID:           getStr(vEntry, "cve_id", ""),
@@ -106,12 +109,69 @@ func ParseOpenSCARaw(raw map[string]any) OpenSCAResult {
 				SecurityLevelID: getInt(vEntry, "security_level_id", 0),
 				ExploitLevelID:  getInt(vEntry, "exploit_level_id", 0),
 				Source:          getStr(vEntry, "source", "opensca"),
-				ComponentName:   getStr(entry, "name", ""),
+				// name 已由 PURL 规范化（scoped npm 等）；必须与 Component.Name 同口径，
+				// 否则后续 componentVulns 关联 Map 会查不到漏洞。
+				ComponentName:   name,
 				AffectedVersion: getStr(vEntry, "version", ""),
 			})
 		}
 	}
 	return result
+}
+
+// FindingsFromOpenSCAVulnerabilities 把 OpenSCA CLI 解析出的漏洞转换为标准 Finding。
+// 这是 OpenSCA 主引擎进入报告、评分、风险中心入库的唯一转换入口。
+func FindingsFromOpenSCAVulnerabilities(vulns []Vulnerability) []Finding {
+	findings := make([]Finding, 0, len(vulns))
+	for _, v := range vulns {
+		if strings.TrimSpace(v.ComponentName) == "" {
+			continue
+		}
+		ruleID := strings.TrimSpace(v.CveID)
+		if ruleID == "" {
+			ruleID = strings.TrimSpace(v.ID)
+		}
+		if ruleID == "" {
+			ruleID = "OPENSCA_UNKNOWN"
+		}
+		severity := cnVulnSeverityMap[v.SecurityLevelID]
+		if severity == "" {
+			severity = "info"
+		}
+		name := strings.TrimSpace(v.Name)
+		if name == "" {
+			name = ruleID
+		}
+		description := strings.TrimSpace(v.Description)
+		if description == "" {
+			description = "OpenSCA 检出漏洞: " + name
+		}
+		f := NewFinding()
+		f.RuleID = ruleID
+		f.RuleName = "OpenSCA: " + name
+		f.Category = "vulnerability"
+		f.Severity = NormalizeSeverity(severity)
+		f.Description = fmt.Sprintf("[OpenSCA] %s - %s@%s", description, v.ComponentName, v.AffectedVersion)
+		f.Recommendation = strings.TrimSpace(v.Suggestion)
+		if f.Recommendation == "" {
+			f.Recommendation = "请升级受影响组件或采取缓解措施"
+		}
+		f.ComponentName = v.ComponentName
+		f.ComponentVersion = v.AffectedVersion
+		f.ExtraData = map[string]any{
+			"source":            "opensca",
+			"vuln_id":           v.ID,
+			"cve_id":            v.CveID,
+			"cnnvd_id":          v.CnnvdID,
+			"cnvd_id":           v.CnvdID,
+			"attack_type":       v.AttackType,
+			"release_date":      v.ReleaseDate,
+			"security_level_id": v.SecurityLevelID,
+			"exploit_level_id":  v.ExploitLevelID,
+		}
+		findings = append(findings, f)
+	}
+	return findings
 }
 
 func isASCIIUpperStart(s string) bool {

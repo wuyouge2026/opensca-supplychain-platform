@@ -117,18 +117,18 @@ describe('新建扫描 · 扫描引擎勾选', () => {
   })
 
   it('取消一个引擎后，提交载荷里只剩其余 7 个', async () => {
-    await renderAuthorized()
-    await fillProjectPath()
+    const { container } = await renderAuthorized()
+    await attachFile(container)
 
     fireEvent.click(engineCheckbox('Trivy'))
     expect(screen.getByText('已选 7/8')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: /开始扫描/ }))
 
-    await waitFor(() => expect(submitScan).toHaveBeenCalled())
-    const payload = submitScan.mock.calls[0][0]
-    expect(payload.enabled_engines).toEqual(ENGINE_PAYLOAD_DEFAULT.filter((k) => k !== 'trivy'))
-    expect(payload.enabled_engines).toHaveLength(7)
+    await waitFor(() => expect(createObjectScan).toHaveBeenCalled())
+    const payload = createObjectScan.mock.calls[0][0]
+    expect(payload.enabledEngines).toEqual(ENGINE_PAYLOAD_DEFAULT.filter((k) => k !== 'trivy'))
+    expect(payload.enabledEngines).toHaveLength(7)
   })
 
   it('直传通道（JSON 体）把勾选放在 enabledEngines 里', async () => {

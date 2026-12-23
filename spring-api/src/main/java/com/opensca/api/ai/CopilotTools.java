@@ -870,7 +870,7 @@ public class CopilotTools {
   private static String diagnoseHint(String status, String errorMessage) {
     String lower = errorMessage.toLowerCase(Locale.ROOT);
     if ("RUNNING".equals(status) || "QUEUED".equals(status) || "CREATED".equals(status)) {
-      return "任务尚未结束，进度以 progress 为准；超过 30 分钟无进展会被自动标记失败";
+      return "任务尚未结束，进度以 progress 为准；超过 70 分钟无进展会被自动标记失败";
     }
     if (errorMessage.isEmpty()) {
       if ("FAILED".equals(status)) {

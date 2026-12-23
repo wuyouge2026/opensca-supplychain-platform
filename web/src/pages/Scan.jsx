@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { submitScan, buildScanRequest, checkBackendStatus, uploadFileDirect, createObjectScan, fetchProjects, fetchRecentUploads, listCustomRuleDirectories, addCustomRuleDirectory, removeCustomRuleDirectory } from '../api/client'
+import { submitScan, uploadFileDirect, createObjectScan, fetchProjects, fetchRecentUploads, listCustomRuleDirectories, addCustomRuleDirectory, removeCustomRuleDirectory } from '../api/client'
 import { useActiveCustomer } from '../hooks/useActiveCustomer'
 import { usePermissions } from '../hooks/usePermissions'
 import { Permission } from '../access/permissions'
@@ -16,7 +16,6 @@ import Checkbox from '@mui/material/Checkbox'
 import FormGroup from '@mui/material/FormGroup'
 import FormControlLabel from '@mui/material/FormControlLabel'
 import Switch from '@mui/material/Switch'
-import Slider from '@mui/material/Slider'
 import Alert from '@mui/material/Alert'
 import Chip from '@mui/material/Chip'
 import MenuItem from '@mui/material/MenuItem'
@@ -31,7 +30,7 @@ import PlayArrowIcon from '@mui/icons-material/PlayArrow'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import SettingsIcon from '@mui/icons-material/Settings'
 
-const reportFormats = ['HTML', 'JSON', 'PDF']
+const reportFormats = ['HTML', 'JSON', 'PDF', 'CYCLONEDX']
 
 /**
  * 扫描引擎（per-engine selection）：决定这次「跑不跑」哪个引擎。
@@ -103,7 +102,7 @@ export default function Scan() {
   const [projectId, setProjectId] = useState('')
   const [projects, setProjects] = useState([])
   const [projectPath, setProjectPath] = useState('')
-  const [formats, setFormats] = useState({ HTML: true, JSON: true, PDF: false })
+  const [formats, setFormats] = useState({ HTML: true, JSON: true, PDF: false, CYCLONEDX: true })
   const [outputDir, setOutputDir] = useState('./output')
   const [demoPath, setDemoPath] = useState('')
   const [rules, setRules] = useState(
@@ -112,15 +111,21 @@ export default function Scan() {
   // 引擎勾选：默认全选（8 个），保持改造前的「全跑」行为
   const [selectedEngines, setSelectedEngines] = useState(ALL_ENGINE_KEYS)
   const [customRulesDir, setCustomRulesDir] = useState('')
-  const [aiModelPath, setAiModelPath] = useState('')
-  const [aiThreshold, setAiThreshold] = useState(0.8)
   const [reportTemplate, setReportTemplate] = useState('default')
-  const [enableLlm, setEnableLlm] = useState(false)
+  const [scanScope, setScanScope] = useState('all')
+  // 动态测试/运行时报告接入（后端已支持）：此前在 Scan.jsx 没有输入口。
+  const [dastUrl, setDastUrl] = useState('')
+  const [dastPath, setDastPath] = useState('')
+  const [enableIast, setEnableIast] = useState(false)
+  const [iastPath, setIastPath] = useState('')
+  const [iastReportPath, setIastReportPath] = useState('')
+  const [enableFuzzing, setEnableFuzzing] = useState(false)
+  const [fuzzingPath, setFuzzingPath] = useState('')
+  const [fuzzingCorpusPath, setFuzzingCorpusPath] = useState('')
   const [enableCicdCheck, setEnableCicdCheck] = useState(false)
   const [engineFlags, setEngineFlags] = useState(
     Object.fromEntries(engineSwitches.map((s) => [s.key, false])),
   )
-  const [llmApiKey, setLlmApiKey] = useState('')
   const [selectedFile, setSelectedFile] = useState(null)
   const [scanning, setScanning] = useState(false)
   const [uploadProgress, setUploadProgress] = useState(0)
@@ -228,25 +233,6 @@ export default function Scan() {
     }
     setScanning(true)
     setSubmitError('')
-    const formData = {
-      projectName,
-      projectPath,
-      formats,
-      outputDir,
-      demoPath,
-      rules,
-      customRulesDir,
-      aiModelPath,
-      aiThreshold,
-      reportTemplate,
-      enableCicdCheck,
-      enableMisconfigCheck: Boolean(engineFlags.misconfigCheck),
-      enableLlm,
-      llmApiKey,
-      // 引擎勾选（8 项，缺省全选）：进旧版 snake_case 载荷时映射为 enabled_engines
-      enabledEngines: selectedEngines,
-    }
-
     if (selectedUpload) {
       // 选择已上传制品（方案 A）：跳过上传，直接以已有 objectKey 登记任务。
       // 与全新直传同一条服务端路径（JSON 入口）：对象若已被清理，后端 400 可读文案，
@@ -279,6 +265,15 @@ export default function Scan() {
           // 断链修复（2026-12-17）：CreateObjectScanRequest 是 camelCase 字段族——
           // 此前 JSON 体发 custom_rules_path 后端没有字段接，值被静默丢弃
           customRulesPath: customRulesDir || undefined,
+          scanScope,
+          dastUrl: dastUrl || undefined,
+          dastPath: dastPath || undefined,
+          enableIast,
+          iastPath: iastPath || undefined,
+          iastReportPath: iastReportPath || undefined,
+          enableFuzzing,
+          fuzzingPath: fuzzingPath || undefined,
+          fuzzingCorpusPath: fuzzingCorpusPath || undefined,
           flags,
         })
         setScanning(false)
@@ -352,6 +347,15 @@ export default function Scan() {
         upload.append('projectName', projectName || selectedFile.name)
         upload.append('formats', Object.keys(formats).filter(f => formats[f]).map(f => f.toLowerCase()).join(','))
         upload.append('reportTemplate', reportTemplate)
+        upload.append('scanScope', scanScope)
+        upload.append('dastUrl', dastUrl || '')
+        upload.append('dastPath', dastPath || '')
+        upload.append('enableIast', String(Boolean(enableIast)))
+        upload.append('iastPath', iastPath || '')
+        upload.append('iastReportPath', iastReportPath || '')
+        upload.append('enableFuzzing', String(Boolean(enableFuzzing)))
+        upload.append('fuzzingPath', fuzzingPath || '')
+        upload.append('fuzzingCorpusPath', fuzzingCorpusPath || '')
         upload.append('enableAi', String(Boolean(rules.aiMalwareCheck)))
         upload.append('enableCicdCheck', String(Boolean(enableCicdCheck)))
         // 规则级开关：后端默认 true，这里显式发送当前勾选值（以前前端勾了也传不到后端）
@@ -375,34 +379,12 @@ export default function Scan() {
         navigate(`/scans/${task.id}`)
         return
       } catch (err) {
-        // SpringBoot 扫描提交失败：保留原因并回退旧接口（不再空 catch 静默吞掉）
-        console.warn('Spring 扫描提交失败，回退旧接口:', err)
+        // 旧 Python 扫描服务已删除：multipart 失败时直接展示原因，不再回退不存在的旧接口。
+        console.error('扫描提交失败:', err)
+        setSubmitError(`扫描提交失败：${err?.message || '未知错误'}`)
+        setScanning(false)
+        return
       }
-    }
-
-    // 旧接口（直连 Python 扫描服务）
-    const payload = buildScanRequest(formData)
-
-    try {
-      const backendStatus = await checkBackendStatus()
-      if (!backendStatus.online) {
-        throw new Error('扫描服务未就绪（后端离线）')
-      }
-      const result = await submitScan(payload)
-      if (!result || !result.scan_id) {
-        throw new Error('后端未返回 scan_id')
-      }
-      setScanning(false)
-      navigate(`/scans/${result.scan_id}`)
-      return
-    } catch (err) {
-      // 提交失败必须让用户看见：此前这里 2 秒后静默跳 /history，
-      // 用户会以为扫描已提交，实际什么也没发生（见问题清单第 10 项）。
-      console.error('扫描提交失败:', err)
-      setSubmitError(
-        `扫描提交失败：${err?.message || '未知错误'}。请确认扫描服务可用、项目路径正确后重试。`,
-      )
-      setScanning(false)
     }
   }
 
@@ -804,24 +786,68 @@ export default function Scan() {
 
               <Divider sx={{ my: 2 }} />
               <Typography variant="body2" sx={{ fontWeight: 500, mb: 1 }}>
-                LLM 辅助
+                扫描范围与动态/运行时测试
               </Typography>
-              <FormControlLabel
-                control={<Switch checked={enableLlm} onChange={() => setEnableLlm(!enableLlm)} size="small" />}
-                label={<Typography variant="body2">启用 LLM 版本范围抽取</Typography>}
-                sx={{ mb: 1 }}
-              />
-              {enableLlm && (
-                <TextField
-                  fullWidth
-                  size="small"
-                  label="LLM API Key"
-                  value={llmApiKey}
-                  onChange={e => setLlmApiKey(e.target.value)}
-                  type="password"
-                  sx={{ mb: 1 }}
-                />
-              )}
+              <Grid container spacing={2}>
+                <Grid item xs={12} sm={6}>
+                  <TextField
+                    fullWidth size="small" select label="扫描范围"
+                    value={scanScope} onChange={e => setScanScope(e.target.value)}
+                  >
+                    <MenuItem value="all">全量依赖</MenuItem>
+                    <MenuItem value="direct_only">仅直接依赖</MenuItem>
+                  </TextField>
+                </Grid>
+                <Grid item xs={12} sm={6}>
+                  <TextField
+                    fullWidth size="small" label="DAST 目标 URL"
+                    value={dastUrl} onChange={e => setDastUrl(e.target.value)}
+                    placeholder="https://target.example.com"
+                  />
+                </Grid>
+                <Grid item xs={12} sm={6}>
+                  <TextField
+                    fullWidth size="small" label="DAST 工具路径（可空，默认环境配置）"
+                    value={dastPath} onChange={e => setDastPath(e.target.value)}
+                    placeholder="/usr/local/bin/nuclei"
+                  />
+                </Grid>
+                <Grid item xs={12} sm={6}>
+                  <FormControlLabel
+                    control={<Switch size="small" checked={enableIast} onChange={() => setEnableIast(!enableIast)} />}
+                    label={<Typography variant="body2">IAST 运行时报告</Typography>}
+                  />
+                </Grid>
+                {enableIast && (
+                  <>
+                    <Grid item xs={12} sm={6}>
+                      <TextField fullWidth size="small" label="IAST 报告路径" value={iastReportPath} onChange={e => setIastReportPath(e.target.value)} />
+                    </Grid>
+                    <Grid item xs={12} sm={6}>
+                      <TextField fullWidth size="small" label="IAST 工具路径（可空）" value={iastPath} onChange={e => setIastPath(e.target.value)} />
+                    </Grid>
+                  </>
+                )}
+                <Grid item xs={12} sm={6}>
+                  <FormControlLabel
+                    control={<Switch size="small" checked={enableFuzzing} onChange={() => setEnableFuzzing(!enableFuzzing)} />}
+                    label={<Typography variant="body2">模糊测试报告</Typography>}
+                  />
+                </Grid>
+                {enableFuzzing && (
+                  <>
+                    <Grid item xs={12} sm={6}>
+                      <TextField fullWidth size="small" label="Fuzzing 报告路径" value={fuzzingPath} onChange={e => setFuzzingPath(e.target.value)} />
+                    </Grid>
+                    <Grid item xs={12} sm={6}>
+                      <TextField fullWidth size="small" label="Fuzzing 语料目录" value={fuzzingCorpusPath} onChange={e => setFuzzingCorpusPath(e.target.value)} />
+                    </Grid>
+                  </>
+                )}
+              </Grid>
+              <Typography variant="caption" sx={{ display: 'block', color: 'text.secondary', mt: 1 }}>
+                AI 模型路径、判定阈值与 LLM 配置统一在「AI 检测配置」页维护；单次扫描勾选「AI 恶意包检测」即可启用全局 AI。
+              </Typography>
             </CardContent>
           </Card>
         </Grid>
@@ -861,37 +887,10 @@ export default function Scan() {
             </CardContent>
           </Card>
 
-          {/* AI Config */}
-          <Card sx={{ borderRadius: 2, mb: 2 }}>
-            <CardHeader title="AI 检测配置" titleTypographyProps={{ variant: 'subtitle1', fontWeight: 600 }} />
-            <CardContent sx={{ pt: 0 }}>
-              <TextField
-                fullWidth
-                size="small"
-                label="AI 模型路径"
-                value={aiModelPath}
-                onChange={e => setAiModelPath(e.target.value)}
-                sx={{ mb: 2 }}
-                placeholder="./models/chinese-roberta-wwm-ext"
-                helperText="启用 AI 检测需同时开启上方规则开关"
-              />
-              <Typography variant="body2" sx={{ mb: 1 }}>AI 检测阈值</Typography>
-              <Slider
-                value={aiThreshold}
-                onChange={(_, v) => setAiThreshold(v)}
-                min={0.5}
-                max={1.0}
-                step={0.05}
-                valueLabelDisplay="auto"
-                sx={{ color: '#2563eb' }}
-              />
-              <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
-                <Typography variant="caption" sx={{ color: 'text.secondary' }}>0.5 (高召回)</Typography>
-                <Typography variant="caption" sx={{ color: 'text.secondary' }}>0.8 (平衡)</Typography>
-                <Typography variant="caption" sx={{ color: 'text.secondary' }}>1.0 (高精度)</Typography>
-              </Box>
-            </CardContent>
-          </Card>
+          {/* AI Config：全局单一事实源在「AI 检测配置」页，扫描页不再提供无效的本地副本输入 */}
+          <Alert severity="info" sx={{ mb: 2 }}>
+            AI 模型路径、判定阈值与 LLM 配置统一在「AI 检测配置」页维护；单次扫描只需在上方规则开关中勾选「AI 恶意包检测」。
+          </Alert>
 
           {/* Scan Info */}
           <Card sx={{ borderRadius: 2 }}>
@@ -905,7 +904,6 @@ export default function Scan() {
                   <Chip key={k} label={k} size="small" variant="outlined" sx={{ fontSize: 11 }} />
                 ))}
               </Box>
-              {enableLlm && <Chip label="LLM 已启用" size="small" color="secondary" sx={{ fontSize: 11 }} />}
             </CardContent>
           </Card>
 
@@ -932,7 +930,7 @@ export default function Scan() {
               variant="outlined"
               onClick={() => {
                 setProjectName(''); setProjectPath('')
-                setFormats({ HTML: true, JSON: true, PDF: false })
+                setFormats({ HTML: true, JSON: true, PDF: false, CYCLONEDX: true })
                 setSelectedFile(null)
                 setSelectedUpload(null)
                 setSelectedEngines(ALL_ENGINE_KEYS)

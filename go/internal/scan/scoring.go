@@ -250,11 +250,20 @@ func truthy(value any) bool {
 	}
 }
 
+// sourceContains 判断去重合并后的 source 串（如 depreach+osv-scanner）是否包含指定来源。
+func sourceContains(source, want string) bool {
+	for _, part := range strings.Split(source, "+") {
+		if strings.TrimSpace(part) == want {
+			return true
+		}
+	}
+	return false
+}
+
 // ReachabilityFactor 返回可达性折扣因子（对齐 _get_reachability_factor）。
 func ReachabilityFactor(f Finding) float64 {
 	source, _ := f.ExtraData["source"].(string)
-	switch source {
-	case "depreach":
+	if sourceContains(source, "depreach") {
 		reach, ok := f.ExtraData["reachability"].(map[string]any)
 		if !ok || len(reach) == 0 {
 			return 0.7
@@ -265,7 +274,8 @@ func ReachabilityFactor(f Finding) float64 {
 			}
 		}
 		return 0.3
-	case "osv-scanner":
+	}
+	if sourceContains(source, "osv-scanner") {
 		switch v := f.ExtraData["is_called"].(type) {
 		case bool:
 			if v {
@@ -275,11 +285,11 @@ func ReachabilityFactor(f Finding) float64 {
 		default:
 			return 0.7
 		}
-	case "trivy", "semgrep", "jelly":
-		return 0.7
-	default:
-		return 1.0
 	}
+	if sourceContains(source, "trivy") || sourceContains(source, "semgrep") || sourceContains(source, "jelly") {
+		return 0.7
+	}
+	return 1.0
 }
 
 // FindingScore 计算单个发现的基础分（对齐 _get_finding_score，不含外部 KEV/EPSS 情报）。
@@ -294,7 +304,7 @@ func (c *ScoreCalculator) FindingScore(f Finding) float64 {
 		base = SeverityBaseScores[f.Severity]
 	}
 	source, _ := f.ExtraData["source"].(string)
-	isVuln := f.Category == "vulnerability" || source == "depreach" || source == "osv-scanner" || source == "trivy"
+	isVuln := f.Category == "vulnerability" || sourceContains(source, "depreach") || sourceContains(source, "osv-scanner") || sourceContains(source, "trivy")
 	if isVuln {
 		base *= ReachabilityFactor(f)
 		// G-04：KEV/EPSS 修复优先级——在可达性折扣之后应用。

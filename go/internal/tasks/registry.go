@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"time"
 )
@@ -56,9 +57,10 @@ type Task struct {
 // 可选 SQLite 持久化（store 非空）：每次状态变更落盘；重启时 NewRegistryWithStore
 // 加载未完成任务并重新入队（ResumableIDs），避免容器重启丢失在途任务。
 type Registry struct {
-	mu        sync.Mutex
-	tasks     map[string]*Task
-	ttl       time.Duration
+	mu         sync.Mutex
+	tasks      map[string]*Task
+	byBusiness map[string]string
+	ttl        time.Duration
 	max       int
 	now       func() time.Time
 	store     *Store
@@ -74,10 +76,11 @@ func NewRegistry(ttl time.Duration, max int) *Registry {
 		max = 1000
 	}
 	return &Registry{
-		tasks: make(map[string]*Task),
-		ttl:   ttl,
-		max:   max,
-		now:   time.Now,
+		tasks:      make(map[string]*Task),
+		byBusiness: make(map[string]string),
+		ttl:        ttl,
+		max:        max,
+		now:        time.Now,
 	}
 }
 
@@ -126,6 +129,9 @@ func NewRegistryWithStore(store *Store, ttl time.Duration, max int) (*Registry, 
 			r.resumable = append(r.resumable, t.ScannerTaskID)
 		}
 		r.tasks[t.ScannerTaskID] = t
+		if businessKey := normalizeBusinessTaskID(t.BusinessTaskID); businessKey != "" {
+			r.byBusiness[businessKey] = t.ScannerTaskID
+		}
 	}
 	return r, nil
 }
@@ -185,6 +191,14 @@ func (r *Registry) Create(businessTaskID string, request map[string]any) Task {
 	defer r.mu.Unlock()
 	now := r.now()
 	r.evictLocked(now)
+	if businessKey := normalizeBusinessTaskID(businessTaskID); businessKey != "" {
+		if existingID, ok := r.byBusiness[businessKey]; ok {
+			if existing, exists := r.tasks[existingID]; exists {
+				return cloneTask(existing)
+			}
+			delete(r.byBusiness, businessKey)
+		}
+	}
 	id := newTaskID()
 	t := &Task{
 		ScannerTaskID:    id,
@@ -198,12 +212,38 @@ func (r *Registry) Create(businessTaskID string, request map[string]any) Task {
 		Request:          copyMap(request),
 	}
 	r.tasks[id] = t
-	// 超出上限：淘汰最旧（按 UpdatedAt）。
+	if businessKey := normalizeBusinessTaskID(businessTaskID); businessKey != "" {
+		r.byBusiness[businessKey] = id
+	}
+	// 超出上限：只淘汰已终态的最旧任务；queued/running 不可被容量淘汰，
+	// 否则调用方会永久等待一个被静默删除的任务。
 	for len(r.tasks) > r.max {
-		r.evictOldestLocked()
+		if !r.evictOldestLocked() {
+			break
+		}
 	}
 	r.persistLocked(t)
 	return cloneTask(t)
+}
+
+// GetByBusinessTaskID 按 Spring 侧幂等键查找已存在的任务。
+func (r *Registry) GetByBusinessTaskID(businessTaskID string) (Task, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	key := normalizeBusinessTaskID(businessTaskID)
+	if key == "" {
+		return Task{}, false
+	}
+	id, ok := r.byBusiness[key]
+	if !ok {
+		return Task{}, false
+	}
+	t, exists := r.tasks[id]
+	if !exists {
+		delete(r.byBusiness, key)
+		return Task{}, false
+	}
+	return cloneTask(t), true
 }
 
 // Get 返回任务副本。
@@ -337,23 +377,40 @@ func (r *Registry) evictLocked(now time.Time) {
 	for id, t := range r.tasks {
 		if now.Sub(t.UpdatedAt) > r.ttl {
 			delete(r.tasks, id)
+			if key := normalizeBusinessTaskID(t.BusinessTaskID); key != "" {
+				delete(r.byBusiness, key)
+			}
 			r.deletePersistedLocked(id)
 		}
 	}
 }
 
-func (r *Registry) evictOldestLocked() {
+func (r *Registry) evictOldestLocked() bool {
 	var oldestID string
 	var oldest time.Time
 	for id, t := range r.tasks {
+		if !IsTerminal(t.Status) {
+			continue
+		}
 		if oldestID == "" || t.UpdatedAt.Before(oldest) {
 			oldestID, oldest = id, t.UpdatedAt
 		}
 	}
-	if oldestID != "" {
-		delete(r.tasks, oldestID)
-		r.deletePersistedLocked(oldestID)
+	if oldestID == "" {
+		return false
 	}
+	if t := r.tasks[oldestID]; t != nil {
+		if key := normalizeBusinessTaskID(t.BusinessTaskID); key != "" {
+			delete(r.byBusiness, key)
+		}
+	}
+	delete(r.tasks, oldestID)
+	r.deletePersistedLocked(oldestID)
+	return true
+}
+
+func normalizeBusinessTaskID(businessTaskID string) string {
+	return strings.TrimSpace(businessTaskID)
 }
 
 func newTaskID() string {

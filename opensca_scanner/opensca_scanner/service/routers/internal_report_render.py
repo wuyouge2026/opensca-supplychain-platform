@@ -276,17 +276,18 @@ def _inline_assets(html: str, template_dir: Path) -> str:
     return _ASSET_SCRIPT_RE.sub(_script, html)
 
 
-def _render_format(report: Report, fmt: str, target: Path) -> bytes:
+def _render_format(report: Report, fmt: str, target: Path, report_template: str = "default") -> bytes:
     """按格式调用既有渲染器；不在这里新写任何渲染逻辑。"""
+    template_name = "evaluation/index.html" if report_template == "evaluation" else "report.html"
     if fmt == "html":
-        renderer = HTMLRenderer()
+        renderer = HTMLRenderer(template_name=template_name)
         renderer.render(report, str(target))
         html = target.read_text(encoding="utf-8")
         target.write_text(_inline_assets(html, Path(renderer.template_dir)), encoding="utf-8")
     elif fmt == "json":
         JSONRenderer().render(report, str(target))
     elif fmt == "pdf":
-        renderer = PDFRenderer(HTMLRenderer())
+        renderer = PDFRenderer(HTMLRenderer(template_name=template_name))
         if not getattr(renderer, "_available", False):
             raise RuntimeError(PDF_UNAVAILABLE_REASON)
         renderer.render(report, str(target))
@@ -312,6 +313,9 @@ def render_standard_report(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="负载必须是 JSON 对象")
 
     formats = _parse_formats(payload.get("formats"))
+    report_template = str(payload.get("report_template") or "default").strip().lower()
+    if report_template not in ("default", "evaluation"):
+        raise HTTPException(status_code=400, detail="report_template 仅支持 default 或 evaluation")
     report = _parse_report(payload)
 
     files: list[dict[str, str]] = []
@@ -323,7 +327,7 @@ def render_standard_report(payload: dict[str, Any]) -> dict[str, Any]:
             filename = f"report.{extension}"
             target = Path(folder) / filename
             try:
-                content = _render_format(report, fmt, target)
+                content = _render_format(report, fmt, target, report_template)
             except RuntimeError as exc:
                 # PDF 缺 Playwright 是可预期降级：给可读原因，不 500、不影响其它格式
                 reason = str(exc) if str(exc) == PDF_UNAVAILABLE_REASON else (

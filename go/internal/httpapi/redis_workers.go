@@ -144,8 +144,12 @@ func (s *Server) handleRedisTask(ctx context.Context, consumer string, msg tasks
 				stillOwner, err := s.redisTasks.RefreshLease(refreshCtx, msg.TaskID, consumer, redisLeaseTTL)
 				refreshCancel()
 				if err != nil {
-					log.Printf("tasks: redis 续租失败 task=%s: %v", msg.TaskID, err)
-					continue
+					// 续租失败说明共享状态不可确认；继续执行可能超过 TTL 后被另一副本接管，
+					// 宁可取消本次本地执行并保留消息等待重新认领，也不能双跑。
+					log.Printf("tasks: redis 续租失败，取消本地执行 task=%s: %v", msg.TaskID, err)
+					leaseLost.Store(true)
+					s.cancelsCancel(msg.TaskID)
+					return
 				}
 				if !stillOwner {
 					// 租约已被其他副本接管：放弃本地执行，避免双跑，且不能 ACK

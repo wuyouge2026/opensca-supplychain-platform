@@ -175,7 +175,7 @@ func TestGenerateExecutiveSummary_ParityWithPython(t *testing.T) {
 	if !ok {
 		t.Fatalf("ExecutiveSummary 类型不符: %T", report.ExecutiveSummary)
 	}
-	wantSummary := "本次扫描评估了 7 个组件，发现 29 个风险项。 综合风险评分 75.1/100（高风险）。 建议按 P0→P1→P2 优先级顺序处理修复事项。"
+	wantSummary := "本次扫描评估了 7 个组件，发现 29 个风险项。 综合风险评分 68.4/100（高风险）。 其中 1 个为可达漏洞，建议优先修复。 建议按 P0→P1→P2 优先级顺序处理修复事项。"
 	if es["summary"] != wantSummary {
 		t.Errorf("summary 不符:\n got=%q\nwant=%q", es["summary"], wantSummary)
 	}
@@ -188,9 +188,9 @@ func TestGenerateExecutiveSummary_ParityWithPython(t *testing.T) {
 		score         float64
 		reachable     any
 	}{
-		{"CVE-2021-44228", "log4j-core@2.14.1", "critical", 70, false},
+		{"CVE-2021-44228", "log4j-core@2.14.1", "critical", 85, false},
+		{"CVE-2024-0001", "requests@2.25.0", "high", 84, true},
 		{"CVE-2021-23337", "lodash@4.17.21-beta.1", "high", 70, nil},
-		{"CVE-2020-8203", "lodash@4.17.21-beta.1", "medium", 70, nil},
 	}
 	if len(top) != len(wantTop) {
 		t.Fatalf("top_risks = %d, want %d: %v", len(top), len(wantTop), top)
@@ -206,9 +206,9 @@ func TestGenerateExecutiveSummary_ParityWithPython(t *testing.T) {
 		priority, component, issue, suggestion string
 		reachable                              any
 	}{
-		{"P1", "log4j-core@2.14.1", "[OSV-Scanner][NOT_CALLED] JNDI lookup remote code execution. - log4j-core@2.14.1", "升级 log4j-core 2.14.1 至 2.15.0, 2.12.2", false},
+		{"P0", "log4j-core@2.14.1", "[OSV-Scanner][NOT_CALLED] JNDI lookup remote code execution. - log4j-core@2.14.1", "升级 log4j-core 2.14.1 至 2.15.0, 2.12.2", false},
+		{"P1", "requests@2.25.0", "[OSV-Scanner][CALLED] Detailed description of the requests vulnerability. - requests@2.25.0", "升级 requests 2.25.0 至 2.32.0", true},
 		{"P1", "lodash@4.17.21-beta.1", "[Trivy] Command Injection in lodash - lodash@4.17.21-beta.1", "升级 lodash 至 4.17.21", nil},
-		{"P1", "lodash@4.17.21-beta.1", "[Trivy] Prototype pollution in lodash - lodash@4.17.21-beta.1", "升级 lodash 至 4.17.21", nil},
 	}
 	if len(recs) != len(wantRecs) {
 		t.Fatalf("recommendations = %d, want %d: %v", len(recs), len(wantRecs), recs)

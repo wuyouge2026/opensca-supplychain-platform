@@ -76,12 +76,13 @@ func ImportFromURL(ctx context.Context, client *http.Client, baseURL, token, out
 		return ImportResult{}, fmt.Errorf("创建配置目录失败: %w", err)
 	}
 	tmp := outPath + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
 		return ImportResult{}, fmt.Errorf("写入配置临时文件失败: %w", err)
 	}
 	if err := os.Rename(tmp, outPath); err != nil {
 		_ = os.Remove(tmp)
 		return ImportResult{}, fmt.Errorf("替换配置文件失败: %w", err)
 	}
+	_ = os.Chmod(outPath, 0o600)
 	return ImportResult{Path: outPath, Keys: len(config), DisabledAI: disableAI}, nil
 }

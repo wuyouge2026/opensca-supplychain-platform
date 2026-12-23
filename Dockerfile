@@ -257,7 +257,7 @@ ARG PIP_INDEX_MIRROR=https://mirrors.aliyun.com/pypi/simple/
 #   offline 必须用预置件，缺任何一个直接失败（避免“以为离线、实际偷联网”）
 #   online  忽略预置件，强制走联网（用于验证联网路径 / CI 双模验证）
 ARG BUILD_MODE=auto
-ARG INSTALL_SCANNER_TOOLS=false
+ARG INSTALL_SCANNER_TOOLS=true
 # 预置件（离线/内网构建用）：由 scripts/verify-engine-versions.py --stage-prebuilt 在**有网环境**产出，
 # 这里用 BuildKit bind mount 在构建期挂载，**不写进镜像层**。
 #   为什么不用 COPY：COPY 进去的预置件会永久留在镜像里（实测 prebuilt/ 层 316MB、osv-scanner 层 57.5MB），
@@ -374,7 +374,8 @@ COPY --from=web-builder  /app/dist          /app/web/dist
 COPY opensca_scanner/opensca_scanner/  /app/opensca_scanner/
 COPY config.json                       /app/
 COPY VERSION                           /app/
-COPY docker/cli/opensca-cli            /opt/opensca/bin/opensca-cli
+# 交付镜像内自带真实 OpenSCA CLI（19MB）；docker/cli 的 launcher 仅作为旧部署兼容脚本保留。
+COPY prebuilt/opensca-cli                /opt/opensca/bin/opensca-cli
 
 # ── 防反编译加固（HARDEN_PYTHON，默认开启）──
 # 机制已在本地验证（verify_bytecode_only）：-OO 编译到同位 + 删除 .py 源码 →

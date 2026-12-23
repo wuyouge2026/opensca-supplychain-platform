@@ -194,10 +194,11 @@ public class FindingService {
         .append(" ORDER BY f.created_at DESC");
 
     List<FindingDto> findings = jdbcTemplate.query(sql.toString(), findingMapper(), where.params().toArray());
+    List<FindingDto> attached = new ArrayList<>(findings.size());
     for (FindingDto finding : findings) {
-      finding = attachReviewsAndRetests(finding);
+      attached.add(attachReviewsAndRetests(finding));
     }
-    return findings;
+    return attached;
   }
 
   /**
@@ -349,6 +350,16 @@ public class FindingService {
   @Transactional
   public FindingDto submitReview(long findingId, String reviewer, String reviewStatus, String comment) {
     FindingDto finding = getFinding(findingId);
+    if (reviewStatus == null || reviewStatus.isBlank()) {
+      throw new IllegalArgumentException("reviewStatus 不能为空");
+    }
+    String normalizedReviewStatus = reviewStatus.trim().toUpperCase(Locale.ROOT);
+    if (!Set.of("CONFIRMED", "FALSE_POSITIVE", "FIXED", "WONT_FIX").contains(normalizedReviewStatus)) {
+      throw new IllegalArgumentException("reviewStatus 必须为 CONFIRMED / FALSE_POSITIVE / FIXED / WONT_FIX");
+    }
+    var actorContext = com.opensca.api.security.TenantContext.get();
+    String effectiveReviewer = actorContext != null && actorContext.username() != null && !actorContext.username().isBlank()
+        ? actorContext.username() : (reviewer == null ? "" : reviewer);
 
     KeyHolder keyHolder = new GeneratedKeyHolder();
     jdbcTemplate.update(con -> {
@@ -359,14 +370,14 @@ public class FindingService {
           """,
           new String[] {"id"});
       ps.setLong(1, findingId);
-      ps.setString(2, reviewer != null ? reviewer : "");
-      ps.setString(3, reviewStatus);
+      ps.setString(2, effectiveReviewer);
+      ps.setString(3, normalizedReviewStatus);
       ps.setString(4, comment);
       return ps;
     }, keyHolder);
 
     // Update finding status based on review
-    String newStatus = switch (reviewStatus.toUpperCase()) {
+    String newStatus = switch (normalizedReviewStatus) {
       case "CONFIRMED" -> "CONFIRMED";
       case "FALSE_POSITIVE" -> "FALSE_POSITIVE";
       case "FIXED" -> "FIXED";
@@ -375,9 +386,9 @@ public class FindingService {
     };
     jdbcTemplate.update("UPDATE finding SET status = ? WHERE id = ?", newStatus, findingId);
 
-    auditService.record(reviewer != null && !reviewer.isBlank() ? reviewer : "system",
+    auditService.record(effectiveReviewer != null && !effectiveReviewer.isBlank() ? effectiveReviewer : "system",
         AuditService.ACTION_REVIEW_FINDING, "finding", String.valueOf(findingId),
-        Map.of("reviewStatus", reviewStatus, "newStatus", newStatus, "comment", comment != null ? comment : ""));
+        Map.of("reviewStatus", normalizedReviewStatus, "newStatus", newStatus, "comment", comment != null ? comment : ""));
 
     return getFinding(findingId);
   }
@@ -1056,12 +1067,11 @@ public class FindingService {
       existingId = ids.isEmpty() ? null : ids.get(0);
       String raw = json.write(f);
       if (existingId != null) {
-        // 复扫确认到同一条风险：把该行改挂到本次任务，任务页才有数据可看，
-        // 风险中心仍然只有一条（不重复计数）。改挂而不是跳过，是这两者唯一的兼顾方式。
+        // 复扫确认到同一条风险：把该行改挂到本次任务，并重新打开 —— 此前只改挂不改状态，
+        // FIXED/FALSE_POSITIVE/WONT_FIX 的风险复现后仍被计为已解决，且 raw_json 不更新。
         jdbcTemplate.update(
-            "UPDATE finding SET scan_task_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-            scanTaskId,
-            existingId);
+            "UPDATE finding SET scan_task_id = ?, rule_id = ?, severity = ?, status = 'OPEN', raw_json = CAST(? AS JSON), updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            scanTaskId, ruleIdCol.isBlank() ? null : ruleIdCol, severityCol, raw, existingId);
         relinked++;
         continue;
       }

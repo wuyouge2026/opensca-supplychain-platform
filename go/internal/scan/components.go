@@ -658,6 +658,13 @@ func DirectDependencyRefs(document map[string]any) map[string]bool {
 		if ref := strings.TrimSpace(getStr(item, "bom-ref", "")); ref != "" {
 			byRef[ref] = item
 		}
+		// 部分 CycloneDX 生成器的 dependsOn 引用 purl 而不是 bom-ref；两者都登记，
+		// 否则直接依赖会被漏掉，direct_only 结果不完整。
+		if purl := strings.TrimSpace(getStr(item, "purl", "")); purl != "" {
+			if _, exists := byRef[purl]; !exists {
+				byRef[purl] = item
+			}
+		}
 	}
 	edges := map[string][]string{}
 	for _, raw := range rawDependencies {
@@ -685,6 +692,9 @@ func DirectDependencyRefs(document map[string]any) map[string]bool {
 			return ""
 		}
 		name := strings.TrimSpace(getStr(item, "name", ""))
+		if full := FullNameFromPURL(strings.TrimSpace(getStr(item, "purl", ""))); full != "" {
+			name = full
+		}
 		version := strings.TrimSpace(getStr(item, "version", ""))
 		if version != "" {
 			return name + "@" + version

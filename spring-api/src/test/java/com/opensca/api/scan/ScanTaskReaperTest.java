@@ -45,7 +45,7 @@ class ScanTaskReaperTest {
   private static final long TASK_ID = 7L;
   private static final long FINDING_ID = 547L;
   private static final String ERROR_MESSAGE =
-      "扫描任务长时间无进展（超过 30 分钟），已自动标记失败；如为引擎中断，请重新发起扫描。";
+      "扫描任务长时间无进展（超过 70 分钟），已自动标记失败；如为引擎中断，请重新发起扫描。";
 
   private JdbcTemplate jdbcTemplate;
   private AuditService auditService;
@@ -133,7 +133,7 @@ class ScanTaskReaperTest {
     assertThat(querySql.getValue())
         .contains("status IN ('CREATED', 'QUEUED', 'RUNNING')")
         .contains("updated_at < NOW() - INTERVAL ? MINUTE");
-    assertThat(queryArgs.getValue()).containsExactly(30);
+    assertThat(queryArgs.getValue()).containsExactly(70);
 
     List<UpdateCall> taskUpdates = capturedUpdates().stream()
         .filter(call -> call.sql().contains("UPDATE scan_task"))
@@ -142,8 +142,8 @@ class ScanTaskReaperTest {
     assertThat(taskUpdates).allSatisfy(call -> assertThat(call.sql())
         .contains("SET status = 'FAILED', error_message = ?, updated_at = NOW()")
         .contains("WHERE id = ? AND status IN ('CREATED', 'QUEUED', 'RUNNING')"));
-    assertThat(taskUpdates.get(0).args()).containsExactly(ERROR_MESSAGE, 7L, 30);
-    assertThat(taskUpdates.get(1).args()).containsExactly(ERROR_MESSAGE, 8L, 30);
+    assertThat(taskUpdates.get(0).args()).containsExactly(ERROR_MESSAGE, 7L, 70);
+    assertThat(taskUpdates.get(1).args()).containsExactly(ERROR_MESSAGE, 8L, 70);
 
     ArgumentCaptor<String> targetId = ArgumentCaptor.forClass(String.class);
     ArgumentCaptor<Map<String, Object>> detail = ArgumentCaptor.forClass(Map.class);
@@ -155,12 +155,12 @@ class ScanTaskReaperTest {
         .containsEntry("previousStatus", "RUNNING")
         .containsEntry("previousProgress", 42)
         .containsEntry("scannerTaskId", "scan-abc")
-        .containsEntry("staleMinutes", 30);
+        .containsEntry("staleMinutes", 70);
     assertThat(detail.getAllValues().get(1))
         .containsEntry("previousStatus", "QUEUED")
         .containsEntry("previousProgress", 5)
         .containsEntry("scannerTaskId", "scan-def")
-        .containsEntry("staleMinutes", 30);
+        .containsEntry("staleMinutes", 70);
   }
 
   @Test

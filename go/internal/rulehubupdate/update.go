@@ -47,9 +47,10 @@ func ConfigFromEnv() Config {
 	now := time.Now
 	timeout := 900 * time.Second
 	if raw := strings.TrimSpace(os.Getenv("OPENSCA_RULEHUB_TIMEOUT")); raw != "" {
-		if secs, err := time.ParseDuration(raw + "s"); err == nil && secs > 0 {
+		// 先按带单位解析（15m 是 15 分钟，不能先拼 s 变成 15ms）；纯数字才按秒处理。
+		if secs, err := time.ParseDuration(raw); err == nil && secs > 0 {
 			timeout = secs
-		} else if secs, err := time.ParseDuration(raw); err == nil && secs > 0 {
+		} else if secs, err := time.ParseDuration(raw + "s"); err == nil && secs > 0 {
 			timeout = secs
 		}
 	}

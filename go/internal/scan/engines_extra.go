@@ -201,6 +201,14 @@ func RunProvenanceScan(projectPath string) []map[string]any {
 	}
 	for _, path := range found {
 		if strings.ToLower(filepath.Ext(path)) != ".json" {
+			// cosign.bundle / intoto.jsonl 等非 JSON 载体：空文件不能当作有效来源证明。
+			if info, err := os.Stat(path); err != nil || info.Size() == 0 {
+				findings = append(findings, map[string]any{
+					"id": "PROVENANCE-INVALID", "title": "来源证明为空或不可读",
+					"description": path + " 为空文件，不能作为来源证明。",
+					"severity": "low", "file_path": path, "source": "provenance",
+				})
+			}
 			continue
 		}
 		data, err := os.ReadFile(path)

@@ -309,7 +309,7 @@ func (s *Server) handleIntelSources(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleIntelCollect(w http.ResponseWriter, r *http.Request) {
 	cfg := intelcollect.ConfigFromEnv()
-	release, ok := s.acquireOperationLock(w, r, "intel-collect-manual", cfg.Timeout+30*time.Second)
+	release, ok := s.acquireOperationLock(w, r, "intel-collect", cfg.Timeout+30*time.Second)
 	if !ok {
 		return
 	}
@@ -362,7 +362,7 @@ func (s *Server) handleRulehubUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg := rulehubupdate.ConfigFromEnv()
 	// 异步更新：成功时保留锁至更新超时，防止其他副本同时再次触发；失败时立即释放允许重试。
-	release, ok := s.acquireOperationLock(w, r, "rulehub-update-manual", cfg.Timeout+time.Minute)
+	release, ok := s.acquireOperationLock(w, r, "rulehub-update", cfg.Timeout+time.Minute)
 	if !ok {
 		return
 	}
