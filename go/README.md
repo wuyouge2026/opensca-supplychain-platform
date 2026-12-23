@@ -452,3 +452,13 @@ docker build -t opensca-go:local .
 - **任务状态机**：复扫命中旧 finding 时重新打开并刷新 rule_id/severity/raw_json；回调 UPDATE 增加终态条件并检查影响行数；ScanTaskReaper 默认 70 分钟（高于 Go 60 分钟超时）；Go 任务注册表按 `business_task_id` 幂等，容量淘汰仅删除终态任务，Redis 续租失败取消本地执行避免双跑；手工/定时任务租约统一。
 - **评分与引擎语义**：外部 finding 的 base_score 按 CVSS/严重度映射到 0-100 分档；去重合并保留 reachability/is_called/purl，source 多值匹配；VEX 带 products 时要求 finding 具备匹配 purl；OSV 默认递归；OSV/Semgrep/Zizmor/Nuclei 非零退出或坏 JSON 记录错误/降级；解压限制文件数与总大小上限。
 - **部署与验证**：`Dockerfile` 默认 `INSTALL_SCANNER_TOOLS=true` 并内置真实 `prebuilt/opensca-cli`；`opensca-scanner:latest`、`opensca-go:cutover`、`opensca/spring-api:local` 已重建并替换运行容器（Go 双副本健康、Spring healthy）。Go 全量测试、Maven 1428 测试、Python 981 测试、前端 793 测试通过。
+
+### Phase 4h：扫描 UI、客户隔离、队列幂等与 P2 收尾（2026-12-23）
+
+- **Scan.jsx 无文件提交卡死**：`handleStartScan` 增加未选文件/已上传制品的可读错误，删除无效的 `projectPath`/`outputDir`/`demoPath` 旧字段与输入框；开始扫描按钮在无制品时禁用；`ScanEngines.test.jsx` 补回归用例。
+- **服务端客户上下文隔离**：`TenantContext` 增加 `customerId` ThreadLocal；`AuthInterceptor` 校验 `X-OpenSCA-Customer-Id` 归属当前租户并写入会话，普通 USER 未选客户拒绝业务接口（认证/健康检查/客户列表引导接口白名单），ADMIN 允许全租户视角，门户账号走 `/api/portal/**`；前端 `request.ts` 统一注入头；`CustomerScope.requireOwnedCustomer` 优先会话客户并拒绝与显式参数不一致；各业务服务统一使用校验后的客户 id；新增 `AuthInterceptorCustomerContextTest`。
+- **Redis Stream 队列可靠性**：移除 `MAXLEN` 裁剪，Lua 脚本按 `business_task_id` 幂等查重（已存在返回原 task_id），`Enqueue` 不再裁剪；并发/幂等测试补齐，避免排队任务在队列挤压时被静默淘汰。
+- **OpenSCA CLI 配置显式化**：`resolveOpenSCAConfigPath()` 读取 `OPENSCA_CLI_CONFIG` 或 `/app/config.json` 并传入 `OpenSCAConfig`；`docker-compose.go.yml` 注入 `OPENSCA_CLI_CONFIG=/app/config.json`；新增 `opensca_config_test.go`。
+- **摘要/合规/误报模型管理**：`ScanFlags`/multipart/`ScanService`/`ScannerTaskRequest` 全链路接通 `enable_summary`、`enable_compliance`，前端扫描页新增开关；`AiConfigService` 纳入 `fp_model_path` 白名单并在 `AiDetection.jsx` 提供输入。
+- **P2 修复**：能力中心 `license_policy`/`checklist_template` 计数增加 `tenant_id` 过滤；项目风险评分 GET 改为只读，新增 `POST /api/projects/{projectId}/risk-score/snapshot`（`project:edit`）；Evidence 报告查询以 `COALESCE(scan_task.project_id, checklist_assessment.project_id)` 归属并流式写 ZIP；新增 `V43__binary_asset.sql` + 回滚脚本持久化二进制分析历史，Binary 增加列表/详情/删除接口并接入前端。
+- **验证与部署**：Go `go test ./...` 全绿、`go vet ./...` 无告警；Maven `1432 run / 0 failures / 0 errors / 8 skipped`；Python `984 passed, 1 skipped`；前端 Vitest `794 passed` 且 `vite build` 通过。重建并部署 `opensca-go:cutover`（双副本 healthy）、`opensca/spring-api:local`（healthy），`web/dist` 已更新，`OPENSCA_CLI_CONFIG` 在运行容器中生效。

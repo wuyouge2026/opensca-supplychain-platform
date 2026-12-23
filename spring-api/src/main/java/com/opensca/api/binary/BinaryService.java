@@ -1,11 +1,16 @@
 package com.opensca.api.binary;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.common.NotFoundException;
 import com.opensca.api.config.AppProperties;
 import com.opensca.api.scanner.ScannerBusinessClient;
 import com.opensca.api.security.TenantScope;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -43,6 +48,7 @@ public class BinaryService {
   private final JdbcTemplate jdbcTemplate;
   private final TenantScope tenantScope;
   private final AuditService auditService;
+  private final ObjectMapper objectMapper = new ObjectMapper();
   private final long maxSizeBytes;
 
   public BinaryService(
@@ -96,11 +102,104 @@ public class BinaryService {
     if (ownedProjectId != null) {
       auditDetail.put("projectId", String.valueOf(ownedProjectId));
     }
+    persistBinary(ownedProjectId, filename, file.getSize(), result);
     auditService.record(currentActor(), "UPLOAD_BINARY", "binary",
         String.valueOf(result.get("binary_id")), auditDetail);
     log.info("二进制上传转发完成: {} ({} bytes) -> {}", filename, file.getSize(), result.get("binary_id"));
 
     return result;
+  }
+
+  private void persistBinary(Long projectId, String filename, long size, Map<String, Object> result) {
+    try {
+      Long tenantId = tenantScope.requireTenantId();
+      if (tenantId == null) {
+        return;
+      }
+      String binaryId = String.valueOf(result.getOrDefault("binary_id", ""));
+      if (binaryId.isBlank() || "null".equals(binaryId)) {
+        return;
+      }
+      jdbcTemplate.update(
+          """
+          INSERT INTO binary_asset (tenant_id, project_id, binary_id, filename, file_type, size_bytes, result_json, created_by)
+          VALUES (?, ?, ?, ?, ?, ?, CAST(? AS JSON), ?)
+          ON DUPLICATE KEY UPDATE filename = VALUES(filename), file_type = VALUES(file_type),
+            size_bytes = VALUES(size_bytes), result_json = VALUES(result_json), created_by = VALUES(created_by)
+          """,
+          tenantId, projectId, binaryId, filename, String.valueOf(result.getOrDefault("type", "")), size,
+          objectMapper.writeValueAsString(result), currentActor());
+    } catch (Exception ex) {
+      // 分析结果已成功返回；历史持久化失败只记警告，不把一次成功上传变成 500。
+      log.warn("二进制分析历史落库失败（不影响本次结果）: {}", ex.getMessage());
+    }
+  }
+
+  /** 当前租户的二进制分析历史（按上传时间倒序）。 */
+  public List<Map<String, Object>> list(int limit) {
+    Long tenantId = tenantScope.requireTenantId();
+    int safeLimit = limit <= 0 ? 50 : Math.min(limit, 200);
+    List<Map<String, Object>> rows = new ArrayList<>();
+    jdbcTemplate.query(
+        "SELECT id, project_id, binary_id, filename, file_type, size_bytes, result_json, created_by, created_at "
+            + "FROM binary_asset WHERE tenant_id = ? ORDER BY id DESC LIMIT ?",
+        rs -> {
+          rows.add(binaryRow(rs));
+        }, tenantId, safeLimit);
+    return rows;
+  }
+
+  /** 按 binary_id 读取历史记录（租户隔离）。 */
+  public Map<String, Object> get(String binaryId) {
+    Long tenantId = tenantScope.requireTenantId();
+    List<Map<String, Object>> rows = new ArrayList<>();
+    jdbcTemplate.query(
+        "SELECT id, project_id, binary_id, filename, file_type, size_bytes, result_json, created_by, created_at "
+            + "FROM binary_asset WHERE tenant_id = ? AND binary_id = ? LIMIT 1",
+        rs -> {
+          rows.add(binaryRow(rs));
+        }, tenantId, binaryId);
+    if (rows.isEmpty()) {
+      throw new NotFoundException("二进制制品不存在: " + binaryId);
+    }
+    return rows.get(0);
+  }
+
+  private Map<String, Object> binaryRow(ResultSet rs) throws SQLException {
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("id", rs.getString("binary_id"));
+    row.put("binaryId", rs.getString("binary_id"));
+    row.put("filename", rs.getString("filename"));
+    row.put("type", rs.getString("file_type"));
+    row.put("size", rs.getLong("size_bytes"));
+    long projectId = rs.getLong("project_id");
+    row.put("projectId", rs.wasNull() ? null : projectId);
+    row.put("uploadedAt", rs.getTimestamp("created_at"));
+    row.put("createdBy", rs.getString("created_by"));
+    try {
+      @SuppressWarnings("unchecked")
+      Map<String, Object> result = objectMapper.readValue(rs.getString("result_json"), Map.class);
+      row.put("components", result.getOrDefault("components_count", 0));
+      row.put("vulns", result.getOrDefault("vuln_count", 0));
+      row.put("analysis", result.get("analysis"));
+      row.put("vulnerabilities", result.getOrDefault("vulnerabilities", List.of()));
+    } catch (Exception ex) {
+      row.put("components", 0);
+      row.put("vulns", 0);
+      row.put("analysis", null);
+      row.put("vulnerabilities", List.of());
+    }
+    return row;
+  }
+
+  /** 删除租户内的二进制历史记录（仅删记录，不追对象存储）。 */
+  public void delete(String binaryId) {
+    Long tenantId = tenantScope.requireTenantId();
+    int affected = jdbcTemplate.update(
+        "DELETE FROM binary_asset WHERE tenant_id = ? AND binary_id = ?", tenantId, binaryId);
+    if (affected == 0) {
+      throw new NotFoundException("二进制制品不存在: " + binaryId);
+    }
   }
 
   /** 校验项目归属当前租户；未提供时返回 {@code null}。 */

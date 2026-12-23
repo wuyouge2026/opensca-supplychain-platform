@@ -52,6 +52,8 @@ class ScanControllerCustomRulesPathTest {
         false, // enableLifecycleCheck
         false, // enableActivityCheck
         false, // enableMisconfigCheck
+        false, // enableSummary
+        false, // enableCompliance
         "", // dastUrl
         "", // dastPath
         false, // enableIast

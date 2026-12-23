@@ -63,6 +63,7 @@ class AuthInterceptorPermissionTest {
     when(request.getRequestURI()).thenReturn("/api/findings/1/review");
     when(request.getMethod()).thenReturn("POST");
     when(request.getHeader("Authorization")).thenReturn("Bearer " + TOKEN);
+    when(request.getHeader("X-OpenSCA-Customer-Id")).thenReturn("1");
 
     Logger logger = (Logger) LoggerFactory.getLogger(AuthInterceptor.class);
     logs = new ListAppender<>();

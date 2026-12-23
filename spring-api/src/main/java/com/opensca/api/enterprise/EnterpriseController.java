@@ -43,7 +43,7 @@ public class EnterpriseController {
 
   @GetMapping("/dashboard")
   public Map<String, Object> dashboard(@RequestParam(required = false) Long customerId) {
-    customerScope.requireOwnedCustomer(customerId);
+    customerId = customerScope.requireOwnedCustomer(customerId);
     var filter = customerScope.projectFilter(customerId, "project_id");
     Object[] fp = filter.params().toArray();
     // project 集合子查询（scan_task/asset/finding 经 project_id 关联）
@@ -194,7 +194,7 @@ public class EnterpriseController {
 
   @GetMapping("/dashboard/export")
   public Map<String, Object> export(@RequestParam(required = false) Long customerId) {
-    customerScope.requireOwnedCustomer(customerId);
+    customerId = customerScope.requireOwnedCustomer(customerId);
     var filter = customerScope.projectFilter(customerId, "project_id");
     Object[] fp = filter.params().toArray();
     String inProject = filter.sql();

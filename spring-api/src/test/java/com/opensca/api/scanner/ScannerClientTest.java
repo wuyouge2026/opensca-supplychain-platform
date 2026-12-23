@@ -104,7 +104,10 @@ class ScannerClientTest {
          "", // fuzzing_corpus_path
          false, // enable_misconfig_check
          "all", // scan_scope
-         enabledEngines);  }
+         enabledEngines,
+         false, // enable_summary
+         false); // enable_compliance
+  }
 
   @Test
   void createTaskShouldPostJsonWithInternalToken() {

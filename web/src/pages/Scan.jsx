@@ -87,6 +87,8 @@ const engineSwitches = [
   { key: 'lifecycleCheck', label: '组件生命周期（EOL/弃用）', field: 'enableLifecycleCheck' },
   { key: 'activityCheck', label: '维护活跃度评分', field: 'enableActivityCheck' },
   { key: 'misconfigCheck', label: 'IaC/镜像配置检查（misconfig）', field: 'enableMisconfigCheck' },
+  { key: 'summary', label: '执行摘要（模板摘要）', field: 'enableSummary' },
+  { key: 'compliance', label: '合规基线评估（等保 2.0）', field: 'enableCompliance' },
 ]
 
 export default function Scan() {
@@ -101,10 +103,7 @@ export default function Scan() {
   const [projectName, setProjectName] = useState('')
   const [projectId, setProjectId] = useState('')
   const [projects, setProjects] = useState([])
-  const [projectPath, setProjectPath] = useState('')
   const [formats, setFormats] = useState({ HTML: true, JSON: true, PDF: false, CYCLONEDX: true })
-  const [outputDir, setOutputDir] = useState('./output')
-  const [demoPath, setDemoPath] = useState('')
   const [rules, setRules] = useState(
     Object.fromEntries(ruleSwitches.map(r => [r.key, r.default]))
   )
@@ -231,6 +230,10 @@ export default function Scan() {
       setSubmitError(EMPTY_ENGINE_SELECTION_ERROR)
       return
     }
+    if (!selectedUpload && !selectedFile) {
+      setSubmitError('请选择要扫描的制品文件，或从「已上传制品」中选择一个')
+      return
+    }
     setScanning(true)
     setSubmitError('')
     if (selectedUpload) {
@@ -252,6 +255,8 @@ export default function Scan() {
           activityCheck: Boolean(engineFlags.activityCheck),
           cicdCheck: Boolean(enableCicdCheck),
           misconfig: Boolean(engineFlags.misconfigCheck),
+          summary: Boolean(engineFlags.summary),
+          compliance: Boolean(engineFlags.compliance),
         }
         const task = await createObjectScan({
           projectId: projectId || undefined,
@@ -307,6 +312,8 @@ export default function Scan() {
           activityCheck: Boolean(engineFlags.activityCheck),
           cicdCheck: Boolean(enableCicdCheck),
           misconfig: Boolean(engineFlags.misconfigCheck),
+          summary: Boolean(engineFlags.summary),
+          compliance: Boolean(engineFlags.compliance),
         }
         const task = await createObjectScan({
           projectId: projectId || undefined,
@@ -454,15 +461,6 @@ export default function Scan() {
                 value={projectName}
                 onChange={e => setProjectName(e.target.value)}
                 sx={{ mb: 2 }}
-              />
-              <TextField
-                fullWidth
-                label="项目路径"
-                size="small"
-                value={projectPath}
-                onChange={e => setProjectPath(e.target.value)}
-                sx={{ mb: 2 }}
-                placeholder="/path/to/my-project"
               />
               {/* 选择已上传制品（方案 A）：上传过一次的制品免重复上传。
                   折叠区默认收起：普通首次上传者不该被一个无关列表干扰。 */}
@@ -736,16 +734,6 @@ export default function Scan() {
                     <MenuItem value="evaluation">评估专用</MenuItem>
                   </TextField>
                 </Grid>
-                <Grid item xs={6}>
-                  <TextField
-                    fullWidth
-                    size="small"
-                    label="Demo 路径"
-                    value={demoPath}
-                    onChange={e => setDemoPath(e.target.value)}
-                    placeholder="./db-demo.json"
-                  />
-                </Grid>
               </Grid>
 
               <FormControlLabel
@@ -876,14 +864,6 @@ export default function Scan() {
                   />
                 ))}
               </FormGroup>
-              <TextField
-                fullWidth
-                label="输出目录"
-                size="small"
-                value={outputDir}
-                onChange={e => setOutputDir(e.target.value)}
-                sx={{ mb: 2 }}
-              />
             </CardContent>
           </Card>
 
@@ -929,7 +909,7 @@ export default function Scan() {
             <Button
               variant="outlined"
               onClick={() => {
-                setProjectName(''); setProjectPath('')
+                setProjectName('')
                 setFormats({ HTML: true, JSON: true, PDF: false, CYCLONEDX: true })
                 setSelectedFile(null)
                 setSelectedUpload(null)
@@ -945,7 +925,7 @@ export default function Scan() {
                 variant="contained"
                 startIcon={scanning ? null : <PlayArrowIcon />}
                 onClick={handleStartScan}
-                disabled={scanning || (!selectedFile && !projectPath && !selectedUpload)}
+                disabled={scanning || (!selectedFile && !selectedUpload)}
                 sx={{ bgcolor: '#2563eb', px: 4 }}
               >
                 {scanning ? '扫描中...' : '开始扫描'}

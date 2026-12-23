@@ -299,6 +299,7 @@ func (r *ScanRunner) buildScanConfig(request map[string]any, projectPath, output
 		OutputDir:             outputDir,
 		Formats:               formats,
 		OpenSCABin:            strings.TrimSpace(os.Getenv("OPEN_SCA_CLI_PATH")),
+		OpenSCAConfig:         resolveOpenSCAConfigPath(),
 		TrivyBin:              reqString(request, "trivy_path", ""),
 		Trivy:                 scan.TrivyOptions{ScanType: reqString(request, "trivy_scan_type", "fs"), Offline: offlineNetwork, Timeout: scanTimeout},
 		SemgrepBin:            reqString(request, "semgrep_path", ""),
@@ -376,6 +377,17 @@ func (r *ScanRunner) buildScanConfig(request map[string]any, projectPath, output
 
 // resolveRunnerRulesDir 解析规则数据目录（对齐 Python runtime_mode.rules_dir）：
 // 显式配置 → OPENSCA_RULES_DIR → libpack 的 platform/（存在时）→ 容器内默认路径。
+func resolveOpenSCAConfigPath() string {
+	if v := strings.TrimSpace(os.Getenv("OPENSCA_CLI_CONFIG")); v != "" {
+		return v
+	}
+	// 标准容器部署把配置挂在 /app/config.json；存在时显式传给 opensca-cli -config。
+	if info, err := os.Stat("/app/config.json"); err == nil && !info.IsDir() {
+		return "/app/config.json"
+	}
+	return ""
+}
+
 func resolveRunnerRulesDir(configured string) string {
 	candidates := []string{strings.TrimSpace(configured), strings.TrimSpace(os.Getenv("OPENSCA_RULES_DIR"))}
 	if root := strings.TrimSpace(os.Getenv("OPENSCA_LIBPACK_ROOT")); root != "" {

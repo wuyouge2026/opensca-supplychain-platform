@@ -58,7 +58,7 @@ public class ProjectService {
 
   public List<ProjectDto> listProjects(Long customerId) {
     Long tenantId = tenantScope.requireTenantId();
-    customerScope.requireOwnedCustomer(customerId);
+    customerId = customerScope.requireOwnedCustomer(customerId);
     var sql = new StringBuilder("""
         SELECT p.id, p.name, p.code, p.supplier_name, p.owner, p.status, p.description,
                p.created_at, p.updated_at, p.customer_id, c.name AS customer_name

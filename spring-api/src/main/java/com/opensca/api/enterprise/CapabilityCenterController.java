@@ -1,6 +1,7 @@
 package com.opensca.api.enterprise;
 
 import com.opensca.api.ai.CopilotKnowledge;
+import com.opensca.api.auth.AuthService;
 import com.opensca.api.ai.CopilotService;
 import com.opensca.api.ai.CopilotTools;
 import com.opensca.api.customer.CustomerScope;
@@ -50,6 +51,11 @@ public class CapabilityCenterController {
   @GetMapping("/capabilities")
   public Map<String, Object> capabilities() {
     customerScope.requireOwnedCustomer(null);
+    AuthService.SessionUser user = com.opensca.api.security.TenantContext.get();
+    Long tenantId = user == null ? null : user.tenantId();
+    if (tenantId == null) {
+      throw new com.opensca.api.common.ForbiddenException("未识别到登录租户，拒绝访问能力中心");
+    }
 
     Map<String, Object> result = new LinkedHashMap<>();
 
@@ -81,9 +87,10 @@ public class CapabilityCenterController {
     Object knownCount = intelState.get("known_ids_count");
     knowledge.put("intelVulnCount", knownCount instanceof Number n ? n.longValue() : 0L);
     knowledge.put("intelKnownIdsLimit", intelState.get("known_ids_limit"));
-    knowledge.put("licensePolicyCount", getCount("SELECT COUNT(*) FROM license_policy"));
+    knowledge.put("licensePolicyCount",
+        getCount("SELECT COUNT(*) FROM license_policy WHERE tenant_id = ?", tenantId));
     knowledge.put("checklistTemplateCount",
-        getCount("SELECT COUNT(*) FROM checklist_template"));
+        getCount("SELECT COUNT(*) FROM checklist_template WHERE tenant_id = ?", tenantId));
     result.put("knowledge", knowledge);
 
     // ── 技能（内置 Copilot 工具即智能体的技能面）──
@@ -104,8 +111,8 @@ public class CapabilityCenterController {
     }
   }
 
-  private int getCount(String sql) {
-    Integer count = jdbcTemplate.queryForObject(sql, Integer.class);
+  private int getCount(String sql, Object... args) {
+    Integer count = jdbcTemplate.queryForObject(sql, Integer.class, args);
     return count != null ? count : 0;
   }
 }

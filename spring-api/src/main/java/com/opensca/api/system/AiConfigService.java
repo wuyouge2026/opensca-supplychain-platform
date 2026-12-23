@@ -31,7 +31,7 @@ public class AiConfigService {
 
   /** 字符串型配置键。 */
   private static final List<String> STRING_KEYS =
-      List.of("ai_model_path", "llm_endpoint", "llm_model", "llm_audit_log_path");
+      List.of("ai_model_path", "fp_model_path", "llm_endpoint", "llm_model", "llm_audit_log_path");
   /** 布尔型配置键。 */
   private static final List<String> BOOLEAN_KEYS =
       List.of("ai_enabled", "llm_enabled", "llm_anonymize_paths");
@@ -360,6 +360,7 @@ public class AiConfigService {
     Map<String, Object> view = new LinkedHashMap<>();
     view.put("ai_enabled", booleanOrDefault(stored, "ai_enabled", false));
     view.put("ai_model_path", stringOrDefault(stored, "ai_model_path", "/models/chinese-roberta-wwm-ext"));
+    view.put("fp_model_path", stringOrDefault(stored, "fp_model_path", ""));
     view.put("ai_threshold", numberOrDefault(stored, "ai_threshold", 0.8));
     view.put("llm_enabled", booleanOrDefault(stored, "llm_enabled", false));
     view.put("llm_endpoint", stringOrDefault(stored, "llm_endpoint",

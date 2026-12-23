@@ -148,7 +148,9 @@ public class ScannerClient {
       String scan_scope,
       // 扫描引擎可勾选：null = 不指定（scanner 侧全部引擎按现有逻辑跑，老行为不变）；
       // 非空列表 = 只跑这些引擎（scanner 侧会再校验一次，未知名 → 400）
-      List<String> enabled_engines) {}
+      List<String> enabled_engines,
+      boolean enable_summary,
+      boolean enable_compliance) {}
 
   /**
    * 计算供应链依赖拓扑（扫描服务内部图接口）。

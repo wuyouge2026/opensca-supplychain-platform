@@ -65,7 +65,7 @@ public class SbomService {
   }
 
   public List<SbomDto> listSboms(Long projectId, Long scanTaskId, Long customerId) {
-    customerScope.requireOwnedCustomer(customerId);
+    customerId = customerScope.requireOwnedCustomer(customerId);
     var filter = customerScope.projectFilter(customerId, "s.project_id");
     var sql = new StringBuilder("""
         SELECT s.id, s.scan_task_id, s.project_id, p.name AS project_name,

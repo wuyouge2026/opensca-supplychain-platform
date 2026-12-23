@@ -77,6 +77,8 @@ services:
       # 扫描工作目录（Go 与 opensca-ai 共享 opensca-data 卷，DepReach sidecar 需读取 project_path）
       OPENSCA_GO_SCAN_WORK_ROOT: "/app/data/scan-work"
       OPENSCA_INTERNAL_TOKEN: "${OPENSCA_INTERNAL_TOKEN:?OPENSCA_INTERNAL_TOKEN is required}"
+      # 显式传给 opensca-cli -config（容器内静默挂载点；避免依赖工作目录默认值）
+      OPENSCA_CLI_CONFIG: "/app/config.json"
       OPENSCA_INTERNAL_TOKEN_PREVIOUS: ${OPENSCA_INTERNAL_TOKEN_PREVIOUS:-}
       # 出站白名单：Spring 回调 + 内网仓库（如需）
       OPENSCA_ALLOWED_OUTBOUND_HOSTS: ${OPENSCA_ALLOWED_OUTBOUND_HOSTS:-spring-api}

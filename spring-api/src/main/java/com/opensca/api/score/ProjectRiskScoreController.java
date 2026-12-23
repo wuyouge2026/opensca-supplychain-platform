@@ -1,6 +1,8 @@
 package com.opensca.api.score;
 
+import com.opensca.api.permission.RequirePermission;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -31,6 +33,13 @@ public class ProjectRiskScoreController {
   @GetMapping("/{projectId}/risk-score")
   public ProjectRiskScoreDto riskScore(@PathVariable long projectId) {
     return projectRiskScoreService.getProjectRiskScore(projectId);
+  }
+
+  /** 显式记录一次项目评分快照（GET /risk-score 不再写库）。 */
+  @PostMapping("/{projectId}/risk-score/snapshot")
+  @RequirePermission("project:edit")
+  public ProjectRiskScoreDto recordRiskScoreSnapshot(@PathVariable long projectId) {
+    return projectRiskScoreService.recordProjectRiskScoreSnapshot(projectId);
   }
 
   /**

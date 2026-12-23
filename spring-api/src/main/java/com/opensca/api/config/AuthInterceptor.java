@@ -211,7 +211,32 @@ public class AuthInterceptor implements AsyncHandlerInterceptor {
     request.setAttribute("currentUser", user);
     // 写入租户上下文：服务层据此做资源归属过滤
     // （与 request attribute 不同，这次确实有读取方：security/TenantScope）
+    // 服务端会话客户上下文：前端 activeCustomerId 以受信头传递；必须在服务端校验归属租户。
+    // 普通 USER 未选择客户时拒绝业务接口（前端 CustomerGate 是提示，服务端才是隔离边界）；
+    // ADMIN 允许不选客户（全租户总览）；门户账号走 /api/portal/** 的 sys_user.customer_id 绑定。
+    Long selectedCustomerId = null;
+    String rawCustomerId = request.getHeader("X-OpenSCA-Customer-Id");
+    if (rawCustomerId != null && !rawCustomerId.isBlank()) {
+      try {
+        selectedCustomerId = Long.parseLong(rawCustomerId.trim());
+      } catch (NumberFormatException ex) {
+        writeError(response, 403, "客户上下文非法：X-OpenSCA-Customer-Id 必须为数字 id");
+        return false;
+      }
+      try {
+        authService.requireCustomerInTenant(selectedCustomerId, user);
+      } catch (RuntimeException ex) {
+        writeError(response, 403, "客户上下文校验失败：" + ex.getMessage());
+        return false;
+      }
+    }
+    if (!isAdmin(roles) && !roles.contains("CUSTOMER") && selectedCustomerId == null
+        && !isCustomerBootstrapRequest(request.getMethod(), path)) {
+      writeError(response, 403, "请先选择客户后再访问业务接口");
+      return false;
+    }
     TenantContext.set(user);
+    TenantContext.setCustomerId(selectedCustomerId);
     return true;
   }
 
@@ -322,6 +347,18 @@ public class AuthInterceptor implements AsyncHandlerInterceptor {
       return true;
     }
     return PermissionGuard.allows(roles, PermissionGuard.requiredPermission(method), granted);
+  }
+
+  /** 非管理员在选定客户前必须能访问的引导接口（选择客户页/认证）。 */
+  static boolean isCustomerBootstrapRequest(String method, String path) {
+    if (path == null) {
+      return false;
+    }
+    if (path.startsWith("/api/auth/") || path.startsWith("/api/health")) {
+      return true;
+    }
+    return "GET".equalsIgnoreCase(method)
+        && ("/api/customers".equals(path) || "/api/customers/".equals(path));
   }
 
   /** 同一方法既标注「需要权限」又标注「不需要权限」：声明自相矛盾。 */

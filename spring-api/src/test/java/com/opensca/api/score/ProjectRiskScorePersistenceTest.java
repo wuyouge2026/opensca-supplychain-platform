@@ -92,7 +92,7 @@ class ProjectRiskScorePersistenceTest {
         List.of(finding("OPEN", "critical", 1), finding("OPEN", "high", 1)),
         List.of(summary("50.00")));
 
-    ProjectRiskScoreDto dto = service.getProjectRiskScore(PROJECT_ID);
+    ProjectRiskScoreDto dto = service.recordProjectRiskScoreSnapshot(PROJECT_ID);
 
     assertThat(dto.basis()).isEqualTo("BOTH");
     ArgumentCaptor<String> detailJson = ArgumentCaptor.forClass(String.class);
@@ -111,7 +111,7 @@ class ProjectRiskScorePersistenceTest {
   void technicalOnly_也落快照() {
     stub(true, List.of(finding("OPEN", "critical", 1)), List.of());
 
-    ProjectRiskScoreDto dto = service.getProjectRiskScore(PROJECT_ID);
+    ProjectRiskScoreDto dto = service.recordProjectRiskScoreSnapshot(PROJECT_ID);
 
     assertThat(dto.basis()).isEqualTo("TECHNICAL_ONLY");
     verify(jdbcTemplate).update(
@@ -127,7 +127,7 @@ class ProjectRiskScorePersistenceTest {
   void managementOnly_也落快照() {
     stub(true, List.of(), List.of(summary("85.00")));
 
-    ProjectRiskScoreDto dto = service.getProjectRiskScore(PROJECT_ID);
+    ProjectRiskScoreDto dto = service.recordProjectRiskScoreSnapshot(PROJECT_ID);
 
     assertThat(dto.basis()).isEqualTo("MANAGEMENT_ONLY");
     // 技术维度在 DTO 里恒为零值对象（不返回 null），落库按 0.00 记
@@ -144,7 +144,7 @@ class ProjectRiskScorePersistenceTest {
   void none_不落快照_避免无数据快照污染趋势() {
     stub(true, List.of(), List.of());
 
-    ProjectRiskScoreDto dto = service.getProjectRiskScore(PROJECT_ID);
+    ProjectRiskScoreDto dto = service.recordProjectRiskScoreSnapshot(PROJECT_ID);
 
     assertThat(dto.basis()).isEqualTo("NONE");
     verify(jdbcTemplate, never()).update(contains("INSERT INTO project_risk_score"), any(Object[].class));
@@ -159,7 +159,7 @@ class ProjectRiskScorePersistenceTest {
     when(jdbcTemplate.update(contains("INSERT INTO project_risk_score"), any(Object[].class)))
         .thenThrow(new DataAccessResourceFailureException("db down"));
 
-    ProjectRiskScoreDto dto = service.getProjectRiskScore(PROJECT_ID);
+    ProjectRiskScoreDto dto = service.recordProjectRiskScoreSnapshot(PROJECT_ID);
 
     assertThat(dto.basis()).isEqualTo("BOTH");
     // 技术分 25（1 critical），管理分 50（100-50），统一分 0.6*25 + 0.4*50 = 35.00

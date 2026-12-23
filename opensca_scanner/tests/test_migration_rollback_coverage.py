@@ -37,6 +37,13 @@ def test_migration_dir_is_not_empty():
     assert len(_migrations()) >= 20, f"迁移文件数量异常: {len(_migrations())}"
 
 
+def test_migration_versions_are_unique():
+    """Flyway 不允许同版本号多个迁移（例如同时存在 V42__a 与 V42__b），否则启动即失败。"""
+    versions = [p.name.split("__", 1)[0] for p in _migrations()]
+    duplicates = sorted({v for v in versions if versions.count(v) > 1})
+    assert not duplicates, f"存在重复的 Flyway 版本号: {duplicates}"
+
+
 @pytest.mark.parametrize("migration", _migrations(), ids=lambda p: p.stem)
 def test_every_migration_has_rollback(migration: Path):
     rollback = _rollback_path(migration)

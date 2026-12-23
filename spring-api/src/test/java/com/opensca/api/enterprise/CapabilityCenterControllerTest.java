@@ -7,6 +7,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.opensca.api.ai.CopilotKnowledge;
+import com.opensca.api.auth.AuthService;
 import com.opensca.api.ai.CopilotService;
 import com.opensca.api.customer.CustomerScope;
 import com.opensca.api.scanner.ScannerBusinessClient;
@@ -29,6 +30,11 @@ class CapabilityCenterControllerTest {
   private ScannerBusinessClient scannerClient;
   private CapabilityCenterController controller;
 
+  @org.junit.jupiter.api.AfterEach
+  void tearDown() {
+    com.opensca.api.security.TenantContext.clear();
+  }
+
   @BeforeEach
   void setUp() {
     jdbcTemplate = mock(JdbcTemplate.class);
@@ -41,6 +47,8 @@ class CapabilityCenterControllerTest {
     CustomerScope customerScope = mock(CustomerScope.class);
     Mockito.lenient().when(customerScope.requireOwnedCustomer(org.mockito.ArgumentMatchers.isNull()))
         .thenReturn(null);
+    com.opensca.api.security.TenantContext.set(new AuthService.SessionUser(
+        1L, "admin", "Administrator", java.util.Set.of("ADMIN"), 0L, 1L));
 
     controller = new CapabilityCenterController(
         copilotService, knowledge, scannerClient, jdbcTemplate, customerScope);
@@ -48,10 +56,8 @@ class CapabilityCenterControllerTest {
 
   @Test
   void 三域齐全_智能体知识技能() {
-    when(jdbcTemplate.queryForObject(anyString(), org.mockito.ArgumentMatchers.eq(Integer.class)))
-        .thenReturn(15);
     when(jdbcTemplate.queryForObject(anyString(), org.mockito.ArgumentMatchers.eq(Integer.class),
-        org.mockito.ArgumentMatchers.any(Object[].class))).thenReturn(1);
+        org.mockito.ArgumentMatchers.any(Object[].class))).thenReturn(15);
     when(scannerClient.getMap(anyString()))
         .thenReturn(Map.of("last_collect_time", "2026-12-12T08:00:00Z", "last_vuln_ids", new String[1200]));
 

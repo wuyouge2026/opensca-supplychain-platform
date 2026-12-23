@@ -97,7 +97,7 @@ public class FindingService {
    */
   private FindingWhere buildFindingWhere(Long projectId, Long scanTaskId, Long customerId,
       Long assetId, String severity, String status, String keyword) {
-    customerScope.requireOwnedCustomer(customerId);
+    customerId = customerScope.requireOwnedCustomer(customerId);
     // 鉴权锚点二选一：
     //   按任务查（扫描详情页）→ 以 scan_task.tenant_id 鉴权。此时不能再叠加
     //   "project_id IN (SELECT id FROM project ...)"：临时扫描没有项目归属，

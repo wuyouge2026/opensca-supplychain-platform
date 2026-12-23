@@ -126,11 +126,8 @@ func TestRedisRegistryIntegration_StreamTrimAndLeaseExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("XLEN: %v", err)
 	}
-	if length >= total {
-		t.Fatalf("stream not trimmed: XLEN=%d, want < %d", length, total)
-	}
-	if length == 0 {
-		t.Fatalf("stream unexpectedly empty after trim")
+	if length < total {
+		t.Fatalf("stream message lost (MAXLEN must not trim queued tasks): XLEN=%d, want >= %d", length, total)
 	}
 
 	// 租约过期后允许其他副本接管。

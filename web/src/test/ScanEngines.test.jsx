@@ -98,6 +98,11 @@ afterEach(() => {
 })
 
 describe('新建扫描 · 扫描引擎勾选', () => {
+  it('未选择制品时提交按钮禁用，避免无文件提交卡死', async () => {
+    await renderAuthorized()
+    expect(screen.getByRole('button', { name: /开始扫描/ }).disabled).toBe(true)
+  })
+
   it('默认勾选全部 8 个引擎，并显示已选数量', async () => {
     await renderAuthorized()
 
@@ -161,8 +166,8 @@ describe('新建扫描 · 扫描引擎勾选', () => {
   })
 
   it('全部取消勾选时拦下提交：给可读原因，且不调用任何后端接口', async () => {
-    await renderAuthorized()
-    await fillProjectPath()
+    const { container } = await renderAuthorized()
+    await attachFile(container)
 
     for (const box of engineCheckboxes()) fireEvent.click(box)
     expect(screen.getByText('已选 0/8')).toBeTruthy()

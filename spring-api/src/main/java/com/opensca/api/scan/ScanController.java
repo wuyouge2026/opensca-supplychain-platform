@@ -146,6 +146,8 @@ public class ScanController {
       @RequestParam(required = false, defaultValue = "false") boolean enableLifecycleCheck,
       @RequestParam(required = false, defaultValue = "false") boolean enableActivityCheck,
       @RequestParam(required = false, defaultValue = "false") boolean enableMisconfigCheck,
+      @RequestParam(required = false, defaultValue = "false") boolean enableSummary,
+      @RequestParam(required = false, defaultValue = "false") boolean enableCompliance,
       @RequestParam(required = false, defaultValue = "") String dastUrl,
       @RequestParam(required = false, defaultValue = "") String dastPath,
       @RequestParam(required = false, defaultValue = "false") boolean enableIast,
@@ -178,7 +180,9 @@ public class ScanController {
             enableLifecycleCheck,
             enableActivityCheck,
             enableCicdCheck,
-            enableMisconfigCheck),
+            enableMisconfigCheck,
+            enableSummary,
+            enableCompliance),
         customRulesPath,
         dastUrl,
         dastPath,
@@ -432,5 +436,28 @@ public class ScanController {
       boolean lifecycleCheck,
       boolean activityCheck,
       boolean cicdCheck,
-      boolean misconfig) {}
+      boolean misconfig,
+      boolean summary,
+      boolean compliance) {
+
+    /** 兼容既有调用方/单测（13 参形态：摘要/合规默认关闭）。 */
+    public ScanFlags(
+        boolean cnVuln,
+        boolean malicious,
+        boolean sourceRisk,
+        boolean versionPolicy,
+        boolean licenseCheck,
+        boolean secretScan,
+        boolean provenanceCheck,
+        boolean codeClone,
+        boolean containerCheck,
+        boolean lifecycleCheck,
+        boolean activityCheck,
+        boolean cicdCheck,
+        boolean misconfig) {
+      this(cnVuln, malicious, sourceRisk, versionPolicy, licenseCheck, secretScan,
+          provenanceCheck, codeClone, containerCheck, lifecycleCheck, activityCheck, cicdCheck,
+          misconfig, false, false);
+    }
+  }
 }

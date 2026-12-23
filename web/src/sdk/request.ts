@@ -10,6 +10,11 @@ request.interceptors.request.use((config) => {
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
+  // 服务端会话客户上下文（activeCustomerId 由顶栏客户切换器写入；请求层统一透传）
+  const customerId = localStorage.getItem("activeCustomerId");
+  if (customerId) {
+    config.headers["X-OpenSCA-Customer-Id"] = customerId;
+  }
   return config;
 });
 

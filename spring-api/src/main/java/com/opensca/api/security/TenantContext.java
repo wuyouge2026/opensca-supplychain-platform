@@ -15,6 +15,7 @@ import com.opensca.api.auth.AuthService;
 public final class TenantContext {
 
   private static final ThreadLocal<AuthService.SessionUser> CURRENT = new ThreadLocal<>();
+  private static final ThreadLocal<Long> CURRENT_CUSTOMER = new ThreadLocal<>();
 
   private TenantContext() {}
 
@@ -28,8 +29,23 @@ public final class TenantContext {
     return CURRENT.get();
   }
 
+  /** 写入本次请求选定的客户上下文（已通过租户归属校验）。 */
+  public static void setCustomerId(Long customerId) {
+    if (customerId == null) {
+      CURRENT_CUSTOMER.remove();
+    } else {
+      CURRENT_CUSTOMER.set(customerId);
+    }
+  }
+
+  /** 当前请求的会话客户上下文；null 表示未选定客户（仅 ADMIN 全部客户视角或门户引导页）。 */
+  public static Long customerId() {
+    return CURRENT_CUSTOMER.get();
+  }
+
   /** 清理，避免线程复用导致的身份串号（必须放在 finally/afterCompletion 中）。 */
   public static void clear() {
     CURRENT.remove();
+    CURRENT_CUSTOMER.remove();
   }
 }

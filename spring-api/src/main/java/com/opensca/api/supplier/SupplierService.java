@@ -34,7 +34,7 @@ public class SupplierService {
   }
 
   public List<SupplierDto> listSuppliers(Long customerId) {
-    customerScope.requireOwnedCustomer(customerId);
+    customerId = customerScope.requireOwnedCustomer(customerId);
     // 客户过滤：供应商与客户是两个方向（提供方/被评估方），仅按"该客户软件的供应商名称集合"限定；
     // project.supplier_name 为文本弱关联（设计文档 §6），强外键化列入后续迭代
     String customerClause = customerId == null ? ""

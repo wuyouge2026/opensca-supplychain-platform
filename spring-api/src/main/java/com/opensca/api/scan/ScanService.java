@@ -7,6 +7,7 @@ import com.opensca.api.finding.FindingService;
 import com.opensca.api.asset.AssetService;
 import com.opensca.api.audit.AuditService;
 import com.opensca.api.scanner.ScannerClient;
+import com.opensca.api.security.TenantContext;
 import com.opensca.api.security.TenantScope;
 import com.opensca.api.system.AiConfigService;
 import io.minio.BucketExistsArgs;
@@ -1120,7 +1121,9 @@ public class ScanService {
               // G-17：扫描范围
               blankToDefault(scanScope, "all"),
               // 引擎勾选透传：null = 不传该字段（scanner 按"全部引擎"处理）
-              effectiveEngines));
+              effectiveEngines,
+              effectiveFlags.summary(),
+              effectiveFlags.compliance()));
       jdbcTemplate.update(
           "UPDATE scan_task SET scanner_task_id = ?, status = 'QUEUED', progress = 5 WHERE id = ?",
           scannerResponse == null ? "" : scannerResponse.scanner_task_id(),
@@ -1370,6 +1373,8 @@ public class ScanService {
     detectors.put("activityCheck", flags.activityCheck());
     detectors.put("cicdCheck", flags.cicdCheck());
     detectors.put("misconfig", flags.misconfig());
+    detectors.put("summary", flags.summary());
+    detectors.put("compliance", flags.compliance());
     Map<String, Object> config = new LinkedHashMap<>();
     config.put("reportTemplate", blankToDefault(reportTemplate, "default"));
     config.put("enableAi", enableAi);
@@ -1450,7 +1455,9 @@ public class ScanService {
         asBoolean(detectors.get("activityCheck")),
         asBoolean(detectors.get("cicdCheck")),
         // G-14：配置合规开关随派发配置持久化/还原（旧任务缺省关闭，保持历史行为）
-        asBoolean(detectors.get("misconfig")));
+        asBoolean(detectors.get("misconfig")),
+        asBoolean(detectors.get("summary")),
+        asBoolean(detectors.get("compliance")));
   }
 
   /** 从落库配置还原引擎勾选；缺失时 null = 全部引擎。 */
@@ -1932,11 +1939,9 @@ public class ScanService {
     return projectId;
   }
 
-  /** 当前会话选定的客户（顶栏切换器写入 localStorage 的 activeCustomerId）；未选为 null。 */
+  /** 当前会话选定的客户（由 AuthInterceptor 从 X-OpenSCA-Customer-Id 校验后写入）；未选为 null。 */
   private Long resolveSessionCustomerId() {
-    // 会话客户由前端显式传参（CreateObjectScanRequest.customerId），不在服务端
-    // 解析 localStorage（服务端拿不到浏览器存储）。字段为空 = 未选定/全部客户。
-    return null;
+    return TenantContext.customerId();
   }
 
   private String resolveProjectName(Long projectId, String projectName) {

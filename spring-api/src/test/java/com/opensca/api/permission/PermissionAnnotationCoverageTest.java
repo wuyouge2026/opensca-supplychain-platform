@@ -98,7 +98,7 @@ class PermissionAnnotationCoverageTest {
           "binary:upload");
 
   /** 写端点总数：11 个控制器 × 各自的 POST/PUT/DELETE/PATCH。见下方基线用例。 */
-  private static final int WRITE_ENDPOINT_COUNT = 58;
+  private static final int WRITE_ENDPOINT_COUNT = 59;
 
   /** "本端点显式不需要动作权限"在期望表里的取值（Map 不允许 null 值）。 */
   private static final String NO_PERMISSION = "NO_PERMISSION_REQUIRED";
@@ -180,7 +180,8 @@ class PermissionAnnotationCoverageTest {
           Map.entry("SupplierController#update", "supplier:edit"),
           Map.entry("SupplierController#delete", "supplier:edit"),
           Map.entry("SbomController#upload", "sbom:upload"),
-          Map.entry("BinaryController#upload", "binary:upload"));
+          Map.entry("BinaryController#upload", "binary:upload"),
+          Map.entry("BinaryController#delete", "binary:upload"));
 
   @Test
   void 写端点基线数量发生变化时必须在清单里显式同步() {

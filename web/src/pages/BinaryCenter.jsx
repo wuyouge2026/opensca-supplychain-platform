@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { Box, Typography, Card, Button, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Chip, CircularProgress, Alert, LinearProgress, IconButton, Paper } from '@mui/material';
 import { CloudUpload as UploadIcon, Description as FileIcon, Delete as DeleteIcon, BugReport as VulnIcon, Inventory as JarIcon } from '@mui/icons-material';
 import { api } from '../api/client';
@@ -11,6 +11,13 @@ export default function BinaryCenter() {
   const [error, setError] = useState('')
   const [selectedFile, setSelectedFile] = useState(null)
   const fileInputRef = useRef(null)
+
+  // 刷新页面后从服务端恢复历史（V42 binary_asset 持久化）
+  useEffect(() => {
+    api.get('/binary')
+      .then((data) => setFiles(Array.isArray(data) ? data : []))
+      .catch(() => {})
+  }, [])
 
   const handleFileSelect = async (e) => {
     const file = e.target.files?.[0]
@@ -50,9 +57,14 @@ export default function BinaryCenter() {
     }
   }
 
-  const handleDelete = (id) => {
-    setFiles((prev) => prev.filter((f) => f.id !== id))
-    if (selectedFile === id) setSelectedFile(null)
+  const handleDelete = async (id) => {
+    try {
+      await api.delete(`/binary/${encodeURIComponent(id)}`)
+      setFiles((prev) => prev.filter((f) => f.id !== id))
+      if (selectedFile === id) setSelectedFile(null)
+    } catch (err) {
+      setError(err.message || '删除二进制分析记录失败')
+    }
   }
 
   const selected = files.find((f) => f.id === selectedFile)

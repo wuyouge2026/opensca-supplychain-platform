@@ -49,7 +49,7 @@ public class AssetService {
   }
 
   public List<AssetDto> listAssets(Long customerId) {
-    customerScope.requireOwnedCustomer(customerId);
+    customerId = customerScope.requireOwnedCustomer(customerId);
     var filter = customerScope.projectFilter(customerId, "a.project_id");
     // 资产行本身已按 project 归属过滤；相关子查询必须先按资产归属圈定 finding：
     //   - 主谓词 f.asset_id = a.id：组件级发现入库时已显式关联（V26）；

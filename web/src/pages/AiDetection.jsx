@@ -32,6 +32,7 @@ import ModelManagement from '../components/ModelManagement'
 const EMPTY_FORM = {
   ai_enabled: false,
   ai_model_path: '/models/chinese-roberta-wwm-ext',
+  fp_model_path: '',
   ai_threshold: 0.8,
   llm_enabled: false,
   llm_endpoint: 'https://api.deepseek.com/v1/chat/completions',
@@ -506,6 +507,16 @@ function AiConfigPanel() {
               >
                 已发现 {aiModelDirCount} 个模型目录；可手动输入新路径
               </Typography>
+              <TextField
+                fullWidth
+                size="small"
+                label="误报检测模型路径（fp_model_path，可空）"
+                value={form.fp_model_path || ''}
+                onChange={(e) => setField('fp_model_path', e.target.value)}
+                placeholder="/app/data/models/fp_detector.pkl"
+                sx={{ mb: 2 }}
+                helperText="留空时仅使用内置默认模型路径；模型不可用时误报分析明确显示规则兑底"
+              />
               <Typography variant="body2" sx={{ fontSize: 13, color: 'text.secondary' }}>
                 误报判定阈值：{Number(form.ai_threshold).toFixed(2)}
               </Typography>

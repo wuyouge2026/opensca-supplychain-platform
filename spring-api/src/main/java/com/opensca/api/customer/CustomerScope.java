@@ -1,6 +1,8 @@
 package com.opensca.api.customer;
 
+import com.opensca.api.common.ForbiddenException;
 import com.opensca.api.common.NotFoundException;
+import com.opensca.api.security.TenantContext;
 import com.opensca.api.security.TenantScope;
 import java.util.ArrayList;
 import java.util.List;
@@ -33,7 +35,12 @@ public class CustomerScope {
    * @throws NotFoundException 客户不存在或不属于当前租户
    */
   public Long requireOwnedCustomer(Long customerId) {
-    if (customerId == null) {
+    Long sessionCustomerId = TenantContext.customerId();
+    if (sessionCustomerId != null && customerId != null && !sessionCustomerId.equals(customerId)) {
+      throw new ForbiddenException("请求客户与当前会话客户上下文不一致");
+    }
+    Long effective = sessionCustomerId != null ? sessionCustomerId : customerId;
+    if (effective == null) {
       return null;
     }
     Long tenantId = tenantScope.requireTenantId();
@@ -41,10 +48,10 @@ public class CustomerScope {
       return jdbcTemplate.queryForObject(
           "SELECT id FROM customer WHERE id = ? AND tenant_id = ?",
           Long.class,
-          customerId,
+          effective,
           tenantId);
     } catch (org.springframework.dao.EmptyResultDataAccessException ex) {
-      throw new NotFoundException("客户不存在: " + customerId);
+      throw new NotFoundException("客户不存在: " + effective);
     }
   }
 

@@ -73,10 +73,12 @@ public class EvidenceService {
         }, tenantId);
 
     jdbcTemplate.query("""
-        SELECT r.id, r.name, r.format, r.created_at, st.project_id AS project_id
+        SELECT r.id, r.name, r.format, r.created_at,
+               COALESCE(st.project_id, ca.project_id) AS project_id
         FROM report r
-        JOIN scan_task st ON st.id = r.scan_task_id
-        JOIN project p ON p.id = st.project_id
+        LEFT JOIN scan_task st ON st.id = r.scan_task_id
+        LEFT JOIN checklist_assessment ca ON ca.id = r.assessment_id
+        JOIN project p ON p.id = COALESCE(st.project_id, ca.project_id)
         WHERE p.tenant_id = ?
         ORDER BY r.id DESC
         """, (rs) -> {
@@ -165,15 +167,13 @@ public class EvidenceService {
       for (Map<String, Object> report : reports) {
         try (InputStream stream = reportService.openDownload(((Number) report.get("id")).longValue())
             .resource().getInputStream()) {
-          addEntry(zip, uniqueEntryName(usedNames, "reports/", fileName(report, "report")),
-              stream.readAllBytes());
+          addEntry(zip, uniqueEntryName(usedNames, "reports/", fileName(report, "report")), stream);
         }
       }
       for (Map<String, Object> sbom : sboms) {
         long sbomId = ((Number) sbom.get("id")).longValue();
         try (InputStream stream = sbomService.openDownload(sbomId).resource().getInputStream()) {
-          addEntry(zip, uniqueEntryName(usedNames, "sboms/", "sbom-" + sbomId + ".json"),
-              stream.readAllBytes());
+          addEntry(zip, uniqueEntryName(usedNames, "sboms/", "sbom-" + sbomId + ".json"), stream);
         }
       }
     } catch (IOException ex) {
@@ -207,9 +207,10 @@ public class EvidenceService {
     return jdbcTemplate.query("""
         SELECT r.id, r.name, r.format
         FROM report r
-        JOIN scan_task st ON st.id = r.scan_task_id
-        JOIN project p ON p.id = st.project_id
-        WHERE p.tenant_id = ? AND st.project_id = ?
+        LEFT JOIN scan_task st ON st.id = r.scan_task_id
+        LEFT JOIN checklist_assessment ca ON ca.id = r.assessment_id
+        JOIN project p ON p.id = COALESCE(st.project_id, ca.project_id)
+        WHERE p.tenant_id = ? AND COALESCE(st.project_id, ca.project_id) = ?
         ORDER BY r.id ASC
         """, (rs, rowNum) -> {
       Map<String, Object> report = new LinkedHashMap<>();
@@ -269,6 +270,13 @@ public class EvidenceService {
   private void addEntry(ZipOutputStream zip, String entryName, byte[] content) throws IOException {
     zip.putNextEntry(new ZipEntry(entryName));
     zip.write(content);
+    zip.closeEntry();
+  }
+
+  /** 流式写入 ZIP 条目，避免 readAllBytes 把大报告/SBOM 整体读入堆。 */
+  private void addEntry(ZipOutputStream zip, String entryName, InputStream content) throws IOException {
+    zip.putNextEntry(new ZipEntry(entryName));
+    content.transferTo(zip);
     zip.closeEntry();
   }
 

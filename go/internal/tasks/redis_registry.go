@@ -234,16 +234,19 @@ func (r *RedisRegistry) indexTask(ctx context.Context, t *Task) {
 }
 
 // createAndEnqueueScript 原子完成：写任务状态 + 索引 + 投递队列（Lua 在 Redis 内串行执行）。
+// 原子完成：business_task_id 幂等检查 + 写任务状态 + 写幂等键 + 索引 + 投递队列。
+// 不再对 Stream 使用 MAXLEN 裁剪：历史问题会把尚未消费的 queued 消息静默裁掉，
+// 任务状态仍在 Redis 但 Spring 永远等不到回调；Stream 请由运维按已 ACK 消息归档清理。
 var createAndEnqueueScript = redis.NewScript(`
-redis.call('SET', KEYS[1], ARGV[1], 'PX', tonumber(ARGV[2]))
-redis.call('ZADD', KEYS[3], tonumber(ARGV[3]), ARGV[4])
-local maxlen = tonumber(ARGV[5])
-if maxlen and maxlen > 0 then
-  redis.call('XADD', KEYS[2], 'MAXLEN', '~', maxlen, '*', 'task_id', ARGV[4])
-else
-  redis.call('XADD', KEYS[2], '*', 'task_id', ARGV[4])
+local existing = redis.call('GET', KEYS[4])
+if existing and existing ~= '' then
+  return {0, existing}
 end
-return 1
+redis.call('SET', KEYS[1], ARGV[1], 'PX', tonumber(ARGV[2]))
+redis.call('SET', KEYS[4], ARGV[4], 'PX', tonumber(ARGV[2]))
+redis.call('ZADD', KEYS[3], tonumber(ARGV[3]), ARGV[4])
+redis.call('XADD', KEYS[2], '*', 'task_id', ARGV[4])
+return {1, ARGV[4]}
 `)
 
 // CreateAndEnqueueChecked 原子创建任务并投递 Stream，失败时不留下半成品任务。
@@ -274,15 +277,28 @@ func (r *RedisRegistry) CreateAndEnqueueChecked(businessTaskID string, request m
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_, err = createAndEnqueueScript.Run(ctx, r.client,
-		[]string{r.taskKey(id), redisTaskStream, redisTaskIndexKey},
-		string(raw), ttlMs, float64(t.UpdatedAt.UnixNano()), id, r.streamMaxLen,
+	businessKey := normalizeBusinessTaskID(businessTaskID)
+	if businessKey == "" {
+		// 无幂等键的历史调用：仍原子创建并入队，但无法按业务键去重。
+		businessKey = "__anonymous__:" + id
+	}
+	result, err := createAndEnqueueScript.Run(ctx, r.client,
+		[]string{r.taskKey(id), redisTaskStream, redisTaskIndexKey, r.businessKey(businessKey)},
+		string(raw), ttlMs, float64(t.UpdatedAt.UnixNano()), id,
 	).Result()
 	if err != nil {
 		return Task{}, err
 	}
-	if key := normalizeBusinessTaskID(businessTaskID); key != "" {
-		_ = r.client.Set(ctx, r.businessKey(key), id, r.ttl).Err()
+	if values, ok := result.([]interface{}); ok && len(values) >= 2 {
+		if created, _ := values[0].(int64); created == 0 {
+			existingID := fmt.Sprint(values[1])
+			if existing, found := r.Get(existingID); found {
+				return existing, nil
+			}
+			// 幂等键指向已过期/被清理的任务：删除陈旧键后按新任务创建一次。
+			_ = r.client.Del(ctx, r.businessKey(businessKey)).Err()
+			return r.CreateAndEnqueueChecked(businessTaskID, request)
+		}
 	}
 	// 索引裁剪/容量淘汰（失败不影响已原子完成的状态与入队，仅记录日志）。
 	r.indexTask(ctx, t)
@@ -491,10 +507,8 @@ func (r *RedisRegistry) Enqueue(ctx context.Context, taskID string) error {
 		Stream: redisTaskStream,
 		Values: map[string]any{"task_id": taskID},
 	}
-	if r.streamMaxLen > 0 {
-		args.MaxLen = r.streamMaxLen
-		args.Approx = true
-	}
+	// 不设置 MAXLEN：任何裁剪都可能丢失尚未消费的 queued 消息；
+	// 归档由运维在 ACK 后按需执行。
 	return r.client.XAdd(ctx, args).Err()
 }
 

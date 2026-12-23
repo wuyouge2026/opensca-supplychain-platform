@@ -36,6 +36,7 @@ class SupplierServiceTest {
   @BeforeEach
   void setUp() {
     when(tenantScope.requireTenantId()).thenReturn(1L);
+    when(customerScope.requireOwnedCustomer(null)).thenReturn(null);
   }
 
   @Test
@@ -55,7 +56,9 @@ class SupplierServiceTest {
   void 无客户过滤_仅租户参数_行为不变() {
     service.listSuppliers(null);
 
-    verify(jdbcTemplate).query(contains("WHERE s.tenant_id = ?\nORDER BY s.name ASC"),
+    verify(jdbcTemplate).query(contains("WHERE s.tenant_id = ?"),
+        any(RowMapper.class), eq(1L));
+    verify(jdbcTemplate).query(contains("ORDER BY s.name ASC"),
         any(RowMapper.class), eq(1L));
   }
 

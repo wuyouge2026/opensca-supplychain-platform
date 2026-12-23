@@ -205,7 +205,7 @@ public class ProjectRiskScoreService {
       basis = "NONE";
     }
 
-    ProjectRiskScoreDto dto = new ProjectRiskScoreDto(
+    return new ProjectRiskScoreDto(
         projectId,
         unifiedScore,
         levelFor(unifiedScore),
@@ -214,7 +214,15 @@ public class ProjectRiskScoreService {
         technical,
         management,
         Instant.now());
-    persistSnapshot(tenantId, dto);
+  }
+
+  /**
+   * 显式记录一次评分快照（POST /risk-score/snapshot）。GET 评分只读计算，不再有写副作用；
+   * 需要趋势点时由调用方显式触发。
+   */
+  public ProjectRiskScoreDto recordProjectRiskScoreSnapshot(long projectId) {
+    ProjectRiskScoreDto dto = getProjectRiskScore(projectId);
+    persistSnapshot(tenantScope.requireTenantId(), dto);
     return dto;
   }
 

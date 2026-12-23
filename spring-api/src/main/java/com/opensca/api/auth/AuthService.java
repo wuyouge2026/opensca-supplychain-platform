@@ -318,6 +318,19 @@ public class AuthService {
     return parseToken(token);
   }
 
+  /** 校验请求携带的客户上下文属于当前用户租户（fail-closed，防跨租户伪造客户 id）。 */
+  public void requireCustomerInTenant(long customerId, SessionUser user) {
+    if (user == null || user.tenantId() == null) {
+      throw new ForbiddenException("未识别到登录租户，拒绝客户上下文");
+    }
+    List<Long> ids = jdbcTemplate.queryForList(
+        "SELECT id FROM customer WHERE id = ? AND tenant_id = ?",
+        Long.class, customerId, user.tenantId());
+    if (ids.isEmpty()) {
+      throw new ForbiddenException("客户不存在或不属于当前租户: " + customerId);
+    }
+  }
+
   private String extractToken(String authorization) {
     if (authorization == null || authorization.isBlank()) {
       throw new InvalidCredentialsException("缺少 Authorization");
