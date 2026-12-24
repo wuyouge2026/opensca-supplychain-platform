@@ -50,6 +50,7 @@ public class EvidenceController {
     // 隶属校验与操作者必须在请求线程上取好：流式写入跑在异步线程，
     // 那时 TenantContext（ThreadLocal）已被请求结束逻辑清掉
     Long tenantId = tenantScope.requireTenantId();
+    Long customerId = TenantContext.customerId();
     AuthService.SessionUser actor = TenantContext.get();
     if (actor == null) {
       throw new ForbiddenException("未识别到登录用户，拒绍导出证据");
@@ -58,6 +59,7 @@ public class EvidenceController {
     StreamingResponseBody body = out -> {
       // 在异步线程重建请求身份：下游报告/SBOM 读取仍会做租户校验，不能丢上下文
       TenantContext.set(actor);
+      TenantContext.setCustomerId(customerId);
       try {
         evidenceService.writeZip(id, tenantId, out, actor.username());
       } finally {

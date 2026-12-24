@@ -165,10 +165,12 @@ public class CopilotController {
     // （实测表现为 403「需要管理员权限」，admin 也不例外）。
     com.opensca.api.auth.AuthService.SessionUser session =
         com.opensca.api.security.TenantContext.get();
+    Long customerId = com.opensca.api.security.TenantContext.customerId();
     streamExecutor.execute(() -> {
       if (session != null) {
         com.opensca.api.security.TenantContext.set(session);
       }
+      com.opensca.api.security.TenantContext.setCustomerId(customerId);
       try {
         runStream(emitter, page, resourceType, resourceId,
             conversationId, question, agentId, mode, hitl, channelId, List.of());
@@ -256,10 +258,12 @@ public class CopilotController {
     // 租户上下文捕获回放与 GET/POST stream 完全一致（ThreadLocal 不随虚拟线程自动可见）
     com.opensca.api.auth.AuthService.SessionUser session =
         com.opensca.api.security.TenantContext.get();
+    Long customerId = com.opensca.api.security.TenantContext.customerId();
     streamExecutor.execute(() -> {
       if (session != null) {
         com.opensca.api.security.TenantContext.set(session);
       }
+      com.opensca.api.security.TenantContext.setCustomerId(customerId);
       try {
         runStream(emitter, meta.page(), meta.resourceType(), meta.resourceId(),
             meta.conversationId(), meta.question(), meta.agentId(),
