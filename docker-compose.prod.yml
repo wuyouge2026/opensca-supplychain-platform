@@ -9,7 +9,8 @@
 # 代码以镜像为准（Dockerfile 已 COPY 进镜像）。
 #
 # 与基础 compose 的唯一差异：api/worker 去掉 ./opensca_scanner 源码挂载，
-# 其余卷（含 Windows CLI 回退位与模型目录）逐项保留。
+# 其余卷（含模型目录）逐项保留。
+# 注：仓库根 opensca-cli（macOS 二进制）已移出仓库，不再挂载 /opt/opensca/windows/opensca-cli。
 # ═══════════════════════════════════════════════════════════════
 
 services:
@@ -26,7 +27,6 @@ services:
       - ./config.json:/app/config.json:ro
       - ./VERSION:/app/VERSION:ro
       - ${OPENSCA_LINUX_CLI_PATH:-./docker/cli/opensca-cli}:/opt/opensca/bin/opensca-cli:ro
-      - ./opensca-cli:/opt/opensca/windows/opensca-cli:ro
       - ${OPENSCA_MODEL_DIR:-D:/Thinkpad/Desktop/新的/供应链/chinese-roberta-wwm-ext}:/models/chinese-roberta-wwm-ext:ro
       - ${OPENSCA_FINE_TUNED_DIR:-D:/Thinkpad/Desktop/新的/供应链/models/fine-tuned}:/models/fine-tuned:ro
 
@@ -43,6 +43,5 @@ services:
       - ./config.json:/app/config.json:ro
       - ./VERSION:/app/VERSION:ro
       - ${OPENSCA_LINUX_CLI_PATH:-./docker/cli/opensca-cli}:/opt/opensca/bin/opensca-cli:ro
-      - ./opensca-cli:/opt/opensca/windows/opensca-cli:ro
       - ${OPENSCA_MODEL_DIR:-D:/Thinkpad/Desktop/新的/供应链/chinese-roberta-wwm-ext}:/models/chinese-roberta-wwm-ext:ro
       - ${OPENSCA_FINE_TUNED_DIR:-D:/Thinkpad/Desktop/新的/供应链/models/fine-tuned}:/models/fine-tuned:ro

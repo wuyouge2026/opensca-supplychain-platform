@@ -2,5 +2,6 @@
 # 为什么需要它：本机 Docker 无法解析 public.ecr.aws，docker compose build 拉不到 maven/temurin 基础镜像；
 # 该文件不改变运行契约（入口仍为 java -jar /app/app.jar），仅用于把最新构建产物装进镜像。
 # 注：jar 先落到 deploy/ —— target/ 被 .dockerignore 排除，直接 COPY 会 not found。
+# 注：deploy/app.jar 不入库（见 .gitignore），由 scripts/qa/deploy-d8.ps1 / verify-d8.ps1 在 docker build 前从 spring-api/target 现拷。
 FROM opensca-spring-api:latest
 COPY deploy/app.jar /app/app.jar

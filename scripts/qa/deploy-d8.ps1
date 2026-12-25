@@ -23,6 +23,8 @@ Set-Location (Join-Path $repo 'spring-api')
 & mvn -o -q -DskipTests package 2>&1 | Select-Object -Last 3
 Write-Output "PACKAGE_EXIT=$LASTEXITCODE"
 Set-Location $repo
+# deploy/app.jar 不入库（.gitignore）：Dockerfile.deploy 以仓库根为 context 时 COPY deploy/app.jar，构建前从本次 target 现拷
+Copy-Item (Join-Path $repo 'spring-api\target\spring-api-0.1.0.jar') (Join-Path $repo 'deploy\app.jar') -Force
 docker build -f spring-api/Dockerfile.deploy -t opensca-spring-api:latest . 2>&1 | Select-String -Pattern 'DONE|ERROR' | Select-Object -Last 3
 docker compose up -d --force-recreate spring-api 2>&1 | Select-Object -Last 2
 

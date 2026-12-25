@@ -11,6 +11,11 @@ while ($probe -and -not $repo) {
 }
 Set-Location $repo
 Write-Output '=== 重建镜像 + 重启容器 ==='
+# deploy/app.jar 不入库；先用最近一次 mvn package 的 target jar 现拷（没有 target 说明还没构建过，先跑 deploy-d8.ps1）
+$jar = Join-Path $repo 'spring-api\target\spring-api-0.1.0.jar'
+if (-not (Test-Path $jar)) { Write-Output "MISSING_JAR: $jar（先跑 scripts/qa/deploy-d8.ps1 或 mvn package）"; exit 1 }
+New-Item -ItemType Directory -Force -Path (Join-Path $repo 'deploy') | Out-Null
+Copy-Item $jar (Join-Path $repo 'deploy\app.jar') -Force
 docker build -f spring-api/Dockerfile.deploy -t opensca-spring-api:latest . 2>&1 | Select-String -Pattern 'DONE|ERROR' | Select-Object -Last 2
 docker compose up -d --force-recreate spring-api 2>&1 | Select-Object -Last 2
 $ok = $false; $end = (Get-Date).AddMinutes(3)

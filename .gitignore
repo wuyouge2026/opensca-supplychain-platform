@@ -115,3 +115,9 @@ cnvuln-staging/
 
 # cnVuln SQLite Õæ¿â£¨110MB£©£º¾íÄÚ /app/data/libpack/platform/ ÊÇÈ¨Íş¸±±¾£¬²»Èë¿â£¨GitHub 100MB ÏŞÖÆ£©
 opensca_scanner/opensca_scanner/rules/vulndb.sqlite
+# 2026-12-25 æ¸…ç†ï¼šä»¥ä¸‹å¤§äºŒè¿›åˆ¶/ç¼–è¯‘äº§ç‰©å·²ç§»å‡º Gitï¼Œä¸å…¥åº“ï¼ˆæ”¹ç”±æœ¬åœ°é¢„ç½®ä»¶æˆ–æ„å»ºæœŸç”Ÿæˆï¼‰
+/opensca-cli
+deploy/app.jar
+prebuilt/nuclei-extract/
+prebuilt/nuclei_dl_gh-proxy.zip
+prebuilt/opensca-cli_linux_amd64.tar.gz

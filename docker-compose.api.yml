@@ -43,7 +43,6 @@ services:
       - opensca-rules:/app/opensca_scanner/rules
       - ./config.json:/app/config.json:ro
       - ./VERSION:/app/VERSION:ro
-      - ./opensca-cli:/app/opensca-cli:ro
     environment:
       # 不设 DATABASE_URL → 使用 JSON 文件存储（无需数据库）
       # DATABASE_URL: "postgresql://opensca:password@postgres:5432/opensca"
