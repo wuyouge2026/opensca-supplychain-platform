@@ -20,7 +20,7 @@
 ### 自动修复（Renovate）—— 剩一项真正的外部输入
 
 - 平台侧全部就绪：镜像已拉取（`renovatebot/renovate:43-full`）、策略/容器/脚本早已在库、按仓库扫描 + 自动复测已恢复。
-- **dry-run 实测：`github.com token 401 unauthorized` → `.env` 里的 `RENOVATE_TOKEN`（`github_pat_***…`）已失效。**
+- **dry-run 实测：`github.com token 401 unauthorized` → `.env` 里的 `RENOVATE_TOKEN`（`github_pat_***…`，已打码）已失效。**
 - **需要用户提供新的 GitHub PAT**（fine-grained，Contents+Pull requests 读写）。换 token 后：`docker compose --profile renovate -f docker-compose.renovate.yml run --rm renovate --dry-run=lookup` 即可验证。
 - CI 侧新增 `ci/github-actions.opensca-pr.yml`（PR 分支 preview 扫描模板）+ README 闭环说明。
 
