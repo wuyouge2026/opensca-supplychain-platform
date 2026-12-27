@@ -1,4 +1,4 @@
-# OS
+﻿# OS
 Thumbs.db
 .DS_Store
 nul
@@ -113,7 +113,7 @@ pytest_*.txt
 qa-report.md
 cnvuln-staging/
 
-# cnVuln SQLite ��⣨110MB�������� /app/data/libpack/platform/ ��Ȩ������������⣨GitHub 100MB ���ƣ�
+# cnVuln SQLite ��⣨110MB�������� /app/data/libpack/platform/ ��Ȩ������������⣨GitHub 100MB ���ƣ�
 opensca_scanner/opensca_scanner/rules/vulndb.sqlite
 # 2026-12-25 清理：以下大二进制/编译产物已移出 Git，不入库（改由本地预置件或构建期生成）
 /opensca-cli
@@ -121,3 +121,32 @@ deploy/app.jar
 prebuilt/nuclei-extract/
 prebuilt/nuclei_dl_gh-proxy.zip
 prebuilt/opensca-cli_linux_amd64.tar.gz
+
+# 过程性文档不再上传远程（2026-12-27 用户裁决）：本地保留、git 忽略。
+# 保留上传的仅限交付/运维必需：docs/api/、docs/ops/、docs/deploy/、
+# docs/user_manual.md、docs/ops-manual.md、docs/operation-manual.md、
+# docs/offline-deployment-checklist.md、docs/xinchuang-*.md
+docs/superpowers/
+docs/decisions/
+docs/testing/
+docs/class-diagram.mermaid
+docs/cn-vuln-db.md
+docs/completeness-audit.md
+docs/current-project-status.md
+docs/development-environment.md
+docs/development-progress.md
+docs/failed-task-triage-20261209.md
+docs/gap-analysis-vs-plan.md
+docs/hardening-anti-decompilation.md
+docs/model-threshold-evaluation-20261031.md
+docs/platform-defect-audit-20261208.md
+docs/product-spec-v3.md
+docs/reachability-limits.md
+docs/runtime-tracing-guide.md
+docs/scan-customer-context-fix.md
+docs/sequence-diagram.mermaid
+docs/standard-compliance-update-checklist.md
+docs/supply-chain-risk-service-docker-implementation-plan.md
+docs/task90-ai-false-positive-review.md
+docs/tech-dev-plan.md
+docs/web-ui-refactor-spec.md
