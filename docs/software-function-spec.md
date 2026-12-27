@@ -686,10 +686,7 @@ curl -X POST http://localhost:8000/api/runtime-deps \
 
 ## 9. 相关文档
 
-- 当前项目状态：[current-project-status.md](current-project-status.md)
-- 开发进度：[development-progress.md](development-progress.md)
 - 待完成事项：[remaining-development.md](remaining-development.md)
-- 差距分析：[gap-analysis-vs-plan.md](gap-analysis-vs-plan.md)
 - 差距补齐实施计划：`.workbuddy/artifacts/gap-implementation-plan.md`
 - 原用户手册：[user_manual.md](user_manual.md)
 - 信创部署手册：[xinchuang-deploy.md](xinchuang-deploy.md)
