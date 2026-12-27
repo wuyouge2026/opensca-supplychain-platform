@@ -2,7 +2,7 @@
 """RuleHub 独立部署包构建脚本。
 
 从 opensca/rulehub/ 源目录组装可分发的部署包：
-  - 白名单复制服务端/客户端/测试/部署物（排除 __pycache__ 等运行时产物）
+  - 白名单复制服务端/客户端/部署物（排除 __pycache__ 等运行时产物）
   - 生成 VERSION / SHA256SUMS.txt
   - 产出 rulehub-deploy-<版本>.zip（Windows 友好）与 .tar.gz（Linux 习惯）
 
@@ -28,13 +28,11 @@ from rulehub import __version__  # noqa: E402
 COPY_ITEMS = [
     "rulehub/",
     "rulehub_client/",
-    "tests/",
     "deploy/",
     "scripts/",
     "Dockerfile",
     "docker-compose.rulehub.yml",
     "requirements.txt",
-    "pytest.ini",
     "README.md",
     "INSTALL.md",
     "CHANGELOG.md",

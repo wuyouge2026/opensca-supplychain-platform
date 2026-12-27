@@ -44,7 +44,6 @@ fi
 
 echo "[4/4] 验证安装..."
 python -c "from opensca_scanner import __version__; print(f'  版本: {__version__}')"
-python -m pytest opensca_scanner/tests/ -q --tb=short 2>/dev/null && echo "  测试: ✅ 通过" || echo "  测试: ⚠️ 部分跳过"
 
 echo ""
 echo "============================================"

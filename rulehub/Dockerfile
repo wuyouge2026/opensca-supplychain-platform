@@ -10,8 +10,6 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY rulehub ./rulehub
 COPY rulehub_client ./rulehub_client
-COPY pytest.ini ./pytest.ini
-COPY tests ./tests
 
 ENV RULEHUB_DATA_DIR=/data \
     RULEHUB_HOST=0.0.0.0 \

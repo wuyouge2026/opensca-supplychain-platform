@@ -46,21 +46,10 @@ export default [
     },
   },
   {
-    // 测试与配置脚本跑在 Node 环境，且 vitest 的 describe/it/expect 是全局的
-    files: ['**/*.test.{js,jsx}', 'src/test/**/*.{js,jsx}', '*.config.js', 'scripts/**/*.mjs'],
+    // 配置文件运行在 Node 环境
+    files: ['*.config.js'],
     languageOptions: {
-      globals: {
-        ...globals.node,
-        describe: 'readonly',
-        it: 'readonly',
-        test: 'readonly',
-        expect: 'readonly',
-        vi: 'readonly',
-        beforeEach: 'readonly',
-        afterEach: 'readonly',
-        beforeAll: 'readonly',
-        afterAll: 'readonly',
-      },
+      globals: { ...globals.node },
     },
   },
 ]

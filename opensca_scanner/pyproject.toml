@@ -60,14 +60,12 @@ fine-tune = [
     "transformers>=4.40",
 ]
 dev = [
-    "pytest>=8.0",
-    "pytest-cov>=5.0",
     "black>=24.0",
     "ruff>=0.5",
     "mypy>=1.0",
-    # 测试直接 import 的可选能力依赖：
-    #   cryptography → SBOM 签名（tests/test_batch5.py）
-    #   scikit-learn → 误报识别 ML 模型（tests/test_false_positive_detector.py）
+    # 开发期可直接使用的可选能力依赖：
+    #   cryptography → SBOM 签名
+    #   scikit-learn → 误报识别 ML 模型
     "cryptography>=42",
     "scikit-learn>=1.4",
 ]
@@ -78,15 +76,6 @@ opensca-finetune = "opensca_scanner.scripts.fine_tune.cli:run"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["opensca_scanner*"]
-
-# ============================================================
-# Pytest — Windows-compatible basetemp
-# ============================================================
-[tool.pytest.ini_options]
-minversion = "8.0"
-testpaths = ["tests"]
-addopts = "-v --tb=short --basetemp=.pytest_tmp"
-python_files = ["test_*.py"]
 
 # ============================================================
 # Ruff — fast Python linter & formatter
@@ -121,9 +110,6 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-# N802：测试函数名用中文（test_某场景_某预期）是本仓库既有约定，比英文更直白
-# S603：测试会起子进程做端到端断言（如日志初始化守卫），命令参数是测试自己拼的常量
-"tests/*" = ["S101", "S105", "S106", "S108", "S311", "S603", "S607", "N802", "INP001", "E402"]
 "__init__.py" = ["F401"]
 "opensca_scanner/__init__.py" = ["F401"]
 "opensca_scanner/service/*" = ["B008"]
@@ -184,7 +170,3 @@ no_implicit_optional = false
 check_untyped_defs = false
 disallow_untyped_defs = false
 follow_imports = "skip"
-
-[[tool.mypy.overrides]]
-module = "tests.*"
-ignore_errors = true

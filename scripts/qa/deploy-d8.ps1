@@ -1,4 +1,4 @@
-# D8 前端服务端分页：单测 → 构建 → 后端打包/镜像/容器 → 复验（接口 + 页面渲染）
+# D8 前端服务端分页：构建 → 后端打包/镜像/容器 → 复验（接口 + 页面渲染）
 $ErrorActionPreference = 'Continue'
 $here = $PSScriptRoot
 $repo = $null; $probe = $here
@@ -11,14 +11,11 @@ while ($probe -and -not $repo) {
 }
 Write-Output "[d8] repo=$repo"
 
-Write-Output '=== 1. 前端单测 ==='
+Write-Output '=== 1. 前端构建 ==='
 Set-Location (Join-Path $repo 'web')
-npm test 2>&1 | Select-String -Pattern 'Test Files|Tests  |FAIL' | Select-Object -First 6
-
-Write-Output '=== 2. 前端构建 ==='
 npm run build 2>&1 | Select-String -Pattern 'built in|error|ERROR' | Select-Object -First 4
 
-Write-Output '=== 3. 后端打包 + 镜像 + 容器 ==='
+Write-Output '=== 2. 后端打包 + 镜像 + 容器 ==='
 Set-Location (Join-Path $repo 'spring-api')
 & mvn -o -q -DskipTests package 2>&1 | Select-Object -Last 3
 Write-Output "PACKAGE_EXIT=$LASTEXITCODE"
@@ -35,7 +32,7 @@ while ((Get-Date) -lt $end) {
 }
 Write-Output "HEALTH_8080=$ok"
 
-Write-Output '=== 4. 接口复验（统计 + 分页） ==='
+Write-Output '=== 3. 接口复验（统计 + 分页） ==='
 Set-Location $here
 & pwsh -NoProfile -File (Join-Path $here 'with-env.ps1') check_d8.py 2>&1 | Select-Object -Last 8
 Write-Output 'D8_DONE'

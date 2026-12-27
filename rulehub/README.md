@@ -274,14 +274,7 @@ $RULEHUB_DATA_DIR/
   完整 nginx 配置（TLS 终止 + 分频限流 + 大包下载直通）见
   [deploy/nginx-rulehub.conf](deploy/nginx-rulehub.conf)。
 
-## 6. 测试
-
-```bash
-pip install -r requirements.txt pytest httpx
-python -m pytest tests -q        # 48 项：打包/存储/API/客户端端到端/认证/任务可靠性/同步缓存
-```
-
-## 7. 目录结构
+## 6. 目录结构
 
 ```
 rulehub/
@@ -299,7 +292,6 @@ rulehub/
 ├── rulehub_client/     # 组件侧更新代理
 │   ├── updater.py      # 拉取 / 校验 / 原子应用
 │   └── __main__.py     # python -m rulehub_client update|status|daemon
-├── tests/              # pytest（48 项）
 ├── deploy/
 │   └── nginx-rulehub.conf  # HTTPS 反代 + 限流配置示例
 ├── Dockerfile

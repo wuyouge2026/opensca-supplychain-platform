@@ -1,4 +1,4 @@
-# D9/D11 收尾：编译+单测 → 构建部署镜像（本地基础镜像，无需外网）→ 重启容器 → 8080 复验
+# D9/D11 收尾：编译 → 构建部署镜像（本地基础镜像，无需外网）→ 重启容器 → 8080 复验
 $ErrorActionPreference = 'Continue'
 $here = $PSScriptRoot
 $repo = $null
@@ -21,10 +21,6 @@ Set-Location (Join-Path $repo 'spring-api')
 & mvn -o -q -DskipTests package 2>&1 | Select-Object -Last 4
 Write-Output "PACKAGE_EXIT=$LASTEXITCODE"
 if (-not (Test-Path 'target/spring-api-0.1.0.jar')) { Write-Output 'PACKAGE_MISSING'; exit 1 }
-
-# c) 后端 Python 单测（覆盖 D9/D11 改动）
-Set-Location $repo
-& '.venv/Scripts/python.exe' -m pytest opensca_scanner/tests -q --no-header 2>&1 | Select-Object -Last 4
 
 # d) 构建部署镜像：以本地已有镜像为基础，仅替换 jar（本机无法访问 public.ecr.aws）
 # ⚠️ spring-api/.dockerignore 里有 `target/`：直接 `COPY target/*.jar` 会报

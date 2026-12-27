@@ -8,7 +8,6 @@
 rulehub-deploy-<版本>/
 ├── rulehub/            # 服务端（FastAPI）
 ├── rulehub_client/     # 组件侧更新代理（零第三方依赖）
-├── tests/              # 部署后自检测试（可选，需 pytest+httpx）
 ├── scripts/            # 安装/自检/Token/打包脚本
 ├── deploy/
 │   ├── nginx-rulehub.conf        # HTTPS 反代示例

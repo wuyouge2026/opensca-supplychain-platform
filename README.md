@@ -218,19 +218,6 @@ HTML 通用报告包含的页面：
 # 安装开发依赖
 pip install -e ".[dev]"
 
-# 运行全部测试
-python -m pytest opensca_scanner/tests/ -q
-
-# 运行测试 + 详细信息
-python -m pytest opensca_scanner/tests/ --tb=short -q
-
-# 仅运行某个引擎的测试
-python -m pytest opensca_scanner/tests/test_trivy_engine.py -v
-python -m pytest opensca_scanner/tests/test_semgrep_engine.py -v
-python -m pytest opensca_scanner/tests/test_depreach_engine.py -v
-python -m pytest opensca_scanner/tests/test_osvscanner_engine.py -v
-python -m pytest opensca_scanner/tests/test_jelly_engine.py -v
-
 # 代码格式化
 black opensca_scanner/
 
@@ -279,9 +266,8 @@ opensca_scanner/
 ├── rules/              # 规则数据文件
 ├── templates/          # HTML 报告模板
 │   └── evaluation/     # 评估服务专用模板（8 页）
-├── scripts/
-│   └── fine_tune/      # AI 模型微调管线
-└── tests/              # 测试用例
+└── scripts/
+    └── fine_tune/      # AI 模型微调管线
 ```
 
 ## 许可证
